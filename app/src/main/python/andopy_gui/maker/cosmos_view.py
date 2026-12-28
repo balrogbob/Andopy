@@ -1588,6 +1588,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.mode == "fly":
             self.outs = keep
             return B, out, inn
+        out.extend(game.stuff.draw(m, B))
         eye = np.linalg.inv(B)[:3, 3]
         for i, f in enumerate(game.deck.folk):
             far = math.hypot(f.at[0] - eye[0], f.at[1] - eye[2])

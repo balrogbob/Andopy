@@ -128,7 +128,8 @@ class Helm:
         if g.then is not None or g.near is None and not (g.mode == "foot" and g.land is not None and g.land.riding):
             return
         for h in stage.hands:
-            if h.here and "grip" in h.pressed and stage.world.armed != h.side and g.view == "eyes":
+            if h.here and "grip" in h.pressed and stage.world.armed != h.side and g.view == "eyes" and \
+                    not g.stuff.takes(h):
                 g.hits.add("i")
                 h.buzz(0.4, 0.03)
 
@@ -442,7 +443,7 @@ class Helm:
             shapes[side] = "open"
             if not h.here:
                 continue
-            got, G = self.held[h.side], None
+            got, G, fist = self.held[h.side], None, False
             if got is not None:
                 G, shapes[side] = self._on(bars[got[0]], got[0][0], side), "hold"
             elif gun is not None and side == "r":
@@ -450,8 +451,12 @@ class Helm:
             else:
                 a = np.eye(4)
                 a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
+                there = g.stuff.hand(h.side)             # (stopped by a wall, or on what it's picked up)
+                if there is not None:
+                    a, fist = FLIP @ there[0] @ FLIP, there[1]
+                    shapes[side] = "hold" if fist else "open"
                 G = W @ a
-                if gun is not None and tool != "pistol":
+                if gun is not None and tool != "pistol" and shapes[side] == "open":
                     fore = gun @ place((0.0, -0.045, 0.27), yaw=-35.0) @ place(roll=-100.0)
                     if np.linalg.norm(fore[:3, 3] - G[:3, 3]) < 0.14:
                         G, shapes[side] = fore, "hold"
@@ -461,7 +466,7 @@ class Helm:
                 G = W @ G
             G = back @ G
             G[:3, :3] /= np.linalg.norm(G[:3, 0])
-            (w.grasp if got is not None else w.reach)(pose, side, G)
+            (w.grasp if got is not None or fist else w.reach)(pose, side, G)
             h.shown = False                              # (it's this one that's seen)
         both = self._hands(m, shapes["l"]), self._hands(m, shapes["r"])
         out += [(both[0]["body"], M, pose), (both[0]["l"], M, pose), (both[1]["r"], M, pose)]

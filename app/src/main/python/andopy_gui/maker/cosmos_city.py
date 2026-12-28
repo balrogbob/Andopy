@@ -252,7 +252,8 @@ class Skyline:
                 continue
             m = self.store.get(("furniture", kind, hues[hue % len(hues)]), 2.0)
             if m is not None and "body" in m.things:
-                self.outs.append((m.things["body"], B @ place((x, 0.0, z), yaw=turn)))
+                moved = game.stuff.place(i)
+                self.outs.append((m.things["body"], B @ (place((x, 0.0, z), yaw=turn) if moved is None else moved)))
         if carried:
             (x, z, turn), why = game.arc_aimed()
             m = self.store.get(("furniture", carried["kind"], hues[carried["colour"]]), 0.5)

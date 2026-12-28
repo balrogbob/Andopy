@@ -10,6 +10,8 @@ material's own, and how open to the sky it is, 0 to 1) and material (surfaces.NA
     s.tube([(0, 0, 0), (0, 1, 0), (1, 1.5, 0)], 0.05, ("rubber", (0.1, 0.1, 0.1)))
     s.skin(hull, look, cells...)                                                        # a curved hull in plates
     s.merge(other, place(at=(0, 2, 0), yaw=90))
+    s.lay("cup", cup, place(at=(0, 0.75, 0)))    # merged too, but s.loose remembers which corners are its: a game that
+                                                 # lets things be picked up can take it out again (rooms.LOOSE)
     a = s.arrays()                               # {"pos", "nor", "uv", "col", "mat", "idx"} for a renderer
 
 A look is (material, colour) or (material, colour, glow): how brightly it shines by itself.
@@ -63,6 +65,7 @@ class Solid:
 
     def __init__(self):
         self.parts, self.n = [], 0
+        self.loose = []  # what could be picked up: (kind, its first corner, one past its last, its 4x4 matrix)
 
     def __len__(self):
         """How many triangles."""
@@ -314,8 +317,16 @@ class Solid:
             if matrix is not None:
                 pos, nor = pos @ turn.T + matrix[:3, 3], _unit(nor @ back.T)
             self.parts.append((pos, nor, uv, col, mat, (idx[:, ::-1] if flip else idx) + start))
+        if not flip:  # (what's been mirrored can't be put back as it was)
+            m = np.eye(4) if matrix is None else np.asarray(matrix, float)
+            self.loose += [(kind, a + start, b + start, m @ at) for kind, a, b, at in other.loose]
         self.n += other.n
         return self
+
+    def lay(self, kind, other, matrix=None):
+        """merge(), of something that isn't fixed there: `loose` remembers it."""
+        self.loose.append((kind, self.n, self.n + other.n, np.eye(4) if matrix is None else np.asarray(matrix, float)))
+        return self.merge(other, matrix)
 
     def mirrored(self):
         """The other side: the same with left and right changed over."""

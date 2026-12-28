@@ -409,8 +409,10 @@ class World:
 
     # -- a frame
 
-    def step(self, dt, eye=None):
-        """Goes on by dt seconds. How many bodies are awake."""
+    def step(self, dt, eye=None, frame=None):
+        """Goes on by dt seconds. How many bodies are awake. For the player's hands, eye: where the player's eyes are,
+        if they've moved since the last picture; frame: where this world is in the game's, if it isn't the same one (a
+        4x4 matrix, a moving ship's)."""
         self.hits = []
         dt = min(float(dt), 0.1)
         if dt <= 0 or not self._w:
@@ -424,7 +426,8 @@ class World:
                 self.hands.close()
             self.hands = Hands(self, stage) if inside else None
         if inside:
-            origin = stage.world.origin.copy()
+            origin = stage.world.origin.copy() if frame is None else _back(np.asarray(frame, float)) @ \
+                stage.world.origin
             if eye is not None:
                 origin[:3, 3] = eye
             self.hands.step(dt, origin)

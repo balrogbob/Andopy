@@ -10323,6 +10323,123 @@ def test_voyage_headset_on_foot():
           seen.get("walks"))
 
 
+def test_voyage_headset_picking_up():
+    """In a station's rooms: what's on a table's taken, carried and thrown; it's all put back when you go."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        said = []
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            while game._out() is False:
+                yield
+            yield from _made(game)
+            stuff, d = game.stuff, game.deck
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+
+            def to(p, side=1):
+                """A hand to a place in the rooms."""
+                rel = np.linalg.inv(np.linalg.inv(stuff.seen[1]) @ s.world.origin)
+                q = rel @ np.append(p, 1.0)
+                head.grip[side] = head.aim[side] = vr.Pose(q[:3], np.eye(3))
+
+            for _ in range(4):
+                yield
+            seen["things"] = len(stuff.things), sorted({t.kind for t in stuff.things})
+            inn = d.inn
+            best = None
+            for t in stuff.things:
+                p = t.home[:3, 3]
+                if t.kind not in ("cup", "bottle"):
+                    continue
+                for a in np.arange(0, 6.28, 0.3):
+                    at = p[0] - 0.75 * np.sin(a), p[2] - 0.75 * np.cos(a)
+                    if inn.floor(*at, 0.2) is not None and all(np.hypot(f.at[0] - at[0], f.at[1] - at[1]) > 0.8
+                                                               for f in d.folk):
+                        best = best or (t, at, float(a))
+            t, at, a = best
+            d.at, d.yaw, d.pitch = at, a, -0.6
+            for _ in range(5):
+                yield
+            seen["near"] = stuff.things and t in stuff.things
+            seen["still"] = sum(q.moved for q in stuff.things)
+            high = t.home[:3, 3] + (0, 0.05, 0)
+            for _ in range(12):
+                to(high)
+                yield
+            head.squeeze[1] = 1.0
+            for k in range(30):
+                to(high + (0, 0.25 * k / 29, 0))
+                yield
+            hands = stuff.world.hands
+            seen["held"] = hands[1].held is t.body, t.moved, float(t.body.p[1] - t.home[1, 3]), game.near is None
+            yield "headset_took"
+            # somebody to throw it at, a little way off, where there's nothing between
+            f = d.folk[0]
+            eye = np.array([d.at[0], d.y + 1.35, d.at[1]])
+
+            def room(w):
+                got = [stuff.world.ray(eye + (0, y, 0), w, 3.0, but=t.body) for y in (0.1, -0.3)]
+                return min(3.0 if r is None else r[1] for r in got)
+            ways = [np.array([np.sin(v), 0.0, np.cos(v)]) for v in np.arange(0, 6.28, 0.2)]
+            ahead = -max(ways, key=room)
+            seen["room"] = room(-ahead)
+            f.at, f.path, f.stays, f.clip = (d.at[0] - 1.6 * ahead[0], d.at[1] - 1.6 * ahead[2]), [], True, "idle"
+            game.said = lambda who, text, seconds=None: said.append((who, text))
+            for k in range(20):
+                to(eye + ahead * 0.35 * (1 - k / 19))
+                yield
+            for k in range(5):
+                to(eye - ahead * 0.11 * k)
+                yield
+            head.squeeze[1] = 0.0
+            for k in range(60):
+                to(eye - ahead * min(0.6, 0.11 * (5 + k)))
+                yield
+            seen["thrown"] = hands[1].held is None, round(float(np.linalg.norm(t.body.p - t.home[:3, 3])), 2), \
+                bool(said), len(stuff._people) > 0
+            foe = types.SimpleNamespace(side="theirs", down=-1, wound=0.0, holds=True, id=7)
+            fell, game.mode = [], "raid"
+            d._hit, d.events = lambda who, yours: fell.append(who.id), []
+            for harm in (4.0, 12.0):                     # (a bottle thrown hard, then a crate)
+                stuff._struck_by(foe, harm, types.SimpleNamespace(p=(0.0, 0.0, 0.0)))
+                seen[harm] = len(fell), foe.holds, len(d.events)
+            game.mode = "deck"
+            blocks = len(inn.blocks)
+            model = stuff.model
+            chair = next(q for q in stuff.things if q.kind == "chair")
+            chair.body.put(chair.home @ np.array([[1, 0, 0, 0], [0, 1, 0, .3], [0, 0, 1, 0], [0, 0, 0, 1.0]]))
+            yield
+            yield
+            seen["chair"] = chair.moved
+            game.view = "chase"
+            for _ in range(3):
+                yield
+            seen["back"] = stuff.world is None, not t.moved, len(inn.blocks) >= blocks, "inside" in model.things
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("headset, picking up: there's plenty to take", seen.get("things", (0, ))[0] > 100, seen)
+    check("headset, picking up: it lies still till it's touched", seen.get("still") == 0, seen)
+    check("headset, picking up: a cup's in the hand, and comes up with it",
+          seen.get("held", (0, ))[0] and seen["held"][1] and 0.15 < seen["held"][2] < 0.4, seen)
+    check("headset, picking up: thrown, it goes where it's thrown, and whoever it hits says so",
+          seen.get("thrown", (0, 0))[0] and seen["thrown"][1] > 1.0 and seen["thrown"][2], seen)
+    check("headset, picking up: what's thrown at the other side hurts them, by what it weighs",
+          (seen.get(4.0), seen.get(12.0)) == ((0, False, 1), (1, False, 2)), seen)
+    check("headset, picking up: a chair can be moved", seen.get("chair"), seen)
+    check("headset, picking up: all as it was, once you've gone", seen.get("back") == (True, ) * 4, seen)
+
+
 def test_voyage_in_space():
     """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe

@@ -26,7 +26,7 @@ import numpy as np
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar
+from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar, cosmos_stuff
 from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -152,6 +152,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.u = self.sc = self.land = self.deck = self.house = None
         self.state = "title"
         self.helm = cosmos_helm.Helm(self)  # (what hands take hold of, in a headset)
+        self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
 
@@ -942,6 +943,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.tune is not None:
             self.tune.update()
         self._noises()
+        self.stuff.step(dt)
         self.pic.step(self, dt)
 
     def bind(self):

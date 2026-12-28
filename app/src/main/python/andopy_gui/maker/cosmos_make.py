@@ -27,6 +27,7 @@ class Packed:
             k: (np.clip(np.round(v * 127), -127, 127) if k == "nor" else v).astype(self.KINDS.get(k, v.dtype))
             for k, v in solid.arrays().items()
         }
+        self.loose = list(getattr(solid, "loose", ()))   # (what in it can be picked up)
 
     def arrays(self):
         out = dict(self.a)

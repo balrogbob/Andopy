@@ -269,7 +269,7 @@ class Halls(Interior):
             s = Solid().lathe([(0.21, 0), (0.21, 0.03), (0.03, 0.06), (0.03, 0.70), (0.20, 0.73), (0.21, 0.81),
                                (0.17, 0.84),
                                (0, 0.84)], ("cloth", (0.45, 0.16, 0.08)), 24)
-            self.put(s, p)
+            self.put(s, p, loose="stool")
             if i % 2:
                 self.spot("sit", p, math.degrees(t) * -1 + 0.0, "", r.name)
         self.spot("counter", (cx, 0.0, z - 1.3), 180.0, "bar", r.name)
@@ -283,8 +283,9 @@ class Halls(Interior):
                     h, q = 0.20 + 0.12 * float(self.rng.random()), 0.035 + 0.015 * float(self.rng.random())
                     hue = [(0.55, 0.22, 0.05), (0.10, 0.30, 0.16), (0.65, 0.55, 0.30), (0.12, 0.22, 0.42),
                            (0.5, 0.06, 0.08)][int(self.rng.integers(5))]
-                    self.solid.lathe([(q, 0), (q, h * 0.6), (q * 0.35, h * 0.78), (q * 0.35, h), (0, h)],
-                                     ("glass", hue, 0.25), 10, place((c - 1.84 + 0.23 * i, y + 0.026, r.z1 - 0.30)))
+                    one = Solid().lathe([(0, 0), (q, 0), (q, h * 0.6), (q * 0.35, h * 0.78), (q * 0.35, h), (0, h)],
+                                        ("glass", hue, 0.25), 10)
+                    self.solid.lay("bottle", one, place((c - 1.84 + 0.23 * i, y + 0.026, r.z1 - 0.30)))
         cx, _ = r.middle
         # tables down to the glass, in pairs, with a flame on each
         for j, z in enumerate((5.2, 9.4, 13.6)):
