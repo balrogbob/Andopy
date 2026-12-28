@@ -7,6 +7,7 @@ import ctypes
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -209,6 +210,23 @@ def test_openxr():
     check("frames were shown", seen and seen[0] > 10, seen)
     check("a real runtime wouldn't mind", not lib.fake_wrong(), lib.fake_wrong().decode())
     check("it's let go of", lib.fake_left() == 0)
+
+
+def test_by_direct3d():
+    """On Windows, pictures go by Direct3D where the driver can't share OpenGL's: here with Wine, if it's installed."""
+    cc, wine = shutil.which("x86_64-w64-mingw32-gcc"), shutil.which("wine64") or "/usr/lib/wine/wine64"
+    if not (cc and os.path.exists(wine) and shutil.which("xvfb-run")):
+        print("  skipped: it takes mingw-w64, Wine and Xvfb")
+        return
+    exe = os.path.join(OUT, "test_dx.exe")
+    subprocess.run([cc, "-O1", "-w", "-I" + CPP, os.path.join(HERE, "test_dx.c"), "-o", exe, "-ldxgi", "-ld3d11",
+                    "-lopengl32", "-lgdi32"], check=True)
+    env = {"HOME": OUT, "PATH": "/usr/bin:/bin", "WINEPREFIX": os.path.join(OUT, "wine"), "WINEDEBUG": "-all",
+           "WINEDLLOVERRIDES": "mscoree,mshtml="}
+    script = f'for way in 3 1 2 0; do "{wine}" "{exe}" $way || echo "FAIL $way"; done'
+    r = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1280x800x24", "sh", "-c", script], env=env, timeout=240,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check("by Direct3D, each way across", r.stdout.count("fine") == 4 and "FAIL" not in r.stdout, r.stdout[-1500:])
 
 
 def test_sharpness():

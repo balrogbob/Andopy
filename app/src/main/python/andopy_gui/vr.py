@@ -160,6 +160,7 @@ def _native():
                                 ("axr_open", ctypes.c_int, [ctypes.c_char_p] * 3),
                                 ("axr_start", ctypes.c_int, [F, ctypes.c_int, ctypes.c_int]),
                                 ("axr_size", None, [ctypes.c_int, IP, IP]), ("axr_rate", F, [F]),
+                                ("axr_way", ctypes.c_int, [ctypes.c_int]), ("axr_by", ctypes.c_char_p, []),
                                 ("axr_frame", ctypes.c_int, [ctypes.POINTER(_FrameC)]),
                                 ("axr_take", ctypes.c_uint, [ctypes.c_int]), ("axr_give", None, [ctypes.c_int]),
                                 ("axr_part", None, [F]),
@@ -223,10 +224,24 @@ class _OpenXR:
     def __init__(self, scale=1.0, foveation=2, warp=False):
         self.lib = lib = _native()
         path, name = runtime()
-        if lib.axr_open(os.fsencode(path), name.encode(), b"Andopy") or lib.axr_start(scale, foveation, warp):
-            message = lib.axr_error().decode("utf-8", "replace")
+        wants = os.environ.get("ANDOPY_XR_WAY", "").strip().lower()
+        ways = {"gl": (0,), "d3d": (1,)}.get(wants) or ((0,) if sys.platform != "win32" else
+                                                       (1, 0) if lib.axr_way(0) else (0, 1))
+        trouble = []
+        for way in ways:                                 # by OpenGL, or Direct3D where the driver won't have that
+            lib.axr_way(way)
+            opened = not lib.axr_open(os.fsencode(path), name.encode(), b"Andopy")
+            if opened and not lib.axr_start(scale, foveation, warp):
+                break
+            trouble.append(lib.axr_error().decode("utf-8", "replace"))
             lib.axr_close()
-            raise XrError(message)
+            if not opened and "can't show" not in trouble[-1]:
+                raise XrError(trouble[-1])
+        else:
+            raise XrError("; and the other way: ".join(trouble))
+        self.by = lib.axr_by().decode()                  # "OpenGL", "Direct3D" or "Direct3D, through memory"
+        if way:
+            print("vr: the headset gets its pictures by", self.by, file=sys.stderr)
         self.name = lib.axr_headset().decode("utf-8", "replace") or "headset"
         self.runtime = lib.axr_runtime().decode("utf-8", "replace")
         self.sizes = [self._size(k) for k in range(6)]
