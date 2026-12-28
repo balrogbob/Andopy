@@ -91,6 +91,11 @@
                somebody to bring out of a lock-up, and the auction house that sells what it finds. Its script is the
                office's ledger.
 
+    thrumble   Thrumble Bells (climbing, for VR headsets): seven cliffs (maker.climb) over the village of Thrumble, each
+               with a bell at the top that has to be rung by hand: a first scramble, a larder in a limestone wall, red
+               stairs, a cliff like organ pipes, a way across laid out by hand, a tooth of ice, and the big one. Its
+               script is Old Fennick, who has rung them all, and listens for them from his bench.
+
     wintergate Wintergate (strategy): six battles (maker.strategy) for a mining town in the ice when something under it
                wakes: a first base, a crawler to bring up the ice road (a map drawn by hand), a long night, a wager over
                ore, three old machines to be put out, and a last battle to be shared with a friend. The town's hands
@@ -117,7 +122,8 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "kettleford": "The Kettleford Watch", "lowlight": "Lowlight Deep",
          "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
          "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line",
-         "lostproperty": "Lost Property", "wintergate": "Wintergate", "tallow": "Tallow Reach"}
+         "lostproperty": "Lost Property", "wintergate": "Wintergate", "tallow": "Tallow Reach",
+         "thrumble": "Thrumble Bells"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -163,6 +169,8 @@ ABOUT = {
                 "one home. Fetch the milk, sort the yard, shovel your own coal, and mind the station cat.",
     "lostproperty": "Stealth: seven nights with the clerk of a lost property office, who fetches things back for the "
                     "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
+    "thrumble": "Climbing, by hand, in a VR headset: seven cliffs over a village, each with a bell at the top. Squeeze "
+                "the grip where there's an edge, and pull.",
     "wintergate": "Strategy: six battles for a mining town in the ice. Build a base, gather ore, make an army, see a "
                   "crawler up the ice road, last a very long night, and share the final battle with a friend.",
     "tallow": "Space simulation: six voyages round Tallow Reach. Light the lamps of three systems, live on one world "
@@ -2305,6 +2313,84 @@ def tallow():
 
 # achievements: (id, title, about, icon, when, goal, what)
 _FIRST = ("first", "First of Many", "Bring down a foe", "attack", "kill", 1, "")
+THRUMBLE_SCRIPT = '''"""Thrumble Bells' script: Old Fennick, who has rung every one of them, on his bench in the village
+with an ear trumpet and a flask."""
+
+LEDGES = ("Fennick, through a speaking trumpet: SHAKE YOUR ARMS OUT!",
+          "Fennick: That's my ledge, that is. I had a pie there.", "Fennick: Good. Now look UP, not down.",
+          "Fennick: I can hardly see you! Wave!")
+FALLS = ("Fennick: The grass is soft. I've tested most of it.",
+         "Fennick: Three hands on the rock, or as near as you can.", "Fennick: Pull DOWN on it, not out.",
+         "Fennick: Have a rest. I'll have one with you.")
+
+
+def on_climb(game, spec):
+    if game.index == 0 and not game.flags.get("told"):
+        game.flags["told"] = True
+        game.say("Fennick: Squeeze where there's an edge, and pull it down past you. The chalky ones are safe.", 8)
+
+
+def on_grip(game, hand, long):
+    if long < 60 and not game.flags.get("edges"):
+        game.flags["edges"] = True
+        game.say("Fennick: That's only a small one. It'll tire you: find it a better friend.", 5)
+
+
+def on_ledge(game, n):
+    if n <= len(game.crag.ledges):
+        k = game.flags["ledges"] = game.flags.get("ledges", 0) + 1
+        game.say(LEDGES[(k - 1) % len(LEDGES)])
+
+
+def on_crystal(game, n):
+    game.happened("quest", "crystal")
+
+
+def on_fall(game, far):
+    k = game.flags["falls"] = game.flags.get("falls", 0) + 1
+    game.say(FALLS[(k - 1) % len(FALLS)])
+
+
+def on_climb_won(game, stars):
+    if game.run.falls == 0:
+        game.happened("quest", "clean")
+'''
+SCRIPTS["thrumble"] = {"thrumble.py": THRUMBLE_SCRIPT}
+
+
+def thrumble():
+    d = proj.default_data("climb", NAMES["thrumble"])
+    d["about"] = ABOUT["thrumble"]
+    st = proj.climb_settings(d)
+    st.update(climbs=[], skin="tan", sleeve="cloth_maroon",
+              won_text="Seven bells, all going at once. Down in Thrumble, Fennick has moved up: there's room on the "
+                       "bench for two.")
+
+    def climb(name, rock, grade, tall, **kw):
+        proj.new_stage(st["climbs"], proj.DEFAULTS_CLIMB_CLIMB, name, rock=rock, grade=grade, tall=float(tall), **kw)
+    climb("The Doorstep", "granite", 1, 8, seed=2, hour="day", ledges=[4.0],
+          intro="Squeeze the grips to hold on, and pull. The bell's at the top.")
+    climb("The Larder", "limestone", 2, 12, seed=5, hour="day", need=1,
+          intro="Somebody keeps crystals in this wall. The bell won't count till you've brought one.")
+    climb("Red Stairs", "sandstone", 2, 18, seed=9, hour="dusk", intro="Four flights, and somewhere to sit on each.")
+    climb("The Organ Pipes", "basalt", 3, 16, seed=4, hour="overcast",
+          intro="It hums, in a wind. The small edges tire your hands: don't hang about on them.")
+    way = [[-3.0, 1.35, "jug"], [-3.2, 1.8, "jug"], [-2.9, 2.25, "rail"], [-2.2, 2.45, "jug"], [-1.6, 2.4, "horn"],
+           [-1.0, 2.55, "jug"], [-0.4, 2.5, "pocket"], [0.2, 2.65, "jug"], [0.8, 2.6, "rail"], [1.5, 2.75, "jug"],
+           [2.1, 2.7, "horn"], [2.7, 2.9, "jug"], [3.1, 3.3, "jug"], [2.9, 3.75, "jug"], [3.1, 4.2, "rail"],
+           [2.9, 6.3, "jug"], [3.1, 6.75, "crimp"], [2.6, 7.1, "jug"], [2.0, 7.2, "rail"], [1.3, 7.3, "jug"],
+           [0.7, 7.25, "crack"], [0.1, 7.4, "jug"], [-0.5, 7.35, "horn"], [-1.1, 7.5, "jug"], [-1.7, 7.45, "rail"],
+           [-2.4, 7.65, "jug"], [-2.8, 8.05, "crimp"], [-2.6, 8.5, "jug"], [-2.9, 8.95, "jug"], [-2.7, 9.4, "jug"]]
+    climb("Cat's Way", "granite", 3, 10, seed=12, hour="dawn", wide=9.0, ledges=[5.0], holds=way, lean=0.0,
+          crystals=[[0.2, 3.2], [0.7, 7.95]], intro="All the way over, all the way back. Cats do it for fun.")
+    climb("The Winter Tooth", "ice", 3, 20, seed=3, hour="dawn", falls=8,
+          intro="Blow on your fingers. It's lovely up there, by all accounts.")
+    climb("Great Thrumble", "granite", 4, 32, seed=7, hour="day", wide=9.0,
+          intro="The big one. You'll see the whole valley from the top, and the whole valley will hear you.")
+    d["scripts"] = ["scripts/thrumble.py"]
+    return d
+
+
 AWARDS = {
     "crypt": [("in", "Down the Steps", "Clear a level", "down", "level", 1, ""), _FIRST,
               ("kills", "Rest, All of You", "Lay 30 of the dead to rest", "sword", "kill", 30, ""),
@@ -2419,6 +2505,12 @@ AWARDS = {
                      ("found", "Every Little Thing", "Find ten little things", "bag", "quest", 10, "found"),
                      ("stars", "A Tidy Office", "Win every star", "trophy", "stars", "all", ""),
                      ("won", "Closing Time", "Finish every job", "book", "won", 1, "")],
+    "thrumble": [("first", "Heard From the Bench", "Ring a bell", "home", "level", 1, ""),
+                 ("tooth", "Cold Hands", "Ring the bell on the Winter Tooth", "trophy", "level", 1, "The Winter Tooth"),
+                 ("magpie", "Magpie", "Find ten crystals", "gem", "quest", 10, "crystal"),
+                 ("clean", "Never Looked Down", "Ring a bell without a fall", "favourite", "quest", 1, "clean"),
+                 ("stars", "A Full Peal", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Fennick's Bench", "Ring all seven bells", "trophy", "won", 1, "")],
     "wintergate": [("first", "Mind the Step", "Win a battle", "boots", "level", 1, ""),
                    ("kills", "Out of Chalk", "Beat 250 of them", "attack", "kill", 250, ""),
                    ("army", "Good Boots", "Raise 100 rangers", "party", "item", 100, "trooper"),
@@ -2438,7 +2530,8 @@ AWARDS = {
 def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
-                                               "farms", "dives", "outings", "runs", "jobs", "voyages")
+                                               "farms", "dives", "outings", "runs", "jobs", "voyages",
+                                               "climbs")
     stages = next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ())
     stages = 3 * sum(m.get("goal") != "free" for m in stages)
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
@@ -2459,7 +2552,7 @@ def make(name):
                          "kettleford": kettleford, "lowlight": lowlight,
                          "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
                          "marlwick": marlwick, "lostproperty": lostproperty,
-                         "wintergate": wintergate, "tallow": tallow}[name]()
+                         "wintergate": wintergate, "tallow": tallow, "thrumble": thrumble}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

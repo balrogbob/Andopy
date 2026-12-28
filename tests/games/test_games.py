@@ -2623,6 +2623,42 @@ def test_lost_property():
     check("lost property: the frame is drawn", busy(shot("lost_property.png")) > 10)
 
 
+def test_thrumble_bells():
+    """Thrumble Bells: the climbing example saves its maker project, and without a headset shows its cliffs."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-bells-")
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def after(view, g):
+        game = g["game"]
+        seen["play"], seen["errors"] = (game.state, game.crag.climb() == game.crag.top), list(game.scripts.errors)
+
+    r = harness.run("thrumble_bells.py", frames=30, size=(960, 540), save={26: shot("thrumble_bells.png")},
+                    script={4: [go], 8: [ready], 28: [after]})
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    folder = os.path.join(ws, "games", "thrumble_bells")
+    check("thrumble bells ran", r.frames == 30)
+    check("thrumble bells: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "thrumble.py")))
+    check("thrumble bells: the first cliff is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("thrumble bells: it's there, and there's a way up", seen.get("play") == ("play", True), seen)
+    check("thrumble bells: no script errors", seen.get("errors") == [], seen)
+    check("thrumble bells: the frame is drawn", busy(shot("thrumble_bells.png")) > 10)
+
+
 def test_cuttlewick_sound():
     """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
     there the next time."""

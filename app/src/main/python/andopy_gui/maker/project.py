@@ -29,8 +29,9 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
                           "railway"), "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
                           "stealth"), "strategy" (bases, armies and fog in two dimensions: see
-                          maker/strategy.py; its battles are in "strategy") or "cosmos" (a galaxy to fly and walk
-                          in: see maker/cosmos.py; its voyages are in "cosmos"): none of these fourteen use levels
+                          maker/strategy.py; its battles are in "strategy"), "cosmos" (a galaxy to fly and walk
+                          in: see maker/cosmos.py; its voyages are in "cosmos") or "climb" (cliffs climbed by hand, in a
+                          headset only: see maker/climb.py; its climbs are in "climb"): none of these fifteen use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -95,7 +96,7 @@ from andopy_gui import awards
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
          "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
-         "stealth", "strategy", "cosmos")
+         "stealth", "strategy", "cosmos", "climb")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -112,7 +113,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "railway": "Railway (trains, timetables and shunting)",
               "stealth": "Stealth (creeping about at night)",
               "strategy": "Strategy (2D: bases, armies and fog)",
-              "cosmos": "Space simulation (whole worlds, on foot and in flight)"}
+              "cosmos": "Space simulation (whole worlds, on foot and in flight)",
+              "climb": "Climbing (cliffs, by hand: VR headsets only)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -456,6 +458,19 @@ DEFAULTS_FISHING_OUTING = {
     "rods": ["willow"], "lures": {"worm": 20, "bread": 10}, "coins": 20, "shop": True, "hour": 8.0, "weather": "",
     "rest": True, "seconds": 240, "rivals": 4, "skill": 0.5, "intro": "",
 }
+# the climbing mode's (maker/climb.py says what they mean; maker/climb_play.py)
+DEFAULTS_CLIMB = {
+    # skin, sleeve: what the player's hands look like, as a character's do ("": gloves)
+    "climbs": [], "unlock": True, "skin": "tan", "sleeve": "", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_CLIMB_CLIMB = {
+    # need: crystals wanted before the bell counts; limit, par: seconds (0: any; by the wall); falls: how many there may
+    # be (0: any); tires: how fast a small edge tires a hand (1: as usual, 0: never)
+    "name": "Climb", "seed": 1, "need": 0, "limit": 0, "par": 0, "falls": 0, "tires": 1.0, "hour": "day", "intro": "",
+    # the wall: a plan of procibattle's crag (None: as the seed has it)
+    "rock": "granite", "grade": 2, "wide": 8.0, "tall": 14.0, "lean": None, "ledges": None, "bumps": None,
+    "holds": None, "crystals": None,
+}
 # the railway mode's (maker/railway.py says what they mean; maker/railway_play.py)
 DEFAULTS_RAILWAY = {
     # guard: who rides at the back; talk: whether they say anything
@@ -611,6 +626,11 @@ def dive_settings(data):
 def fishing_settings(data):
     """A project's (or game.json dict's) "fishing" part, with anything missing filled in (in place)."""
     return _staged(data, "fishing", DEFAULTS_FISHING, "outings", DEFAULTS_FISHING_OUTING, "Outing 1")
+
+
+def climb_settings(data):
+    """A project's (or game.json dict's) "climb" part, with anything missing filled in (in place)."""
+    return _staged(data, "climb", DEFAULTS_CLIMB, "climbs", DEFAULTS_CLIMB_CLIMB, "Climb 1")
 
 
 def _names(part, what, stages):
@@ -817,6 +837,15 @@ def validate_fishing(st):
     out = _names("fishing", "outing", st.get("outings"))
     for i, m in enumerate(st.get("outings") or []):
         out += [f"outing {i + 1}: {p}" for p in fish.problems(dict(DEFAULTS_FISHING_OUTING, **m))]
+    return out
+
+
+def validate_climb(st):
+    """Problems with a "climb" dict (a list of strings)."""
+    from andopy_gui.maker import climb
+    out = _names("climb", "climb", st.get("climbs"))
+    for i, m in enumerate(st.get("climbs") or []):
+        out += [f"climb {i + 1}: {p}" for p in climb.problems(dict(DEFAULTS_CLIMB_CLIMB, **m))]
     return out
 
 

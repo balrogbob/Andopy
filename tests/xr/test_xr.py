@@ -1671,6 +1671,237 @@ def test_drawers():
     check("no errors in the game", not game.scripts.errors, game.scripts.errors[:2])
 
 
+class _Climbing:
+    """Two pretend hands that go up a cliff of the Game Maker's climbing mode, as somebody's would."""
+
+    def __init__(self, game, s, head):
+        self.game, self.s, self.head = game, s, head
+        self.rel = [np.array((-0.2, -0.5, -0.3)), np.array((0.2, -0.5, -0.3))]
+
+    def eye(self):
+        return np.asarray(self.game.hands.at, float) + (0, 1.6, 0)
+
+    def hand(self, i, rel=None):
+        """Puts a hand at a place from the eyes, in the world's axes."""
+        if rel is not None:
+            self.rel[i] = np.array(rel, float)
+        q = np.linalg.inv(self.s.world.origin[:3, :3]) @ self.rel[i]
+        self.head.grip[i] = self.head.aim[i] = vr.Pose(q, np.eye(3))
+
+    def reach(self, i, at, frames=8):
+        """Moves a free hand to a place in the world, and takes hold."""
+        self.head.squeeze[i] = 0.0
+        a = self.rel[i].copy()
+        for k in range(1, frames + 1):
+            self.hand(i, a + (at - self.eye() - a) * k / frames)
+            yield
+        self.hand(i, at - self.eye())
+        self.head.squeeze[i] = 1.0
+        yield
+        yield
+
+    def pull(self, i, to, frames=14):
+        """Pulls on a hand that holds: it goes to there from the eyes, or rather they go."""
+        a = self.rel[i].copy()
+        for k in range(1, frames + 1):
+            self.hand(i, a + (np.array(to) - a) * k / frames)
+            yield
+
+    def stand(self, x):
+        """Walks along a ledge, facing the wall."""
+        c = self.game.hands
+        for _ in range(400):
+            d = x - self.eye()[0]
+            if abs(d) < 0.12 and c.on and not c.slack.any():
+                break
+            self.head.stick[0] = (max(-1.0, min(1.0, d * 3)) if c.on else 0.0, 0.0)
+            yield
+        self.head.stick[0] = (0.0, 0.0)
+        yield
+
+    def up(self, holds, top):
+        """From where it stands, by these holds, on to the ledge at top."""
+        c, crag = self.game.hands, self.game.crag
+        yield from self.stand(float(np.clip(holds[0][0], -3.4, 3.4)))
+        i, xs = 1, [h[0] for h in holds]
+        ways = [(x, y) for x, y, _ in holds] + [(xs[-1], top)]
+        for x, y in ways:
+            q = crag.grips[crag.good | (y == top)]
+            d = np.hypot(q[:, 0] - x, (q[:, 1] - y) * 1.5)
+            at = q[d.argmin()]
+            for _ in range(6):                           # (nearer first, if it's out of reach)
+                if np.linalg.norm(at - self.eye()) < 0.80:
+                    break
+                if c.on:
+                    yield from self.stand(at[0])
+                    break
+                yield from self.pull(1 - i, self.rel[1 - i] - (0, 0.14, 0), 6)
+            yield from self.reach(i, at)
+            if c.holds[i] is None:
+                self.missed.append((x, y))
+                self.head.squeeze[i] = 0.0
+                continue
+            self.head.squeeze[1 - i] = 0.0
+            yield from self.pull(i, (0.12 if i else -0.12, -1.0 if y == top else -0.25, -0.34))
+            i = 1 - i
+        self.head.squeeze[0] = self.head.squeeze[1] = 0.0
+        for _ in range(60):
+            yield
+            if c.on and not c.slack.any():
+                break
+
+    missed = ()
+
+
+def test_climbing_game():
+    """The Game Maker's climbing mode: up a cliff by hand, over its ledges, a fall, a hand that tires, and the bell."""
+    from andopy_gui.maker import climb_play
+    from andopy_gui.maker import project as proj
+    d = proj.default_data("climb", "Up")
+    proj.climb_settings(d)["climbs"][0].update(seed=3, tall=10.0, grade=2, rock="sandstone", ledges=[5.0])
+    folder = tempfile.mkdtemp(prefix="andopy-climb-")
+    os.makedirs(os.path.join(folder, "scripts"))
+    with open(os.path.join(folder, "scripts", "seen.py"), "w") as f:
+        f.write("seen = []\n" + "".join(f"def {n}(game, *a):\n    seen.append(({n!r}, *a[-1:]))\n" for n in (
+            "on_climb", "on_grip", "on_slip", "on_ledge", "on_crystal", "on_fall", "on_climb_won")))
+    d["scripts"] = ["scripts/seen.py"]
+    view = window()
+    s, head = pretend(view)
+    if os.environ.get("ANDOPY_SHOTS"):
+        head.sizes = [(900, 900)] * 2 + head.sizes[2:]
+    game = climb_play.Climbs(proj.Project(d, folder), view, imgui.Renderer(view), editor=True)
+    done, pictures = [], {}
+
+    big, whole = ("wall", "rest", "trees", "valley"), {}
+
+    def plain(on):
+        """The scenery's only drawn for the pictures: it takes a while without a graphics card."""
+        for n in big:
+            whole.setdefault(n, getattr(game.place, n))
+            setattr(game.place, n, game.place.frame if on else whole[n])
+        game.place.near = on
+
+    def eye_picture(name):
+        plain(False)
+        yield
+        yield
+        pictures[name] = picture(head.textures[1].id, *head.sizes[1])
+        plain(True)
+
+    def steps():
+        for _ in range(900):
+            if game.state == "play" and game.world is not None and game.world.hands is not None:
+                break
+            yield
+        plain(True)
+        c, crag, run, bot = game.hands, game.crag, game.run, _Climbing(game, s, head)
+        bot.missed = []
+        for _ in range(20):
+            yield
+        check("you stand on the ground, facing the cliff", c.on and abs(c.p[1]) < 0.05 and s.world.kind == "inside" and
+              s.world.origin[2, 2] > 0.99, (c.p, s.world.kind))
+        check("the clock waits for a hand on the rock", run.took == 0.0 and not run.started)
+        bot.hand(1, (0.2, 0.2, -0.3))                    # a squeeze at nothing holds nothing
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        check("air's no hold", not c.held)
+        head.squeeze[1] = 0.0
+        yield
+        first = [h for h in crag.route if h[1] < 5.0]
+        yield from bot.up(first, 5.0)
+        check("up on the first ledge", c.on and abs(c.p[1] - 5.0) < 0.1 and run.ledge == 1,
+              (c.p, run.ledge, bot.missed))
+        check("nothing was out of reach", not bot.missed, bot.missed)
+        for _ in range(3):
+            yield
+        yield from eye_picture("ledge")
+        rest = [h for h in crag.route if h[1] > 5.0]     # a fall: backwards, off the ledge
+        was = run.falls
+        head.stick[0] = (0.0, -1.0)
+        for _ in range(300):
+            if run.falls > was:
+                break
+            yield
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(60):
+            yield
+        check("a fall ends on the last ledge", run.falls == was + 1 and c.on and abs(c.p[1] - 5.0) < 0.1,
+              (run.falls, c.p))
+        yield from bot.up(rest, crag.top)
+        check("up at the top", c.on and abs(c.p[1] - crag.top) < 0.1 and run.ledge == 2, (c.p, run.ledge, bot.missed))
+        check("not won yet", run.state == "climbing" and game.stars == {})
+        yield from bot.stand(game.bell[0])
+        head.stick[0] = (0.0, 1.0)
+        for _ in range(240):
+            if c.p[2] - game.bell[2] < 0.62:
+                break
+            yield
+        head.stick[0] = (0.0, 0.0)
+        yield
+        yield from eye_picture("top")
+        bell = np.array(game.place.bell_middle(game.bell)) - bot.eye()
+        for k in range(16):                              # a swing at it
+            bot.hand(1, bell + (0, 0, 0.5 - 0.5 * k / 15))
+            yield
+        check("the bell's rung, and that's it done", run.state == "won" and game.stars.get("Climb 1", 0) >= 1,
+              (run.state, game.stars, bell))
+        for _ in range(150):
+            yield
+        check("and there's an end to it", game.over)
+        done.append(True)
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        vr.stop(view)
+    check("the climb was all climbed", done)
+    check("no errors in its script", not game.scripts.errors, game.scripts.errors[:2])
+    seen = game.scripts.modules["seen.py"].seen if game.scripts.modules else []
+    names = [e[0] for e in seen]
+    check("the script heard of it all", {"on_climb", "on_grip", "on_ledge", "on_fall", "on_climb_won"} <= set(names) and
+          [e[1] for e in seen if e[0] == "on_ledge"] == [1, 2], set(names))
+    for name, p in pictures.items():
+        check(f"there's a picture from {name}", len(np.unique((p[::8, ::8, :3] // 16).reshape(-1, 3), axis=0)) > 40)
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            Image.fromarray(p[..., :3].astype(np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], f"{name}.png"))
+
+
+def test_climbing_rules():
+    """The climbing mode's clock, hands, falls and stars, without a window."""
+    from andopy_gui.maker import climb
+    from andopy_gui.maker import project as proj
+    spec = proj.climb_settings(proj.default_data("climb", "Up"))["climbs"][0]
+    spec.update(tall=10.0, need=1, falls=1)
+    c = climb.wall(spec)
+    run = climb.Run(spec, c)
+    check("nothing's wrong with it", climb.check(spec, c) == [], climb.check(spec, c))
+    run.step(1.0)
+    check("no hurry till you've begun", run.took == 0.0)
+    slipped, t = [], 0.0
+    while not slipped and t < 60:
+        slipped, t = run.step(0.1, (9.0, None)), t + 0.1
+    check("a small edge is held for its time", slipped == [0] and abs(t - 9.0) < 0.2, t)
+    run.step(4.0, (None, math.inf))
+    check("and a rest does a hand good", run.tired[0] == 0.0, run.tired)
+    check("no bell without the crystal", not run.ring() and run.state == "climbing")
+    check("a crystal's to be had", run.touch(run.gem(0)) == [0] and run.touch(run.gem(0)) == [])
+    y, out = c.shelves[0]
+    check("a ledge counts once", run.stood((0.0, y, out - 0.3)) == 1 and run.stood((0.2, y, out - 0.3)) is None)
+    run.stood((0.2, y - 0.08, out))                      # (a foot that's on its way down off it)
+    check("and a fall ends there", run.fell()[1] == y and run.state == "climbing")
+    again = climb.Run(spec, c, json.loads(json.dumps(run.kept())))
+    check("it's kept", again.kept() == run.kept())
+    check("rung", run.ring() and run.state == "won" and climb.stars(spec, run) == 2 + (len(c.crystals) == 1),
+          climb.feats(spec, run))
+    again.fell()
+    check("one fall too many", again.state == "lost")
+    check("a hold out of reach is noticed", climb.check(dict(spec, need=0, holds=[[0, 1.4, "jug"]]))[0].startswith(
+        "there's no way up past"))
+    check("nonsense is too", climb.problems(dict(spec, grade=9)) and climb.problems(dict(spec, hour="tea")))
+
+
 def test_quads_turn_right():
     """The hands' models are right-handed, so that a left one's the mirror of it, and point ahead."""
     from procibattle.hifi import controls

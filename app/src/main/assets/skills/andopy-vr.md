@@ -120,6 +120,7 @@ eye = pos + (0, 1.6 + feet.lift, 0)
 `feet.jumped` and `feet.landed` (how hard) are for sounds, `feet.held` says the hands are busy holding on. `hops=False`
 leaves jumping to a game that has it. With a `physics.World` of your own that has the hands in it already, use
 `afoot.Climber(world, floor)` instead, before `world.step()`. Game Maker's first-person levels have all of it.
+A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
 
 ## Holsters and a belt: `andopy_gui.belt`
 

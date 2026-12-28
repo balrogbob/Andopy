@@ -7481,6 +7481,157 @@ def test_editor_stealth():
         check(f"editor stealth: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_editor_climb():
+    """The climbing editor: a hold dragged, others tapped on, a gap that's noticed, another size, and Play here."""
+    from procibattle import crag as C
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("thrumble", "thrumble")
+
+    def made(d):
+        while d.made() is None or d.worker.thread.is_alive():
+            d.worker.thread.join()
+        d.made()
+
+    def show(view, g):
+        ed = g["app"].editor
+        ed.tab = ed.map_side.TAB
+        ed.map_side.sel = 1
+        ed.map_side.chosen()
+        made(ed.map_side)
+
+    def draw(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["seeds"] = d.spec["holds"] is None and d.high == d.crag.top
+        x, y, kind = d.crag.holds[4]
+        mid = y - C.HOLDS[kind][1] * C.CELL / 2 * (1 if C.HOLDS[kind][2] > 0 else -1)
+        _drag(ed, (x, -mid), (x + 0.3, -mid - 0.1))
+        q = d.spec["holds"][4]
+        seen["moved"] = d.picked == ("holds", 4) and abs(q[0] - x - 0.3) < 0.06 and abs(q[1] - y - 0.1) < 0.06
+        seen["keeps"] = len(d.spec["crystals"]) == len(d.crag.crystals) > 0
+        n = len(d.spec["holds"])
+        d.put, d.kind = "holds", "horn"
+        d.press(3.6, -8.0)
+        d.held = False
+        d.release(3.6, -8.0, True)
+        seen["put"] = len(d.spec["holds"]) - n, d.spec["holds"][-1], d.picked == ("holds", n)
+        made(d)
+        seen["there"] = d.crag.grip((3.6, 8.0, d.crag.out(3.6, 7.9) + 0.25)) is not None
+        had = [len(d.rows(q)) for q in ("ledges", "crystals")]
+        for sort in ("ledges", "bumps", "crystals"):
+            d.put = sort
+            d.release(-2.0, -9.0, True)
+        seen["more"] = [len(d.spec[q]) - n for q, n in zip(("ledges", "crystals"), had)], d.spec["bumps"][-1][:2]
+        seen["valid"] = proj.validate(ed.project.data)
+        d.put, d.picked = "", ("holds", 4)
+        made(d)
+
+    def play(view, g):
+        g["app"].editor.play(1, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = game.index, game.slot, len(game.crag.holds) == len(game.spec["holds"]), game.stage
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["back"] = ed.game is None and ed.region.enabled
+        d.spec["holds"] = [q for q in d.spec["holds"] if not 5.5 < q[1] < 8.2]
+        d.spec["ledges"] = []
+        made(d)
+        seen["gap"] = d.high, d.wrong
+        rocks = {}
+        for rock in C.ROCKS:
+            d.spec["rock"] = rock
+            made(d)
+            rocks[rock] = proj.validate(ed.project.data), d.crag.rock
+        d.spec["tall"], d.spec["need"] = 8.0, 0
+        d._cut(d.spec)
+        made(d)
+        seen["rocks"], seen["cut"] = rocks, (proj.validate(ed.project.data), d.crag.top)
+        d.spec["tall"] = 12.0
+        made(d)
+
+    harness.run(program("edit_climb.py", EDIT % {"games": os.path.join(WORK, "games_climb")}), frames=96,
+                size=(1000, 620), save={20: shot("maker_climb_edit.png"), 40: shot("maker_climb_edit2.png"),
+                                        92: shot("maker_climb_edit3.png")},
+                script={5: [start], 10: [show], 22: [draw], 44: [play], 48: [playing], 60: [stop], 70: [back]})
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor climb: the seed's wall can be climbed", seen.get("seeds"), seen)
+    check("editor climb: a hold's dragged, and the crystals stay", seen.get("moved") and seen.get("keeps"), seen)
+    check("editor climb: a tap puts another, to be held", seen.get("put") == (1, [3.6, 8.0, "horn"], True)
+          and seen.get("there"), seen)
+    check("editor climb: and ledges, bumps and crystals", seen.get("more") == ([1, 1], [-2.0, 9.0])
+          and seen.get("valid") == [], seen)
+    check("editor climb: Play here has that wall", seen.get("here") == (1, None, True, None), seen)
+    check("editor climb: and back", seen.get("back"), seen)
+    check("editor climb: a gap's noticed", seen["gap"][0] < 8 and any("no way up past" in w for w in seen["gap"][1]),
+          seen["gap"])
+    check("editor climb: every rock", all(v == ([], k) for k, v in seen["rocks"].items()), seen["rocks"])
+    check("editor climb: what's off a smaller wall goes", seen.get("cut") == ([], 8.0), seen)
+    for name in ("maker_climb_edit.png", "maker_climb_edit2.png", "maker_climb_edit3.png"):
+        check(f"editor climb: {name} is drawn", busy(shot(name)) > 10)
+
+
+def test_climb_flat():
+    """Thrumble Bells without a headset: every climb can be won, the cliff to look round, and what to do about it; and
+    a saved climb. (tests/xr climbs one.)"""
+    from andopy_gui.maker import climb
+    seen = {}
+    p = presets.make("thrumble")
+    check("climb: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    climbs = proj.climb_settings(p.data)["climbs"]
+    check("climb: there's a way up each", len(climbs) == 7 and all(climb.check(m) == [] for m in climbs),
+          [climb.check(m) for m in climbs])
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"] = game.state
+        game.slot.clear()
+        seen["locked"] = [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        _stage_ready(game)
+        seen["from"] = list(game.round)
+        game.keys.held.update(("w", "d"))
+
+    def looked(view, g):
+        game = g["game"]
+        seen["round"] = game.round[1] > seen["from"][1] and game.round[0] > seen["from"][0]
+        seen["clock"], seen["errors"] = game.run.took, list(game.scripts.errors)
+
+    harness.run(program("climb_flat.py", PLAYSTAGES % {"work": WORK, "name": "thrumble", "mod": "climb_play",
+                                                       "cls": "Climbs"}), frames=40, size=(960, 540),
+                save={2: shot("maker_climb_title.png"), 36: shot("maker_climb_flat.png")},
+                script={4: [go], 8: [ready], 34: [looked]})
+    check("climb: the first is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("climb: on a flat screen you can look round it", seen.get("round") and seen.get("clock") == 0.0, seen)
+    check("climb: no script errors", seen.get("errors") == [], seen)
+    for name in ("title", "flat"):
+        check(f"climb: maker_climb_{name}.png is drawn", busy(shot(f"maker_climb_{name}.png")) > 10)
+
+    def change(game):
+        game.run.took, game.run.falls, game.run.started = 33.0, 2, True
+        game.run.got.add(0)
+        return game.run.kept()
+
+    def look(game):
+        return game.run.kept()
+
+    _saved("thrumble", change, look, first=6, frames=8)
+
+
 def test_editor_strategy():
     """The strategy editor: ground drawn on both sides, a road, ore, troops put, moved and tagged, events, a unit
     changed, the computer trying it, and Play here."""

@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth and strategy games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth, strategy and VR climbing games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making or changing one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -16,7 +16,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
                                                   # rookery, cuttlewick, pennywort, marlwick,
-                                                  # lostproperty, wintergate, tallow
+                                                  # lostproperty, wintergate, tallow, thrumble
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -1058,13 +1058,46 @@ Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`: its docstring shows
 the calls.
 
+## Climbing
+
+Mode `"climb"` (`andopy_gui.maker.climb_play.Climbs`; the rules, without a window, are `andopy_gui.maker.climb`, on
+`procibattle.crag`), kept in `"climb"`. It's played in a VR headset only: a flat screen shows the cliff, and says so.
+
+```python
+from andopy_gui.maker import climb, project
+p = project.new("games/crags", preset="thrumble")
+st = project.climb_settings(p.data)        # p.data["climb"], with what's missing filled in
+spec = dict(project.DEFAULTS_CLIMB_CLIMB, name="The Chimney", rock="basalt", grade=3, tall=16.0, seed=8, hour="dusk")
+c = climb.wall(spec)                       # its procibattle.crag.Crag: c.holds, c.ledges, c.crystals, c.grip(p)
+spec.update({k: c.plan()[k] for k in ("holds", "crystals")})              # laid out by hand from here on
+spec["holds"].append([1.2, 3.4, "jug"])    # x (right, from the middle), y (up) of where fingers go, in metres
+climb.check(spec)                          # what's wrong with it, or that there's no way up past so high: always look
+st["climbs"].append(spec)
+```
+
+- `rock`: granite, sandstone, limestone, basalt or ice. `grade` 1 (gentle) to 5 (fierce): how far apart the holds
+  are, which kinds, and how the wall leans, unless `lean` says (metres out for each up; less than 0 is easier).
+- `wide` (4 to 16) and `tall` (4 to 48), in metres. `hour`: dawn, day, dusk, overcast or night.
+- `holds` [[x, y, kind]], of `crag.HOLDS`: jug, rail, horn, pocket, crack, or crimp, the small edge that tires hands
+  (`tires`: how fast, 0 never). The next hold must be within about 0.95 m. `ledges` [y], `bumps` [[x, y, across the
+  half, out]] (in, if less than 0), `crystals` [[x, y]]. None leaves any of them to the seed.
+- `need` crystals before the bell counts, `falls` allowed (0: any), `limit` seconds (0: any). Stars: the bell, within
+  `par` seconds (0: by the wall), and every crystal (or no falls, where there are none).
+- `st["skin"]` (`""` is gloves) and `st["sleeve"]` are the hands.
+
+Scripts get `on_climb(game, spec)`, `on_grip(game, hand, seconds)`, `on_slip(game, hand)`, `on_ledge(game, n)`,
+`on_crystal(game, n)`, `on_fall(game, metres)`, `on_climb_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`,
+`on_won(game)`, and `on_save`/`on_load`. `game.run` is the `climb.Run` (took, falls, got, ledge, high), `game.crag` the
+wall, `game.say(text)` speaks.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
   `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
-  `"railway"`, `"stealth"`, `"strategy"` or `"cosmos"` (a space simulation): see above.
+  `"railway"`, `"stealth"`, `"strategy"`, `"cosmos"` (a space simulation) or `"climb"`
+  (cliffs climbed by hand, in a headset only): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

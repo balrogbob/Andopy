@@ -1803,9 +1803,10 @@ class Sky:
     sun, clouds or stars, and the light to match. apply(r.lights) before begin(), draw(r) first
     after it; clear_colour is its horizon."""
 
-    def __init__(self, preset="day", seed=0, width=512, cover=None):
+    def __init__(self, preset="day", seed=0, width=512, cover=None, sun=None):
+        """sun: where it is, if not where the preset has it: degrees (up, round)."""
         from procibattle import sky
-        s = sky.make(preset, seed, cover)
+        s = sky.make(preset, seed, cover, sun)
         self.preset, self.pixels, self.lighting = preset, s.panorama(width), s.lighting()
         self.clear_colour = tuple(self.lighting["clear_colour"]) + (1.0,)
         self._gpu = None
