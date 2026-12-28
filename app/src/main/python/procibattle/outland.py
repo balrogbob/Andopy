@@ -212,6 +212,7 @@ class Mob:
     prey: int = 0  # whom it's after, for you
     whose: int = -1  # whose program has it: a friend's seat (procibattle.caravan), or this one
     friend: int = 0  # it is a friend: their seat + 1
+    aside: tuple = ()  # it's going round something: (which way, for how long so far)
 
 
 def foot(u):
@@ -395,6 +396,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self.towns = [p for p in u.spots(self.system) if p.kind == "town" and p.body == body]
         self.vel, self.pitch, self.on, self.riding, self.water = ZERO, 0.0, True, False, 0.0
         self.calm, self.wait, self.kick, self.scan_t, self.dig_t, self.slow = 9.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        self._stand_in = {}  # (where buildings are, for whoever goes round them)
         self.sheltered, self.walls, self.beam, self.clip, self.speed, self.dead = False, None, None, "idle", 0.0, False
         self.town_layouts, self.town_mobs, self.jetting = {}, {}, False
         self._city_start()
@@ -847,8 +849,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         for i in range((4 + 5 * p.size) * bool(doors)):
             x, z = r.choice(doors)
             m = self._mob(
-                "folk", self.put(p.way, x + r.uniform(-3, 3),
-                                 z + r.uniform(-3, 3)), r.randrange(1, 9), 80.0, site=p.id, name=names.word(),
+                "folk", self._outside(self.put(p.way, x + r.uniform(-3, 3), z + r.uniform(-3, 3)), 0.6),
+                r.randrange(1, 9), 80.0, site=p.id, name=names.word(),
                 look=dict(people=FACTIONS[p.owner]["people"],
                           role=r.choice(["civilian", "civilian", "engineer", "trader", "guard",
                                          "crew"]), style=p.looks))
@@ -1037,6 +1039,83 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if math.dist(p, self.base_at(b)) < 80:
                 step = self._walls_of(b, p, step, r)
         return self._works_clear(p, step, r) if self.works_here() else step
+
+    # (how wide and deep buildings are, of how far round each is taken; and so far round on a site of its own)
+    WIDE = {"hall": (0.52, 0.87), "home": (0.72, 0.69), "power": (0.65, 0.38), "silo": (0.82, 0.38),
+            "tower": (0.65, 0.67), "dome": (0.74, 0.74), "mast": (0.6, 0.6), "wall": (0.0, 0.0)}
+    ROOM = {"home": 6.8, "silo": 10.0, "power": 8.4, "mast": 3.8, "dome": 15.2}
+
+    def _houses(self):
+        """The buildings of the towns and sites about you: [(which way it is, how far round, [(where on it, how far
+        round that is taken, half its width and depth, the cosine and sine of how it's turned)])]."""
+        for t in self.towns:
+            if t.id in self.town_mobs and not cybercity.is_one(t):
+                town = self.town_layouts[t.id]
+                key = t.id, len(town.places)
+                if key not in self._stand_in:
+                    self._stand_in[key] = [self._box(b.kind, b.at, b.yaw, b.r) for b in town.places
+                                           if not b.kind.startswith(("pad", "giant"))]
+                yield t.way, town.radius, self._stand_in[key]
+        for s in self.sites.values():
+            if s.buildings and s.key in self.marks:
+                if s.key not in self._stand_in:
+                    self._stand_in[s.key] = [self._box(kind, at, yaw, self.ROOM.get(kind, 7.0))
+                                             for kind, _, at, yaw in s.buildings if kind != "pad"]
+                yield s.d, 60.0, self._stand_in[s.key]
+
+    def _box(self, kind, at, yaw, r):
+        (a, c), yaw = self.WIDE.get(kind, (0.63, 0.76)), math.radians(yaw)
+        return *at, r, a * r, c * r, math.cos(yaw), math.sin(yaw)
+
+    def _outside(self, q, r=0.4):
+        """A place on the ground, or the nearest to it that's not in a building."""
+        for way, far, some in self._houses():
+            k = dot(q, way)
+            if k <= 0.0:
+                continue
+            e, k = unit((way[2], 0.0, -way[0]), (1.0, 0.0, 0.0)), self.R / k
+            x, z = dot(q, e) * k, -dot(q, cross(way, e)) * k
+            if x * x + z * z > (far + 5.0)**2:
+                continue
+            moved = False
+            for i, j, most, wide, deep, c, s in some:
+                dx, dz = x - i, z - j
+                if dx * dx + dz * dz > (most + r)**2:
+                    continue
+                a, b, wide, deep = dx * c - dz * s, dx * s + dz * c, wide + r, deep + r  # (its front's towards +b)
+                if abs(a) < wide and abs(b) < deep:
+                    if wide - abs(a) < deep - abs(b):
+                        a = math.copysign(wide, a)
+                    else:
+                        b = math.copysign(deep, b)
+                    x, z, moved = i + a * c + b * s, j - a * s + b * c, True
+            if moved:
+                q = mul(self.put_flat(way, x, z), size(q))
+        return q
+
+    def _goes(self, m, step, dt):
+        """A step of somebody's, kept out of buildings: they go round what's in their way."""
+        def kept(v):
+            return self._city_clear(m.p, v, 0.35) if self.city is not None else \
+                sub(self._outside(add(m.p, v)), m.p)
+
+        n, got = size(step), kept(step)
+        if n < 1e-6:
+            return got
+        if size(sub(got, step)) < 0.05 * n:  # nothing in the way
+            m.aside = ()
+            return got
+        side, t = m.aside or (1 if m.id % 2 else -1, 0.0)
+        if not m.aside:
+            slid = dot(got, cross(unit(m.p), unit(step)))
+            side = side if abs(slid) < 0.05 * n else 1 if slid > 0 else -1
+        m.aside = (side, t + dt) if t < 9.0 else (-side, 0.0)  # (no way round there: the other, then)
+        v = mul(cross(unit(m.p), unit(step)), side * n)
+        got = kept(v)
+        if size(got) > 1.5 * n:  # (it was in there to begin with: out, at a run and no faster)
+            got = mul(got, 1.5 * n / size(got))
+        m.way = unit(add(m.way, unit(got, m.way), min(1.0, dt * 8.0)), m.way)
+        return got
 
     def put_flat(self, d, east, south):
         e = unit((d[2], 0.0, -d[0]), (1.0, 0.0, 0.0))
@@ -1795,8 +1874,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 return far
             m.p, m.speed = mul(d, self.R + h), s
             return far
-        if self.city is not None and not m.lift:
-            d = unit(add(m.p, self._city_clear(m.p, mul(m.way, s * dt), 0.35)))
+        if not m.lift:
+            d = unit(add(m.p, self._goes(m, mul(want if far > 0.1 else m.way, s * dt) if m.aside else
+                                         mul(m.way, s * dt), dt)))
         h = self.high(d)
         if self.sea and h < -0.4 and not m.lift:
             m.speed, m.t = 0.0, 0.0  # (not into the sea)
@@ -1958,12 +2038,12 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             town = self.u.places.get(m.site)
             if doors and town:
                 x, z = r.choice(doors)
-                m.goal = self.put(town.way, x + r.uniform(-2, 2), z + r.uniform(-2, 2))
+                m.goal = self._outside(self.put(town.way, x + r.uniform(-2, 2), z + r.uniform(-2, 2)), 0.6)
                 back = self.put(town.way, r.uniform(-9, 9), r.uniform(-9, 9))
                 if math.dist(m.p, back) > 14:  # by way of the square
                     m.look["then"], m.goal = m.goal, back
             else:
-                m.goal = self.put(unit(m.home), r.uniform(-9, 9), r.uniform(-9, 9))
+                m.goal = self._outside(self.put(unit(m.home), r.uniform(-9, 9), r.uniform(-9, 9)), 0.6)
         if m.mode == "roam" and m.goal:
             m.t = max(m.t, 0.5)
             m.clip = "walk"

@@ -439,7 +439,7 @@ class Storm:
         w, h, d = f.width, f.height, self.deck
         g = O.foot(self.u)
         y = h - 62 * k if not self.ctl.touch else 6 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         for label, v, c in self.body_bars():
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k

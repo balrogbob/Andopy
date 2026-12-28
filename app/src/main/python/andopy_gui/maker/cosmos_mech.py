@@ -688,7 +688,7 @@ class Drivers:
         s = R.spec(q["kind"], q["who"])
         ours = q["who"] == "genome"
         y = h - (78 if not ours or q["kind"] == "light" else 93) * k if not self.ctl.touch else 6 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         hud.text(dl, (x, y - 18 * k if not self.ctl.touch else y + 46 * k), GOLD,
                  f"{q['name']}, {KIND[q['kind']].lower()}"
                   if q["kind"] not in citycars.CARS else KIND[q["kind"]], 13 * k)

@@ -10493,6 +10493,8 @@ def test_voyage_in_a_headset():
 def test_voyage_headset_on_foot():
     """On a planet, where up is whichever way it is: what's carried is in the player's hand, and aimed by it."""
     from andopy_gui import vr
+    from andopy_gui.maker import cosmos_game
+    game_hud = cosmos_game.hud
     seen = {}
 
     def play(view, g):
@@ -10506,6 +10508,12 @@ def test_voyage_headset_on_foot():
             yield from _made(game)
             L = game.land
             head.grip[0] = head.aim[0] = vr.Pose((-0.25, -0.35, -0.35), np.eye(3))
+            said = []                                    # (all that's written, and where: nothing far out on the left)
+            put, game_hud.text = game_hud.text, lambda dl, at, *a, **k: (said.append(at), put(dl, at, *a, **k))[1]
+            yield
+            game_hud.text = put
+            w, h = game.shape
+            seen["words"] = min(x for x, y in said) / w, min(y for x, y in said if x < w * 0.4) / h
             for yaw, tilt in ((0, -5), (25, 10)):
                 head.grip[1] = head.aim[1] = vr.Pose((0.15, -0.25, -0.45), vr.turned(yaw, tilt))
                 for _ in range(16):
@@ -10544,6 +10552,8 @@ def test_voyage_headset_on_foot():
 
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
     check("headset, on foot: from the player's own eyes", seen.get("kind") == "inside", seen)
+    check("headset, on foot: words are well in from the lens's edge",
+          seen["words"][0] > 0.09 and seen["words"][1] > 0.1, seen["words"])
     check("headset, on foot: up is the planet's", all(seen.get(k, (0, 0, 0))[2] > 0.9999 for k in (0, 25)), seen)
     check("headset, on foot: the gun's in the hand, and goes where it points",
           all(seen.get(k, (0, 0, 0))[0] == 1 and seen[k][1] > 0.998 for k in (0, 25)), seen)
@@ -10731,7 +10741,10 @@ def test_voyage_ways():
             imgui.button, was, game.save = button, game.save, lambda: saved.append(1)
             for n in range(2):                                   # (a short press after it's up: no, go on)
                 head.buttons[0] = {"menu"}
-                yield from _until(lambda: s.asking, 5)
+                for _ in range(60):                              # (0.9 s of the game's, however long that takes)
+                    if s.asking:
+                        break
+                    yield
                 head.buttons[0] = set()
                 for _ in range(3):
                     yield
@@ -12085,6 +12098,14 @@ def test_voyage_on_the_ground():
         seen["start"] = game.mode, game.tale.stage(u)["title"]
         yield "town"
         house = next(t for t in land.things.values() if t.kind == "door")
+        was = land.p                                             # up to it on your own feet, first
+        land.p = land._outside(house.p, 0.6)
+        land.ahead = land._flat(ds.sub(house.p, ds.add(land.p, land._flat(ds.sub(house.p, land.p)), -1.0)))
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+        seen["door"] = getattr(game.near, "kind", game.near), game.near is not None and game.near.more.get("building")
+        yield
+        land.p = was
         game._indoors(house)
         yield from _made(game, 200)
         seen["indoors"] = game.mode
@@ -12152,6 +12173,7 @@ def test_voyage_on_the_ground():
         yield "landed"
     _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
     check("voyage: a settler starts on foot, with a job", seen["start"] == ("foot", "Rocks"), seen["start"])
+    check("voyage: a door in reach", seen["door"][0] == "door" and seen["door"][1], seen["door"])
     check("voyage: in at a door", seen["indoors"] == "deck", seen["indoors"])
     check("voyage: ore's cut", seen["ore"] >= 4, seen["ore"])
     check("voyage: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])

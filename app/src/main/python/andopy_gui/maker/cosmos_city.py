@@ -367,7 +367,9 @@ class Citizen:
     def _foresee(self, t):
         """What's behind a door you're standing at is made before you ask."""
         if getattr(t, "kind", "") == "door" and "building" in t.more:
-            p = self.u.places[t.more["town"]]
+            p = self.u.places.get(t.more["town"])
+            if not cybercity.is_one(p):                  # (a small town's houses are there already)
+                return
             for k in self._behind_door(p, self._city_plan(p).doors[t.more["index"]]):
                 self.pic.store.ask(k, 0.2)
 

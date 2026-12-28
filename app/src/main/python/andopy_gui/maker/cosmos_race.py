@@ -496,18 +496,19 @@ class Starter:
         if heat is None:
             return
         c, me = race.course, heat.me
-        left = 16 * k
+        left, down = self.top(k)
         if race.league is not None:
-            hud.text(dl, (left, 12 * k), WHITE, nth(me.place), 34 * k)
-            hud.text(dl, (left, 50 * k), DIM, f"of {len(heat.racers)}", 13 * k)
-        hud.text(dl, (left, 70 * k), WHITE, f"Lap {min(heat.laps, me.laps + 1)} of {heat.laps}", 16 * k)
+            hud.text(dl, (left, down + 12 * k), WHITE, nth(me.place), 34 * k)
+            hud.text(dl, (left, down + 50 * k), DIM, f"of {len(heat.racers)}", 13 * k)
+        hud.text(dl, (left, down + 70 * k), WHITE, f"Lap {min(heat.laps, me.laps + 1)} of {heat.laps}", 16 * k)
         now = max(0.0, heat.time - me.lap_start)
-        hud.text(dl, (left, 92 * k), GOLD, clock(now), 16 * k)
+        hud.text(dl, (left, down + 92 * k), GOLD, clock(now), 16 * k)
         best = self.u.racing()["best"].get(race.way["id"])
         if me.best_lap or best:
-            hud.text(dl, (left, 113 * k), DIM, f"best {clock(min(v for v in (me.best_lap, best) if v))}", 12.5 * k)
+            hud.text(dl, (left, down + 113 * k), DIM, f"best {clock(min(v for v in (me.best_lap, best) if v))}",
+                     12.5 * k)
         # those round you
-        y = 138 * k
+        y = down + 138 * k
         if race.league is not None:
             order = heat.standings()
             i = order.index(me)

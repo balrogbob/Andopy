@@ -47,6 +47,9 @@ BUTTONS = {
     "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81),
     "l": (0.74, 0.38, 0.87, 0.56), "m": (0.55, 0.0, 0.68, 0.23)
 }
+LOW, TOP = 0.09, (0.12, 0.10)                            # and how far in from the left what's in its corners is, of 1
+                                                         # (a lens blurs what's far out): the low one; the top one, and
+                                                         # how far down that is
 LINE = 0.68                                              # in a headset: how far down what a key would do is, of 1
 NAMES = {
     "fly": {
@@ -2378,6 +2381,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         dl.add_quad((x, y - s), (x + s, y), (x, y + s), (x - s, y), hud.col(colour, 0.95), 2.0)
         hud.text(dl, (x, y + s + 9 * k), colour, label, 12 * k, centre=True, alpha=0.9)
 
+    def low(self, k):
+        """Where what's in the picture's lower left corner begins."""
+        return self.shape[0] * 0.38 if self.ctl.touch else 16 * k + (self.shape[0] * LOW if self.helm.stage else 0.0)
+
+    def top(self, k):
+        """(from the left, from the top): what's in the upper left corner begins there."""
+        w, h = self.shape
+        return (16 * k + w * TOP[0], h * TOP[1]) if self.helm.stage is not None else (16 * k, 0.0)
+
     def bar(self, dl, x, y, w, v, colour, label, k):
         hud.text(dl, (x, y - 2 * k), DIM, label, 11.5 * k)
         x0 = x + 52 * k
@@ -2424,23 +2436,25 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         w, h, u = f.width, f.height, self.u
         racing = self.mode == "race"  # (its own things are there)
         j = None if racing else self.tale.job(u) or (u.you.jobs[0] if u.you.jobs else None)
-        y, said = (270 if racing else 54) * k, min(480 * k, w * 0.64) / 2
+        left, down = self.top(k)
+        y, said = down + (270 if racing else 54) * k, min(480 * k, w * 0.64) / 2
+        wide = min(330 * k, w / 2 - (said if self.helm.stage is None else 60 * k) - left - 14 * k)
         if not racing:
-            hud.text(dl, (16 * k, 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
-            hud.text(dl, (16 * k, 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
+            hud.text(dl, (left, down + 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
+            hud.text(dl, (left, down + 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
         if self.goal and not racing:
-            hud.text(dl, (16 * k, y), GOLD, self.goal, 13 * k)
+            hud.text(dl, (left, y), GOLD, self.goal, 13 * k)
             y += 20 * k
         if j:
             g = j["goal"]
-            hud.text(dl, (16 * k, y), WHITE, j["title"] + (f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""),
+            hud.text(dl, (left, y), WHITE, j["title"] + (f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""),
                      14 * k)
-            for s in hud.wrapped(j["text"], min(330 * k, w / 2 - said - 30 * k), 12 * k)[:4]:
+            for s in hud.wrapped(j["text"], wide, 12 * k)[:4]:
                 y += 16 * k
-                hud.text(dl, (16 * k, y), DIM, s, 12 * k)
+                hud.text(dl, (left, y), DIM, s, 12 * k)
             y += 22 * k
         for text, t, good in self.news:
-            hud.text(dl, (16 * k, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
+            hud.text(dl, (left, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
             y += 17 * k
         if self.msg_t > 0:
             hud.text(dl, (w / 2, h * 0.27), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
@@ -2497,7 +2511,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _hud_fly(self, dl, f, k):
         w, h, sc, s, E = f.width, f.height, self.sc, self.sc.ship, self.pic.E
         y = h - 78 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         if self.ctl.touch:
             y = h * 0.02 + 6 * k
         for label, v, c in (("Shield", sc.shield, BLUE), ("Hull", sc.hull, (120, 230, 190)), ("Guns", sc.energy, GOLD),
@@ -2733,7 +2747,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         w, h, L = f.width, f.height, self.land
         g = L.f
         y = h - 92 * k if not self.ctl.touch else 6 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         rows = self.body_bars() + [("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))]
         if cosmos_cyber.Y.airless(self.u):
             rows.pop(-2)
