@@ -52,7 +52,8 @@ class Racing(stages.Stages):
 
     KIND = "track"
     PAD = {"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b": ("@brake", ""),
-           "y": ("@view", "View"), "x": ("@reset", "Reset"), "select": ("p", "Pause"), "start": ("@menu", "Menu")}
+           "y": ("@view", "View"), "x": ("@reset", "Reset"), "select": ("p", "Pause"), "start": ("@menu", "Menu"),
+           "ls": ("space", "Handbrake"), "rs": ("space", "")}
     BACK = (0.05, 0.06, 0.08, 1)
 
     def settings(self):
@@ -75,7 +76,7 @@ class Racing(stages.Stages):
         self.meet, self.view_k, self.wheel = None, 0, 0.0
         self.voices, self.intro, self.sky, self.weather = {}, None, None, None
         self.radio, self.engineer = talk.Radio(gap=5.0, priority=PIT_PRIORITY), None
-        self.pedals = (0.0, 0.0, 0.0)
+        self.pedals, self.hand = (0.0, 0.0, 0.0), 0.0
 
     def _touch(self, finger):
         self.touched = True
@@ -223,7 +224,7 @@ class Racing(stages.Stages):
             m.race.time += (behind - 1.0) if m.started else 0.0
             behind = 1.0
         while behind > 0.0 and not m.over:
-            m.step(min(behind, 1 / 30), *pedals)
+            m.step(min(behind, 1 / 30), *pedals, 0.0 if self.menu_open else self.hand)
             behind -= 1 / 30
         if m.started and m.race.time - self.sent > 1 / 15:
             self.sent = m.race.time
@@ -277,6 +278,7 @@ class Racing(stages.Stages):
             self.wheel = self.cab.by_hand(self.view).get("steer", self.wheel)
         self.pedals = (1.0 if k.down("w", "up") else self.gas.amount,
                        1.0 if k.down("s", "down") else self.stop_btn.amount, self.wheel)
+        self.hand = float(k.down("space"))
 
     def step(self, dt):
         if self.intro is not None and self.intro.done:
@@ -289,7 +291,7 @@ class Racing(stages.Stages):
             if self.together:
                 self._drive(dt)
             else:
-                m.step(dt, *self.pedals)
+                m.step(dt, *self.pedals, self.hand)
             for r, rig in zip(m.racers, self.rigs):
                 r.spin = (r.spin + float(r.forward @ r.vel) / max(0.25, rig.model.meta["wheel_radius"]) * dt) % math.tau
                 self._tyres(r, dt)

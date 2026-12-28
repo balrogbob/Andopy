@@ -6704,6 +6704,14 @@ def test_racing_headset():
                 yield
             yield
             seen["back"] = wheel.angle
+            head.buttons[1] = {"stick"}                 # a thumb on the handbrake
+            yield
+            yield
+            seen["hand"] = me.hand
+            head.buttons[1] = set()
+            yield
+            yield
+            seen["hand off"] = me.hand
             head.squeeze[1], head.trigger[:] = 0.0, [1.0, 0.0]
             for _ in range(14):
                 yield
@@ -6716,6 +6724,7 @@ def test_racing_headset():
         finally:
             vr.stop(view)
     _pictures("apexridge_racing.py", play, "racing", 1200, size=(640, 480))
+    check("racing, headset: a stick pressed in is the handbrake", (seen["hand"], seen["hand off"]) == (1.0, 0.0), seen)
     check("headset racing: in the driver's seat", seen["seat"] == ("race", "riding", True, True), seen)
     check("headset racing: a wheel that isn't gripped stays", seen["bumped"] == (0.0, 0.0), seen)
     check("headset racing: both hands on it, and the trigger's the gas", seen["held"][:2] == ([0, 1], [True, True]) and
@@ -9271,6 +9280,14 @@ def test_gamepad_race():
         yield
         seen["brake"] = game.controls(0.0)[1]
         p.axes()
+        harness.pad(view, "down", "ls")
+        yield
+        yield
+        seen["hand"] = game.handbrake()
+        harness.pad(view, "up", "ls")
+        yield
+        yield
+        seen["hand off"] = game.handbrake()
         yield from p.tap("start")
         seen["paused"] = game.state
         yield from p.tap("b")
@@ -9282,6 +9299,7 @@ def test_gamepad_race():
           and 0.2 < steer < 0.6, seen)
     check("gamepad: all of them is all of it", seen["full"][0] == 1.0 and seen["full"][2] == -1.0
           and seen["brake"] == 1.0, seen)
+    check("gamepad: a stick pressed in is the handbrake", seen["hand"] and not seen["hand off"], seen)
     check("gamepad: Start pauses the race and B goes on", seen["paused"] == "paused"
           and seen["resumed"] == "countdown", seen)
 
@@ -10369,6 +10387,11 @@ def test_voyage_in_a_headset():
             head.buttons[0], game.u.ship.missiles, sc.lock = {"second"}, 3, 0.0
             yield from wait(2)
             seen["missile"], head.buttons[0] = game.u.ship.missiles, set()
+            for side in (1, 0):
+                head.buttons[side] = {"stick"}
+                yield from wait(2)
+                seen[f"stick {side}"], head.buttons[side] = (game.acts["scan"], game.acts["boost"]), set()
+                yield from wait(2)
             head.trigger[0] = 1.0
             yield from wait(2)
             seen["stride"], head.trigger[0] = game.stride or "stride" in game.msg, 0.0
@@ -10435,6 +10458,8 @@ def test_voyage_in_a_headset():
         return tuple(a * k for a in v)
 
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("headset: sticks pressed in: a scan at the wheel, boost at the lever", seen["stick 1"] == (True, False)
+          and seen["stick 0"] == (False, True), (seen["stick 1"], seen["stick 0"]))
     check("headset: at the wheel, the pages on their screen", seen.get("seat") == (
         "cockpit", True, True, "riding", False, True), seen.get("seat"))
     check("headset: what's bumped stays", seen.get("bumped") == (0.0, True), seen.get("bumped"))
@@ -10604,6 +10629,9 @@ def test_voyage_headset_mech():
         head.buttons[1] = set()
         yield from go(30)
         seen["middle"] = L.twist, L.pitch
+        head.buttons[0] = {"stick"}
+        yield from go(2)
+        seen["scan"], head.buttons[0] = game.acts["scan"], set()
         lean(0, -0.3, 0.0)
         yield from go(12)
         right = np.cross(way, L.up)
@@ -10681,6 +10709,7 @@ def test_voyage_headset_mech():
     check("headset, a mech: its body turns, its legs go straight on",
           seen.get("straight", 0) > 0.999 and seen["twist"] < -0.15 and seen["up"] > 0.08, seen)
     check("headset, a mech: it walks", seen["walks"][0] > 1.0 and seen["walks"][1] > 0.95, seen["walks"])
+    check("headset, a mech: the legs' stick pressed in scans", seen["scan"])
     check("headset, a mech: a stick pressed in, and its body's in the middle", abs(seen["middle"][0]) < 0.05 and
           abs(seen["middle"][1]) < 0.05, seen["middle"])
     check("headset, a mech: all of it turns", seen["left"][0] < -0.08 and abs(seen["left"][1]) < 0.05, seen["left"])
@@ -10742,6 +10771,16 @@ def test_voyage_headset_driving():
         seen["wheel"], seen["right"] = r.holds["steer"].angle, float(np.dot(L.hips, np.cross(way, L.up)))
         yield from _made(game, 100)
         yield "headset_car"
+        head.buttons[:] = [{"stick"}, set()]
+        yield
+        yield
+        seen["scan"] = game.acts["scan"], game.acts["jump"]
+        head.buttons[:] = [set(), {"stick"}]
+        yield
+        yield
+        seen["handbrake"] = game.acts["scan"], game.acts["jump"]
+        head.buttons[:] = [set(), set()]
+        yield
         head.trigger[1], head.trigger[0] = 0.0, 1.0
         was = L.speed
         for _ in range(10):
@@ -10793,6 +10832,12 @@ def test_voyage_headset_driving():
             for _ in range(6):
                 yield
             seen[name + " acts"] = {k: game.acts.get(k) for k in ("steer", "lift", "throttle", "brake")}
+            head.buttons[0] = {"stick"}
+            yield
+            yield
+            seen[name + " stick"] = game.acts["boost"], game.acts["hand"], getattr(game.race.heat.me, "hand", None)
+            head.buttons[0] = set()
+            yield
             yield f"headset_{name}"
             head.trigger[1] = 0.0
             game.end_race()
@@ -10808,6 +10853,10 @@ def test_voyage_headset_driving():
         yield from _by_hand(start, play)(view, g)
     _pictures(VOYAGE, both, "voyage", 12000, size=(640, 360))
     check("headset, a car: two hands on its wheel", seen.get("on") == "car" and seen.get("held") == 2, seen)
+    check("headset, a car: the sticks pressed in scan, and brake", seen["scan"] == (True, False)
+          and seen["handbrake"] == (False, True), seen)
+    check("headset, races: a stick pressed in is boost, or the handbrake", seen["tube stick"][0]
+          and seen["race stick"][1], seen)
     check("headset, a car: straight on, and quick", seen["straight"] > 0.999 and seen["fast"] > 5, seen)
     check("headset, a car: turned right", abs(seen["wheel"] - 0.9) < 0.05 and seen["right"] > 0.05, seen)
     check("headset, a car: it brakes, and you get out", seen["slower"] > 2 and seen["out"], seen)

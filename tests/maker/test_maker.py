@@ -4914,13 +4914,17 @@ def put(side, x, y, z):
         game = g["game"]
         seen["wheel"], seen["hands"] = game.wheel, sorted(game.cab._holds.controls[0].hands)
         seen["race errors"] = list(game.scripts.errors)
+        g["head"].buttons[0] = {"stick"}
+
+    def pulled(view, g):
+        seen["hand"] = g["game"].hand
         g["vr"].stop(view)
 
     r = harness.run(program("vr_racing.py", program_of("larkspur", "racing_play", "Racing")), frames=60,
                     size=(480, 270), script={4: [go], 6: [ready], 12: [grid], 20: [reach], 24: [grip], 30: [turn],
-                                             44: [steered]})
+                                             44: [steered], 48: [pulled]})
     check("headset seats: a made race is steered by its wheel", r.error is None and seen.get("hands") == [0, 1]
-          and seen["wheel"] > 0.1 and seen["race errors"] == [], (seen, r.error))
+          and seen["wheel"] > 0.1 and seen["hand"] == 1.0 and seen["race errors"] == [], (seen, r.error))
 
     # the titan
     def seat(view, g):

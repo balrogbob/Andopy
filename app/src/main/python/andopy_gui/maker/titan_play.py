@@ -115,7 +115,8 @@ class Levers:
 
     def read(self, keys, field=None, view=None):
         """field, view: from the bridge in a headset, its two sticks are in the pilot's own hands: the left one walks
-        and turns it, the right trigger is its guns, the left one its missiles, and both first buttons stomp."""
+        and turns it, the right trigger is its guns, the left one its missiles, and both first buttons stomp, or
+        the right stick pressed in. The left one pressed in is the view."""
         sx, sy = self.stick.value
         out = {"ahead": keys.axis(("s", "down"), ("w", "up")) - sy,
                 "turn": keys.axis(("a", "left"), ("d", "right")) + sx,
@@ -128,7 +129,9 @@ class Levers:
                 out["ahead"], out["turn"] = k.walk, k.turn
             out["fire"] = out["fire"] or k.pulls[1]
             out["salvo"] = out["salvo"] or k.pulls[0] and not self.pulled
-            out["stomp"] = out["stomp"] or k.both
+            out["stomp"] = out["stomp"] or k.both or k.middle
+            if k.cool:
+                field.next_view()
             self.pulled = k.pulls[0]
         return out
 

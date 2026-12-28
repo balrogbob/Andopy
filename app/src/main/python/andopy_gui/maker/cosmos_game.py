@@ -80,7 +80,7 @@ PADS = {
         "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
     }, "race": {
         "rt": ("@a", "Go"), "lt": ("@b", "Brake"), "a": ("space", "Hop"), "x": ("@d", "Boost"), "rb": ("@d", "Boost"),
-        "up": ("v", "View"), "start": ("Escape", "Menu")
+        "ls": ("@d", ""), "rs": ("@d", ""), "up": ("v", "View"), "start": ("Escape", "Menu")
     }, "raid": {
         "rt": ("@a", "Fire"), "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "rb": ("x", "Next gun"),
         "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
@@ -109,7 +109,7 @@ HELP = {
               ("Tab", "map")),
     "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
     "race": (("W S", "go, brake"), ("Mouse or A D", "steer"), ("R C", "up, down"), ("Shift", "boost"),
-             ("Space", "hop"), ("V", "view")),
+             ("Space", "hop"), ("Space", "handbrake"), ("V", "view")),
     "gun": (("Mouse", "aim"), ("Left button", "fire"), ("Y", "get up")),
     "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
 }
@@ -1044,7 +1044,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                  boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
                  scan=self._scope_step(dt) or c.down("h"), missile=c.tap("g") or "j" in self.hits)
         self.helm.feed(a)
-        if a["missile"] and a["scan"] and c.pads.active:  # (a pad's out of buttons: the two together)
+        if a["missile"] and a["scan"] and (c.pads.active or self.helm.fly):  # (out of buttons: both)
             a["missile"] = a["scan"] = False
             self.trick()
         with_them = c.tap("p") or c.pads.active and a["scan"] and c.tap("f")

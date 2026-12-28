@@ -60,11 +60,13 @@ holds.keep(view)                       # each frame they're in the seat
 holds.values                           # {"steer": 0.4}: right and ahead are positive
 ```
 The grip takes hold. Meanwhile that hand's trigger and buttons are still the gamepad's; with `holds.quiet = "held"`
-they aren't, and the game reads them itself: `[h.trigger for h in holds.of("steer")]`.
+they aren't, and the game reads them itself: `[h.trigger for h in holds.of("steer")]`. A stick pressed in is a button
+that needs no hand off the wheel (`"stick" in h.held`; `ls` and `rs` of the gamepad): a race car's handbrake, say.
 
 Mechs, in every game with one: the left stick walks and turns all of it, the right one turns and tilts the body while
 the legs go straight on. A trigger fires its own side; the first buttons step aside, and both at once are jump jets or
-the mech's big weapon; the second ones choose weapons (right) and the next target (left).
+the mech's big weapon; the second ones choose weapons (right) and the next target (left); a stick pressed in
+is `k.middle` (right: straight ahead again) or `k.cool` (left: coolant, a scan).
 
 ## A game made for headsets
 ```python

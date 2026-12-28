@@ -183,6 +183,7 @@ class Reins:
             L.by_legs = x
         a["move"] = max(-1.0, min(1.0, side)), z
         a["run"] = True
+        a["scan"] = a.get("scan", False) or k.walk is not None and "stick" in self.holds.of("legs")[0].held
         a["jump"] = a["jump"] or self.jets > 0 or k.lift and self.game.can_mech("jets")
         L.sides = (False, False)
         if kind == "builder":
@@ -211,27 +212,30 @@ class Reins:
 
     def _car(self):
         g, (left, right) = self.game, self.stage.hands
-        for h, button, key in ((left, "first", "e"), (left, "second", "tab"), (left, "stick", "v"),
-                               (right, "stick", "l")):
+        for h, button, key in ((left, "first", "e"), (left, "second", "tab")):
             if button in h.pressed and h.on is None:
                 g.ctl.tapped.add(key)
                 h.buzz(0.3, 0.02)
-        if g.land.mech["kind"] in citycars.CARS and "second" in right.pressed:
+        if ("stick" if g.land.mech["kind"] == "car" else "second") in right.pressed:
             g.ctl.tapped.add("l")
 
     def _go(self, a, dt):
-        L, right = self.game.land, self.stage.hands[1]
+        L, (left, right) = self.game.land, self.stage.hands
         go, stop = self._pedals()
         self.steer = L.by_legs = self._wheel()
         a.update(move=(0.0, go - stop), run=True, look=(0.0, -L.pitch * min(1.0, dt * 6.0)), dig=False,
-                 jump="first" in right.held, fire="second" in right.held and L.mech["kind"] == "car")
+                 jump="first" in right.held or "stick" in right.held and not self._flies(),
+                 scan="stick" in left.held or a.get("scan", False),
+                 fire="second" in right.held and L.mech["kind"] == "car")
+
+    def _flies(self):
+        kind = self.game.land.mech["kind"]
+        return kind == "car" or kind in citycars.HOVER
 
     def _race(self):
-        g, (left, right) = self.game, self.stage.hands
-        if "first" in right.pressed and g.race.done:
+        g = self.game
+        if "first" in self.stage.hands[1].pressed and g.race.done:
             g.ctl.tapped.add("e")
-        if "stick" in left.pressed:
-            g.ctl.tapped.add("v")
 
     def feed(self, a, dt):
         """Into what the game's told (Voyage.acts), once it's read its keys."""
@@ -247,7 +251,8 @@ class Reins:
             if self.on == "tube":
                 lift = gentle(-v[1], 1.3) if v is not None else left.stick[1] if abs(left.stick[1]) > 0.12 else 0.0
             a.update(steer=self.steer, lift=lift, throttle=0.0 if stop > 0.5 else go, brake=stop,
-                     boost="first" in right.held or "first" in left.held, hop="second" in right.pressed)
+                     boost=any({"first", "stick"} & h.held for h in (left, right)),
+                     hand=any("stick" in h.held for h in (left, right)), hop="second" in right.pressed)
 
     # ------------------------------------------------------------------ what they're told
     def words(self, key):
@@ -267,14 +272,16 @@ class Reins:
             up = "jets" if g.can_mech("jets") else "your ship fires"
             second = "building, what to build" if g.land.mech["kind"] == "builder" else "next target, weapons"
             return f"Left stick: walk and turn    Right stick: body    Triggers: each side fires    " \
-                   f"First buttons: sidestep, both: {up}    Second: {second}"
+                   f"First buttons: sidestep, both: {up}    Second: {second}    Sticks in: scan, straight ahead"
         if self.on == "car":
             kind = g.land.mech["kind"]
-            up = "up" if kind == "car" or kind in citycars.HOVER else "handbrake"
+            up = "up" if self._flies() else "handbrake"
             return f"Right trigger: go    Left trigger: brake    A: {up}    X: climb out" + \
-                   ("    B: laser" if kind == "car" else "    B: lights")
+                   ("    B: laser" if kind == "car" else "    B: lights") + "    Left stick in: scan" + \
+                   ("    Right: lights" if kind == "car" else "" if self._flies() else "    Right: handbrake")
         if self.on is not None:
             more = "".join(f"    {b}: {w}" for b, w in (("A", "boost"), ("B", "hop")) if g.can_race(w))
+            more += "    Stick in: handbrake" if g.can_race("handbrake") else "    Stick in: boost"
             return f"Right trigger: go    Left trigger: brake{more}"
         return ""
 

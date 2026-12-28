@@ -368,7 +368,7 @@ class Starter:
         self.acts.update(steer=max(-1.0, min(1.0, x + self.aim[0])), lift=max(-1.0, min(1.0, rise - self.aim[1])),
                          throttle=0.0 if brake else go, brake=1.0 if brake else max(0.0, -z),
                          boost=c.down("shift_l", "shift_r") or self.btn["d"].held,
-                         hop=c.tap("space") or "c" in self.hits)
+                         hop=c.tap("space") or "c" in self.hits, hand=c.down("space") or self.btn["d"].held)
         self.reins.feed(self.acts, dt)
         if self.race.done and c.tap("e", "space", "return"):
             self.race.done = max(self.race.done, AFTER)
@@ -376,7 +376,8 @@ class Starter:
     def can_race(self, what):
         """Whether a thing in the help, or a button, does anything on this course."""
         kind = self.race.course.kind if self.race.course is not None else ""
-        only = {"boost": ("reef", "flare", "pipe"), "hop": ("pipe",), "up, down": ("reef", "flare")}
+        only = {"boost": ("reef", "flare", "pipe"), "hop": ("pipe",), "handbrake": ("circuit",),
+                "up, down": ("reef", "flare")}
         return kind in only.get(what, (kind,))
 
     def _race_live(self, dt):
@@ -389,7 +390,7 @@ class Starter:
         while left > 1e-6:
             step = min(left, 1 / 60)
             h.step(step, a.get("steer", 0.0), a.get("lift", 0.0), a.get("throttle", 0.0), a.get("brake", 0.0),
-                   a.get("boost", False), hop)
+                   a.get("boost", False), hop, float(a.get("hand", False)))
             left, hop = left - step, False
         if h.light != was and h.light:
             self.sound("start_beep", 0.45)

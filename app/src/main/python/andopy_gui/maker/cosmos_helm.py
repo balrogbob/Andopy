@@ -312,6 +312,8 @@ class Helm:
         if not (sc.auto and abs(self.lever - self.moved) < 0.08):       # (moved, it takes her back)
             z += _share(self.lever, 0.52, 0.02)
         for h, got in zip(s.hands, self.held):
+            if got is not None and got[0][0] == "wheel" and "stick" in h.held:
+                a["scan"] = True                         # (and a missile with it: the ship's own trick, as on a pad)
             if got is not None and got[0][0] == "throttle":
                 x, y = x + (h.stick[0] if abs(h.stick[0]) > 0.2 else 0.0), y + (h.stick[1] if abs(h.stick[1]) > 0.2
                                                                                else 0.0)
@@ -331,8 +333,8 @@ class Helm:
         if not self.fly:
             return self.game.reins.tips()
         turrets = "turrets" if self.game.u.ship.guns[1] else "target"
-        return f"Wheel: trigger fires, then weapon, {turrets}    " \
-               "Lever: trigger is the stride drive, then target, missile"
+        return f"Wheel: trigger fires, then weapon, {turrets}, stick in: scan    " \
+               "Lever: trigger is the stride drive, then target, missile, stick in: boost"
 
     # ------------------------------------------------------------------ the pages on the screen
     def page(self, dl):

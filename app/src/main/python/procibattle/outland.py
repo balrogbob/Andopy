@@ -1245,13 +1245,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                     if m.kind == "beast" and m.species.bold < 0.6 and not m.pet and m.mode != "fight" and \
                             math.dist(m.p, self.p) < 90:
                         m.mode, m.t = "flee", 6.0
-        if scan:
+        if scan or self.scan_t > 0:                      # (asked for once, it goes on to its end)
             self.scan_t += dt / 1.2
             if self.scan_t >= 1.0:
                 self.scan_t = 0.0
                 self._scan(eye, aim)
-        else:
-            self.scan_t = 0.0
 
     def _tidy(self):
         t = self.f["taken"]

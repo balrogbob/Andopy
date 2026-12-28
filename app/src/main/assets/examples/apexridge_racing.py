@@ -15,6 +15,8 @@ Touch: steer with the left thumb; GAS and BRAKE on the right (hold BRAKE when st
 VIEW changes the camera (behind, further back, the bumper, or the driver's seat, with the dials and the wheel
 working), RESET puts you back on the track, II pauses.
 Keys: arrows or WASD, C for the camera, Q and E to look aside from the seat, R to reset, P to pause.
+The handbrake is Space, or either stick of a gamepad (or of a headset's hands) pressed in: turn into a bend and pull it,
+and the tail comes round.
 """
 import math
 import random
@@ -78,7 +80,8 @@ pad.on_touch(down=lambda finger: touched.append(finger.id), name="skip")
 ctl = controls.Controls(view, lock=False)      # touch, or keyboard and mouse (the menu's choice)
 keys, tapped = ctl.held, ctl.tapped
 PADS = {"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b": ("@brake", ""),
-        "y": ("@view", "View"), "x": ("@reset", "Reset"), "start": ("@pause", "Pause")}       # a gamepad
+        "y": ("@view", "View"), "x": ("@reset", "Reset"), "start": ("@pause", "Pause"),       # a gamepad
+        "ls": ("space", "Handbrake"), "rs": ("space", "")}
 # two at one screen: a thumb each to steer and brake, on their own half (wide: left and right; tall: bottom and top)
 halves = {wide: [[pad.button(a, name=f"{n}{k}{wide}") for n, a in zip(("left", "right", "brake"), areas)]
                  for k, areas in enumerate(both)] for wide, both in {
@@ -532,6 +535,15 @@ class Game:
         want = sx + (("right" in keys or "d" in keys) - ("left" in keys or "a" in keys))
         return throttle, brake, self.turn_wheel(dt, want)
 
+    def handbrake(self):
+        """Whether whoever sits here pulls it."""
+        if self.asked:
+            return False
+        if len(self.seats) == 1:
+            return "space" in keys
+        s = self.pads_of()
+        return s is not None and bool(s.buttons & {"ls", "rs"})
+
     def turn_wheel(self, dt, want):
         want = max(-1.0, min(1.0, want))
         rate = 5.0 if want else 7.0
@@ -640,6 +652,7 @@ class Game:
         """The car of the player here, by their hands or, past the flag, by its own."""
         me = self.player
         throttle, brake, steer = self.controls(dt)
+        hand = self.handbrake()
         if self.assist and self.finish_t is None:          # braking help: the AI's brakes, never its throttle
             t_ai, b_ai, _ = self.helper.drive()
             if b_ai > 0.2 and me.speed > 12:
@@ -647,9 +660,10 @@ class Game:
                 throttle = min(throttle, t_ai)
         if self.finish_t is not None:                        # past the flag the car drives itself
             throttle, brake, steer = self.helper.drive()
+            hand = False
         if self.asks("reset"):
             self.reset_car(me)
-        me.control(throttle, brake, steer)
+        me.control(throttle, brake, steer, hand)
 
     def go_on(self, dt):
         """The race goes on by dt."""
@@ -1058,7 +1072,7 @@ class Game:
         _, self.assist = imgui.checkbox("braking help", self.assist)
         _, self.radio_mode = imgui.combo("team radio", self.radio_mode, list(RADIO_MODES))
         imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera "
-                           "(Q and E look aside in the cockpit), R reset, P pause.")
+                           "(Q and E look aside in the cockpit), Space handbrake, R reset, P pause.")
         controls.option(ctl)
         CUPS.menu()
         go = imgui.button("Race", (-1, 48))
