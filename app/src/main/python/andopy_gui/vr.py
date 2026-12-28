@@ -652,7 +652,7 @@ class Stage:
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
         self.belt = None                                 # what the player wears: a belt.Belt, once a game has one
         self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
-        self.models, self._wears = {}, None              # {how dressed: {shape: Mesh}} for the right hand; see dress()
+        self.models, self._wears = {}, _own_hands()      # {how dressed: {shape: Mesh}} for the right hand; see dress()
         self._g, self._scene = g, scene
         self.menu = Panel(at=place((0.0, 0.0, -1.9)), wide=2.2, move=True)          # and its menus
         self._menus = self._stepped = self._plays = False
@@ -678,6 +678,7 @@ class Stage:
         self.leaving = None                              # called before the game's quit from there: to save it
         self.quitting = False
         self.took = 0.0                                  # seconds the last frame took
+        self._picture = [os.environ.get("ANDOPY_VR_PICTURE") or None, 0.0, 12.0]    # (for the hub: see _snap)
         self._was_scale = view.__dict__.get("_scale")
         view._scale = lambda: scale
         self.resize(*canvas)
@@ -785,6 +786,7 @@ class Stage:
             g.glDisable(g.GL_SCISSOR_TEST)
         g.glBindTexture(g.GL_TEXTURE_2D, self.canvas.texture.id)
         g.glGenerateMipmap(g.GL_TEXTURE_2D)
+        shot = shot or self._snap(dt)
         shown = []
         for eye in self.eyes if c.draw else ():
             if inside and eye.index == 0:                # (its world's in there already)
@@ -803,6 +805,17 @@ class Stage:
             self._mirror(shown, shot)
         self.world._empty()
         return keep
+
+    def _snap(self, dt):
+        """Where the hub wants a picture of this world for its portal, now and then while it's being played."""
+        path, played, when = self._picture
+        if path is None or self.asking or self._menus:
+            return None
+        self._picture[1] = played = played + min(dt, 0.1)
+        if played < when:
+            return None
+        self._picture[2] = played + 90.0
+        return path
 
     def _place_big(self):
         """The screen for a game's menus while its world's all round: where the player looks when they come up."""
@@ -1026,6 +1039,9 @@ class Stage:
         size = -1, em * 2.6
         if imgui.button("Go on", size):
             self.asking = False
+        hub, saves = os.environ.get("ANDOPY_HUB"), self.leaving is not None
+        if hub and imgui.button("Save, and warp back to the hub" if saves else "Warp back to the hub", size):
+            self.quit()                                  # (its program waits for this one to end)
         if self.world.on or not self.world.want:
             if imgui.button("Put it on the big screen" if self.world.want else "Step inside its world", size):
                 self.step_in(not self.world.want)
@@ -1033,7 +1049,7 @@ class Stage:
         if _platform.desktop() and imgui.button("Take the headset off: play on the PC's screen", size):
             self.asking = False
             stop(self.view)
-        if imgui.button("Quit" if self.leaving is None else "Save, and quit", size):
+        if not hub and imgui.button("Save, and quit" if saves else "Quit", size):
             self.quit()
         imgui.separator()
         likes()
@@ -1270,7 +1286,8 @@ class Stage:
     def dress(self, wear=None, colour=(0.5, 0.35, 0.25), sleeve=(0.3, 0.3, 0.32), like=None):
         """What the player's hands look like when the game doesn't draw them itself: "skin", "shell", "glove", "suit"
         or "metal" in a colour, with a sleeve (procibattle's hifi.hands); like: (skin, sleeve), the names a character
-        or an fps/ model has them by. dress() is the gloves they have to begin with."""
+        or an fps/ model has them by. dress() is what they have to begin with: those of whoever the player is in the
+        hub's mirror, or gloves."""
         if like is not None:
             try:
                 from procibattle.hifi import hands
@@ -1278,7 +1295,7 @@ class Stage:
                 return
             how = hands.like(*like)
             wear, colour, sleeve = how["wear"], how["colour"], how["sleeve"]
-        self._wears = None if wear is None else (wear, tuple(colour), tuple(sleeve))
+        self._wears = _own_hands() if wear is None else (wear, tuple(colour), tuple(sleeve))
 
     def _hand_models(self):
         got = self.models.pop(self._wears, None)
@@ -1443,6 +1460,17 @@ def keep(**what):
         pass
 
 
+def _own_hands():
+    """The player's own, as Stage.dress() has them: (wear, colour, sleeve), or None for gloves."""
+    try:
+        wear, colour, sleeve = settings()["hands"]
+        if wear in ("skin", "shell", "glove", "suit", "metal"):
+            return wear, tuple(float(c) for c in colour)[:3], tuple(float(c) for c in sleeve)[:3]
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
 def likes():
     """What the player likes, to choose, in an ImGui window: a game's options may have it too."""
     from andopy_gui import imgui
@@ -1482,12 +1510,25 @@ def stage(view):
     return getattr(view, "_vr", None)
 
 
+def _gate():
+    """A world of the hub's (andopy_gui.hub) waits here, all loaded, till the hub has let go of the headset: it says so
+    in a file, $ANDOPY_VR_GATE.ready, and goes on once there's another, .go."""
+    gate = os.environ.pop("ANDOPY_VR_GATE", "")
+    if gate:
+        with open(gate + ".ready", "w"):
+            pass
+        until = time.perf_counter() + 60.0
+        while not os.path.exists(gate + ".go") and time.perf_counter() < until and os.path.isdir(os.path.dirname(gate)):
+            time.sleep(0.01)
+
+
 def start(view, headset=None, **options):
     """Shows a view in the headset from here on. Its Stage, or None (vr.why says why not). headset: a Pretend."""
     global why
     if stage(view) is not None:
         return stage(view)
     why = ""
+    _gate()
     if not _platform.desktop():                          # (GL may not have been started yet)
         from andopy_gui.gl import _android
         _android._ensure_context()

@@ -1,0 +1,586 @@
+"""The hub: a house to walk about in, in a headset or on a screen, with a portal in it for every world you have.
+
+    andopy hub [FOLDER]                       # or, from a program:   from andopy_gui import hub; hub.play(folder)
+
+A world is a program: any .py in the folder ("vrworlds" in your home, or your workspace) has a portal in the gallery,
+with a picture of it as you last saw it. Walk in, and you're there; Menu held down, and "Warp back to the hub", and
+you're back in front of it. One that's put in the folder while you're there has its portal within a second or two.
+
+In the study, on the left, is a computer: sit down at it and it's Andopy, with an assistant, to write a world with. The
+portal beside it goes to whatever's open there. In the dressing room, on the right, is a mirror, and in it whoever you'd
+like to be: their hands are yours in the worlds, too. The doorway of mist goes to the armoury.
+
+What's in the house: house.py (its rooms), place.py (how it's drawn), worlds.py (the folder, and running a world),
+desk.py and app.py (the computer, and what's on it), assistant.py, avatar.py (who's in the mirror),
+armoury.py (what's behind the mist).
+"""
+import math
+import os
+import time
+
+import numpy as np
+
+from andopy_gui import controls, gl, imgui, procgen, scene, touch, vr
+from andopy_gui.hub import armoury, avatar, desk, house, place, worlds
+from andopy_gui.maker.modes import forward, right_of
+
+__all__ = ["Hub", "play"]
+
+EYE, WALK, RUN = 1.65, 2.1, 4.2                          # metres; metres a second
+NEAR = 2.2                                               # how far off a portal wakes up
+LOOK = 1.5                                               # seconds between looks at the folder
+CARD = 470, 640                                          # pixels of the panel by the mirror
+PAD = {"start": ("Escape", "Menu"), "a": ("e", "Use"), "lt": ("shift_l", "Run"),
+       "b": ("q", "Put away"), "rt": ("f", "Shoot")}
+
+
+class Hub:
+    """See the module's doc. mode: "loading", "house", "going" (into a world), "away" (in it), "back" (its headset's
+    wanted again). at: feet, (x, z); yaw, pitch: which way they look."""
+
+    def __init__(self, view, shelf=None, headset=None):
+        self.view, self.ui, self.keys, self.pad = view, imgui.Renderer(view), controls.Controls(view), touch.layer(view)
+        self.keys.lock_wanted = True
+        self.stick = self.pad.stick((0.0, 0.45, 0.4, 1.0), radius=70, name="move")
+        self.drag = self.pad.drag((0.4, 0.0, 1.0, 1.0), name="look")
+        self.shelf = shelf or worlds.Shelf()
+        self.headset = headset                           # (tests: what makes them a pretend one)
+        self.cam = scene.Camera(near=0.05, far=120.0, fov=72.0)
+        self.cam.kind = "inside"
+        self.cam.position = np.zeros(3, np.float32)
+        self.at, self.yaw, self.pitch = (0.0, -1.6), 0.0, 0.0
+        self.house = self.place = self._make = None
+        self.mode, self.done, self.time = "loading", 0.0, 0.0
+        self.run = self.world = self.arch = None         # the world that's being gone to, and by which way
+        self.menu_open, self.running, self.report = False, True, None
+        self.shut, self._looked, self._stepped, self._was = 0.0, 0.0, 0.0, None
+        self._try, self._since, self.fire = 0.0, 0.0, None
+        self.desk, self.seated = desk.Desk(self.shelf, self.sound), False
+        self.me, self.choosing, self._feet = avatar.Avatar(), False, self.at
+        self.store, self.armed = armoury.Armoury(self.sound), False      # the armoury, and whether you're in it
+        self.card = vr.Panel(None, None, 0.62, near=True)        # what they're chosen on, beside the mirror
+
+    @property
+    def stage(self):
+        """The headset's, with the player in the house, or None."""
+        s = vr.stage(self.view)
+        return s if s is not None and s.world.want else None
+
+    # ------------------------------------------------------------------ each frame
+    def frame(self, f):
+        dt = min(f.dt, 0.05)
+        self.time += dt
+        self.keys.pads.bind(PAD)
+        inside = self.mode == "house" and not self.menu_open and self.report is None and \
+            not (self.seated and self.stage is None) and not self.choosing
+        self.keys.update(playing=inside)
+        self.stick.enabled = self.drag.enabled = inside
+        getattr(self, "_" + self.mode)(f, dt)
+        self.keys.end_frame()
+        return self.running
+
+    def _loading(self, f, dt):
+        if self._make is None:
+            self._make = self._build()
+        until = time.perf_counter() + 0.03
+        for self.done in self._make:
+            if time.perf_counter() > until:
+                break
+        else:
+            self._make, self.mode, self.shut = None, "house", 1.0
+        scene.clear((0.03, 0.035, 0.05, 1))
+        self.ui.new_frame(f)
+        self._words(f, "The hub", 0.44, 1.6)
+        w, h = f.width * 0.3, 8 * self.pad.scale
+        x, y, dl = (f.width - w) / 2, f.height * 0.56, imgui.get_background_draw_list()
+        dl.add_rect_filled((x, y), (x + w, y + h), imgui.color_u32(1, 1, 1, 0.12), h / 2)
+        dl.add_rect_filled((x, y), (x + max(h, w * self.done), y + h), imgui.color_u32(1.0, 0.8, 0.5, 0.95), h / 2)
+        self.ui.render()
+
+    def _build(self):
+        """The house, with a portal for each world, and room for a few more."""
+        yield 0.05
+        self.house = house.House(len(self.shelf.worlds) + 4)
+        yield 0.4
+        self.place = place.Place(self.house)
+        for k in self.place.make():
+            yield 0.4 + 0.4 * k
+        for w in self.shelf.worlds:                      # (one at a time: a picture takes a while)
+            self.place.signs([w])
+            yield 0.8
+        self.place.signs(self.shelf.worlds)
+        yield 1.0
+
+    # ------------------------------------------------------------------ the house
+    def _house(self, f, dt):
+        self.shut = max(0.0, self.shut - dt * 1.6)
+        if self.time - self._looked > LOOK:
+            self._looked = self.time
+            if self.shelf.look():
+                self._changed()
+                if self.mode != "house":
+                    return self._loading(f, 0.0)
+        if self.fire is None:
+            self.fire = procgen.play("amb_fire", 0.0, loop=True) or False
+        if self.keys.tap("escape"):
+            if self.seated and self.stage is None:
+                if not self.ui.busy():
+                    self.stand()
+            elif self.choosing:
+                self.choosing = False
+            else:
+                self.menu_open = not self.menu_open and self.report is None
+                self._told()
+        self._compute()
+        if self.mode != "house":                         # (what was written is running)
+            return self._going(f, 0.0)
+        if self.seated and self.stage is None and self.report is None:
+            scene.clear((0.05, 0.055, 0.07, 1))
+            self.ui.new_frame(f)
+            self.desk.app.draw((0, 0, f.width, f.height), max(15.0, min(f.height / 38, f.width / 62)), "Stand up")
+            self.ui.render()
+            return
+        if not self.menu_open and self.report is None and not self.choosing:
+            self._walk(dt)
+            if self.armed:
+                self._store(dt)
+            if self.mode != "house":
+                return self._going(f, 0.0)
+        self._eyes()
+        self._mirror(dt)
+        self._draw(f)
+        self.ui.new_frame(f)
+        if self.stage is not None and self.at_desk:
+            self.desk.page(self.stage)
+        if self.stage is not None and self.card in self.stage.more and \
+                self.stage._strip >= CARD[0]:
+            self.me.window((self.stage.size[0], 0, CARD[0], self.card.area[3]), 25.0)
+        elif self.choosing:
+            em = max(15.0, f.height / 34)
+            wide = em * 17
+            if self.me.window((f.width - wide - em, em, wide, min(f.height - 2 * em, em * 26)), em, "That's me"):
+                self.choosing = False
+        if self.report is not None:
+            self._report(f)
+        elif self.menu_open:
+            self._menu(f)
+        elif self.mode == "house":
+            self._hint(f)
+            self.keys.hint(f, "Click to look about  -  Esc for the menu")
+        if self.shut > 0 and self.stage is None:
+            imgui.get_foreground_draw_list().add_rect_filled((0, 0), (f.width, f.height),
+                                                             imgui.color_u32(0, 0, 0, min(1.0, self.shut)))
+        self.ui.render()
+
+    # ------------------------------------------------------------------ the mirror
+    dressing = property(lambda self: self.at[0] < -house.R - 0.6 and not self.armed,
+                        doc="Whether you're in the dressing room.")
+
+    def _mirror(self, dt):
+        """Whoever's in it does what you do; and beside it is where they're chosen."""
+        s, was = self.stage, self._feet
+        self._feet = self.at
+        if s is not None and self.card in s.more and not self.dressing:
+            s.more = []
+        if self.at[0] > -3.5 or self.armed:
+            self.choosing = False
+            return
+        yaw, pitch, hands, head = self.yaw, self.pitch, None, self.head()
+        if s is not None:
+            W = np.array(s.world.origin, float)
+            W[:3, 3] += (self.at[0], self.high, self.at[1])
+            to = -(W[:3, :3] @ s.head.R)[:, 2]
+            yaw, pitch = math.degrees(math.atan2(to[0], to[2])), math.degrees(math.asin(max(-1.0, min(1.0, to[1]))))
+            hands = []
+            for h in s.hands:
+                m = np.eye(4)
+                m[:3, :3], m[:3, 3] = h.aim.R, h.grip.p
+                hands.append((W @ m @ avatar.FLIP, {"hold": "fist"}.get(h.shape, h.shape)) if h.here else None)
+            if self.dressing:
+                p = (house.GLASS + 0.62, 1.42, -house.MIRROR[0] / 2 - 0.22)
+                tall = min(CARD[1], s.size[1])
+                self.card.area = s.size[0], 0, s.size[0] + CARD[0], tall
+                self.card.at = np.linalg.inv(W) @ vr.place(p, 42.0)
+                s.strip, s.more = CARD[0], [self.card]
+        going = math.dist(was, self.at) / max(dt, 1e-3)
+        self.me.step(dt, self.at, head, yaw, pitch, going, hands, EYE)
+        if self.me.fresh:
+            self.me.fresh = False
+            if s is not None:
+                s.dress()
+
+    # ------------------------------------------------------------------ the computer
+    at_desk = property(lambda self: self.at[0] > house.STUDY[0] + 0.4 and not self.armed,
+                       doc="Whether you're in the study.")
+    high = property(lambda self: desk.SAT if self.seated else EYE, doc="How high your eyes are.")
+
+    def sit(self):
+        """Down at the computer."""
+        self.at, self.yaw, self.pitch, self._was = desk.SEAT, 90.0, -8.0, None
+        self.seated, self.shut = True, 0.6
+        self.keys.unlock()
+
+    def stand(self):
+        self.desk.app.save()
+        self.seated, self.at, self._was, self.shut = False, (desk.SEAT[0] - 0.35, 0.0), None, 0.6
+
+    def _compute(self):
+        """What's done at the computer, and what it asks for."""
+        app, s = self.desk.app, self.stage
+        if s is not None:
+            if self.at_desk and not self.menu_open and self.report is None:
+                self.desk.hands(s, (self.at[0], self.high, self.at[1]), self.ui)
+            else:
+                self.desk.leave(s, self.ui.io)
+        here = next((w for w in self.shelf.worlds if w.path == app.path), None)
+        if here is not self.place.here:
+            self.place.here = here
+            if here is not None:
+                self.place.signs(self.shelf.worlds)
+        wants, app.wants = app.wants, None
+        if wants == "leave":
+            self.stand()
+        elif wants is not None and here is not None:
+            self.go(here, self.house.here)
+
+    def _changed(self):
+        """The folder has: so have the portals. More than there are arches for is another house."""
+        if len(self.shelf.worlds) > len(self.house.arches):
+            self.mode = "loading"
+        else:
+            self.place.signs(self.shelf.worlds)
+            self.sound("discovery", 0.35)
+
+    def _walk(self, dt):
+        k, s = self.keys, self.pad.scale
+        dx, dy = k.look(self.drag)
+        self.yaw -= dx / s * 0.3
+        self.pitch = max(-80.0, min(80.0, self.pitch - dy / s * 0.3))
+        mx, my = self.stick.value
+        typing = self.ui.io.want_text_input                      # (at the computer, on a keyboard you can't see)
+        if not typing:
+            mx, my = mx + k.axis(("a", "left"), ("d", "right")), my + k.axis(("w", "up"), ("s", "down"))
+        if self.seated:
+            if math.hypot(mx, my) > 0.6:
+                self.stand()
+            return
+        if not typing and not self.armed and self.desk.near(self.at) and k.tap("e"):
+            return self.sit()
+        if not typing and self.dressing and self.stage is None and k.tap("e"):
+            self.choosing = True
+            self.keys.unlock()
+        go = (forward(self.yaw) * -my + right_of(self.yaw) * mx) / max(1.0, math.hypot(mx, my))
+        go = go * (RUN if k.down("shift_l", "shift") else WALK) * dt
+        was, self.at = self.at, (self.store if self.armed else self.house).walk(self.at, (float(go[0]), float(go[2])))
+        self._stepped += math.dist(was, self.at)
+        if self._stepped > 0.75:
+            self._stepped = 0.0
+            self.sound("footstep_stone" if self.armed else "footstep_wood", 0.16)
+        self._through()
+
+    def head(self):
+        """Where the head is in the house, (x, y, z): the player walks about in their own room, too."""
+        p = np.array((self.at[0], self.high, self.at[1]))
+        s = self.stage
+        if s is not None and s.world.on:
+            p = p + (s.world.origin @ np.append(s.head.p, 1.0))[:3]
+        return p
+
+    def _through(self):
+        """Whether that step was through a portal."""
+        p = self.head()
+        was, self._was = self._was, (float(p[0]), float(p[2]))
+        if was is None or math.dist(was, self._was) > 1.0:
+            return
+        if self.armed:
+            return self._out() if self._crossed(armoury.DOOR, was, p) else None
+        if self._crossed(self.house.mist, was, p):
+            return self._in()
+        ways = [(a, self.shelf.worlds[a.n]) for a in self.house.arches[:len(self.shelf.worlds)]]
+        if self.place.here is not None:
+            ways.append((self.house.here, self.place.here))
+        for arch, world in ways:
+            if self._crossed(arch, was, p):
+                return self.go(world, arch)
+
+    def _crossed(self, arch, was, p):
+        front = np.linalg.inv(arch.matrix) @ (*p, 1.0)
+        return arch.through(was, self._was) or abs(front[0]) < 0.6 and 0.0 < front[2] < 0.42
+
+    # ------------------------------------------------------------------ the armoury
+    def _in(self):
+        """Through the mist: the way you look stays as it is."""
+        self.armed, self.at, self._was, self.shut = True, (0.0, 3.0), None, 0.8
+        self.store.enter()
+        if self.fire:
+            self.fire.volume = 0.0
+
+    def _out(self):
+        self.armed, self.at, self._was, self.shut = False, (0.0, -house.R + 1.3), None, 0.8
+        self.store.leave()
+        self.sound("warp_in", 0.2)
+
+    def _store(self, dt):
+        s, k = self.stage, self.keys
+        if s is not None:
+            W = np.array(s.world.origin, float)
+            W[:3, 3] += (self.at[0], self.high, self.at[1])
+            return self.store.step(dt, W, s.hands)
+        self.store.look(dt, (self.at[0], self.high, self.at[1]), forward(self.yaw, self.pitch), k.tap(1, "f"),
+                        k.down(1, "f"), k.tap("e"), k.tap("q"))
+
+    def _eyes(self):
+        self.cam.target = forward(self.yaw, self.pitch).astype(np.float32)
+        if self.fire and not self.armed:
+            far = math.dist(self.at, (self.house.fire[0], self.house.fire[2]))
+            self.fire.volume = 0.35 * max(0.0, 1.0 - far / 9.0)
+
+    def _nearest(self):
+        """(the arch that's nearest and in front of you, how near: 0 to 1), or (None, 0)."""
+        p, best = self.head(), (None, 0.0)
+        for arch in (armoury.DOOR,) if self.armed else (*self.house.arches, self.house.here):
+            q = np.linalg.inv(arch.matrix) @ (*p, 1.0)
+            d = math.hypot(q[0], q[2])
+            if q[2] > -0.1 and d < NEAR and 1.0 - d / NEAR > best[1]:
+                best = arch, 1.0 - d / NEAR
+        return best
+
+    def _draw(self, f):
+        arch, near = self._nearest()
+        eye = (self.at[0], self.high, self.at[1])
+        if self.armed:
+            return self.store.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
+        self.place.draw(self.cam, f, eye, self.time, near={} if arch is None else {arch.n: near},
+                        mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
+                        **dict(more=self.desk.rows(), glows=self.desk.glows) if self.at[0] > 3.0 else {})
+
+    # ------------------------------------------------------------------ into a world, and back
+    def go(self, world, arch=None):
+        """Off to a world, through an arch if that's how."""
+        self.world, self.arch = world, arch
+        self.desk.app.save()
+        self.menu_open, self.mode, self._since = False, "going", self.time
+        if self.armed:                                   # (from the menu)
+            self._out()
+        self.sound("warp_in", 0.5)
+        if self.fire:
+            self.fire.volume = 0.0
+        self.run = worlds.Run(world, vr=vr.stage(self.view) is not None)
+
+    def _going(self, f, dt):
+        """It's loading: there's its portal, and the stars."""
+        run, took = self.run, self.time - self._since
+        if self.keys.tap("escape"):
+            return self._arrive()
+        if run.over:                                     # (it went wrong, or has nothing to show but words)
+            return self._arrive()
+        self.cam.target = forward(self.yaw).astype(np.float32)
+        s = min(1.0, took / 1.2)
+        self.place.between(self.cam, f, self.world, self.time, self.yaw, 3.4 - 0.8 * s, 0.3 + 0.7 * s)
+        self.ui.new_frame(f)
+        self._words(f, f"To {self.world.title}" + "." * (1 + int(took * 2) % 3), 0.80, 1.2)
+        said = run.said.strip().split("\n")[-1][:90] if took > 1.0 else ""
+        if said:
+            self._words(f, said, 0.88, 0.85, 0.6)
+        self.ui.render()
+        if not self.world.draws:
+            if took > 1.5:                               # nothing to be seen but what it says
+                self.report, self.mode = "says", "house"
+        elif run.vr and run.ready and took > 1.2:
+            vr.stop(self.view)                           # the headset's its own from here
+            run.go()
+            self._hide()
+        elif not run.vr and took > 1.6:
+            self._hide()
+
+    def _hide(self):
+        self.mode = "away"
+        self.keys.unlock()
+        if not self.run.vr and hasattr(self.view.master, "iconify"):
+            self.view.master.iconify()
+
+    def _away(self, f, dt):
+        """The player's in the world: there's nothing for the hub to do but wait."""
+        scene.clear((0.02, 0.02, 0.03, 1))
+        self.ui.new_frame(f)
+        self._words(f, f"You're in {self.world.title}", 0.46, 1.2)
+        self._words(f, "The hub's here again when it's over", 0.56, 0.9, 0.6)
+        self.ui.render()
+        time.sleep(0.05)
+        if self.run.over:
+            self.mode, self._try = "back", 0.0
+            if not self.run.vr and hasattr(self.view.master, "deiconify"):
+                self.view.master.deiconify()
+
+    def _back(self, f, dt):
+        """The headset again: at once, or as soon as it can be had."""
+        if self.run.vr and vr.stage(self.view) is None:
+            if self.time >= self._try:
+                self._try = self.time + 2.0
+                vr.start(self.view, None if self.headset is None else self.headset())
+            if vr.stage(self.view) is None:
+                scene.clear((0.02, 0.02, 0.03, 1))
+                self.ui.new_frame(f)
+                self._words(f, "Waiting for the headset", 0.46, 1.2)
+                self._words(f, vr.why or "", 0.56, 0.85, 0.6)
+                self._words(f, "Esc: go on without it", 0.64, 0.9, 0.8)
+                self.ui.render()
+                if not self.keys.tap("escape"):
+                    return
+        self._arrive()
+
+    def _arrive(self):
+        """In the house again, before the portal that was gone into."""
+        run, self.run = self.run, None
+        run.stop()
+        self.report = (self.world, run.error or run.said) if run.error or not self.world.draws and run.said else None
+        app = self.desk.app
+        if self.world.path == app.path:                  # (what's open on the computer: it says there how that went)
+            app.told(run.error or run.said, bool(run.error))
+        run.close()
+        if self.seated:
+            self.report = None
+        elif self.arch is not None:
+            n = self.arch.matrix[:3, 2]
+            p = self.arch.matrix[:3, 3] + n * 1.3
+            self.at, self.yaw = (float(p[0]), float(p[2])), math.degrees(math.atan2(n[0], n[2]))
+        self.pitch, self._was, self.shut, self.mode = 0.0, None, 1.0, "house"
+        self.place.look_at(self.world)
+
+    # ------------------------------------------------------------------ words, and windows
+    def _words(self, f, text, y, size=1.0, alpha=0.95):
+        """A line in the middle, y of the way down."""
+        if not text:
+            return
+        size *= 1.3 if vr.stage(self.view) is not None else 1.0
+        font, px = imgui.get_font(), imgui.get_font_size() * size
+        w = imgui.calc_text_size(text)[0] * size
+        k = min(1.0, f.width * 0.94 / max(1.0, w))
+        dl, x, y = imgui.get_background_draw_list(), (f.width - w * k) / 2, f.height * y
+        p = 7 * self.pad.scale
+        if self.mode == "house":
+            dl.add_rect_filled((x - p * 1.6, y - p * 0.7), (x + w * k + p * 1.6, y + px * k + p * 0.7),
+                               imgui.color_u32(0.02, 0.02, 0.04, 0.55), p)
+        dl.add_text_font_ptr(font, px * k, (x, y), imgui.color_u32(1.0, 0.95, 0.86, alpha), text)
+
+    def _hint(self, f):
+        """What's behind the portal you're before."""
+        arch, near = self._nearest()
+        if self.armed:
+            return self._try_out(f, near)
+        if self.desk.near(self.at) and not self.seated:
+            pad = self.stage is not None or self.keys.pads.active
+            return self._words(f, f"{'A' if pad else 'E'}: sit down at the computer", 0.90, 1.0)
+        if self.dressing and self.stage is None and not self.choosing:
+            return self._words(f, f"{'A' if self.keys.pads.active else 'E'}: choose who you are", 0.90, 1.0)
+        if arch is None or near < 0.12 or self.seated:
+            return
+        w = self.place.here if arch.n == -2 else self.shelf.worlds[arch.n] if arch.n < len(self.shelf.worlds) else None
+        if w is not None:
+            self._words(f, w.title, 0.72, 1.25)
+            self._words(f, w.about, 0.80, 0.9, 0.8)
+        else:
+            self._words(f, "Nothing's behind this one yet", 0.72, 1.0)
+            self._words(f, "A .py in the vrworlds folder is a portal", 0.79, 0.9, 0.8)
+
+    def _try_out(self, f, near):
+        """In the armoury: what's to be done there."""
+        said, pad = self.store.words(), self.keys.pads.active
+        if said is not None:
+            self._words(f, said[0], 0.72, 1.2)
+            take = "" if self.stage is not None else f"{'A' if pad else 'E'}: take it"
+            self._words(f, said[1] or take, 0.80, 0.9, 0.8)
+        elif near > 0.35 and self.cam.target[2] > 0.3:
+            self._words(f, "Back to the hub", 0.72, 1.2)
+        elif self.stage is not None and self.store.time - self.store.since < 9.0:
+            self._words(f, "Grip to take one, trigger to shoot. A rifle's steadier in both hands", 0.80, 0.9, 0.8)
+        elif self.stage is None and self.store.held(1) is not None:
+            self._words(f, f"{'RT' if pad else 'Click'}: use it   {'B' if pad else 'Q'}: let go of it", 0.93, 0.85, 0.7)
+        if self.stage is None and not self.menu_open:
+            x, y, dl = f.width / 2, f.height / 2, imgui.get_background_draw_list()
+            dl.add_circle_filled((x, y), 2.5 * self.pad.scale, imgui.color_u32(1, 1, 1, 0.8))
+
+    def _window(self, f, title, wide=30, high=0.0):
+        em, F = imgui.get_font_size(), imgui.WindowFlags_
+        imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(f.width * 0.94, em * wide), f.height * high), imgui.Cond_.always)
+        imgui.begin(title + "###hub", None, F.no_collapse | F.no_move | F.no_resize | F.no_saved_settings)
+        return em
+
+    def _menu(self, f):
+        em = self._window(f, "The hub", 34, 0.86)
+        if imgui.button("Go on", (-1, em * 2.2)):
+            self.menu_open = False
+        imgui.text("The worlds: a touch, and you're in")
+        go = None
+        if imgui.begin_child("worlds", (0, -em * (7.4 if vr.stage(self.view) else 2.8)), True):
+            for i, w in enumerate(self.shelf.worlds):
+                if imgui.button(f"{w.title}##{i}", (-1, em * 1.9)):
+                    go = i
+        imgui.end_child()
+        if vr.stage(self.view) is not None:
+            vr.likes()
+        if imgui.button("Leave the hub", (-1, em * 2.2)):
+            self.running = False
+        imgui.end()
+        if go is not None:
+            arch = self.house.arches[go] if go < len(self.house.arches) else None
+            self.go(self.shelf.worlds[go], arch)
+
+    def _report(self, f):
+        """What a world said: as it goes, if that's all it does; or why it stopped."""
+        going = self.report == "says"
+        world, text = (self.world, self.run.said) if going else self.report
+        em = self._window(f, world.title, 44, 0.8)
+        if going:
+            imgui.text_disabled("It's running" if not self.run.over else "It's done")
+        elif "Traceback" in text:
+            imgui.text_wrapped(f"{world.title} stopped with a mistake in its program. The last line says what:")
+        if imgui.begin_child("said", (0, -em * 2.8), True):
+            imgui.text_wrapped(text[-6000:])
+            if going and imgui.get_scroll_y() >= imgui.get_scroll_max_y() - em:
+                imgui.set_scroll_here_y(1.0)
+        imgui.end_child()
+        half = (imgui.get_content_region_avail()[0] - em * 0.5) / 2
+        fix = not going and "Traceback" in text
+        if imgui.button("Stop it" if going and not self.run.over else "Go on", (half if fix else -1, em * 2.2)):
+            self._told()
+        if fix:
+            imgui.same_line()
+            if imgui.button("Open it on the computer", (-1, em * 2.2)):
+                self.desk.app.open(world.path)
+                self.desk.app.told(text, True)
+                self._told()
+                self.sit()
+        imgui.end()
+
+    def _told(self):
+        """That's been read: and a world that only talks is over."""
+        if self.report == "says":
+            self._arrive()
+        self.report = None
+
+    def sound(self, name, volume=0.5, pitch=1.0):
+        try:
+            procgen.play(name, volume, pitch)
+        except Exception:  # noqa: BLE001  a missing sound is no reason to stop
+            pass
+
+    def close(self):
+        if self.run is not None:
+            self.run.close()
+            self.run = None
+
+
+def play(folder=None, title="Andopy: the hub"):
+    """Opens the hub, and stays till it's left."""
+    view = gl.window(title)
+    hub = Hub(view, worlds.Shelf(folder))
+    try:
+        gl.run(view, hub.frame)
+    finally:
+        hub.close()
+
+
+if __name__ == "__main__":
+    play(os.environ.get("ANDOPY_WORLDS"))

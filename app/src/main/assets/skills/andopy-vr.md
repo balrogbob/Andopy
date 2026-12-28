@@ -17,6 +17,11 @@ Every game that runs with `gl.run()` works in a headset without a change:
 - `print` can't be seen inside a headset. After an error the traceback is shown on a flat panel. tkinter windows and
   console programs can't be shown in there: use `gl.run`, or `imgui`.
 
+- `andopy hub --vr` (on a PC) is a house with a portal for every `.py` in the `vrworlds` folder. A program needs
+  nothing special to be one: its docstring's first line, `"""Title: what it is."""`, is its sign. `gl.run()` makes
+  it a place to visit; one that only prints has its words shown. Way back: Menu held, *Warp back to the hub*. Save in
+  `stage.leaving` (a function) what mustn't be lost then.
+
 ## Helping a 3D game along
 ```python
 camera.kind = "inside"      # eyes of somebody on foot ("riding": a cockpit; "outside": looks on from afar)
@@ -24,7 +29,7 @@ camera.scale = 1.0          # the game's units in a metre of the player's
 camera.hands = False        # the game draws arms of its own
 ctl.update(playing=in_play)  # controls.Controls: False in menus, which come up on a screen of their own
 ```
-The player's hands are dark gloves, or like the arms on the `fps/` model that a `Viewmodel` draws. To choose them:
+The player's hands are dark gloves (or those they chose in the hub's mirror), or like the arms on the `fps/` model that a `Viewmodel` draws. To choose them:
 `vr.stage(view).dress("skin", (0.5, 0.35, 0.25), sleeve=(0.1, 0.13, 0.24))`, also `"glove"`, `"suit"`, `"metal"`,
 `"shell"`; or `dress(like=("skin_tan", "cloth_navy"))`.
 

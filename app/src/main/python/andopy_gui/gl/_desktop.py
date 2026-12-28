@@ -595,7 +595,7 @@ class Window(_Bindable):
 
     def _show(self):
         handle = self._ensure()
-        if not self._shown:
+        if not self._shown and not os.environ.get("ANDOPY_UNSEEN"):          # (a program that's only being tried)
             self._shown = True
             glfw.show_window(handle)
             if self._fullscreen:

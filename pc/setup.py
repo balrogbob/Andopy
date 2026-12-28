@@ -4,7 +4,7 @@
 
 What goes in: Andopy's shared Python packages (app/src/main/python: those in andopy_pc.SHARED, such as andopy_gui
 and the bundled procibattle; not its Android tkinter), the andopy_pc
-package with Andopy's example programs, the native libraries built from app/src/main/cpp (Dear ImGui, sound,
+package with Andopy's example programs and guides, the native libraries built from app/src/main/cpp (Dear ImGui, sound,
 block worlds), and andopy_pc.cython.SHARED_MODULES compiled with Cython. Set ANDOPY_PC_NO_CYTHON=1 to leave
 every module as Python.
 """
@@ -22,6 +22,7 @@ ROOT = os.path.dirname(PC)
 APP_PY = os.path.join(ROOT, "app", "src", "main", "python")
 CPP = os.path.join(ROOT, "app", "src", "main", "cpp")
 EXAMPLES = os.path.join(ROOT, "app", "src", "main", "assets", "examples")
+SKILLS = os.path.join(ROOT, "app", "src", "main", "assets", "skills")
 STAGE = os.path.join(PC, "build", "stage")
 
 sys.path.insert(0, PC)
@@ -51,6 +52,10 @@ def stage():
     for name in os.listdir(EXAMPLES):
         if name.endswith(".py"):
             shutil.copy2(os.path.join(EXAMPLES, name), os.path.join(STAGE, "andopy_pc", "examples"))
+    os.makedirs(os.path.join(STAGE, "andopy_pc", "skills"))         # (the hub's assistant reads them)
+    for name in os.listdir(SKILLS):
+        if name.endswith(".md"):
+            shutil.copy2(os.path.join(SKILLS, name), os.path.join(STAGE, "andopy_pc", "skills"))
     # typed declarations for Cython's pure Python mode: pc/cython/<package>/<module>.pxd
     typed = os.path.join(PC, "cython")
     for folder, _, files in os.walk(typed):
@@ -131,7 +136,7 @@ setup(
     package_dir={"": os.path.relpath(STAGE, PC)},
     packages=packages(),
     py_modules=[f[:-3] for f in SHARED_FILES],
-    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_pc": ["examples/*.py", "lib/*"]},
+    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_pc": ["examples/*.py", "skills/*.md", "lib/*"]},
     ext_modules=extensions(),
     cmdclass={"build_ext": BuildExt},
     distclass=PlatformDistribution,

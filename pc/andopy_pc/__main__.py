@@ -15,6 +15,8 @@
                                      pennywort, marlwick, lostproperty, wintergate,
                                      tallow, thrumble)
     andopy play FOLDER               play a game made with the game maker
+    andopy hub [FOLDER] [--vr]       a house with a portal for every program in a folder (default ~/vrworlds), a
+                                     computer to write more on, a mirror and an armoury
     andopy relay [--port N] [--password WORD] [--cert PEM --key PEM]
                                      a relay, for playing together over the internet (andopy_gui.relay)
 """
@@ -137,6 +139,12 @@ def cmd_play(args):
     maker.play(folder)
 
 
+def cmd_hub(args):
+    _setup()
+    from andopy_gui import hub
+    hub.play(args.folder)
+
+
 def cmd_relay(args):
     _setup()
     from andopy_gui import relay
@@ -174,6 +182,10 @@ def main(argv=None):
     pl.add_argument("--vr", action="store_true", help=VR)
     pl.add_argument("folder")
     pl.set_defaults(fn=cmd_play)
+    h = sub.add_parser("hub", help="a house with a portal for every program in a folder")
+    h.add_argument("folder", nargs="?", help="where the programs are (default: vrworlds, in your home)")
+    h.add_argument("--vr", action="store_true", help=VR)
+    h.set_defaults(fn=cmd_hub)
     args = p.parse_args(argv)
     if getattr(args, "vr", False):
         os.environ.setdefault("ANDOPY_VR", "1")

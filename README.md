@@ -588,6 +588,7 @@ andopy run andopy_examples/rpg_village.py
 andopy info                      # what is available: OpenGL, Dear ImGui, sound, Cython
 andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish|frontier|whiteout|homestead|delve|works|claim|bramble|hollowstar|farhaul|starling|larkspur|thistledown|lanternhook|stonewake|tamarisk|kettleford|lowlight|rookery|cuttlewick|pennywort|marlwick|lostproperty|wintergate|tallow|thrumble)
 andopy play FOLDER               # play a game made with it
+andopy hub                       # a house with a portal for every program you have (--vr: in a headset)
 andopy relay --password WORD     # a relay for playing together over the internet
 ```
 
@@ -653,6 +654,18 @@ Any game that runs with `gl.run()` plays in a headset, unchanged:
 - **What you wear:** weapons hang in holsters at your hips and over your shoulders, and small things sit in pouches along your belt. Squeeze a grip there to take one, without looking. Bring a medkit to your chest, throw a grenade, bring a fresh clip to the gun. The space game, Game Maker's first-person levels and Ashen Spiral have it. Everything else stays in your pack.
 - **Doors, cupboards, lids and drawers** go with the hand that has hold of them, or push them open. That's in Game Maker's levels, where desks, dressers, cabinets and wardrobes open, and in the space game's rooms, with lockers, drawers, and a lever by each door that turns the lights down.
 - In space games you fly from the pilot's seat with a flight wheel in one hand and the throttle in the other. The wheel turns for yaw, pushes and pulls for pitch, and shifts from side to side for bank. Trigger fires, the first button picks a weapon, the second holds the turrets on your target. The throttle has target, missile and, on its trigger, the stride drive. A board of buttons and a touch screen with the ship's pages are beside you, and the chairs aboard have the screen too.
+
+### The hub
+
+`andopy hub --vr` (or without `--vr`, on the screen) opens a house to walk about in, on a PC:
+
+- **The gallery** has a portal for every program in your `vrworlds` folder, with a picture of it as you last saw it. Andopy's example games are put there to begin with. Walk through one and you're in it. Hold Menu and choose **Warp back to the hub**, and you're in front of its portal again. Put a `.py` in the folder and it has a portal a second or two later. `andopy hub FOLDER` uses another folder.
+- **The study** has a computer. Sit down, press its keys with your forefingers and hold its mouse with the grip, and write a world: an editor with undo and a bin, a page that starts new ones, and Run, which takes you straight into it. If it stops with a mistake, the screen shows what and where.
+- **An assistant** on that computer writes worlds with you. It's Claude, and needs an Anthropic API key of your own. What you ask and the worlds it reads are sent to Anthropic, and your account pays for it. The key is kept in a file on your PC that only you can read. It asks before it runs anything.
+- **The dressing room** has a tall mirror, and in it whoever you'd like to be: seven peoples, machine parts, nine sets of clothes, and as many looks as there are numbers. They move as you do. Their hands are yours in the worlds too, where a world has none of its own to give you.
+- **The armoury** is behind the doorway of mist: racks of pistols, rifles, knives and grenades to take with the grip and try on plates that fall over. Get them all down and it says how long you took.
+
+A world is a program that runs by itself, so whatever goes wrong in it, the hub's still there. The hub isn't on a Quest by itself yet.
 
 **On a Meta Quest (2, 3, 3S, Pro).** Turn on developer mode for the headset, then install Andopy's APK on it with a computer (`adb install andopy.apk`, or SideQuest); it's among the apps from unknown sources. Open a game and choose **Run in the headset** in the menu. Or export the game with *For a VR headset* ticked, on the headset or on a phone, and install that APK: it opens straight into the game. If the headset's GPU can't keep up, the picture gets a little less sharp by itself until it can. After an error, the traceback is shown on a flat panel.
 

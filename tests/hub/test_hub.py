@@ -1,0 +1,507 @@
+"""Tests the hub (andopy_gui.hub) as it is on a PC, with a headset that isn't there: walking up to a portal, through it
+into a world that's a program of its own, and back; worlds that go wrong; and one that's put there meanwhile.
+
+    xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_hub.py [test names]      # exits nonzero on failure
+"""
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+SHOTS = os.environ.get("ANDOPY_TEST_SHOTS")
+KEPT = tempfile.mkdtemp(prefix="andopy-hub-")
+os.environ.update(XDG_CONFIG_HOME=os.path.join(KEPT, "config"), HOME=KEPT, ANDOPY_VR="pretend")
+sys.path.insert(0, os.path.join(ROOT, "pc"))
+
+import andopy_pc  # noqa: E402
+
+andopy_pc.setup()
+
+import numpy as np  # noqa: E402
+from andopy_gui import gl, hub, vr  # noqa: E402
+from andopy_gui.hub import assistant, desk, worlds  # noqa: E402
+
+failures = []
+
+CUBE = '''"""Cube: a cube that turns, for the hub's tests."""
+from andopy_gui import gl, imgui, scene, vr
+view = gl.window("cube")
+ui, cam, mesh = imgui.Renderer(view), scene.Camera((0, 0, 3), (0, 0, 0)), scene.Mesh.cube(1.0)
+print("a cube", vr.wanted())
+
+
+def draw(f):
+    scene.clear((0.2, 0.4, 0.3, 1))
+    ui.new_frame(f)
+    ui.render()
+    draw.n = getattr(draw, "n", 0) + 1
+    return draw.n < %d
+
+
+gl.run(view, draw)
+'''
+BAD = '"""Bad: it goes wrong."""\nfrom andopy_gui import gl\nview = gl.window("bad")\ngl.run(view, lambda f: 1 / 0)\n'
+TALK = '"""Talk: it only says something."""\nprint("hello from a world")\n'
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        failures.append(name)
+        print("FAIL", name, detail)
+
+
+class Visit:
+    """A hub with a player in it: until(when) goes on till then; step() is called each frame."""
+
+    def __init__(self, files, vr_=True):
+        self.folder = tempfile.mkdtemp(prefix="andopy-worlds-")
+        for name, text in files.items():
+            with open(os.path.join(self.folder, name + ".py"), "w") as f:
+                f.write(text)
+        os.environ["ANDOPY_VR"] = "pretend" if vr_ else ""
+        vr.settings()["inside"] = True
+        self.view = gl.window("hub")
+        self.view._vr_tried = True
+        self.heads = []
+        self.hub = hub.Hub(self.view, worlds.Shelf(self.folder, fill=False), self.head)
+        if vr_:
+            vr.start(self.view, self.head(), canvas=(960, 600), scale=1.2)
+
+    def head(self):
+        self.heads.append(vr.Pretend(size=(480, 480)))
+        return self.heads[-1]
+
+    def until(self, when, most=60.0, what="", step=None):
+        until = time.perf_counter() + most
+
+        def draw(f):
+            if step is not None:
+                step(f)
+            keep = self.hub.frame(f)
+            return keep and not when() and time.perf_counter() < until
+        gl.run(self.view, draw)
+        check(what or "it came to that", when(), (self.hub.mode, self.hub.run and self.hub.run.said))
+
+    def shot(self, name):
+        if SHOTS and vr.stage(self.view) is not None:
+            os.makedirs(SHOTS, exist_ok=True)
+            self.view._vr.step(self.hub.frame, os.path.join(SHOTS, name + ".png"))
+
+    def flat(self, name):
+        """A picture of the window."""
+        if SHOTS:
+            os.environ.update(ANDOPY_FRAMES="6", ANDOPY_SCREENSHOT=os.path.join(SHOTS, name + ".png"))
+            gl.run(self.view, self.hub.frame)
+            del os.environ["ANDOPY_FRAMES"], os.environ["ANDOPY_SCREENSHOT"]
+
+    def before(self, name, far=1.6):
+        """Stands before a world's portal, looking at it."""
+        h = self.hub
+        n = [w.name for w in h.shelf.worlds].index(name)
+        m = h.house.arches[n].matrix
+        p = m[:3, 3] + m[:3, 2] * far
+        h.at, h._was = (float(p[0]), float(p[2])), None
+        h.yaw = math.degrees(math.atan2(-m[0, 2], -m[2, 2]))
+
+    def close(self):
+        self.hub.close()
+        vr.stop(self.view)
+        self.view.master.destroy()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def test_there_and_back():
+    v = Visit({"cube": CUBE % 150, "talk": TALK})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    check("no worlds but these", [w.name for w in h.shelf.worlds] == ["cube", "talk"], h.shelf.worlds)
+    v.shot("hub_hall")
+    v.before("cube")
+    v.until(lambda: h._nearest()[1] > 0.2, 5, "a portal wakes up")
+    v.shot("hub_portal")
+    walk = lambda f: setattr(v.heads[-1], "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)})  # noqa: E731
+    v.until(lambda: h.mode == "going", 10, "through it", walk)
+    v.heads[-1].stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+    n = len(v.heads)
+    shots = []
+
+    def look(f):
+        if h.mode == "going" and h.time - h._since > 0.8 and not shots:
+            shots.append(1)
+    v.until(lambda: bool(shots), 20, "on its way", look)
+    v.shot("hub_between")
+    v.until(lambda: h.mode == "away", 40, "the world has the headset")
+    check("the hub has let go of it", vr.stage(v.view) is None)
+    v.until(lambda: h.mode == "house", 60, "and back")
+    check("the headset is the hub's again", vr.stage(v.view) is not None and len(v.heads) == n + 1)
+    check("nothing's wrong", h.report is None and h.run is None, h.report)
+    q = np.linalg.inv(h.house.arches[0].matrix) @ (h.at[0], 0, h.at[1], 1)
+    check("before the portal, facing out", 0.8 < q[2] < 2 and abs(q[0]) < 0.1, q)
+    v.until(lambda: h.shut == 0, 10, "the eyes open")
+    v.close()
+
+
+def test_the_way_back():
+    """In a world of the hub's, Menu held has a button to warp back: a touch of it, and the world's over."""
+    from andopy_gui import imgui, scene
+    view = gl.window("world")
+    view._vr_tried = True
+    os.environ["ANDOPY_HUB"] = "1"
+    head = vr.Pretend(size=(480, 480))
+    s = vr.start(view, head, canvas=(960, 600), scale=1.2)
+    ui, cam, mesh = imgui.Renderer(view), scene.Camera((0, 0, 3), (0, 0, 0)), scene.Mesh.cube(1.0)
+    seen, saved, n, real = {}, [], [0], imgui.button
+    s.leaving = lambda: saved.append(1)
+
+    def button(label, *size):
+        out = real(label, *size)
+        a, b = imgui.get_item_rect_min(), imgui.get_item_rect_max()
+        seen[label] = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        return out
+
+    def draw(f):
+        n[0] += 1
+        head.buttons[0] = {"menu"} if not s.asking and not seen else set()
+        spot = seen.get("Save, and warp back to the hub")
+        if spot is not None and s.menu.shown:
+            u, v = spot[0] / s.size[0] - 0.5, 0.5 - spot[1] / s.size[1]
+            at = (s.menu.at @ (u * s.menu.wide, v * s.menu.high(s.size), 0, 1))[:3]
+            hand = np.array((0.2, -0.3, -0.3))
+            z = (hand - at) / np.linalg.norm(hand - at)
+            x = np.cross((0.0, 1.0, 0.0), z)
+            x /= np.linalg.norm(x)
+            head.aim[1] = head.grip[1] = vr.Pose(hand, np.stack([x, np.cross(z, x), z], 1))
+            head.trigger[1] = 1.0 if n[0] % 12 > 6 else 0.0
+        scene.clear((0.2, 0.3, 0.4, 1))
+        scene.draw(mesh, cam, f, color=(0.8, 0.5, 0.2))
+        ui.new_frame(f)
+        ui.render()
+        return n[0] < 900
+    imgui.button = button
+    try:
+        gl.run(view, draw)
+    finally:
+        imgui.button = real
+        del os.environ["ANDOPY_HUB"]
+    check("the way back's there, and no way to quit besides", "Quit" not in seen and
+          "Save, and warp back to the hub" in seen, list(seen))
+    check("and it's over, saved", s.quitting and saved == [1] and n[0] < 900, (s.quitting, saved, n))
+    vr.stop(view)
+    view.master.destroy()
+
+
+def test_worlds_that_only_talk_or_go_wrong():
+    v = Visit({"bad": BAD, "talk": TALK})
+    h = v.hub
+    v.until(lambda: h.mode == "house", what="the house is up")
+    h.go(h.shelf.worlds[0], h.house.arches[0])
+    v.until(lambda: h.mode == "house", 40, "back at once")
+    check("what went wrong is said", h.report and "ZeroDivisionError" in h.report[1], h.report)
+    v.until(lambda: h.shut == 0, 10, "the eyes open")
+    v.shot("hub_wrong")
+    h._told()
+    h.go(h.shelf.worlds[1], h.house.arches[1])
+    v.until(lambda: h.mode == "house" and h.report, 40, "it's told")
+    said = h.report[1] if h.report != "says" else h.run.said
+    check("what it said is there", "hello from a world" in said, h.report)
+    h._told()
+    check("and done with", h.report is None and h.run is None)
+    with open(os.path.join(v.folder, "later.py"), "w") as f:
+        f.write(CUBE % 10)
+    v.until(lambda: len(h.shelf.worlds) == 3, 10, "one more portal")
+    v.close()
+
+
+class Hands:
+    """Puts the pretend headset's hands on things in the house."""
+
+    def __init__(self, v):
+        self.v, self.hub = v, v.hub
+
+    def put(self, i, p, tip=True, tilt=-30):
+        """A hand's forefinger's end (or its fist) at a place in the house."""
+        s, h = vr.stage(self.v.view), self.v.heads[-1]
+        W = np.array(s.world.origin, float)
+        W[:3, 3] += (self.hub.at[0], self.hub.high, self.hub.at[1])
+        q = (np.linalg.inv(W) @ (*p, 1.0))[:3]
+        R = vr.turned(tilt=tilt)
+        h.aim[i] = h.grip[i] = vr.Pose(q - R @ (0.0, 0.012, -0.105) if tip else q, R)
+        h.aim[i] = vr.Pose(h.grip[i].p, R)
+
+    def type(self, text):
+        """For each frame: presses keys, one after another: letters, or names in <>."""
+        board = self.hub.desk.board
+        for name in re.findall(r"<(\w+)>|(.)", text):
+            k = next(k for k in board.keys if (name[0] == k.name if name[0] else name[1] in (k.signs or ())))
+            shift = name[1] and name[1] != k.signs[0]
+            for q in [next(k for k in board.keys if k.name == "Shift")] * bool(shift) + [k]:
+                for up in (0.03, -0.008, 0.03):              # (held no longer: a slow machine would have it repeat)
+                    self.put(1, (desk.BOARD[0] + q.v, desk.BOARD[1] + up, q.u))
+                    yield
+
+
+def test_the_computer():
+    v = Visit({"cube": CUBE % 60, "talk": TALK})
+    h, hands = v.hub, Hands(v)
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    app = h.desk.app
+    h.at, h.yaw = (9.2, 0.0), 90.0
+    seen = []
+    v.until(lambda: h.desk.near(h.at) and len(seen) > 3, 5, "at the desk", seen.append)
+    v.shot("hub_desk_standing")
+    h.sit()
+    v.until(lambda: h.shut == 0, 5, "sat down")
+    app.open(os.path.join(v.folder, "talk.py"))
+    pushed, frames = [], []
+
+    def spot(what):
+        """Where a word on the screen is, by the app's own layout: the editor's middle."""
+        return {"code": (0.45, 0.2)}[what]
+
+    def play():
+        s, head = vr.stage(v.view), v.heads[-1]
+        yield
+        yield
+        check("the screen's on", s.more == [h.desk.screen] and s._strip == h.desk.wide > 900, (s.more, s._strip))
+        # the mouse: taken hold of, pushed to the program, and clicked
+        m = lambda: (h.desk.mouse[0], desk.TOP + 0.03, h.desk.mouse[1])  # noqa: E731
+        hands.put(1, m(), False)
+        yield
+        yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        check("it's held", h.desk.held is not None)
+        was, at = m(), list(h.desk.at)
+        u, w = spot("code")
+        by = (u * h.desk.wide - at[0]) / desk.SPEED, (w * h.desk.high - at[1]) / desk.SPEED
+        for k in range(8):
+            hands.put(1, (was[0] - by[1] * (k + 1) / 8, was[1], was[2] + by[0] * (k + 1) / 8), False)
+            yield
+        yield
+        check("it points there", abs(h.desk.at[0] - u * h.desk.wide) < 15, (h.desk.at, by))
+        head.trigger[1] = 1.0
+        yield
+        yield
+        head.trigger[1] = 0.0
+        for _ in range(4):
+            yield
+        pushed.append(1)
+        yield
+        check("the program's being written in", h.ui.io.want_text_input)
+        head.squeeze[1] = 0.0
+        yield
+        yield
+        before = app.text
+        yield from hands.type("<Home>x = 1 + 2<Enter># Hi!<Back>?")
+        for _ in range(6):
+            yield
+        check("it's typed", "x = 1 + 2\n# Hi?" in app.text, app.text)
+        frames.append(before)
+        app.undo()
+        yield
+        check("and undone", "Hi" not in app.text or app.text != before, app.text)
+        app.undo(False)
+        yield
+        app._put.append("(")                             # a sign from the row
+        app._focus = True
+        for _ in range(6):
+            yield
+        check("a sign goes in", app.text.count("(") == before.count("(") + 1, app.text)
+        yield from hands.type("<Save>")
+        for _ in range(4):
+            yield
+        check("saved", worlds._read(app.path) == app.text and not app.dirty)
+        frames.append(1)
+
+    steps, over = play(), []
+
+    def step(f):
+        if not over and next(steps, over) is over:
+            over.append(1)
+    v.until(lambda: bool(over), 60, "it's all been done", step)
+    v.shot("hub_desk")
+    app.helps = True
+    app.it.lines = [assistant.Line("you", "Make it talk more"), assistant.Line("it", "It says two things now.")]
+    app.make("Glass pond")
+    v.until(lambda: h.place.here is not None and h.place.here.title == "Glass pond", 10, "a new one, and its portal")
+    v.heads[-1].grip[1] = vr.Pose((0.2, -0.4, -0.3))
+    v.shot("hub_desk_help")
+    app.open(os.path.join(v.folder, "talk.py"))
+    app._show('print("spoken from the desk")\n')
+    app.run()
+    v.until(lambda: h.mode == "going", 5, "it runs")
+    v.until(lambda: h.mode == "house" and h.run is None and "spoken" in app.said, 10, "and at the desk again")
+    check("still sitting", h.seated and h.report is None)
+    h.stand()
+    check("stood up", not h.seated and h.high == hub.EYE)
+    v.close()
+
+
+def test_the_mirror():
+    v = Visit({"talk": TALK})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    h.at, h.yaw = (-9.2, 0.0), 270.0
+    v.heads[-1].grip = [vr.Pose((-0.35, 0.05, -0.4), vr.turned(tilt=40)), vr.Pose((0.25, -0.35, -0.35))]
+    v.until(lambda: h.me.pose is not None and len(h.me.rows()) == 3, 30, "somebody's in it")
+    s, me = vr.stage(v.view), h.me
+    at = me.matrix @ (*me.who.eye, 1)
+    check("your eyes are theirs", np.linalg.norm(at[:3] - h.head()) < 0.12, (at, h.head()))
+    W = np.array(s.world.origin, float)
+    W[:3, 3] += (h.at[0], h.high, h.at[1])
+    for i, side in enumerate("lr"):
+        want, got = (W @ (*s.hands[i].grip.p, 1))[:3], (me.matrix @ me.who.hand(me.pose, side)[:, 3])[:3]
+        check(f"so's your hand ({side})", np.linalg.norm(want - got) < 0.06, (want, got))
+    check("the choosing's beside it", s.more == [h.card])
+    v.shot("hub_mirror")
+    was = s._wears
+    me.choose(people="aumbrel", role="officer", looks=3)
+    v.until(lambda: me._made == me.now, 30, "somebody else")
+    check("it's kept", vr.settings()["avatar"]["people"] == "aumbrel" and s._wears != was, s._wears)
+    v.heads[-1].head = vr.Pose((0.0, -0.5, 0.0))
+    v.until(lambda: h.head()[1] < 1.2, 5, "down you go")
+    v.until(lambda: h.shut == 0, 5)
+    feet = [(me.matrix @ (*me.who.joint(me.pose, "foot." + q), 1))[1] for q in "lr"]
+    check("they crouch, on their feet", max(feet) < 0.25 and min(feet) > -0.02, feet)
+    v.shot("hub_mirror_low")
+    h.at = (0.0, 0.0)
+    v.until(lambda: True, 5)
+    check("away from there it's gone", h.card not in s.more)
+    v.close()
+
+
+def test_the_armoury():
+    v = Visit({"talk": TALK})
+    h, g = v.hub, v.hub.store
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    p = v.heads[-1]
+    h.at, h.yaw, p.stick = (0.0, -4.0), 180.0, {0: (0.0, 1.0), 1: (0.0, 0.0)}
+    v.until(lambda: h.armed, 10, "through the mist")
+    p.stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+    v.until(lambda: g.up(0) > 0.6, 10, "the racks come up")
+    v.shot("hub_armoury_rising")
+    v.until(lambda: all(g.up(i) >= 1.0 for i in range(6)) and h.shut == 0, 10, "all of them")
+
+    def put(side, at, way=None):
+        """A hand at a place there, that points some way."""
+        W = np.array(vr.stage(v.view).world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        back = np.linalg.inv(W)
+        pose = vr.Pose((back @ (*at, 1.0))[:3], None if way is None else back[:3, :3] @ facing(way))
+        p.grip[side] = p.aim[side] = pose
+
+    def facing(way):
+        z = -np.asarray(way, float) / np.linalg.norm(way)
+        x = np.cross((0.0, 1.0, 0.0), z)
+        x /= np.linalg.norm(x)
+        return np.stack([x, np.cross(z, x), z], 1)
+    # a pistol, off its rack
+    slot = next(s for s in g.slots if s.kind == "pistol" and s.rack == 2)
+    m = g.lies(slot)
+    h.at = tuple(float(q) for q in m[[0, 2], 3] * 0.6)
+    n = [0]
+    v.until(lambda: n[0] > 4, 5, step=lambda f: (put(1, m[:3, 3]), n.__setitem__(0, n[0] + 1)))
+    v.shot("hub_armoury_rack")
+    p.squeeze[1] = 1.0
+    v.until(lambda: g.held(1) is not None, 5, "a pistol's taken", lambda f: put(1, m[:3, 3]))
+    check("and it's gone from there", slot.full < 1.0)
+    # each plate in turn, as far as they go
+    h.at, count = (0.0, 0.0), [0]
+    hand = np.array((0.15, 1.40, -0.35))
+
+    def shoot(f):
+        up = [q for q in g.plates if not q.down]
+        if not up or g.held(1) is None:
+            return
+        q = min(up, key=lambda q: -q.z)
+        far = math.dist(hand[[0, 2]], q.at(g.time)) / 55.0
+        x, z = q.at(g.time + far)
+        put(1, hand, np.array((x, 1.45, z)) - hand - (0, 0.038, 0))
+        count[0] += 1
+        p.trigger[1] = 1.0 if count[0] % 12 < 4 else 0.0
+    v.until(lambda: sum(q.down for q in g.plates) >= 2, 20, "two plates are down", shoot)
+    v.until(lambda: len(g.bolts) > 0, 5, "a shot", shoot)
+    v.shot("hub_armoury_range")
+    v.until(lambda: g.took is not None, 45, "all of them", shoot)
+    check("the time's kept", g.best is not None and g.words()[0].startswith("All down"), g.words())
+    p.trigger[1] = 0.0
+    v.until(lambda: not any(q.down for q in g.plates), 10, "and they're up again")
+    # let go of, it falls; a grenade thrown among the plates fells some
+    p.squeeze[1] = 0.0
+    v.until(lambda: g.held(1) is None, 5, "it's let go of")
+    loose = g.tools[0]
+    v.until(lambda: loose.matrix[1, 3] < 0.2, 5, "and falls")
+    slot = next(s for s in g.slots if s.kind == "grenade" and s.rack == 3)
+    m = g.lies(slot)
+    h.at = tuple(float(q) for q in m[[0, 2], 3] * 0.6)
+    v.until(lambda: g.near(m[:3, 3]) is slot, 5, step=lambda f: put(1, m[:3, 3]))
+    p.squeeze[1] = 1.0
+    v.until(lambda: g.held(1) is not None, 5, "a grenade", lambda f: put(1, m[:3, 3]))
+    h.at, t, n[0] = (0.0, -1.0), [0.0], 0
+
+    def throw(f):
+        n[0] += 1
+        if n[0] > 8:                                     # (drawn back first: where the hand was matters)
+            t[0] += min(f.dt, 0.05)
+        put(1, (0.0, 1.5 + 2.5 * t[0], -1.0 - 8.0 * t[0]), (0, 0, -1))
+        if t[0] > 0.18:
+            p.squeeze[1] = 0.0
+    v.until(lambda: g.held(1) is None, 5, "thrown", throw)
+    check("it's lit", g.tools[-1].fuse is not None)
+    v.until(lambda: any(q.down for q in g.plates), 8, "and fells some")
+    h.at, h.yaw, p.stick = (0.0, 2.5), 0.0, {0: (0.0, 1.0), 1: (0.0, 0.0)}
+    v.until(lambda: not h.armed, 10, "back in the hall")
+    v.close()
+
+
+def test_on_a_screen():
+    v = Visit({"cube": CUBE % 600}, vr_=False)
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    h.go(h.shelf.worlds[0], h.house.arches[0])
+    v.until(lambda: h.mode == "away", 20, "the world has a window of its own")
+    v.until(lambda: h.mode == "house", 40, "and back")
+    check("nothing's wrong", h.report is None, h.report)
+    h.sit()
+    v.until(lambda: h.shut < 0.6, 5, "at the computer")
+    v.flat("hub_flat")
+    h.desk.app.wants = "leave"
+    v.until(lambda: not h.seated, 5, "and up again")
+    h.at, h.yaw, h.choosing = (-9.2, 0.0), 270.0, True
+    v.until(lambda: h.me.pose is not None, 30, "in the mirror")
+    v.flat("hub_flat_mirror")
+    h.choosing, h.at, h.yaw = False, (0.0, -4.95), 180.0
+    h._in()
+    g = h.store
+    v.until(lambda: g.up(2) >= 1.0 and h.shut == 0, 10, "the armoury")
+    to = g.lies(next(s for s in g.slots if s.kind == "rifle" and s.rack == 3))[:3, 3]
+    h.at = float(to[0] * 0.6), float(to[2] * 0.6)
+    to = to - (h.at[0], h.high, h.at[1])
+    h.yaw, h.pitch = math.degrees(math.atan2(to[0], to[2])), math.degrees(math.asin(to[1] / np.linalg.norm(to)))
+    v.until(lambda: g.sight is not None and g.sight.kind == "rifle", 5, "a rifle's looked at")
+    g.take(g.sight, 1, np.eye(4))
+    h.at, h.yaw, h.pitch = (0.0, 1.0), 180.0, 0.0
+    v.flat("hub_flat_armoury")
+    v.close()
+
+
+if __name__ == "__main__":
+    tests = {k: t for k, t in list(globals().items()) if k.startswith("test_")}
+    for name in sys.argv[1:] or tests:
+        t = time.perf_counter()
+        try:
+            tests[name]()
+        except Exception:  # noqa: BLE001
+            failures.append(name)
+            traceback.print_exc()
+        print(f"-- {name}  {time.perf_counter() - t:.0f}s", flush=True)
+    shutil.rmtree(KEPT, ignore_errors=True)
+    print("FAILED: " + ", ".join(failures) if failures else "all hub tests passed")
+    sys.exit(bool(failures))
