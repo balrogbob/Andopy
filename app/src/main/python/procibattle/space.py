@@ -283,26 +283,54 @@ class SpaceSky:
             out[near] += col * (gas * fall * dark * nb["strength"] * 0.9)[:, None]
         return out
 
+    # cells: how many pixels apart; density; how wide (pixels); how bright
+    _LAYERS = (3.0, 0.5, 0.55, 80.0), (9.0, 0.45, 0.75, 180.0), (30.0, 0.6, 1.1, 255.0)
+
+    def _in_cells(self, cell, k, layer, lat=None):
+        """The star in each of these cells: (whether there's one, the way to it, how bright it is, its colour)."""
+        density, hot = self._LAYERS[layer][1], self.p.get("hot", False)
+        h = _hash3(cell, self.salt * 7 + layer)
+        jit = np.stack([_rand(h, 1), _rand(h, 2), _rand(h, 3)], -1) * 0.6 + 0.2
+        c = _unit((cell + jit) / k)
+        if lat is None:
+            lat = np.exp(-((c @ self.plane) / 0.14) ** 2)
+        dens = density * self.p["stars"] * (0.55 + 1.2 * lat) if layer < 2 else density * self.p["stars"] ** 0.5
+        live = _rand(h, 0) < np.minimum(dens, 0.95)
+        f = c * k - cell
+        live &= np.all((f > 0.15) & (f < 0.85), -1)
+        temp = 2800.0 + _rand(h, 5) ** (0.6 if hot else 1.6) * (26000.0 if hot else 12000.0)
+        return live, c, _rand(h, 4) ** (2.5 if layer < 2 else 4.0), blackbody(temp)
+
+    def points(self, width=1024, least=0.0):
+        """The stars of panorama(width) themselves, to draw as sharp as the screen is: an n x 6 array of the way to
+        each and its colour (0..255, dimmed by how bright it is), the brightest first. least: leaves out those whose
+        colour's all below that. Draw them over panorama(width, stars=False)."""
+        px, out = 2.0 * math.pi / width, []
+        for layer, (cells, _, _, gain) in enumerate(self._LAYERS):
+            k = 1.0 / (px * cells)
+            n = int(math.ceil(k)) + 1
+            g = np.arange(-n, n)
+            yz = np.stack(np.meshgrid(g, g, indexing="ij"), -1).reshape(-1, 2)
+            flat = ((yz + 0.5) ** 2).sum(-1)
+            for x in g:                                  # those the sky goes through
+                near = np.abs(np.sqrt(flat + (x + 0.5) ** 2) - k) < 0.88
+                cell = np.concatenate([np.full((int(near.sum()), 1), x), yz[near]], 1).astype(np.int64)
+                if len(cell):
+                    live, c, mag, col = self._in_cells(cell, k, layer)
+                    out.append(np.concatenate([c, col * (mag * gain / 255.0)[:, None]], 1)[live])
+        out = np.concatenate(out)
+        bright = out[:, 3:].max(1)
+        out = out[np.argsort(-bright, kind="stable")]
+        return out[:int((bright >= least).sum())].astype(np.float32)
+
     def _stars(self, d, lat, px):
         """Three layers of stars; each star is a soft dot some pixels across."""
         out = np.zeros(d.shape[:-1] + (3,))
-        hot = self.p.get("hot", False)
-        for layer, (cells, density, size, gain) in enumerate(((3.0, 0.5, 0.55, 80.0), (9.0, 0.45, 0.75, 180.0),
-                                                                (30.0, 0.6, 1.1, 255.0))):
+        for layer, (cells, _, size, gain) in enumerate(self._LAYERS):
             k = 1.0 / (px * cells)
-            cell = np.floor(d * k).astype(np.int64)
-            h = _hash3(cell, self.salt * 7 + layer)
-            dens = density * self.p["stars"] * (0.55 + 1.2 * lat) if layer < 2 else density * self.p["stars"] ** 0.5
-            live = _rand(h, 0) < np.minimum(dens, 0.95)
-            jit = np.stack([_rand(h, 1), _rand(h, 2), _rand(h, 3)], -1) * 0.6 + 0.2
-            c = _unit((cell + jit) / k)
-            f = c * k - cell
-            live &= np.all((f > 0.15) & (f < 0.85), -1)
+            live, c, mag, col = self._in_cells(np.floor(d * k).astype(np.int64), k, layer, lat)
             ang = np.linalg.norm(d - c, axis=-1)
-            mag = _rand(h, 4) ** (2.5 if layer < 2 else 4.0)
             spot = np.exp(-(ang / (px * size * (0.6 + 0.8 * mag))) ** 2)
-            temp = 2800.0 + _rand(h, 5) ** (0.6 if hot else 1.6) * (26000.0 if hot else 12000.0)
-            col = blackbody(temp)
             out += col * (spot * mag * live * gain / 255.0)[..., None]
             if layer == 2:  # the brightest get a halo
                 out += col * (np.exp(-(ang / (px * 5.0)) ** 2) * (mag > 0.6) * live * 0.25)[..., None]
@@ -334,14 +362,14 @@ class SpaceSky:
             out += col * glare[..., None] + (np.array([255.0, 255.0, 250.0]) * 1.5 - col) * disc[..., None]
         return out
 
-    def colour(self, d, px=None):
+    def colour(self, d, px=None, stars=True):
         """Sky colour (float RGB 0..255) for unit directions d; px is a pixel's size in
-        radians (stars are drawn a few pixels across)."""
+        radians (stars are drawn a few pixels across); stars: whether to draw them (see points)."""
         d = _unit(d)
         px = px if px is not None else 0.003
         band, lat = self._band(d)
         out = np.array(self.p["tint"], dtype=float) + band + self._nebulae(d) + self._galaxies(d)
-        out = out + self._stars(d, lat, px) + self._bright(d, px)
+        out = out + (self._stars(d, lat, px) if stars else 0.0) + self._bright(d, px)
         return np.clip(out, 0.0, 255.0)
 
     # ---- output (as procibattle.sky)
@@ -358,9 +386,9 @@ class SpaceSky:
         from .sky import FACES
         return {name: self.face(name, size) for name in FACES}
 
-    def panorama(self, width=1024):
+    def panorama(self, width=1024, stars=True):
         """An equirectangular image, width x width/2, like sky.Sky.panorama."""
-        return self.colour(equirect_dirs(width), 2.0 * math.pi / width).astype(np.uint8)
+        return self.colour(equirect_dirs(width), 2.0 * math.pi / width, stars).astype(np.uint8)
 
     def lighting(self):
         """sun_dir (towards the light), sun_colour, sun_intensity, ambient, clear_colour

@@ -567,6 +567,16 @@ def test_aim_follows_the_head():
                 yield
             check("it turns with the head", abs(me["yaw"] - start - 25) < 0.5, (speed, me["yaw"] - start))
             check("up as well", abs(me["pitch"] - 12) < 0.5, (speed, me["pitch"]))
+            head.stick[1], turned = (0.6, 0.0), []
+            for _ in range(8):
+                yield
+                turned.append(me["yaw"])
+            head.stick[1] = (0.0, 0.0)
+            for _ in range(8):
+                yield
+            check("the stick turns it smoothly", all(0 < b - a < 8 for a, b in zip(turned[2:], turned[3:])), turned)
+            start = me["yaw"] - 25
+            vr.settings()["steps"] = True
             head.stick[1] = (1.0, 0.0)
             for _ in range(8):
                 yield
@@ -576,6 +586,7 @@ def test_aim_follows_the_head():
             for _ in range(8):
                 yield
             check("a game may turn them itself", abs(me["yaw"] - start - 175 - stereo.STEP) < 1.0, me["yaw"] - start)
+            vr.settings()["steps"] = False
 
         play(view, steps(), draw)
 

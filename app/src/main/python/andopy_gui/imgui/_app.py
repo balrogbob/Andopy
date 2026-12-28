@@ -226,6 +226,9 @@ class Renderer:
         if pads is not None:
             pads.draw()         # the pointer a gamepad moves
         awards.announce(self.io.delta_time)
+        stage = getattr(self.view, "_vr", None)
+        if stage is not None and stage.asking:
+            stage.ask()         # (the way out of a headset)
         b.render()
         if scene.through is not None:                    # (in a headset: it's for the glasses, not the world)
             scene.through.flat(lib.aim_renderer_draw)

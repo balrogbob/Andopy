@@ -10468,12 +10468,13 @@ def test_voyage_in_a_headset():
     check("headset: the lever ahead casts off, and she goes", seen.get("away", [0, 0])[0] == ["throttle", "wheel"] and
           seen["away"][1] > 0.4, seen.get("away"))
     a = seen.get("acts", {})
-    check("headset: turned to the right, she yaws", a.get("turn", (0, 0, 0))[1] > 0.3 and abs(a["turn"][2]) < 0.1, a)
+    check("headset: turned to the right, she yaws right", a.get("turn", (0, 0, 0))[1] < -0.3 and
+          abs(a["turn"][2]) < 0.1, a)
     check("headset: shifted, she banks", a.get("shift", (0, 0, 0))[2] > 0.5 and abs(a["shift"][1]) < 0.1, a)
     check("headset: pulled, her nose comes up; pushed, it goes down",
           a.get("pull", (0, ))[0] > 0.5 and a.get("push", (0, ))[0] < -0.5, a)
     check("headset: let be, she's still", max(map(abs, a.get("still", (1, )))) < 0.05, a)
-    check("headset: or the other way about", seen.get("swapped", (0, 1, 0))[1] == 0 and seen["swapped"][2] > 0.3,
+    check("headset: or the other way about", seen.get("swapped", (0, 1, 0))[1] == 0 and seen["swapped"][2] < -0.3,
           seen.get("swapped"))
     check("headset: the trigger's the guns', or the beam's", seen.get("fire") == (True, False) and
           seen.get("beam") == (False, True), (seen.get("fire"), seen.get("beam")))
@@ -10515,14 +10516,18 @@ def test_voyage_headset_on_foot():
                 seen[yaw] = s.world.armed, float(aim @ want), float(up @ np.array(L_up(game)))
                 yield f"headset_foot{yaw}"
             seen["kind"], seen["hands"] = s.world.kind, [h.shown for h in s.hands]
-            head.stick[1] = (1.0, 0.0)
-            was = s.world.base
-            for _ in range(3):
-                yield
-            head.stick[1] = (0.0, 0.0)
-            for _ in range(8):
-                yield
-            seen["step"] = (was - s.world.base + 180) % 360 - 180
+            for steps in (True, False):
+                vr.settings()["steps"] = steps
+                head.stick[1] = (1.0, 0.0)
+                was, turned = s.world.base, []
+                for _ in range(6):
+                    yield
+                    turned.append((was - s.world.base + 180) % 360 - 180)
+                head.stick[1] = (0.0, 0.0)
+                for _ in range(8):
+                    yield
+                seen["step" if steps else "smooth"] = (was - s.world.base + 180) % 360 - 180
+                seen["by"] = turned
             at = L.p
             head.stick[0] = (0.0, 1.0)
             for _ in range(15):
@@ -10544,6 +10549,8 @@ def test_voyage_headset_on_foot():
           all(seen.get(k, (0, 0, 0))[0] == 1 and seen[k][1] > 0.998 for k in (0, 25)), seen)
     check("headset, on foot: with arms of their own", seen.get("hands") == [False, False], seen.get("hands"))
     check("headset, on foot: a push of the stick's a step round", abs(abs(seen.get("step", 0)) - 30) < 1, seen)
+    check("headset, on foot: or smoothly, as long as it's held", seen["smooth"] > 5 and
+          all(0 < b - a < 8 for a, b in zip(seen["by"][1:], seen["by"][2:])), seen)
     check("headset, on foot: ahead's where they look", seen.get("walks", (0, 0))[0] > 0.9 and seen["walks"][1] > 0.3,
           seen.get("walks"))
 
@@ -10576,6 +10583,221 @@ def _hold(game, head, side, bar):
     head.squeeze[side] = 1.0
     for _ in range(3):
         yield
+
+
+def _eyes(head):
+    """What a pretend headset's two eyes were last given: [(height, width, 3) floats], from the bottom row up."""
+    from andopy_gui.gl import gles as g
+    out, fbo = [], g.glGenFramebuffers(1)
+    for t, (w, h) in zip(head.textures, head.sizes):
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, fbo)
+        g.glFramebufferTexture2D(g.GL_FRAMEBUFFER, g.GL_COLOR_ATTACHMENT0, g.GL_TEXTURE_2D, t.id, 0)
+        a = np.zeros((h, w, 4), np.uint8)
+        g.glReadPixels(0, 0, w, h, g.GL_RGBA, g.GL_UNSIGNED_BYTE, a)
+        out.append(a[:, :, :3].astype(float))
+    g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
+    g.glDeleteFramebuffers(1, [fbo])
+    return out
+
+
+def test_voyage_ways():
+    """What's steered to the right goes to the right of the picture, by mouse and keys and by the wheel in a headset;
+    there, both eyes see planets, a menu leaves the world where it is, and in a dock you can get up and walk about."""
+    from andopy_gui import imgui, vr
+    from andopy_gui.maker import cosmos_helm as H
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        head, kept = vr.Pretend(size=(480, 480)), dict(vr.settings())
+
+        def went(steer, frames=10):
+            """Where what was ahead, and overhead, has gone in the picture: right and up."""
+            s = game.sc.ship
+            s.spin, game.aim = (0.0, 0.0, 0.0), [0.0, 0.0]
+            a, t = np.array(s.ahead), np.array(s.top)
+            for _ in range(frames):
+                steer()
+                yield
+            m = game.pic.look.view[:3, :3]
+            return m @ a, m @ t
+
+        def by_mouse():
+            game._turning = lambda: (0.05, 0.0)
+
+        def by_key():
+            ctl.axis = lambda lo, hi: 1.0 if hi == ("e", ) else type(ctl).axis(ctl, lo, hi)
+        try:
+            # ---- in a dock, up from the seat and back
+            vr.settings().update(inside=True, helm=True, swapped=False, glasses=43)
+            s = vr.start(view, head, samples=1)
+            for _ in range(4):
+                yield
+            seen["parked"] = game.parked, game.mode
+            from procibattle import skirmish
+            p, made = game.u.places[game.u.you.place], game.hull_of()
+            seen["feet"] = game.sc.inside(p, game.sc.ship.at)[1] + made.foot + skirmish.SHAPES[p.kind]["bay"][1] / 2
+            ctl.tapped.add("u")
+            for _ in range(2):
+                yield
+            ctl.tapped.add("u")
+            yield from _until(lambda: game.mode == "aboard" and game.then is None, 60)
+            yield from _made(game, 300)
+            seen["up"] = game.mode, game.parked, s.world.kind
+            at = game.deck.at
+            game._moves = lambda: (0.0, -1.0)
+            for _ in range(10):
+                yield
+            del game._moves
+            seen["walked"] = math.dist(at, game.deck.at)
+            yield "ways_aboard"
+            # ---- a menu, and the head turned
+            game.open("Map")
+            for _ in range(3):
+                yield
+            before = game.pic.look.view[:3, :3].copy()
+            head.head = vr.Pose((0, 0, 0), vr.turned(30.0))
+            for _ in range(4):
+                yield
+            after = game.pic.look.view[:3, :3]
+            turn = after @ before.T                              # (what was ahead goes to the right as you look left)
+            seen["menu"] = math.degrees(math.atan2(*(turn @ np.array([0.0, 0.0, -1.0]))[[0, 2]] * (1, -1)))
+            game.shut()
+            for _ in range(12):
+                yield
+            still = game.pic.look.view[:3, :3] @ after.T
+            seen["shut"] = math.degrees(math.acos(min(1.0, (np.trace(still) - 1) / 2)))
+            head.head = vr.Pose()
+            way = game.deck.inn.way_out
+            game.deck.at = way
+            yield
+            seen["door"] = game._to_use_inside()
+            game._use_inside(next(q for q in game.deck.spots if q.what == "helm"))
+            yield
+            seen["down"] = game.mode, game.parked
+            # ---- a planet, for both eyes
+            game._leave()
+            for _ in range(3):
+                yield
+            sc, ship = game.sc, game.sc.ship
+            b = max(sc.space.bodies[1:], key=lambda b: b.true)
+            sc.movers.clear()                                    # (with the sun behind you)
+            way = np.subtract(sc.space.bodies[0].at, b.at) + (0.0, 0.3 * math.dist(sc.space.bodies[0].at, b.at), 0.0)
+            ship.at = b.above(tuple(way / np.linalg.norm(way)), b.small * 5.0)
+            ship.vel, ship.spin = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+            look = np.asarray(sc.space.look(ship.at, b.at))
+            from procibattle import deepspace as ds
+            ship.q = ds.facing(tuple(look / np.linalg.norm(look)))
+            ship.sense()
+            game.free = [0.0, 0.0]
+            yield from _made(game, 300)
+            for _ in range(3):
+                yield
+            with_it = _eyes(head)
+            sky, game.pic._sky = game.pic._sky, lambda look, near: None      # (and as it'd be without what's far off)
+            for _ in range(2):
+                yield
+            game.pic._sky = sky
+            seen["eyes"] = [float((abs(a - b).max(2) > 25)[230:330].mean()) for a, b in zip(with_it, _eyes(head))]
+            yield "ways_planet"
+            # ---- the wheel
+            helm = game.helm
+            bars = helm.grips()
+            i = min((0, 1), key=lambda i: bars["wheel", i][0, 3])
+            p = bars["wheel", i][:3, 3]
+
+            def to(q, squeeze):
+                head.grip[1] = head.aim[1] = vr.Pose(H.FLIP[:3, :3] @ q, np.eye(3))
+                head.squeeze[1] = squeeze
+            for k in (0.0, 0.0, 1.0, 1.0):
+                to(p, k)
+                yield
+            seen["wheel"], _ = yield from went(lambda: to(p + (0.0, -0.09, 0.0), 1.0), 25)
+            vr.settings()["swapped"] = True
+            to(p, 1.0)
+            for _ in range(20):
+                yield
+            _, seen["bank"] = yield from went(lambda: to(p + (0.0, -0.09, 0.0), 1.0), 25)
+            # ---- Menu held down: the way out
+            to(p, 0.0)
+            spots, saved, press = {}, [], imgui.button
+
+            def button(name, *a):
+                hit = press(name, *a)
+                spots[name] = np.add(tuple(imgui.get_item_rect_min()), tuple(imgui.get_item_rect_max())) / 2
+                return hit
+            imgui.button, was, game.save = button, game.save, lambda: saved.append(1)
+            for n in range(2):                                   # (a short press after it's up: no, go on)
+                head.buttons[0] = {"menu"}
+                yield from _until(lambda: s.asking, 5)
+                head.buttons[0] = set()
+                for _ in range(3):
+                    yield
+                seen["asks", n] = s.asking, game.state
+                if n == 0:
+                    yield "ways_out"
+                    head.buttons[0] = {"menu"}
+                    yield
+                    head.buttons[0] = set()
+                    for _ in range(3):
+                        yield
+                    seen["goes on"] = s.asking, game.state
+            x, y = spots["Save, and quit"]
+            w, h = s.size
+            q = s.menu.at @ np.array([(x / w - 0.5) * s.menu.wide, (0.5 - y / h) * s.menu.wide * h / w, 0.0, 1.0])
+            hand = np.array((0.2, -0.3, -0.3))
+            z = -(q[:3] - hand) / np.linalg.norm(q[:3] - hand)
+            a = np.cross((0.0, 1.0, 0.0), z)
+            a /= np.linalg.norm(a)
+            head.grip[1] = head.aim[1] = vr.Pose(hand, np.column_stack([a, np.cross(z, a), z]))
+            for _ in range(3):
+                yield
+            real, s.quit = s.quit, lambda: seen.update(quits=True)
+            head.trigger[1] = 1.0
+            for _ in range(2):
+                yield
+            head.trigger[1] = 0.0
+            for _ in range(3):
+                yield
+            real()
+            seen["ended"], s.quitting = (s.quitting, len(saved)), False
+            imgui.button, game.save = press, was
+            vr.stop(view)
+            yield
+            # ---- and with no headset
+            for v in ("cockpit", "chase"):
+                game.view = v
+                yield
+                seen[v, "mouse"], _ = yield from went(by_mouse)
+                del game._turning
+                _, seen[v, "key"] = yield from went(by_key)
+                del ctl.axis
+                yield
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+        yield "ways"
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("ways: up from the seat in a dock, and about the ship", seen["parked"] == (True, "fly") and
+          seen["up"] == ("aboard", True, "inside") and seen["walked"] > 0.3, seen)
+    check("ways: out by the door, or back in the seat", seen["door"] == "out" and seen["down"] == ("fly", True), seen)
+    check("ways: the world stays where it is with a menu up", abs(seen["menu"] - 30) < 2, seen["menu"])
+    check("ways: and when it's shut", seen["shut"] < 3, seen["shut"])
+    a, b = seen["eyes"]
+    check("ways: your ship's feet are on the deck", 0 <= seen["feet"] < 0.08, seen["feet"])
+    check("ways: both eyes see a planet", min(a, b) > 0.05 and abs(a - b) < 0.25 * max(a, b), seen["eyes"])
+    # (steered right, what was ahead goes left; banked right, what was up leans left)
+    check("ways: the wheel turned right goes right", seen["wheel"][0] < -0.02, seen["wheel"])
+    check("ways: Menu held down is the way out", seen["asks", 0] == seen["asks", 1] == (True, "play") and
+          seen["goes on"] == (False, "play"), seen)
+    check("ways: saved, and quit", seen.get("quits") and seen["ended"] == (True, 1), seen.get("ended"))
+    check("ways: or banks right", seen["bank"][0] < -0.02, seen["bank"])
+    for v in ("cockpit", "chase"):
+        check(f"ways: so does the mouse, {v}", seen[v, "mouse"][0] < -0.02, seen[v, "mouse"])
+        check(f"ways: and the key that rolls right, {v}", seen[v, "key"][0] < -0.02, seen[v, "key"])
 
 
 def test_voyage_headset_mech():

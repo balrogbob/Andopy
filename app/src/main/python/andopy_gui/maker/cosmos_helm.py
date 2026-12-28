@@ -80,6 +80,9 @@ class Helm:
         """What the hands do; before the game reads its keys."""
         g = self.game
         stage = vr.stage(g.gl)
+        if stage is not None:
+            going = g.state not in ("title", "loading") and g.u is not None and not g.committed
+            stage.leaving = g.save if going else None
         self.stage = stage if stage is not None and stage.world.on and stage.world.want else None
         if self.stage is None:
             if stage is not None:
@@ -302,9 +305,9 @@ class Helm:
         if not self.fly:
             return
         s, w = self.stage, self.wheel
-        yaw, roll = _share(w["turn"], 0.95), _share(-w["shift"], 0.045)
+        yaw, roll = -_share(w["turn"], 0.95), _share(-w["shift"], 0.045)        # (her +X is to the left)
         if vr.settings().get("swapped"):
-            yaw, roll = roll, yaw
+            yaw, roll = -roll, yaw
         turn = -_share(w["push"], 0.062), yaw, roll
         a["turn"] = tuple(max(-1.0, min(1.0, u + v)) for u, v in zip(a["turn"], turn))
         x, y, z = a["thrust"]
@@ -540,4 +543,7 @@ def options(game):
         changed, on = imgui.checkbox(words, bool(now.get(name, usual)))
         if changed:
             vr.keep(**{name: on})
-    imgui.text_disabled("Hold Menu and press B for the big screen, or to come back in.")
+    vr.likes()
+    imgui.text_disabled("Hold Menu for a moment for the way out, or with B for the big screen and back.")
+    if imgui.button("Quit" if s.leaving is None else "Save, and quit"):
+        vr.quit(game.gl)

@@ -5,13 +5,14 @@ the hands' controllers are a gamepad, and pointing at the picture (or touching i
 
     left hand: stick, X, Y, trigger (LT), grip (LB), stick press (LS)       right hand: the same, A, B, RT, RB, RS
     Menu: Start as it's let go; while it's held, the right stick is the d-pad and A is Select
+    Menu held for a second: the way out (quit, the big screen, or back to the PC's window)
 
 In menus, and in games that know nothing of gamepads, the trigger presses what the hand points at. In play, a game
 that does know them has every stick and button to itself; one played with a pointer (strategy) has the hand for it, the
 left stick for the wheel and the right one to pan. A real gamepad works too, in place of the hands or with them.
 
 A 3D game's world is all round you; Menu + B puts it on the screen, and again steps back in. Its HUD is on glasses, in
-play, and its menus are on a screen in front of you. On foot, you aim by looking and the right stick turns you by steps
+play, and its menus are on a screen in front of you. On foot, you aim by looking and the right stick turns you
 (andopy_gui.stereo has how, and what a game may say about it).
 
     ANDOPY_VR=1 andopy run game.py        (or "andopy run --vr game.py"; ANDOPY_VR=pretend needs no headset)
@@ -34,6 +35,9 @@ Places are in metres, in the seat's space: x right, y up, z back, from where the
     stage.hands[0], stage.hands[1]        # left and right: grip and aim Poses, trigger, squeeze, stick, held, pressed
     hand.busy = True                      # this frame it's holding something of the game's: no gamepad buttons from it
     stage.hands[1].buzz(0.5, 0.03)        # how hard, how long
+    stage.leaving = game.save             # called before the player quits from in there; vr.quit(view) does it too
+
+vr.keep(glasses=43) is how much of the view (degrees, top to bottom) a game's HUD takes: a lens blurs farther out.
 """
 
 import ctypes
@@ -49,8 +53,8 @@ import numpy as np
 from andopy_gui import _platform, gamepad, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
-__all__ = ["start", "stage", "stop", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye", "Stage",
-           "Pretend", "XrError"]
+__all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
+           "Stage", "Pretend", "XrError"]
 
 FINGER = -78                                             # the hand's finger on the touch layer
 CANVAS = (1280, 800)
@@ -60,6 +64,7 @@ PAD_NAMES = {                                            # what the hands' butto
     "up": "Menu + right stick up", "down": "Menu + right stick down", "left": "Menu + right stick left",
     "right": "Menu + right stick right", "pointer": "Trigger"
 }
+LONG = 0.9                                               # seconds the menu button's held for the way out
 why = ""                                                 # why start() gave None
 
 
@@ -629,6 +634,10 @@ class Stage:
         self.canvas, self.size = None, canvas            # size: what the game sees of it; the rest's to its right
         self.strip = self._strip = 0                     # so many pixels more, for panels of a world's own (more)
         self.more = []                                   # Panels in a game's world, with its glasses: it fills this
+        self.asking = False                              # whether the way out's up: Menu, held down (ask())
+        self.leaving = None                              # called before the game's quit from there: to save it
+        self.quitting = False
+        self.took = 0.0                                  # seconds the last frame took
         self._was_scale = view.__dict__.get("_scale")
         view._scale = lambda: scale
         self.resize(*canvas)
@@ -675,7 +684,7 @@ class Stage:
     def _step(self, c, draw, shot):
         g, now = self._g, time.perf_counter()
         dt = 0.0 if self._t is None else now - self._t
-        self._now = now
+        self._now, self.took = now, dt
         if self.strip != self._strip:
             self.resize(*self.size)
         self._t, self.time, self.period, self.floor = now, c.time, c.period or 1 / 72, c.floor or self.floor
@@ -719,6 +728,8 @@ class Stage:
             keep = draw(f)
         finally:
             inside = self.world.finish()
+        if self.quitting:
+            keep = False
         if getattr(self.view, "_vr", None) is not self:  # (it was switched off in there)
             self.world._empty()
             return keep
@@ -755,7 +766,7 @@ class Stage:
         """The screen for a game's menus while its world's all round: where the player looks when they come up."""
         pads = gamepad.layer(self.view)
         self._plays = self._plays or pads.playing        # (a game that never says it's played has only the one way)
-        menus = self.world.on and self._plays and not pads.playing
+        menus = self.world.on and (self._plays and not pads.playing or self.asking)
         if menus and not self._menus:
             ahead = -self.head.R[:, 2]
             yaw = math.degrees(math.atan2(-ahead[0], -ahead[2]))
@@ -779,7 +790,7 @@ class Stage:
             return [self.big] if self.big.shown else []
         if self._menus:
             return [self.menu]
-        self.glasses.wide = 4.0 * math.tan(math.radians(stereo.FOV / 2)) * self.size[0] / self.size[1]
+        self.glasses.wide = 4.0 * math.tan(math.radians(self.world.fov / 2)) * self.size[0] / self.size[1]
         return [self.glasses] + [p for p in self.more if p.shown]
 
     def _at(self, p):
@@ -873,7 +884,7 @@ class Stage:
         """Whether a game that knows gamepads is being played on the big screen: then sticks, triggers and grips are its
         own wherever the hands point."""
         pads = gamepad.layer(self.view)
-        return self.panels is None and pads.playing and not pads.pointer_play
+        return self.panels is None and pads.playing and not pads.pointer_play and not self.asking
 
     def _pad(self):
         """The hands, as a gamepad (PAD_NAMES has what's what), together with a real one if there is one."""
@@ -881,6 +892,9 @@ class Stage:
             max(gamepad.plugged(self.view), key=gamepad._busy, default=None)
         if not self.pad:
             return real
+        if self.asking:                                  # (the hands are for the way out)
+            self._chord({}, set())
+            return gamepad.State(name="VR hands", names=PAD_NAMES)
         axes, held = {}, set()
         flat, pointing = self._sole(), gamepad.layer(self.view).playing and self.panels is None
         for h, side, first, second in zip(self.hands, "lr", "xa", "yb"):
@@ -928,13 +942,56 @@ class Stage:
             if step and not self._stepped:
                 self.step_in(not self.world.want)
             self._stepped = step
-            self._menu = was, used or bool(way) or step
+            used = used or bool(way) or step
+            if not used and now - was > LONG:            # held, and nothing with it: the way out
+                used, self.asking = True, not self.asking
+                for h in self.hands:
+                    if "menu" in h.held:
+                        h.buzz(0.6, 0.06)
+                if self.asking and getattr(self.view, "_imgui", None) is None:
+                    self.quit()                          # (there's nothing to ask it with)
+            self._menu = was, used
         else:
             if was is not None and not used:
-                self._start = now
+                if self.asking:
+                    self.asking = False
+                else:
+                    self._start = now
             self._menu = None, False
         if now - self._start < 0.12:
             held.add("start")
+
+    def quit(self):
+        """Ends the program, from the headset: the frame that's being drawn is the last."""
+        if not self.quitting:
+            self.quitting, self.asking = True, False
+            if self.leaving is not None:
+                self.leaving()
+
+    def ask(self):
+        """The way out, over whatever the game has drawn (imgui.Renderer.render does this)."""
+        from andopy_gui import imgui
+        w, h = self.size
+        em, F = imgui.get_font_size(), imgui.WindowFlags_
+        imgui.set_next_window_pos((w / 2, h / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(w * 0.7, em * 24), 0))
+        imgui.set_next_window_focus()
+        imgui.begin("In the headset###vrway", None, F.no_collapse | F.no_move | F.no_resize | F.no_saved_settings)
+        size = -1, em * 2.6
+        if imgui.button("Go on", size):
+            self.asking = False
+        if self.world.on or not self.world.want:
+            if imgui.button("Put it on the big screen" if self.world.want else "Step inside its world", size):
+                self.step_in(not self.world.want)
+                self.asking = False
+        if _platform.desktop() and imgui.button("Take the headset off: play on the PC's screen", size):
+            self.asking = False
+            stop(self.view)
+        if imgui.button("Quit" if self.leaving is None else "Save, and quit", size):
+            self.quit()
+        imgui.separator()
+        likes()
+        imgui.end()
 
     def step_in(self, inside=True):
         """Into a 3D game's world, or out of it to the big screen (Menu + B does it too). It's remembered."""
@@ -1249,6 +1306,22 @@ def keep(**what):
         pass
 
 
+def likes():
+    """What the player likes, to choose, in an ImGui window: a game's options may have it too."""
+    from andopy_gui import imgui
+    now = settings()
+    steps = bool(now.get("steps"))
+    imgui.text("The right stick turns you")
+    for name, on in (("smoothly", False), ("by steps", True)):
+        imgui.same_line()
+        if imgui.radio_button(name, steps == on) and steps != on:
+            keep(steps=on)
+    wide = float(now.get("glasses", stereo.FOV))
+    changed, wide = imgui.slider_float("How far out words go", wide, 32.0, 56.0, "%.0f")
+    if changed:
+        keep(glasses=round(wide))
+
+
 def wanted():
     """Whether this program was started for a headset: ANDOPY_VR is "1" ("pretend": one that isn't there)."""
     return os.environ.get("ANDOPY_VR", "").strip().lower() not in ("", "0", "no", "off", "false")
@@ -1296,6 +1369,13 @@ def stop(view):
     s = stage(view)
     if s is not None:
         s.close()
+
+
+def quit(view):
+    """Ends the program, if it's in a headset (it saves itself first, if it has said how: Stage.leaving)."""
+    s = stage(view)
+    if s is not None:
+        s.quit()
 
 
 def _maybe(view):

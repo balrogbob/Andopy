@@ -47,6 +47,7 @@ BUTTONS = {
     "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81),
     "l": (0.74, 0.38, 0.87, 0.56), "m": (0.55, 0.0, 0.68, 0.23)
 }
+LINE = 0.68                                              # in a headset: how far down what a key would do is, of 1
 NAMES = {
     "fly": {
         "a": "FIRE", "b": "BEAM", "c": "UP", "d": "DOWN", "e": "DRIVE", "f": "TARGET", "g": "AUTO", "h": "VIEW",
@@ -425,7 +426,23 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             s.tall = s.spec["long"] * 0.5
         elif made is not None and made.foot:
             s.tall = -float(made.foot) + 0.02
-        return getattr(s, "tall", s.spec["long"] * 0.13 + 0.8)
+        if hasattr(s, "tall"):
+            return s.tall
+        s.guess = s.spec["long"] * 0.13 + 0.8  # (till her hull's been made: see _settles)
+        return s.guess
+
+    def _settles(self):
+        """She was stood where she is before anybody knew how long her legs are: now they do."""
+        s = self.sc.ship
+        was = getattr(s, "guess", None)
+        if was is None or not getattr(self.hull_of(), "foot", None):
+            return
+        s.guess, p = None, self.u.places.get(self.u.you.place)
+        if self.parked and p is not None and p.dock and s.spec["size"] in "SM" or s.landed:
+            s.at = self.sc.space.move(s.at, mul(s.top, self._tall() - was))
+            s.sense()
+            if s.landed:
+                self.u.you.at = s.at
 
     # ------------------------------------------------------------------ parked, and getting about
     def _pad(self, land, p):
@@ -1018,7 +1035,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 return
             if rise > 0 or c.tap("space"):
                 self._dim(self._leave)
-            elif c.tap("f", "u", "e") or "i" in self.hits:
+            elif c.tap("u"):
+                self._aboard()
+            elif c.tap("f", "e") or "i" in self.hits:
                 if self.sea_over() > 2.5:
                     self.say("Too deep to step out")
                     self.sound("ui_error", 0.3)
@@ -1040,7 +1059,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         k = 0.0 if n < 0.04 else ((n - 0.04) / 0.96)**1.35 / n
         roll = c.axis(("q", ), ("e", ))
         a = self.acts
-        a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, self.aim[0] * k, roll),
+        # (a ship's own +X is to the left of whoever sits in it: what's right to them is less than nothing to her)
+        a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, -self.aim[0] * k, -roll),
                  boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
                  scan=self._scope_step(dt) or c.down("h"), missile=c.tap("g") or "j" in self.hits)
         self.helm.feed(a)
@@ -1682,6 +1702,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _live(self, dt):
         a, sc, u = self.acts, self.sc, self.u
         self.slow += dt
+        self._settles()
         if self.mode == "foot":
             sc.step(dt)
             L = self.land
@@ -2352,7 +2373,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         dl = imgui.get_background_draw_list()
         self.helm.page(dl)
         w, h = f.width, f.height
-        k = max(0.8, min(2.4, min(w, h) / 620))
+        k = max(0.8, min(2.4, min(w, h) / 620)) * (1.12 if self.helm.stage is not None else 1.0)
         if self.black > 0 or self.fade > 0:
             dl.add_rect_filled((0, 0), (w, h), hud.col((2, 4, 8), max(self.black, self.fade)))
             if self.wait and self.black > 0.5:
@@ -2413,6 +2434,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.ctl.touch:
                 y = max(y, (170 if self.mode == "fly" else 112) * k)
             y = max(y, awards.room(h) + 26 * k)
+            if self.helm.stage is not None:              # (in a headset: under what a key would do, not overhead)
+                y = h * LINE + 42 * k
             dl.add_rect_filled((w / 2 - wide, y - 24 * k), (w / 2 + wide, y + len(rows) * 18 * k + 2 * k),
                                hud.col((6, 12, 20), 0.62 * min(1.0, t)), 8)
             hud.text(dl, (w / 2, y - 11 * k), BLUE, who, 13 * k, centre=True, alpha=min(1.0, t))
@@ -2448,7 +2471,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """What a key would do now, along the bottom."""
         size = 15 * k
         tw = imgui.calc_text_size(text)[0] * size / max(1.0, imgui.get_font_size())
-        x, y = self.shape[0] / 2, self.shape[1] * (0.90 if not self.ctl.touch else 0.76)
+        x, y = self.shape[0] / 2, self.shape[1] * (LINE if self.helm.stage else 0.90 if not self.ctl.touch else 0.76)
         dl.add_rect_filled((x - tw / 2 - 12 * k, y - 13 * k), (x + tw / 2 + 12 * k, y + 13 * k),
                            hud.col((6, 12, 20), 0.6), 7)
         hud.text(dl, (x, y), colour, text, size, centre=True)
@@ -2530,6 +2553,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             go, out = self.press("r", "R", "UP"), self.press("f", "F", "USE")
             big = p is not None and p.dock
             leave = f"{out}: get out      " if self.sea_over() <= 2.5 else ""
+            if self.helm.fly:
+                leave += "Stand up: walk about her      "
+            elif not self.ctl.touch and not self.ctl.pads.active:
+                leave += "U: stand up      "
             self.prompt(
                 dl, f"{go}: {'cast off' if big else 'take off'}      {leave}"
                 f"{self._ahead_words()}"

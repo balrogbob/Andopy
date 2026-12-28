@@ -377,7 +377,7 @@ out vec4 frag;
     vec3 through = vec3(1.0), glow = vec3(0.0);
     if (under > 0.0) {
         glow = sunk(way, 1e6, through);
-        frag = vec4(film(sky_light(way, 1.0) * 1.6 * through + glow), 1.0);
+        frag = vec4(film(sky_light(way, 1.0) * 1.6 * through + glow), 0.0);
         return;
     }
     if (shown > 0.5 && thin > 0.0) {
@@ -393,8 +393,40 @@ out vec4 frag;
             }
         }
     }
-    c *= mix(1.0, clamp(edge, 0.0, 1.0), smoothstep(0.004, 0.10, dot(glow, vec3(0.33))));  // (no stars by day)
-    frag = vec4(film(c * through + glow), 1.0);
+    float day = smoothstep(0.004, 0.10, dot(glow, vec3(0.33)));                            // (no stars by day)
+    c *= mix(1.0, clamp(edge, 0.0, 1.0), day);
+    frag = vec4(film(c * through + glow), (1.0 - day) * dot(through, vec3(0.33)) * step(mu, disc));
+}
+"""
+
+# the stars themselves: as sharp as the screen, however sharp it is
+_STARS_VS = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 at;
+layout(location = 1) in vec3 colour;
+uniform mat4 view, projection;
+out vec3 v_colour;
+flat out float v_wide;
+void main() {
+    float much = max(colour.r, max(colour.g, colour.b));
+    float big = smoothstep(0.30, 1.0, much);
+    v_wide = 4.0 + 14.0 * big;                               // (the brightest have a glow)
+    v_colour = pow(colour / max(much, 1e-3), vec3(1.8)) * (0.06 + 1.4 * much);
+    gl_Position = projection * vec4(mat3(view) * at * 1e6, 1.0);
+    gl_PointSize = v_wide;
+}
+"""
+
+_STARS_FS = """#version 300 es
+precision highp float;
+in vec3 v_colour;
+flat in float v_wide;
+out vec4 frag;
+void main() {
+    float d = length(gl_PointCoord - 0.5) * v_wide;          // pixels
+    float big = (v_wide - 4.0) / 14.0, r = 2.0 * d / v_wide;
+    float glow = big * 0.30 * exp(-d * 0.55) * max(0.0, 1.0 - r * r);
+    frag = vec4(v_colour * (exp(-d * d / (0.8 + 1.4 * big)) + glow), 1.0);
 }
 """
 
@@ -1060,14 +1092,42 @@ class Sky:
     """The stars behind everything, the sun, and the air of the planet one's near."""
 
     def __init__(self, sky, width=2048):
-        """sky: a space.SpaceSky, or its panorama()."""
-        self.pixels = sky if isinstance(sky, np.ndarray) else sky.panorama(width)
-        self.stars = None
+        """sky: a space.SpaceSky, or its (panorama(), points()): the clouds of light, and the stars before them."""
+        if not isinstance(sky, tuple):
+            sky = sky.panorama(width, False), sky.points(2048, 2.5)
+        self.pixels, self.points = sky
+        self.stars = self.dots = None
+
+    def _dots(self, look):
+        """The stars: ways and no places, so that both eyes have them where they are."""
+        if self.dots is None:
+            self.dots, buffer = g.glGenVertexArrays(1), g.glGenBuffers(1)
+            a = np.array(self.points, np.float32)
+            a[:, 2] *= -1.0                              # (as _SKY_FS lays the picture out)
+            a[:, 3:] /= 255.0
+            g.glBindVertexArray(self.dots)
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, buffer)
+            g.glBufferData(g.GL_ARRAY_BUFFER, a, g.GL_STATIC_DRAW)
+            for loc in (0, 1):
+                g.glEnableVertexAttribArray(loc)
+                g.glVertexAttribPointer(loc, 3, g.GL_FLOAT, g.GL_FALSE, 24, 12 * loc)
+        s = _shared("stars", lambda: scene.Shader(_STARS_VS, _STARS_FS)).use()
+        s.set("view", look.view)
+        s.set("projection", look.projection(1.0, 1e7))
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE)
+        g.glBindVertexArray(self.dots)
+        g.glDrawArrays(g.GL_POINTS, 0, len(self.points))
+        g.glBindVertexArray(0)
 
     def draw(self, look, planet=None):
         """Goes first: it covers the whole picture."""
         g.glDepthMask(True)
+        g.glClearColor(0.0, 0.0, 0.0, 1.0)
         g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        self._dots(look)
         if self.stars is None:
             self.stars = scene.Texture(self.pixels, smooth=True, repeat=True, mipmaps=False)
         s = _shared("sky", lambda: scene.Shader(_ALL_VS, _SKY_FS)).use()
@@ -1084,8 +1144,8 @@ class Sky:
             s.set("sunlight", tuple(c * 2.6 for c in look.colour))
         self.stars.bind(0)
         s.set("stars", 0)
-        g.glDisable(g.GL_DEPTH_TEST)
-        g.glDepthMask(False)
+        g.glBlendFuncSeparate(g.GL_ONE, g.GL_SRC_ALPHA, g.GL_ZERO, g.GL_ONE)   # (as much of them as gets through)
         _screen().draw()
+        g.glDisable(g.GL_BLEND)
         g.glDepthMask(True)
         g.glEnable(g.GL_DEPTH_TEST)

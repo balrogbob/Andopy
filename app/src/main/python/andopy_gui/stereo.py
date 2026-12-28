@@ -9,7 +9,7 @@ what a game marks on its screen, and what it finds under a finger, are where the
 is says how the head goes with it:
 
     inside    the eyes of somebody on foot (its target is right in front of it): the player's own. The game's aim
-              follows the head, the right stick turns by steps, and the horizon stays level.
+              follows the head, the right stick turns it, and the horizon stays level.
     riding    a camera that banks (its up isn't always up): a cockpit, that carries the head along.
     outside   one that looks on from afar. Its yaw's kept, a little of its slope is taken away, and a wide battlefield
               is a model on a table: the farther away it looks from, the smaller the world.
@@ -31,9 +31,11 @@ from andopy_gui import scene
 
 __all__ = ["World", "wide"]
 
-FOV = 52.0                                               # the glasses': degrees from top to bottom
+FOV = 43.0                                               # the glasses': degrees from top to bottom, if the player
+                                                         # hasn't said (vr.settings' "glasses"): lenses blur farther out
 WIDE = 118.0                                             # what may be in view of either eye, with the head turning
-STEP = 30.0                                              # degrees a push of the stick turns
+STEP = 30.0                                              # degrees a push of the stick turns, by steps
+SWEEP = 140.0                                            # or a second, smoothly
 EASY = 25.0                                              # degrees of an outside camera's slope that are taken away
 
 _STATE = """glUseProgram glBindVertexArray glBindBuffer glBindBufferBase glBindBufferRange glBindTexture glActiveTexture
@@ -70,6 +72,11 @@ def wide(projection):
     k = 1 / math.tan(math.radians(WIDE / 2))
     m[0, 0], m[1, 1] = min(m[0, 0], k), min(m[1, 1], k)
     return m
+
+
+def _settings():
+    from andopy_gui import vr
+    return vr.settings()
 
 
 def _lens(m):
@@ -143,6 +150,7 @@ class World:
         self.armed = None                                # which hand has a weapon in it (carry()), 0 or 1
         self._arming = None                              # the same, for the frame that's being drawn
         self._swung, self._ready = [0.0, 0.0], [True, True]
+        self.fov, self._cut = FOV, False                 # the glasses'; whether the game has a scissor on
 
     # ------------------------------------------------------------------ a weapon in the hand
     def carry(self, side=1, swings=False):
@@ -255,7 +263,7 @@ class World:
         """What its projection_matrix() gives: the glasses' own, so that marks on them are where things are."""
         if self._where == "away" or not self._whole:
             return m
-        self.lens = scene.perspective(FOV, aspect, camera.near, camera.far)
+        self.lens = scene.perspective(self.fov, aspect, camera.near, camera.far)
         return self.lens
 
     # ------------------------------------------------------------------ the player's aim follows the head
@@ -264,7 +272,8 @@ class World:
         from andopy_gui import gamepad
         pads, head = gamepad.layer(self.stage.view), self.stage.head
         if not (self.on and self.kind == "inside" and self._raws is not None):
-            self.base = self._sent = None
+            self.base, self._sweep = None, 0.0
+            self._sent = self._saw = None
             return
         have, looks = self._raws, _yaw_of(-head.R[:, 2])
         if self.base is None:
@@ -272,8 +281,10 @@ class World:
         by = head.R if self.armed is None else self.stage.hands[self.armed].aim.R
         yaw, pitch = _yaw_of(-by[:, 2]), math.degrees(math.asin(max(-1.0, min(1.0, -by[1, 2]))))
         area = pads._look_area() if pads.playing and not pads.pointer_play else None
-        if area is None:                                 # nothing to turn it with: the seat goes where it turns to
-            self.base, self._sent = _wrap(have[0] - looks), None
+        if area is None:                                 # nothing to turn it with (a menu's up): the seat stays, but
+            if self._saw is not None and self._sent is None:             # for what the game turns them itself
+                self.base = _wrap(self.base + have[0] - self._saw[0])
+            self._sent, self._saw = None, have
             return
         s = pads._scale()
         if self._sent is not None:                       # how far a push of the look turned it: a game's own say
@@ -287,6 +298,9 @@ class World:
         if push:
             self.base, now = _wrap(self.base - push * STEP), _wrap(now - push * STEP)
             self._stick = 0
+        elif self._sweep:                                # (as fast as it's pushed, for as long)
+            by = self._sweep * SWEEP * min(0.05, self.stage.took)
+            self.base, now = _wrap(self.base - by), _wrap(now - by)
         off = _wrap(now - have[0]), pitch - have[1]
         if abs(off[0]) > 50.0 and not push and self._sent is not None and abs(self._sent[0]) < 1.0:
             self.base = _wrap(self.base + have[0] - self._saw[0])        # the game has turned them itself
@@ -297,13 +311,18 @@ class World:
         self._sent, self._saw = sent, have
 
     def stick(self, x):
-        """The right stick, while it's this that turns the player: a step for each push."""
+        """The right stick, while it's this that turns the player: smoothly, or a step for each push
+        (vr.settings' "steps")."""
+        if not _settings().get("steps"):
+            self._sweep = math.copysign(((abs(x) - 0.15) / 0.85)**1.5, x) if abs(x) > 0.15 else 0.0
+            return
+        self._sweep = 0.0
         way = 1 if x > 0.6 else -1 if x < -0.6 else 0 if abs(x) < 0.35 else self._held
         if way != self._held and way:
             self._stick = way
         self._held = way
 
-    _held = 0
+    _held, _sweep = 0, 0.0
 
     # ------------------------------------------------------------------ a frame
     _where, _whole, _cams = "canvas", True, 0
@@ -312,8 +331,9 @@ class World:
         """From here on the game draws. eyes: the two, or () if there's nothing to be seen."""
         self._eyes_, self._ops, self._cams, self._live = eyes, [], 0, False
         self._where, self._whole, self._clear, self._program = "canvas", True, None, 0
-        self._over = 0
+        self._over, self._cut = 0, False
         self._arming = None
+        self.fov = min(60.0, max(30.0, float(_settings().get("glasses", FOV))))
         if not self.want or len(eyes) != 2:
             self.on = False
             return
@@ -380,6 +400,7 @@ class World:
             raw["glClear"](g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT)
             raw["glClearColor"](*self._clear[0])
         raw["glDepthMask"](True)
+        raw["glDisable"](g.GL_SCISSOR_TEST)
         self.stage._ready(self._eyes_[0], (*self._clear[0][:3], 1.0) if self._clear else (0.0, 0.0, 0.0, 1.0))
         raw["glDepthMask"](self._deep)
         self._where = "eye"
@@ -395,6 +416,7 @@ class World:
         eye, g = self._eyes_[0], self.stage._g
         self._raw["glBindFramebuffer"](g.GL_FRAMEBUFFER, self.stage._target(eye)[0])
         self._raw["glViewport"](0, 0, eye.width, eye.height)
+        self._raw["glDisable"](g.GL_SCISSOR_TEST)        # (it's measured in the canvas's pixels)
         self._where = "eye"
 
     def _home(self):
@@ -402,6 +424,8 @@ class World:
         g, c = self.stage._g, self.stage.canvas
         self._raw["glBindFramebuffer"](g.GL_FRAMEBUFFER, c.fbo)
         self._raw["glViewport"](0, 0, *self.stage.size)
+        if self._cut:
+            self._raw["glEnable"](g.GL_SCISSOR_TEST)
         self._where = "canvas"
 
     def _route(self):
@@ -546,9 +570,20 @@ class World:
             raw["glDepthMask"](on)
 
         def glEnable(cap):
-            if cap != g.GL_SCISSOR_TEST:                 # (it's measured in the canvas's pixels)
+            if cap == g.GL_SCISSOR_TEST:                 # (it's measured in the canvas's pixels: not for an eye)
+                world._cut = True
+                if world._where == "eye":
+                    return
+            else:
                 world._ops.append((raw["glEnable"], (cap,)))
             raw["glEnable"](cap)
+
+        def glDisable(cap):
+            if cap == g.GL_SCISSOR_TEST:
+                world._cut = False
+            else:
+                world._ops.append((raw["glDisable"], (cap,)))
+            raw["glDisable"](cap)
 
         def glUniformMatrix4fv(loc, count, turned, value):
             f, p, m = raw["glUniformMatrix4fv"], world._program, _matrix(count, turned, value)
@@ -621,7 +656,7 @@ class World:
             world._ops.append((raw["glClear"], (mask,)))
             return raw["glClear"](mask)
 
-        for f in (glUseProgram, glDepthMask, glEnable, glUniformMatrix4fv, glBufferData, glBufferSubData,
+        for f in (glUseProgram, glDepthMask, glEnable, glDisable, glUniformMatrix4fv, glBufferData, glBufferSubData,
                   glVertexAttribPointer, glBindFramebuffer, glViewport, glClearColor, glClear):
             W[f.__name__] = f
         self._wrapped, self._raw = W, {k: raw[k] for k in W if k in raw}

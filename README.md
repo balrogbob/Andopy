@@ -641,6 +641,7 @@ Any game that runs with `gl.run()` plays in a headset, unchanged:
 - A 2D game is on a big screen in front of you. Point at it and pull the trigger, or touch it; a grip takes hold of the screen and moves it.
 - A 3D game's world is all round you, with its HUD on glasses and its menus on a screen that comes up when they're open. **Menu + B** puts it on the big screen instead, and back.
 - The controllers are the gamepad the game already knows: sticks, triggers and grips, A, B, X and Y, with Menu as Start (held, the right stick is the d-pad).
+- **Menu held for a second** is the way out: quit (the game saves first, if it can), play on in the PC's window, or the big screen. It also has how the right stick turns you, smoothly or by steps, and how much of the view the HUD takes.
 - In first person your hands are your own: the grip picks things up, turns wheels and pulls levers, and what you let go of flies. Bumping things pushes them, and presses buttons. Seen from behind or above, the hands stay away till there's something for them to do.
 - In space games you fly from the pilot's seat with a flight wheel in one hand and the throttle in the other. The wheel turns for yaw, pushes and pulls for pitch, and shifts from side to side for bank. Trigger fires, the first button picks a weapon, the second holds the turrets on your target. The throttle has target, missile and, on its trigger, the stride drive. A board of buttons and a touch screen with the ship's pages are beside you, and the chairs aboard have the screen too.
 

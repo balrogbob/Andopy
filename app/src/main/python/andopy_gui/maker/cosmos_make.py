@@ -93,7 +93,8 @@ def build(key):
         return ball(space.planet(kind, seed=seed, radius_km=true / 1000.0), width)
     if what == "sky":
         preset, seed, width = a
-        return space.SpaceSky(preset, seed).panorama(width)
+        sky = space.SpaceSky(preset, seed)
+        return sky.panorama(width, False), sky.points(2048, 2.5)
     if what == "ship":
         return hulls.make(*a)
     if what == "aboard":
