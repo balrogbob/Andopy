@@ -2366,25 +2366,19 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def spot(self, f, p):
         """Where a place (from the eye) is on the screen: (x, y, whether it's ahead)."""
-        look = self.pic.look
-        v = look.view[:3, :3] @ np.asarray(p, float)
-        t = math.tan(math.radians(look.fov / 2))
-        z = max(1e-6, abs(v[2]))
-        x, y = v[0] / z / t / f.width * f.height, v[1] / z / t
-        return (0.5 + x / 2) * f.width, (0.5 - y / 2) * f.height, v[2] < 0
+        return self.sights(f).spot(self.pic.look.view[:3, :3] @ np.asarray(p, float))
+
+    def sights(self, f):
+        return scene.sights(f, self.pic.look.fov)
 
     def pointer(self, dl, f, p, label, colour, k, edge=True, sizes=7.0):
         """A mark over a place (from the eye), at the edge of the screen if it's out of view."""
         x, y, ok = self.spot(f, p)
-        w, h = f.width, f.height
-        m = 46 * k
-        out = not ok or not (m < x < w - m and m < y < h - m)
-        if out:
+        S = self.sights(f)
+        if not S.seen(x, y, ok, 46 * k):
             if not edge:
                 return
-            dx, dy = x - w / 2, y - h / 2
-            n = max(abs(dx) / (w / 2 - m), abs(dy) / (h / 2 - m), 1e-6)
-            x, y = w / 2 + dx / n, h / 2 + dy / n
+            x, y, _, _ = S.pin(x, y, 46 * k)
         s = sizes * k
         dl.add_quad((x, y - s), (x + s, y), (x, y + s), (x - s, y), hud.col(colour, 0.95), 2.0)
         hud.text(dl, (x, y + s + 9 * k), colour, label, 12 * k, centre=True, alpha=0.9)
@@ -2467,7 +2461,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             hud.text(dl, (left, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
             y += 17 * k
         if self.msg_t > 0:
-            hud.text(dl, (w / 2, h * 0.27), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
+            high = 0.27 if self.helm.stage is None else 0.15
+            hud.text(dl, (w / 2, h * high), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
         if self.line and self.line[1]:
             who, text, t = self.line
             rows = hud.wrapped(text, min(460 * k, w * 0.6), 14 * k)
@@ -2477,7 +2472,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 y = max(y, (170 if self.mode == "fly" else 112) * k)
             y = max(y, awards.room(h) + 26 * k)
             if self.helm.stage is not None:              # (in a headset: under what a key would do, not overhead)
-                y = h * LINE + 42 * k
+                y = h * self.line_at() + 42 * k
             dl.add_rect_filled((w / 2 - wide, y - 24 * k), (w / 2 + wide, y + len(rows) * 18 * k + 2 * k),
                                hud.col((6, 12, 20), 0.62 * min(1.0, t)), 8)
             hud.text(dl, (w / 2, y - 11 * k), BLUE, who, 13 * k, centre=True, alpha=min(1.0, t))
@@ -2499,7 +2494,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
             tips = self.helm.tips() or tips
-            hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
+            hud.text(dl, (w / 2, h - 14 * k if not self.helm.live else h * 0.07), DIM, tips, 12 * k, centre=True)
+
+    def line_at(self):
+        """How far down what a key would do is, in a headset: under what's aimed at, and clear of a ship's screens."""
+        return 0.40 if self.helm.live else LINE
 
     def can_here(self, what):
         """Whether a key's any use, with what the voyage leaves out and the ship you've got: what HELP says it does."""
@@ -2513,10 +2512,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """What a key would do now, along the bottom."""
         size = 15 * k
         tw = imgui.calc_text_size(text)[0] * size / max(1.0, imgui.get_font_size())
-        x, y = self.shape[0] / 2, self.shape[1] * (LINE if self.helm.stage else 0.90 if not self.ctl.touch else 0.76)
+        x, y = self.shape[0] / 2, self.shape[1] * (
+            self.line_at() if self.helm.stage else 0.90 if not self.ctl.touch else 0.76)
         dl.add_rect_filled((x - tw / 2 - 12 * k, y - 13 * k), (x + tw / 2 + 12 * k, y + 13 * k),
                            hud.col((6, 12, 20), 0.6), 7)
         hud.text(dl, (x, y), colour, text, size, centre=True)
+
+    def plate(self, dl, x0, y0, x1, y1, k):
+        """In a headset: something dark behind what's read off the glass, for the dash may be bright there."""
+        if self.helm.stage is not None:
+            dl.add_rect_filled((x0 - 8 * k, y0), (x1 + 8 * k, y1), hud.col((6, 12, 20), 0.72), 7 * k)
 
     def _hud_fly(self, dl, f, k):
         w, h, sc, s, E = f.width, f.height, self.sc, self.sc.ship, self.pic.E
@@ -2524,10 +2529,17 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         x = self.low(k)
         if self.ctl.touch:
             y = h * 0.02 + 6 * k
+        live, gap, b = self.helm.live, 15 * k, k
+        if live:                                         # (on the ship's own screens, in a headset)
+            x0, y0, x1, y1 = live[0]
+            tall = y1 - y0 > 300
+            x, y, gap, b = (x0 + 60, y0 + 226, 32, 1.6) if tall else (x0 + 240, y0 + 26, 32, 1.25)
+        else:
+            self.plate(dl, x, y - 10 * k, x + 176 * k, y + 62 * k, k)
         for label, v, c in (("Shield", sc.shield, BLUE), ("Hull", sc.hull, (120, 230, 190)), ("Guns", sc.energy, GOLD),
                             ("Boost", s.juice, (230, 170, 255))):
-            self.bar(dl, x, y, 120 * k, v, c, label, k)
-            y += 15 * k
+            self.bar(dl, x, y, 120 * k if not live else x1 - x - 52 * b - 16, v, c, label, b)
+            y += gap
         c = self.u.ship
         room = c.room
         x1 = w - 16 * k
@@ -2586,8 +2598,18 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         y = h - (27 + 17 * len(lines)) * k if not self.ctl.touch else 18 * k
         if self.ctl.touch:  # (clear of the buttons)
             x1 = self.btn["h"].rect()[0] - 10 * k
-        for text, sz, col in lines:
-            tw = imgui.calc_text_size(text)[0] * sz / max(1.0, imgui.get_font_size())
+        broad = [imgui.calc_text_size(text)[0] * sz / max(1.0, imgui.get_font_size()) for text, sz, _ in lines]
+        if live:
+            x0, y0, x1, y1 = live[1]
+            z = min(2.2, (y1 - y0 - 20) / (17 * len(lines) + 12), (x1 - x0 - 36) / (max(broad) / k))
+            y = y0 + (y1 - y0 - (17 * len(lines) - 6) * z) / 2 + 10 * z
+            for (text, sz, col), tw in zip(lines, broad):    # (to the right: the wheel's before the other side)
+                hud.text(dl, (x1 - 18 - tw / k * z, y - (8 * z if sz > 20 * k else 0)), col, text, sz / k * z)
+                y += 17 * z
+            lines = []
+        else:
+            self.plate(dl, x1 - max(broad), y - 22 * k, x1, y + (17 * len(lines) - 4) * k, k)
+        for (text, sz, col), tw in zip(lines, broad):
             hud.text(dl, (x1 - tw, y - (8 * k if sz > 20 * k else 0)), col, text, sz)
             y += 17 * k
         if self.parked:
@@ -2726,10 +2748,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         colour = cosmos_radar.COLOURS[sc.stand_of(t)]
         self._toward(dl, f, k, p, colour, 82 * k)
         x, y, ok = self.spot(f, p)
-        if not ok or not (0 < x < f.width and 0 < y < f.height):
+        if not self.sights(f).seen(x, y, ok):
             self.kept = self._tagged(dl, f, k, p, t.name, colour)
             return
-        r = max(14 * k, t.long / far / math.tan(math.radians(self.pic.look.fov / 2)) * f.height * 0.32)
+        r = max(14 * k, t.long / far * self.sights(f).per * 0.64)
         for a in (-1, 1):
             for b in (-1, 1):
                 q = x + a * r, y + b * r
@@ -2809,7 +2831,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                  "skiff": GREEN}.get(kind, DIM)
             if far > 12 and (far < 9000 or kind in ("job", "ship", "town")):
                 self.pointer(dl, f, q, f"{name[:26]}  {far_words(far)}", c, k, edge=kind in ("job", "ship"), sizes=5)
-        cx, cy, ok = self.reins.sight(f) or (w / 2, h / 2, True)
+        cx, cy, ok = self.reins.sight(f) or (*scene.middle(w, h), True)
         if ok:
             hud.crosshair(dl, (cx, cy), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
                           size=6 * k)
@@ -2840,7 +2862,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _hud_deck(self, dl, f, k):
         w, h, t = f.width, f.height, self.near
         if self.view == "eyes":
-            dl.add_circle_filled((w / 2, h / 2), 2 * k, hud.col(WHITE, 0.6))
+            dl.add_circle_filled(scene.middle(w, h), 2 * k, hud.col(WHITE, 0.6))
         if self.seat is not None:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get up", k)
             return

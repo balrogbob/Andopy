@@ -20,7 +20,7 @@ from procibattle import fonts
 from procibattle.hifi.geo import Solid, place
 
 TOP = 0.7575                                             # the desk's
-SEAT = (9.66, 0.0)                                       # where somebody sits at it (x, z), and how high their eyes are
+SEAT = (9.90, 0.0)                                       # where somebody sits at it (x, z), and how high their eyes are
 SAT = 1.22
 WIDE, HIGH = 1.04, 0.65                                  # the screen
 TALL = 800                                               # what's on it, in pixels: so high, if there's room for that

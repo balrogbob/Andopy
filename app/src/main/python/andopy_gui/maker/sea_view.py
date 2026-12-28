@@ -1913,6 +1913,11 @@ class SeaView:
         p = m @ np.array((*at, 1.0))
         return (p[0] / p[3], p[1] / p[3], True) if p[3] > 0.1 else (p[0], p[1], False)
 
+    def over(self, f, at):
+        """In a headset: where a mark over a place goes, if it's in view."""
+        xy, behind = hud.project(self.cam, f, at)
+        return xy if scene.sights(f, self.cam.fov).seen(*xy, not behind) else None
+
     def pointer(self, dl, f, at, k):
         far = math.dist(at, (self.sea.x, self.sea.y, self.sea.z))
         x, y, ok = self.spot(f, at)
@@ -1924,6 +1929,8 @@ class SeaView:
             if self.ctl.touch:
                 x, y = min(x, 0.50 if f.width > f.height else 0.92), max(y, 0.30)
         sx, sy = (x * 0.5 + 0.5) * f.width, (0.5 - y * 0.5) * f.height
+        if scene.through is not None:
+            sx, sy = self.over(f, at) or scene.sights(f, self.cam.fov).pin(*hud.project(self.cam, f, at)[0], 40 * k)[:2]
         s = 9 * k
         dl.add_quad_filled((sx, sy - s), (sx + s, sy), (sx, sy + s), (sx - s, sy), hud.col((255, 214, 90), 0.9))
         dy = at[1] - self.sea.y
@@ -1938,12 +1945,13 @@ class SeaView:
             if not 0 < age < 9 or what in ("life", "find"):
                 continue
             sx, sy, ok = self.spot(f, (x, y + 3, z))
-            if ok and abs(sx) < 0.95 and abs(sy) < 0.9:
+            there = None if scene.through is None else self.over(f, (x, y + 3, z))
+            if there or scene.through is None and ok and abs(sx) < 0.95 and abs(sy) < 0.9:
                 near = next((s for s in sea.sites if (s.x, s.z) == (x, z)), None)
                 base = next((B for n, B in F.BASES.items() if sea.bases[n][0] == x and sea.bases[n][2] == z), None)
                 name = near.name if near is not None and near.seen else base.title if base is not None else \
                     "Something big" if what == "wreck" else "Something alive"
-                p = ((sx * 0.5 + 0.5) * f.width, (0.5 - sy * 0.5) * f.height)
+                p = there or ((sx * 0.5 + 0.5) * f.width, (0.5 - sy * 0.5) * f.height)
                 a = min(1.0, (9 - age) / 2)
                 dl.add_circle(p, (10 + 14 * min(1.0, age * 2)) * k, hud.col((130, 255, 210), a * 0.8), 24, 2.0)
                 hud.text(dl, (p[0], p[1] - 34 * k), (180, 255, 226), f"{name}, {far:.0f} m", 13 * k, centre=True,

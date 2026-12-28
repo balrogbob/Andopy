@@ -11,7 +11,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import hud, imgui, rumble
+from andopy_gui import hud, imgui, rumble, scene
 from andopy_gui.maker import cosmos_menu
 from procibattle import barrage as B
 from procibattle import citycars
@@ -768,7 +768,7 @@ class Drivers:
                 self.did("edge")
         self._hud_marked(dl, f, k)
         # which way its legs go
-        x, y, ok = self.reins.sight(f) or (w / 2, h / 2, True)
+        x, y, ok = self.reins.sight(f) or (*scene.middle(w, h), True)
         c, r = (x, y), 26 * k
         a = L.twist
         if abs(a) > 0.12 and ok:
@@ -795,13 +795,12 @@ class Drivers:
         m, (T, eye, _) = L.mobs[L.marked], on
         q = T[:3, :3] @ (np.asarray(p, float) - eye)
         x, y, ok = self.spot(f, q)
-        w, h = f.width, f.height
-        far = math.dist(p, L.p)
+        h, far = f.height, math.dist(p, L.p)
         label = f"{self.reins.name(m)}  {far_words(far)}"
-        if not ok or not (0 < x < w and 0 < y < h):
+        if not self.sights(f).seen(x, y, ok):
             self.pointer(dl, f, tuple(q), label, RED, k)
             return
-        tall = m.size / max(1.0, far) / (2 * math.tan(math.radians(self.pic.look.fov / 2))) * h
+        tall = m.size / max(1.0, far) * self.sights(f).per
         r = max(13 * k, min(0.3 * h, 0.6 * tall))
         for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
             e, j = (x + a * r, y + b * r), 0.35 * r
@@ -828,7 +827,7 @@ class Drivers:
                 continue
             q = tuple(map(float, T[:3, :3] @ (np.asarray(p) - eye)))
             x, y, ok = self.spot(f, q)
-            if not ok or not (0 < x < f.width and 0 < y < f.height):
+            if not self.sights(f).seen(x, y, ok):
                 continue
             r = max(3.0, 5.0 if m is hit else 0) * k
             dl.add_circle((x, y), r, hud.col(GOLD if m is hit else c), 0, 2.0)

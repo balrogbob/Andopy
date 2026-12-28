@@ -1254,7 +1254,7 @@ def hud(f):
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"] * 0.8))
     if game["world"].block(*(int(math.floor(c)) for c in eye())).fluid == "water":
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.1, 0.25, 0.6, 0.35))
-    cx, cy = w / 2, h / 2
+    cx, cy = scene.middle(w, h)
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.8), 2)
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.8), 2)
     buttons = ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"), (bag_btn, "BAG"))

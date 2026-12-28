@@ -42,6 +42,10 @@ class Api(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/v1/models" and "x-api-key" not in self.headers:            # (asked as OpenAI's is)
+            if self.headers["authorization"] not in (None, "Bearer k-2"):
+                return self._give(401, b'{"error":{"message":"bad key"}}')
+            return self._give(200, b'{"object":"list","data":[{"id":"home-1"},{"id":"home-2"}]}')
         if self.headers["x-api-key"] != "k-1":
             return self._give(401, b'{"type":"error","error":{"type":"authentication_error","message":"invalid key"}}')
         caps = {"thinking": {"supported": True, "types": {"adaptive": {"supported": True}}},
@@ -52,6 +56,10 @@ class Api(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if self.path == "/v1/chat/completions":
+            asked.append((body, self.headers.get("authorization")))
+            code, out = answers.pop(0)
+            return self._give(code, out.encode(), "text/event-stream" if code == 200 else "application/json")
         asked.append((body, self.headers.get("anthropic-beta")))
         code, blocks, why = answers.pop(0)
         if code != 200:
@@ -91,7 +99,7 @@ THINK = {"type": "thinking"}
 def new():
     folder = tempfile.mkdtemp(prefix="andopy-worlds-")
     a = assistant.Assistant(worlds.Shelf(folder, fill=False), URL)
-    a.key = "k-1"
+    a.service, a.key = "claude", "k-1"
     del asked[:], answers[:]
     return a
 
@@ -150,6 +158,71 @@ def test_what_it_may_not():
     check("half a call is sent back", "INVALID_JSON" in r[3]["content"])
     check("nothing's outside", not os.path.exists(os.path.join(os.path.dirname(a.shelf.folder), "out.py")))
     check("and not run unless you say so", "said no" in asked[2][0]["messages"][-1]["content"][0]["content"])
+
+
+def chunks(*deltas, why="stop", end=True):
+    """An answer of a server that's asked as OpenAI's is."""
+    out = [{"choices": [{"index": 0, "delta": d}]} for d in deltas]
+    out += [{"choices": [{"index": 0, "delta": {}, "finish_reason": why}]}, {"choices": [], "usage": {}}]
+    return 200, "".join(f"data: {json.dumps(e)}\n\n" for e in out) + "data: [DONE]\n\n" * end
+
+
+def calls(*made, ids=True):
+    """Its calls, in pieces."""
+    for i, (tool, given) in enumerate(made):
+        yield {"tool_calls": [{"index": i, **({"id": f"c{i}"} if ids else {}), "type": "function",
+                               "function": {"name": tool, "arguments": ""}}]}
+        given = json.dumps(given)
+        for k in range(0, len(given), 9):
+            yield {"tool_calls": [{"index": i, "function": {"arguments": given[k:k + 9]}}]}
+
+
+def test_a_server_of_ones_own():
+    a = new()
+    a.service, a.address = "open", URL.split("://")[1] + "/v1/chat/completions"
+    check("the address", a.address == URL + "/v1", a.address)
+    check("no key's needed, and Claude's isn't sent", a.ready and not a.key and not a.own_key)
+    prog = '"""Pond: quiet."""\nprint("a frog")\n'
+    answers[:] = [chunks({"role": "assistant", "content": "<thi"}, {"content": "nk>hm</think>I'll "},
+                         {"content": "look."}, *calls(("read_guide", {"name": "andopy-vr"}),
+                                                      ("read_file", {"name": "no.py"})), why="tool_calls"),
+                  chunks(*calls(("write_file", {"name": "pond.py", "text": prog}), ids=False), why="stop"),
+                  chunks({"content": "There's a frog."}, end=False)]
+    a.ask("a pond")
+    wait(a)
+    check("written", worlds._read(os.path.join(a.shelf.folder, "pond.py")) == prog)
+    check("said", [q.text for q in a.lines if q.who == "it"] == ["I'll look.", "There's a frog."], a.lines)
+    body, auth = asked[-1]
+    check("asked as it should be", body["model"] == "home-1" and auth is None and body["stream"] and
+          body["tools"][0]["type"] == "function" and "system" not in body, (body["model"], auth))
+    m = body["messages"]
+    check("the talk", [q["role"] for q in m] == ["system", "user", "assistant", "tool", "tool", "assistant", "tool"], m)
+    check("each result has its call", [c["id"] for c in m[2]["tool_calls"]] == [q["tool_call_id"] for q in m[3:5]] and
+          m[5]["tool_calls"][0]["id"] == m[6]["tool_call_id"] and m[4]["content"].startswith("Error: "))
+    check("the thinking isn't said again", m[2]["content"] == "I'll look.")
+    a.key, a.model = "k-2", "home-9"
+    answers[:] = [(400, '{"error":"this template has no tools"}'), chunks({"content": "Only words, then."}),
+                  chunks({"content": "x"}, why="length")]
+    a.ask("more")
+    wait(a)
+    check("without tools", "tools" not in asked[-1][0] and "only talk" in a.lines[-2].text, a.lines[-3:])
+    check("the key, and the model that was typed", asked[-1][1] == "Bearer k-2" and asked[-1][0]["model"] == "home-9")
+    a.ask("and more")
+    wait(a)
+    check("cut off", "too long" in a.lines[-1].text and "tools" not in asked[-1][0], a.lines[-1])
+    a.service = "claude"
+    check("each has its own key, and its own talk", a.key == "k-1" and not a.lines and not a.messages)
+    a.service = "open"
+    check("kept", (a.key, a.model, a.address) == ("k-2", "home-9", URL + "/v1"))
+    a.address = "http://127.0.0.1:9/v1"
+    check("a key goes to its own server only", a.key == "" and a.model == "")
+    a.ask("anybody?")
+    wait(a)
+    check("nobody's there", "Nothing answers" in a.lines[-1].text, a.lines[-1])
+    a.address = "http://[nonsense"
+    a.ask("anybody?")
+    wait(a)
+    check("an address that isn't one", a.lines[-1].who == "wrong", a.lines[-1])
 
 
 def test_when_it_goes_wrong():

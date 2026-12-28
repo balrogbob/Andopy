@@ -623,7 +623,7 @@ def hud(f):
     dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"]))
-    cx, cy = w / 2, h / 2
+    cx, cy = scene.middle(w, h)
     look_yaw = s["yaw"] + 180  # the way you face, as a bearing
     hudkit.damage_arcs(dl, (cx, cy), min(w, h) * 0.28, s["arcs"].arcs(look_yaw))
     hudkit.crosshair(dl, (cx, cy), "cross_dot", s["spread"].value, alpha=0.85)

@@ -1271,7 +1271,7 @@ class Game:
         if self.flash > 0:
             dl.add_rect_filled((0, 0), (w, h), hud.col((200, 30, 20), self.flash * 0.6))
         # the sight
-        cx, cy = w / 2, h / 2
+        cx, cy = scene.middle(w, h)
         if self.seated and scene.through is not None:           # (their head's their own: it's where the guns point)
             (cx, cy), _ = hud.project(self.cam, f, self.cam.position + np.array(W.ahead(u.look, u.pitch)) * 200.0)
         guns = [q for s, q in u.guns.items() if s != "back"]
@@ -1376,8 +1376,7 @@ class Game:
         if behind:
             return
         d = math.dist(q.middle(), self.cam.position)
-        s = max(16 * k, min(f.height * 0.4, q.h * 0.62 / max(1.0, d) * f.height / math.tan(
-            math.radians(self.cam.fov / 2)) / 1.0))
+        s = max(16 * k, min(f.height * 0.4, q.h * 1.24 / max(1.0, d) * scene.sights(f, self.cam.fov).per))
         locked = u.lock >= 1.0
         col = (255, 90, 70) if locked else (255, 200, 110)
         c, n = hud.col(col), s * 0.3

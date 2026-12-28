@@ -619,6 +619,62 @@ def test_kinds_of_camera():
     play(view, steps(), game.draw)
 
 
+def test_marks_and_glass():
+    """The words are low and go along with the head, but stay on a cockpit's glass; marks are over their things
+    wherever those are seen, on the words' part of the view or not."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam = scene.Camera((0, 0, 4), (0, 0, 0), near=0.1, far=50)
+    cam.kind, game = "inside", Table(view, cam)
+    head.here = [False, False]
+    aside = lambda x, y: cam.position + (4 * math.tan(math.radians(x)), 4 * math.tan(math.radians(y)), -4)
+
+    kept = {}
+
+    def look(_):                                         # (between frames: both eyes are done)
+        if head.textures:
+            kept["now"] = [picture(t.id, 320, 320).copy() for t in head.textures]
+    s.before = look
+
+    def over(what):
+        """Whether the ball in the middle of the game's world has its mark on it, in both eyes."""
+        for img in kept["now"]:
+            ball, mark = spot(img, (0, 255, 0)), spot(img, (255, 255, 255), 90)
+            check(what, ball is not None and mark is not None and math.dist(ball, mark) < 5, (ball, mark))
+
+    def steps():
+        for _ in range(4):
+            yield
+        at = s.glasses.at
+        mid = np.linalg.inv(head.head.matrix) @ at.matrix if hasattr(at, "matrix") else np.asarray(at)
+        check("the words are low", mid[1, 3] < -0.1 * abs(mid[2, 3]), mid)
+        over("a mark's on what's straight ahead")
+        for x, y in ((38, 0), (-38, 0), (0, 34)):        # (the glasses end before that)
+            cam.target = aside(-x, -y)
+            yield
+            yield
+            yield
+            over(f"and on what's {x}, {y} aside")
+        cam.kind, cam.target = "riding", aside(0, 0)
+        head.head = vr.Pose()
+        for _ in range(3):
+            yield
+        there, lens = np.array(world_of(s.glasses)), cam.projection_matrix(1.6).copy()
+        for turn in (-30, 30):
+            head.head = vr.Pose((0, 0, 0), vr.turned(yaw=turn))
+            for _ in range(3):
+                yield
+            check("the glass stays when the head turns", np.allclose(there, world_of(s.glasses), atol=1e-4))
+            check("so does the game's own view", np.allclose(lens, cam.projection_matrix(1.6), atol=1e-5))
+            over("the mark's still on it")
+
+    def world_of(panel):
+        at = np.asarray(getattr(panel.at, "matrix", panel.at), float)
+        return s.head.matrix @ at if panel.head else at
+
+    play(view, steps(), game.draw)
+
+
 def test_what_is_seen():
     """What neither eye sees isn't drawn, nor what the lenses hide."""
     from andopy_gui import stereo
@@ -659,14 +715,15 @@ def test_what_is_seen():
         return t[:24, :24].mean((0, 1)), t[:24, -24:].mean((0, 1)), t[100:220, 100:220].copy()
 
     def steps():
-        for turn in (0, 35):
+        for turn, cam.kind in ((0, "inside"), (35, "inside"), (-50, "riding"), (50, "riding")):
             head.head = vr.Pose((0.1, 0.05, 0.0), vr.turned(yaw=turn, tilt=-turn / 3))
             yield
             yield
             got["ask"] = True
             yield
             check("both eyes' views are in the one that's asked", got["seen"][0] > 200 and got["seen"][1] == 0, got)
-            check("and little else", got["seen"][2] < got["old"] * 0.8, got)
+            check("and little else", got["seen"][2] < got["old"] * 0.8 or cam.kind == "riding", got)
+        cam.kind = "inside"
         head.head = vr.Pose()
         for _ in range(3):
             yield
@@ -741,7 +798,7 @@ def test_menus_in_the_world():
         pads.playing = True
         for _ in range(3):
             yield
-        check("in play, glasses", s._shown_panels() == [s.glasses])
+        check("in play, glasses, with marks behind", s._shown_panels() == [s.marks, s.glasses])
         head.head = vr.Pose((0, 0, 0), vr.turned(yaw=60, tilt=30))
         pads.playing = False
         for _ in range(3):

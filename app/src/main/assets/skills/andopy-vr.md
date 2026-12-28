@@ -6,8 +6,9 @@ summary: Virtual reality with andopy_gui.vr (OpenXR: Meta Quest on its own, Stea
 
 Every game that runs with `gl.run()` works in a headset without a change:
 - 2D games are on a big screen in front of the player, who points at it, or touches it. A grip moves the screen.
-- A 3D game that looks through a `scene.Camera` is all round the player. Its HUD is on glasses, and its menus are on
-  a screen that comes up when they're open. Menu + B puts it on the big screen, and back.
+- A 3D game that looks through a `scene.Camera` is all round the player. Its HUD is on glasses that go with the head, a
+  little low; in a cockpit ("riding") they stay on the glass before the seat. Its menus are on a screen that comes up
+  when they're open. Menu + B puts it on the big screen, and back.
 - The controllers are a gamepad to it (`andopy_gui.gamepad`): a game that knows gamepads knows them. Left hand: stick,
   X, Y, trigger (LT), grip (LB). Right hand: stick, A, B, trigger (RT), grip (RB). Menu is Start.
 
@@ -40,6 +41,19 @@ asks `stage.world.carry(1)` for where, and says where hands go on it with `stage
 It's worked out from the camera if you don't say. Turn with `camera` as ever: the head comes on top. Draw the world
 once: the second eye is made from the same calls, so don't read pixels or make framebuffers per eye. Never tilt or
 shake an `inside` camera, or take it from the player: that makes people sick.
+
+## Marks over things: reticles, name tags, target boxes
+The HUD is only the middle of what a player sees, and not in the middle of it. So never put a crosshair at `w / 2,
+h / 2`, nor cut marks off at the frame's edges. The same code does for a flat screen:
+```python
+cx, cy = scene.middle(w, h)                      # straight ahead, for a crosshair
+S = scene.sights(f, camera.fov)                  # where marks may go: the frame, or all that a headset shows
+at = procgen.project(camera, f, point)           # these two, and hud.marker(), know about it already
+x, y, ahead = S.spot(v)                          # or from a view-space point (+X right, -Z ahead)
+if S.seen(x, y, ahead): mark(x, y)               # S.per: pixels to a unit of the tangent, for a box's size
+else: x, y, dx, dy = S.pin(x, y); arrow(x, y, dx, dy)      # out of sight: at the side, and which way
+```
+Draw them with ImGui's background or foreground draw list. Words and bars stay in the frame as they are.
 
 ## Things to pick up, throw, push and turn
 ```python

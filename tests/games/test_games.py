@@ -10370,6 +10370,16 @@ def test_voyage_in_a_headset():
             yield from wait(4)
             sc = game.sc
             seen["seat"] = game.view, helm.fly, helm.seat, s.world.kind, s.grips, s._strip == H.STRIP
+            there, said, put = [p.at.copy() for p in helm.dials], [], game.bar
+            game.bar = lambda dl, x, y, *a: (said.append((x, y)), put(dl, x, y, *a))[1]
+            glass = np.array(s.glasses.at)
+            head.head = vr.Pose((0, 0, 0), vr.turned(30))
+            yield from wait(2)
+            seen["dials"] = [tuple(np.round(m[:3, 3], 2)) for m in there], len(helm.live), \
+                all(p in s.more for p in helm.dials) and np.allclose(there, [p.at for p in helm.dials]), \
+                bool(said) and all(helm.live[0][0] < x < helm.live[0][2] and y < helm.live[0][3] for x, y in said), \
+                np.allclose(glass, s.glasses.at) and not s.glasses.head
+            head.head, game.bar = vr.Pose(), put
             bars = helm.grips()
             right = min((0, 1), key=lambda i: bars["wheel", i][0, 3])       # (+X is to the left)
             wheel, lever = bars["wheel", right][:3, 3], bars["throttle", 0][:3, 3]
@@ -10498,6 +10508,10 @@ def test_voyage_in_a_headset():
           and seen["stick 0"] == (False, True), (seen["stick 1"], seen["stick 0"]))
     check("headset: at the wheel, the pages on their screen", seen.get("seat") == (
         "cockpit", True, True, "riding", False, True), seen.get("seat"))
+    d = seen.get("dials", ([(0, 0, 0)] * 2, 0, False, False, False))
+    check("headset: her own two screens are live, before the seat", d[1:4] == (2, True, True) and
+          d[0][0][0] < -0.3 and d[0][1][0] > 0.3 and all(-1.2 < p[2] < -0.7 for p in d[0]), d)
+    check("headset: and the glass stays when the head turns", d[4], d)
     check("headset: what's bumped stays", seen.get("bumped") == (0.0, True), seen.get("bumped"))
     check("headset: the grip takes hold, with the player's own hands", seen.get("held") == (
         ["throttle", "wheel"], [False, False]), seen.get("held"))

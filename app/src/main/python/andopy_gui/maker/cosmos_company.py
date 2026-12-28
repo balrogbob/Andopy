@@ -602,7 +602,7 @@ class Company:
         from andopy_gui.maker.cosmos_game import far_words
         helm, far = self.helm, float(np.linalg.norm(p))
         x, y, ok = helm.spot(f, p)
-        if ok and 0 < x < f.width and 0 < y < f.height:
+        if helm.sights(f).seen(x, y, ok):
             text = self.name(seat) + (f"  {far_words(far)}" if far > 40 else "")
             together.name_tag(dl, (x, y), text, self.party.colour(self.order[seat]), 13 * k)
         elif edge and far > 12:

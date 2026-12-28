@@ -37,7 +37,9 @@ Places are in metres, in the seat's space: x right, y up, z back, from where the
     stage.hands[1].buzz(0.5, 0.03)        # how hard, how long
     stage.leaving = game.save             # called before the player quits from in there; vr.quit(view) does it too
 
-vr.keep(glasses=43) is how much of the view (degrees, top to bottom) a game's HUD takes: a lens blurs farther out.
+vr.keep(glasses=43) is how much of the view (degrees, top to bottom) a game's HUD takes: a lens blurs farther out; and
+vr.keep(low=0.22) how far below the middle it is, in its own heights. In a cockpit it's on the glass
+before the seat, and stays there; what marks things out there (scene.sights) is all across the view.
 """
 
 import ctypes
@@ -439,7 +441,7 @@ class Panel:
         self.area, self.at, self.wide = area, place((0, 0, -2.0)) if at is None else np.asarray(at, float), wide
         self.head, self.touch, self.over, self.move = head, touch, over, move
         self.back, self.alpha, self.shown = back, alpha, shown
-        self.near, self.carried = near, None
+        self.near, self.carried, self.picture = near, None, None     # (picture: a RenderTarget, not the canvas)
 
     def rect(self, canvas):
         return self.area or (0, 0, *canvas)
@@ -644,6 +646,7 @@ class Stage:
         self.panels = None                               # None: the big screen
         self.big = Panel(at=place((0.0, 0.0, -2.4)), wide=3.2, move=True)
         self.glasses = Panel(at=place((0.0, 0.0, -2.0)), head=True, over=True)       # a game's HUD, in its world
+        self.marks = Panel(head=True, over=True, touch=False)        # what's marked out there: all across the view
         self.world = stereo.World(self)
         self.world.want = settings()["inside"]
         self._menu, self._start, self._now = (None, False), -9.0, 0.0      # (see _chord)
@@ -778,11 +781,13 @@ class Stage:
             return keep
         if inside and self.world.armed is not None and not self._menus:
             r = int(h * 0.022)                           # (its crosshairs are for the head: there's a dot instead)
+            x, y = self.world.middle(w, h)
             g.glBindFramebuffer(g.GL_FRAMEBUFFER, self.canvas.fbo)
             g.glEnable(g.GL_SCISSOR_TEST)
-            g.glScissor(w // 2 - r, h // 2 - r, 2 * r, 2 * r)
             g.glClearColor(0.0, 0.0, 0.0, 0.0)
-            g.glClear(g.GL_COLOR_BUFFER_BIT)
+            for a, b in ((x, y), (w / 2, h / 2)):        # (or in the middle, if it doesn't know of scene.middle)
+                g.glScissor(int(a) - r, h - int(b) - r, 2 * r, 2 * r)
+                g.glClear(g.GL_COLOR_BUFFER_BIT)
             g.glDisable(g.GL_SCISSOR_TEST)
         g.glBindTexture(g.GL_TEXTURE_2D, self.canvas.texture.id)
         g.glGenerateMipmap(g.GL_TEXTURE_2D)
@@ -825,7 +830,7 @@ class Stage:
         if menus and not self._menus:
             ahead = -self.head.R[:, 2]
             yaw = math.degrees(math.atan2(-ahead[0], -ahead[2]))
-            at = self.head.p + turned(yaw) @ np.array([0.0, -0.1, -1.9])
+            at = self.head.p + turned(yaw) @ np.array([0.0, -0.3, -1.9])
             self.menu.at = place(at, yaw)
         self._menus = menus
 
@@ -846,7 +851,12 @@ class Stage:
         if self._menus:
             return [self.menu]
         self.glasses.wide = 4.0 * math.tan(math.radians(self.world.fov / 2)) * self.size[0] / self.size[1]
-        return [self.glasses] + [p for p in self.more if p.shown]
+        self.glasses.at, self.glasses.head = self.world.panel(), self.world.kind != "riding"
+        marks = []
+        if self.world.marked is not None:
+            (self.marks.at, self.marks.wide), self.marks.picture = self.world.marked, self.world._sheet
+            marks = [self.marks]
+        return marks + [self.glasses] + [p for p in self.more if p.shown]
 
     def _at(self, p):
         return self.head.matrix @ p.at if p.head else p.at
@@ -1261,10 +1271,12 @@ class Stage:
         g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         g.glDisable(g.GL_CULL_FACE)
         g.glDepthMask(False)
-        for p in sorted(self._shown_panels(), key=lambda p: p.over):
+        for p in sorted(self._shown_panels(), key=lambda p: (p is not self.marks, p.over)):   # (screens hide marks)
             (g.glDisable if p.over else g.glEnable)(g.GL_DEPTH_TEST)
-            at = self._at(p) @ np.diag([p.wide, p.high(size), 1.0, 1.0])
-            x0, y0, x1, y1 = p.rect(size)
+            pic = p.picture
+            g.glBindTexture(g.GL_TEXTURE_2D, (pic or self.canvas).texture.id)
+            at = self._at(p) @ np.diag([p.wide, p.high((pic.width, pic.height) if pic else size), 1.0, 1.0])
+            x0, y0, x1, y1 = p.rect(size) if pic is None else (0, 0, w, h)
             s.set("at", (P @ at).astype(np.float32))
             s.set("part", (x0 / w, 1 - y1 / h, x1 / w, 1 - y0 / h))
             s.set("back", tuple(p.back) if p.back else (0.0, 0.0, 0.0, 0.0))
@@ -1488,6 +1500,10 @@ def likes():
     changed, wide = imgui.slider_float("How far out words go", wide, 32.0, 56.0, "%.0f")
     if changed:
         keep(glasses=round(wide))
+    low = float(now.get("low", stereo.LOW)) * 100
+    changed, low = imgui.slider_float("And how low", low, 0.0, 40.0, "%.0f%%")
+    if changed:
+        keep(low=round(low) / 100)
 
 
 def wanted():

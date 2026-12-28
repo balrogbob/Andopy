@@ -13,7 +13,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import hud, imgui, rumble
+from andopy_gui import hud, imgui, rumble, scene
 from procibattle import deepspace as ds, outland as O, skirmish, storming as S
 
 WHITE, GOLD, RED, BLUE = (238, 244, 248), (255, 214, 120), (255, 110, 84), (130, 200, 255)
@@ -497,9 +497,9 @@ class Storm:
                 s = next((s for s in d.spots if s.what == "helm"), None)
                 if s is not None:
                     self.pointer(dl, f, at(s.at[0], d.y + 1.2, s.at[1]), "Helm", GOLD, k, sizes=5)
-        hud.crosshair(dl, (w / 2, h / 2), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
+        hud.crosshair(dl, scene.middle(w, h), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
                       size=6 * k)
-        hud.hit_marker(dl, (w / 2, h / 2), self.hit, self.kill, 11 * k)
+        hud.hit_marker(dl, scene.middle(w, h), self.hit, self.kill, 11 * k)
         if g["health"] < 35 and not d.over:
             hud.text(dl, (w / 2, h * 0.62), RED, "You're badly hurt" + (
                 f"   {self.press('h', 'H', 'HEAL')}: medkit" if pack.get("medkit") else ""), 15 * k, centre=True)

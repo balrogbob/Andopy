@@ -213,6 +213,9 @@ class Renderer:
         lib.aim_renderer_new_frame()
         alive = lib.aim_nav_alive()
         b.new_frame()
+        if scene.through is not None:                    # (marks may be beyond the HUD's edges: World.marks)
+            for dl in (b.get_background_draw_list(), b.get_foreground_draw_list()):
+                dl.push_clip_rect((-9000, -9000), (20000, 20000))
         pads = getattr(self.view, "_gamepad", None)
         if pads is not None and pads.active:    # show what A would press, as soon as a menu opens or changes
             menu = not pads.playing and pads.pointer is None
@@ -232,6 +235,7 @@ class Renderer:
         b.render()
         if scene.through is not None:                    # (in a headset: it's for the glasses, not the world)
             scene.through.flat(lib.aim_renderer_draw)
+            scene.through.marks(b.get_draw_data(), lib.aim_renderer_draw)
         else:
             lib.aim_renderer_draw()
         self._check()

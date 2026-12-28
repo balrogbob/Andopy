@@ -255,8 +255,15 @@ def test_the_computer():
     seen = []
     v.until(lambda: h.desk.near(h.at) and len(seen) > 3, 5, "at the desk", seen.append)
     v.shot("hub_desk_standing")
+    v.heads[-1].head = vr.Pose((0.3, 0.2, 0.25))           # (they're not in the middle of their own room)
     h.sit()
     v.until(lambda: h.shut == 0, 5, "sat down")
+    check("their own head's at the desk", np.allclose(h.head(), (desk.SEAT[0], desk.SAT, 0.0), atol=0.02), h.head())
+    check("the keys are in reach", desk.BOARD[0] - h.head()[0] < 0.36, h.head())
+    v.shot("hub_desk_sat")
+    v.heads[-1].head = vr.Pose()
+    h.sit()
+    v.until(lambda: h.shut == 0, 5, "sat down again")
     app.open(os.path.join(v.folder, "talk.py"))
     pushed, frames = [], []
 

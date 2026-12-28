@@ -60,6 +60,7 @@ class App:
         self.said, self.wrong = "", False                # what the world that's open said, when it last ran
         self.page, self.helps = "code", False            # "code", "new" (a name for one), "key", "throw"
         self.name = self.question = self._key = ""
+        self._address = self._model = None               # (what's being typed there, or None)
         self._past, self._ahead, self._typed = [], [], 0.0
         self._gen, self._put, self._focus, self._mono = 0, [], False, None
         self._n = 0                                      # how much of the talk has been seen
@@ -129,9 +130,9 @@ class App:
 
     def ask(self, text):
         self.save()
-        if self.it.key and self.it.ask(text, self.file or None):
+        if self.it.ready and self.it.ask(text, self.file or None):
             self.question = ""
-        elif not self.it.key:
+        elif not self.it.ready:
             self.page = "key"
 
     def _follow(self):
@@ -295,7 +296,7 @@ class App:
             if imgui.begin_child("said", (0, 0), True):
                 imgui.text_colored(LOOKS["wrong" if self.wrong else "does"], "It went wrong. The last line says what:"
                                    if self.wrong else "What it said:")
-                if self.wrong and self.it.key:
+                if self.wrong and self.it.ready:
                     imgui.same_line()
                     if imgui.small_button("Ask the assistant") and not self.it.busy:
                         self.helps = True
@@ -338,10 +339,23 @@ class App:
         """The assistant's key, and which model it is."""
         it = self.it
         imgui.separator_text("The assistant")
-        imgui.text_wrapped("The assistant is Claude, asked with an API key of your own, from console.anthropic.com. "
-                           "What you ask and the worlds it reads are sent there, and it's paid for by your account. "
-                           "If a model won't answer something, another of Anthropic's may.")
-        imgui.text_disabled("It's kept here, for you alone to read:")
+        for which, name in (("claude", "Claude"), ("open", "OpenAI-compatible server")):
+            if imgui.radio_button(name, it.service == which) and it.service != which and not it.busy:
+                it.service, self._key, self._address, self._model = which, "", None, None
+                it.look()
+            imgui.same_line()
+        imgui.new_line()
+        if it.service == "open":
+            imgui.text_wrapped("Any server that's asked as OpenAI's is, on this computer, on your network or on the "
+                               "internet. What you ask and the worlds it reads are sent to its address. One on this "
+                               "computer mostly needs no key.")
+            self._server(em)
+        else:
+            imgui.text_wrapped("The assistant is Claude, asked with an API key of your own, from "
+                               "console.anthropic.com. What you ask and the worlds it reads are sent there, and it's "
+                               "paid for by your account. If a model won't answer something, another of Anthropic's "
+                               "may.")
+        imgui.text_disabled("The key's kept here, for you alone to read:")
         imgui.text_wrapped(assistant._kept())
         imgui.set_next_item_width(-1)
         done, self._key = imgui.input_text("##key", self._key, imgui.InputTextFlags_.password |
@@ -355,6 +369,7 @@ class App:
         imgui.same_line()
         if self._button("Forget it", em * 2, it.own_key):
             it.key = ""
+            it.look()
         imgui.same_line()
         if self._button("Done", em * 2):
             self.page = "code"
@@ -363,11 +378,39 @@ class App:
             imgui.text_wrapped(it.why)
         elif it.looking:
             imgui.text_disabled("Asking which models there are...")
-        elif it.models:
+        if it.service == "open" and not it.looking or it.models:
             imgui.separator_text("Which model")
+            if it.service == "open":                     # (not every server says which it has)
+                imgui.set_next_item_width(-em * 6)
+                typed = it.model if self._model is None else self._model
+                done, now = imgui.input_text("##model", typed, imgui.InputTextFlags_.enter_returns_true)
+                self._model = now if now != typed or self._model is not None else None
+                imgui.same_line()
+                if self._button("Use it", em * 1.7, bool(now.strip()) and now != it.model) or done and now.strip():
+                    it.model, self._model = now, None
             for i, name in it.models:
                 if imgui.selectable(f"{name}##{i}", i == it.model):
-                    it.model = i
+                    it.model, self._model = i, None
+
+    def _server(self, em):
+        """Where a server of the user's own is."""
+        it = self.it
+        typed = it.address if self._address is None else self._address
+        imgui.set_next_item_width(-em * 13)
+        done, now = imgui.input_text("##address", typed, imgui.InputTextFlags_.enter_returns_true)
+        self._address = now if now != typed or self._address is not None else None
+        imgui.same_line()
+        ready = bool(now.strip()) and not it.busy
+        if self._button("Ask it", em * 1.7, ready) or done and ready:
+            it.address, self._address, self._key, self._model = now, None, "", None
+            it.look()
+        imgui.same_line()
+        if imgui.begin_combo("##servers", "Usual ones"):
+            for name, url in assistant.SERVERS:
+                if imgui.selectable(name, url == it.address) and not it.busy:
+                    it.address, self._address, self._key, self._model = url, None, "", None
+                    it.look()
+            imgui.end_combo()
 
     @staticmethod
     def paste():
@@ -382,7 +425,7 @@ class App:
     def _talk(self, em):
         """The assistant: what's been said, and what to say next."""
         it = self.it
-        name = dict(it.models).get(it.model, "") if it.key else ""
+        name = dict(it.models).get(it.model, it.model) if it.ready else ""
         if self._button("Key & model", em * 1.7):
             self.page = "code" if self.page == "key" else "key"
         imgui.same_line()
@@ -395,8 +438,9 @@ class App:
         if imgui.begin_child("talk", (0, -low)):
             if not it.lines:
                 imgui.text_wrapped("Say what world you'd like: \"a quiet pond at night, with fireflies I can catch\". "
-                                   "Or ask for a change to the one that's open." if it.key else
-                                   "It writes worlds with you, once it has a key: see Key & model.")
+                                   "Or ask for a change to the one that's open." if it.ready else
+                                   "It writes worlds with you, once it has a key, or a server to ask: "
+                                   "see Key & model.")
             for q in list(it.lines):
                 imgui.push_style_color(imgui.Col_.text, LOOKS[q.who])
                 imgui.text_wrapped(("> " if q.who == "you" else "") + q.text)

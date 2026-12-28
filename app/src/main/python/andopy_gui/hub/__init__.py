@@ -113,6 +113,7 @@ class Hub:
 
     # ------------------------------------------------------------------ the house
     def _house(self, f, dt):
+        self._settle()
         self.shut = max(0.0, self.shut - dt * 1.6)
         if self.time - self._looked > LOOK:
             self._looked = self.time
@@ -212,13 +213,23 @@ class Hub:
     # ------------------------------------------------------------------ the computer
     at_desk = property(lambda self: self.at[0] > house.STUDY[0] + 0.4 and not self.armed,
                        doc="Whether you're in the study.")
-    high = property(lambda self: desk.SAT if self.seated else EYE, doc="How high your eyes are.")
+    high = property(lambda self: self._sat if self.seated else EYE, doc="How high your eyes are.")
 
     def sit(self):
         """Down at the computer."""
         self.at, self.yaw, self.pitch, self._was = desk.SEAT, 90.0, -8.0, None
-        self.seated, self.shut = True, 0.6
+        self.seated, self.shut, self._sat = True, 0.6, desk.SAT
         self.keys.unlock()
+
+    _sat = desk.SAT
+
+    def _settle(self):
+        """In a headset, just sat down: it's their head that's at the desk, wherever in their own room they are."""
+        s = self.stage
+        if self.seated and self.shut > 0 and s is not None and s.world.on:
+            p = s.world.origin[:3, :3] @ s.head.p
+            self.at = desk.SEAT[0] - float(p[0]), desk.SEAT[1] - float(p[2])
+            self._sat = desk.SAT - max(-0.6, min(0.6, float(p[1])))
 
     def stand(self):
         self.desk.app.save()

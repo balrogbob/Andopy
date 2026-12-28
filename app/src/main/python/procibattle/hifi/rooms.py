@@ -109,6 +109,7 @@ class Interior:
         self.rooms, self.doors, self.solid = [], [], Solid()
         self.screens = False  # its windows are screens, for rooms with no outside wall
         self.lamps, self.spots, self.blocks = [], [], []
+        self.dials = []                                  # the pilot's two screens: see _dials()
         # the light there is everywhere in it: from above, and off the floor
         dim = 0.62 if style in ("grown", "engine", "patched") else 0.80
         self.sky, self.ground = (tuple(dim * q * c for c in self.kit["light"]) for q in (1.0, 0.55))
@@ -426,8 +427,25 @@ class Interior:
                 s.box((0.05, 0.20, 0.05), k["dark"], 0.01, (x, 0.54, -0.10))
         return s
 
-    def _console(self, w=1.6, screens=2):
-        """A desk of controls; one stands or sits on its +Z side."""
+    @staticmethod
+    def _faces(w, screens, seats=()):
+        """Where a desk's screens are on it: [(the middle of a frame, facing +Z; how wide its picture is)]. With seats
+        (their x), there are two before each, to the left and right of what's steered with."""
+        if seats:
+            wide = min(0.62, (w / len(seats) - 0.16) / 2)
+            return [(place((x + e * (wide / 2 + 0.08), 1.12, -0.18), pitch=-12, yaw=-e * 16), wide)
+                    for x in seats for e in (-1, 1)]
+        xs = [(i + 0.5) / screens * w - w / 2 for i in range(screens)]
+        return [(place((x, 1.12, -0.18), pitch=-12, yaw=(-x / max(w, 0.1)) * 40), w / screens * 0.80) for x in xs]
+
+    def _dials(self, w, seats, at):
+        """Keeps in .dials where the two before the first seat of a desk that stands there are, for a game to put its
+        own pictures on: [(4x4: a picture's middle, facing +Z, just clear of what's painted there; how wide; how
+        high)], the left one first."""
+        self.dials = [(place(at) @ q @ place((0, 0, 0.041)), wide, 0.36) for q, wide in self._faces(w, 2, seats)[:2]]
+
+    def _console(self, w=1.6, screens=2, seats=()):
+        """A desk of controls; one stands or sits on its +Z side. seats: see _faces()."""
         k, s, rng = self.kit, Solid(), self.rng
         s.box((w, 0.72, 0.50), k["wall"], 0.03, (0, 0.36, -0.10), (1, 0.8))
         s.box((w, 0.07, 0.62), k["dark"], 0.02, (0, 0.78, 0.0))
@@ -439,13 +457,11 @@ class Interior:
                 s.box((0.045, 0.015, 0.03), ("lit", c[i], 0.9) if rng.random() < 0.5 else
                       ("composite", (0.4, 0.4, 0.42)), 0.003,
                       ((i + 0.5) / n * w * 0.9 - w * 0.45, -0.035, 0.12 - j * 0.07), matrix=m)
-        for i in range(screens):
-            x = (i + 0.5) / screens * w - w / 2
-            q = place((x, 1.12, -0.18), pitch=-12, yaw=(-x / max(w, 0.1)) * 40)
-            s.box((w / screens * 0.86, 0.42, 0.05), k["dark"], 0.012, matrix=q)
-            s.box((w / screens * 0.80, 0.36, 0.01), ("lit", (0.08, 0.26, 0.38) if i % 2 == 0 else
+        for i, (q, wide) in enumerate(self._faces(w, screens, seats)):
+            s.box((wide + 0.05, 0.42, 0.05), k["dark"], 0.012, matrix=q)
+            s.box((wide, 0.36, 0.01), ("lit", (0.08, 0.26, 0.38) if i % 2 == 0 else
                                                      (0.30, 0.20, 0.08), 0.9), 0, (0, 0, 0.026), matrix=q)
-            ww = w / screens * 0.7
+            ww = wide * 0.87
             pts = np.stack([
                 np.linspace(-ww / 2, ww / 2, 14), 0.10 * np.sin(np.arange(14) * 1.1 + i) * np.cos(np.arange(14) * 0.7),
                 np.full(14, 0.034)
@@ -815,6 +831,9 @@ class Interior:
                  (cx, r.y, cz + d * 0.12), 0)
         self.put(s, (cx, r.y + 0.16, cz + d * 0.12), 180, (0.4, 0.4))
         self.spot("console", (cx, r.y + 0.16, cz + d * 0.12), 180, "helm", r.name)
+        at = cx, r.y + 0.02, cz + d * 0.12 - 0.93        # the captain's own desk
+        self.put(self._console(1.5, 2, (0.0, )), at, 0, (0.75, 0.36))
+        self._dials(1.5, (0.0, ), at)
         n = max(1, min(4, int(w / 2.6)))
         for i in range(n):  # the crew's, facing the window (its far side)
             x = r.x0 + (i + 0.5) / n * w
@@ -842,13 +861,14 @@ class Interior:
         cx, _ = r.middle
         w = r.size[0]
         two = w > 2.6
-        for x in (-0.75, 0.75) if two else (0.0, ):
+        seats = (-0.75, 0.75) if two else (0.0, )
+        for x in seats:
             self.put(self._chair(1.1), (cx + x, r.y, r.z0 + 1.55), 180, (0.3, 0.3))
             self.spot("console" if x <= 0 else "sit", (cx + x, r.y, r.z0 + 1.55), 180, "helm" if x <= 0 else "crew",
                       r.name)
-        self.put(self._console(w * 0.86, max(3,
-                                             round(w / 1.1) // 2 * 2 + 1)), (cx, r.y - 0.14, r.z0 + 0.62), 0,
-                 (w * 0.45, 0.42))
+        at = cx, r.y - 0.14, r.z0 + 0.62
+        self.put(self._console(w * 0.86, 2, seats), at, 0, (w * 0.45, 0.42))
+        self._dials(w * 0.86, seats, at)
 
     def _engine(self, r):
         cx, cz = r.middle

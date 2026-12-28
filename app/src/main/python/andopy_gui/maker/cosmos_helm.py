@@ -29,11 +29,12 @@ FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # those axes, and a hea
 WHEEL, LEVER = (0.0, -0.40, 0.50), (0.44, -0.445, 0.34)
 PIVOT = np.array(LEVER) + (0.0, -0.075, 0.0)             # what the lever turns about
 BOARD = place((-0.41, -0.40, 0.42), yaw=-30.0) @ place(pitch=48.0)
-SCREEN = place((-0.42, -0.10, 0.62), yaw=-34.0) @ place(pitch=9.0)
+SCREEN = place((-0.66, -0.10, 0.42), yaw=-58.0) @ place(pitch=9.0)
 WIDE, HIGH = 0.50, 0.364                                 # the screen, in metres
 PAGE = (880, 640)                                        # and in pixels, beside what the glasses show
 LABEL = (150, 34)
-STRIP = PAGE[0] + LABEL[0]
+DIAL = 400                                               # the ship's own two screens there, so wide and at most so high
+STRIP = PAGE[0] + LABEL[0] + DIAL
 NEAR = 0.12                                              # how close a hand must be to take hold
 # the board: what each is called, and the key it's pressed for (or, in capitals, a button of the screen's)
 BUTTONS = (("Dock", "f"), ("Autopilot", "n"), ("Scan", "M"), ("Drones", "b"), ("View", "v"), ("Assist", "x"),
@@ -75,6 +76,8 @@ class Helm:
         self.screen = vr.Panel(None, FLIP @ SCREEN @ place((0.0, 0.0, -0.003)) @ FLIP, WIDE, near=True)
         self.labels = [vr.Panel(None, FLIP @ BOARD @ place((x, y - 0.029, -0.002)) @ FLIP, 0.058, touch=False)
                        for x, y in SPOTS]
+        self.dials = [vr.Panel(touch=False) for _ in range(2)]
+        self.live = []                                   # where on the canvas those two are, if she has them
 
     # ------------------------------------------------------------------ each frame, before the game's
     def step(self, dt):
@@ -88,7 +91,7 @@ class Helm:
         if self.stage is None:
             if stage is not None:
                 stage.more, stage.grips = [], True
-            self.fly, self.seat, self.fresh = False, False, None
+            self.fly, self.seat, self.fresh, self.live = False, False, None, []
             g.reins.step(None, dt)
             return
         if self.fresh is not g.u and g.state == "play":  # (from your own eyes, to begin with)
@@ -110,9 +113,10 @@ class Helm:
             w = stage.size[0]
             self.screen.area = w, 0, w + PAGE[0], PAGE[1]
             stage.more = [self.screen]
+        self.live = self._dials(stage) if pilot else []
         if self.fly:
             for i, p in enumerate(self.labels):
-                p.area = w + PAGE[0], i * LABEL[1], w + STRIP, (i + 1) * LABEL[1]
+                p.area = w + PAGE[0], i * LABEL[1], w + PAGE[0] + LABEL[0], (i + 1) * LABEL[1]
             stage.more += self.labels
             self._take(stage, dt)
             self._lever(dt)
@@ -127,6 +131,24 @@ class Helm:
         if g.kick > self.kick + 0.3 and stage.world.armed is not None:
             stage.hands[stage.world.armed].buzz(0.7, 0.05)
         self.kick = g.kick
+
+    def _dials(self, stage):
+        """The ship's own two screens before the pilot show how she is, in place of what's painted there: puts them up,
+        and gives where on the canvas each is, (left, top, right, bottom); [] for a ship that has none."""
+        g, c = self.game, self.game.u.ship
+        if _roomy(c):
+            m = g.pic.store.models.get(("aboard", c.kind, c.style))
+            made, turn = (m.interior, m.interior.frame) if m is not None else (None, None)
+        else:
+            made, turn = g.hull_of(), np.eye(4)
+        out = []
+        for i, (p, (at, wide, high)) in enumerate(zip(self.dials, getattr(made, "dials", None) or ())):
+            x = stage.size[0] + STRIP - DIAL
+            p.at, p.wide = FLIP @ place(tuple(-np.asarray(made.eye, float))) @ turn @ at, wide
+            p.area = x, i * DIAL, x + DIAL, i * DIAL + min(DIAL, round(DIAL * high / wide))
+            stage.more.append(p)
+            out.append(p.area)
+        return out if stage._strip >= STRIP else []
 
     def _reaches(self, stage):
         """On foot: a squeeze is a hand on what's there to be used."""

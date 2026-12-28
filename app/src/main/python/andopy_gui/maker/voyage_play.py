@@ -482,7 +482,7 @@ class World:
         if d > 2.0 * t.about["length"]:
             up = 0.0 if t.goal == "course" and t.air else 8.0 if t.people or t.gates else 14.0
             at = procgen.project(self.cam, f, (x, y + up, z))
-            if at is not None and 0 < at[0] < f.width and 0 < at[1] < f.height:
+            if at is not None and scene.sights(f, self.cam.fov).seen(*at):
                 (ax, ay), s = at, 7 * scale
                 dl.add_triangle_filled((ax - s, ay - 1.6 * s), (ax + s, ay - 1.6 * s), (ax, ay), gold)
 

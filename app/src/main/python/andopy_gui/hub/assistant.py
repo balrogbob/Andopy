@@ -1,7 +1,9 @@
-"""The assistant on the hub's computer: it writes worlds with you, or changes them, by the Claude API and your own key.
+"""The assistant on the hub's computer: it writes worlds with you, or changes them. It's Claude, by its API and your own
+key, or a model on any server that's asked as OpenAI's is: one on this computer (llama.cpp, Ollama, LM Studio) or not.
 
     a = Assistant(shelf)                      # a worlds.Shelf: its folder is all the assistant can write to
     a.key = "..."                             # kept in a file only you can read; $ANTHROPIC_API_KEY will do as well
+    a.service = "open"                        # or "claude"; "open" has a.address, and a key only if it needs one
     a.look()                                  # which models there are: a.models, [(id, name)], once they've come
     a.ask("Make me a snow globe to stand in", "globe.py")        # goes on in a thread of its own; "globe.py": is open
     a.lines                                   # [Line(who, text)], as it's said: "you", "it", "does", "wrong"
@@ -9,7 +11,7 @@
     a.asks                                    # what it would like to do and may not without your word: a.answer(True)
     a.wrote                                   # names of files it has written since you last emptied this
 
-Nothing's sent anywhere but to the API's own address, and nothing at all till something's asked.
+Nothing's sent anywhere but to the address of the service that was chosen, and nothing at all till something's asked.
 """
 import json
 import os
@@ -24,6 +26,12 @@ from andopy_gui.hub import worlds
 
 URL = "https://api.anthropic.com"
 VERSION = "2026-10-21"
+SERVERS = (("Ollama, on this computer", "http://127.0.0.1:11434/v1"),
+           ("LM Studio, on this computer", "http://127.0.0.1:1234/v1"),
+           ("llama.cpp, on this computer", "http://127.0.0.1:8080/v1"),
+           ("OpenAI", "https://api.openai.com/v1"), ("OpenRouter", "https://openrouter.ai/api/v1"))
+STOPS = {"stop": "end_turn", "tool_calls": "tool_use", "function_call": "tool_use", "length": "max_tokens",
+         "content_filter": "refusal"}                    # why an answer ended, as they say it and as Claude's API does
 FALLBACK = "server-side-fallback-2026-07-01"             # if a model won't, another may
 MOST = 64000                                             # tokens of one answer
 ROUNDS = 40                                              # answers with work in them, to one question
@@ -112,6 +120,16 @@ def guides():
     return out
 
 
+def _unthought(text):
+    """An answer without what a model on such a server thought first, if it says so in there: <think>...</think>."""
+    text = re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S)
+    for n in range(6, 0, -1):                            # (the beginning of one, perhaps)
+        if text.endswith("<think>"[:n]):
+            text = text[:-n]
+            break
+    return text.lstrip()
+
+
 def _kept():
     return os.path.join(os.path.dirname(gamepad._path()), "assistant.json")
 
@@ -138,29 +156,72 @@ class Assistant:
 
     # ------------------------------------------------------------------ the key, and the model
     @property
+    def service(self):
+        """Who's asked: "claude", or "open": a server that's asked as OpenAI's is."""
+        return "open" if self._mine.get("service") == "open" else "claude"
+
+    @service.setter
+    def service(self, which):
+        if which != self.service and not self.busy:
+            self._keep(service=which)
+            self._other()
+
+    @property
+    def address(self):
+        """Where the server is, for "open"."""
+        return self._mine.get("open_address") or SERVERS[0][1]
+
+    @address.setter
+    def address(self, text):
+        text = text.strip().rstrip("/")
+        text = re.sub(r"/(chat/completions|models)$", "", text)
+        if text and "://" not in text:
+            text = "http://" + text
+        if text != self.address and not self.busy:       # (a key's for the one server, and so is the talk)
+            self._keep(open_address=text, open_key="", open_model="")
+            self._other()
+
+    def _other(self):
+        """It's somebody else who's asked from now on: they've no part in what was said."""
+        self.models, self.why, self._can = [], "", {}
+        self.new()
+
+    @property
+    def ready(self):
+        """Whether it can be asked anything."""
+        return self.service == "open" or bool(self.key)
+
+    def _named(self, what):
+        return "open_" + what if self.service == "open" else what
+
+    @property
     def key(self):
+        if self.service == "open":
+            return self._mine.get("open_key", "")
         return self._mine.get("key") or os.environ.get("ANTHROPIC_API_KEY", "")
 
     @key.setter
     def key(self, key):
-        self._keep(key=key.strip())
+        self._keep(**{self._named("key"): key.strip()})
         self.models, self.why = [], ""
 
     @property
     def own_key(self):
         """Whether it's one that's kept here (and can be forgotten: key = "")."""
-        return bool(self._mine.get("key"))
+        return bool(self._mine.get(self._named("key")))
 
     @property
     def model(self):
         """The model's id: the one that was chosen, or the newest of the bigger ones."""
         ids = [i for i, _ in self.models]
-        was = self._mine.get("model")
+        was = self._mine.get(self._named("model"))
+        if self.service == "open":                       # (not every server says which it has)
+            return was or (ids[0] if ids else "")
         return was if was in ids else next((i for i in ids if "opus" in i), ids[0] if ids else "")
 
     @model.setter
     def model(self, i):
-        self._keep(model=i)
+        self._keep(**{self._named("model"): i.strip()})
 
     def _keep(self, **what):
         self._mine.update(what)
@@ -172,7 +233,7 @@ class Assistant:
 
     def look(self):
         """Asks which models there are, in a thread."""
-        if self.looking or self.busy or not self.key:
+        if self.looking or self.busy or not self.ready:
             return
         self.looking = True
         threading.Thread(target=self._look, daemon=True).start()
@@ -186,39 +247,53 @@ class Assistant:
             self.looking = False
 
     def _models(self):
-        with self._send("/v1/models?limit=100") as r:
-            data = json.load(r)["data"]
+        with self._send("/models" if self.service == "open" else "/v1/models?limit=100") as r:
+            try:
+                data = [m for m in json.load(r)["data"] if m["id"]]
+            except (ValueError, KeyError, TypeError, OSError):
+                raise ApiError("That isn't a list of models: is the address right?") from None
         self._can = {m["id"]: m for m in data}
         self.models, self.why = [(m["id"], m.get("display_name") or m["id"]) for m in data], ""
 
     # ------------------------------------------------------------------ talking to the API
     def _send(self, path, body=None, beta=None):
         """The answer to a request, open to be read. Tries again when it's worth it."""
-        head = {"x-api-key": self.key, "anthropic-version": VERSION, "content-type": "application/json",
-                "user-agent": "andopy-hub"}
+        head, own = {"content-type": "application/json", "user-agent": "andopy-hub"}, self.service == "open"
+        url = (self.address if own else self.url) + path
+        if not own:
+            head.update({"x-api-key": self.key, "anthropic-version": VERSION})
+        elif self.key:
+            head["authorization"] = "Bearer " + self.key
         if beta:
             head["anthropic-beta"] = beta
         data = None if body is None else json.dumps(body).encode()
         for again in range(4):
             wait = 1.5 * 2 ** again
             try:
-                return urllib.request.urlopen(urllib.request.Request(self.url + path, data, head), timeout=300)
+                return urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=300)
             except urllib.error.HTTPError as e:
                 with e:
                     text = e.read(20000).decode("utf-8", "replace")
                 try:
-                    said = json.loads(text)["error"]["message"]
+                    said = json.loads(text)["error"]
+                    said = said if isinstance(said, str) else said["message"]
                 except (ValueError, KeyError, TypeError):
                     said = text[:300] or str(e.reason)
-                if e.code not in (408, 409, 429, 500, 502, 503, 504, 529) or again == 3:
-                    first = {401: "The key isn't one the API knows. ", 402: "There's something about the billing. ",
+                hopeless = own and re.search("tool|jinja", said, re.I)        # (it can't, however often it's asked)
+                if e.code not in (408, 409, 429, 500, 502, 503, 504, 529) or again == 3 or hopeless:
+                    first = {401: f"The key isn't one {'it' if own else 'the API'} knows. ",
+                             402: "There's something about the billing. ",
                              429: "That's more than your account may ask for just now. "}.get(e.code, "")
                     raise ApiError(first + said, e.code) from None
                 try:
                     wait = min(30.0, float(e.headers.get("retry-after") or wait))
                 except ValueError:
                     pass
+            except ValueError as e:
+                raise ApiError(f"That address won't do: {e}") from None
             except OSError as e:                         # (URLError is one)
+                if own and (again == 1 or isinstance(getattr(e, "reason", e), ConnectionRefusedError)):
+                    raise ApiError(f"Nothing answers at {self.address}. Is the server running?") from None
                 if again == 3:
                     raise ApiError(f"The API can't be reached: {getattr(e, 'reason', e)}") from None
             if self._stop.wait(wait):
@@ -246,6 +321,8 @@ class Assistant:
 
     def _one(self, model):
         """One answer: its content's blocks, and why it stopped."""
+        if self.service == "open":
+            return self._one_open(model)
         body = self._body(model)
         if model not in self._plain:
             try:
@@ -316,6 +393,107 @@ class Assistant:
             raise ApiError("The answer broke off")
         return [b for b in blocks if b is not None], why
 
+    # ------------------------------------------------------------------ a server that's asked as OpenAI's is
+    def _said(self):
+        """What's been said, as such a server has it."""
+        out = [{"role": "system", "content": self.system}]
+        for m in self.messages:
+            if isinstance(m["content"], str):
+                out.append({"role": m["role"], "content": m["content"]})
+            elif m["role"] == "user":                    # (what came of the calls)
+                out += [{"role": "tool", "tool_call_id": b["tool_use_id"],
+                         "content": ("Error: " if b.get("is_error") else "") + b["content"]} for b in m["content"]]
+            else:
+                text = "".join(b["text"] for b in m["content"] if b["type"] == "text")
+                calls = [{"id": b["id"], "type": "function", "function": {
+                    "name": b["name"], "arguments": json.dumps(b["input"])}}
+                    for b in m["content"] if b["type"] == "tool_use"]
+                out.append({"role": "assistant", "content": text or (None if calls else ""),
+                            **({"tool_calls": calls} if calls else {})})
+        return out
+
+    def _one_open(self, model):
+        body, who = {"model": model, "stream": True, "messages": self._said()}, (self.address, model)
+        tools = [{"type": "function", "function": {"name": n, "description": d, "parameters": {
+            "type": "object", "properties": p, "required": list(r)}}} for n, d, p, r in TOOLS]
+        if who not in self._plain:
+            try:
+                return self._read_open(self._send("/chat/completions", {**body, "tools": tools}))
+            except ApiError as e:
+                if e.status not in (400, 404, 422, 500, 501) or not re.search("tool|jinja|function", str(e), re.I):
+                    raise
+            self._plain.add(who)
+            self._say("wrong", "This model can't use tools here, so it can only talk: it can't write files itself. "
+                               "(llama.cpp's server can, if it's started with --jinja.)")
+        return self._read_open(self._send("/chat/completions", body))
+
+    def _read_open(self, r):
+        """Takes in such an answer: as blocks, like Claude's."""
+        text, calls, why, line, over = "", {}, None, None, False
+        with r:
+            try:
+                for raw in r:
+                    if self._stop.is_set():
+                        raise ApiError("Stopped")
+                    if not raw.startswith(b"data:"):
+                        continue
+                    raw = raw[5:].strip()
+                    if raw == b"[DONE]":
+                        over = True
+                        break
+                    e = json.loads(raw) if raw else {}
+                    if e.get("error"):
+                        said = e["error"]
+                        raise ApiError(said.get("message") or str(said) if isinstance(said, dict) else str(said))
+                    if not e.get("choices"):
+                        continue
+                    c = e["choices"][0]
+                    d, why = c.get("delta") or {}, c.get("finish_reason") or why
+                    if d.get("content"):
+                        text += d["content"]
+                        shown = _unthought(text)
+                        if shown:
+                            line = line or self._say("it")
+                            line.text = shown
+                    for i, t in enumerate(d.get("tool_calls") or ()):
+                        got = calls.setdefault(t.get("index", i), {"id": "", "name": "", "text": "", "line": None})
+                        f, got["id"] = t.get("function") or {}, t.get("id") or got["id"]
+                        got["name"] = f.get("name") or got["name"]
+                        more = f.get("arguments") or ""
+                        got["text"] += more if isinstance(more, str) else json.dumps(more)
+                        if got["name"]:
+                            got["line"] = got["line"] or self._say("does")
+                            n = f": {len(got['text']):,} letters so far"
+                            got["line"].text = _doing(got["name"], {}) + (
+                                n if got["name"] in ("write_file", "edit_file") else "")
+            except (OSError, ValueError, KeyError, AttributeError, TypeError) as e:
+                raise ApiError(f"The answer broke off ({type(e).__name__})") from None
+        if why is None and not over:
+            raise ApiError("The answer broke off")
+        shown, blocks = _unthought(text), []
+        if shown:
+            blocks.append({"type": "text", "text": shown})
+        for _, c in sorted(calls.items()):
+            if not c["name"]:
+                continue
+            self._calls += 1
+            b = {"type": "tool_use", "id": c["id"] or f"call_{self._calls}", "name": c["name"], "input": {},
+                 "_line": c["line"]}
+            try:
+                b["input"] = json.loads(c["text"]) if c["text"].strip() else {}
+                if not isinstance(b["input"], dict):
+                    raise ValueError
+            except ValueError:
+                b["input"], b["_bad"] = {}, c["text"]
+            c["line"].text = _doing(b["name"], b["input"])
+            blocks.append(b)
+        why = STOPS.get(why or "stop", why)
+        if why == "end_turn" and any(b["type"] == "tool_use" for b in blocks):       # (some call, and say that)
+            why = "tool_use"
+        return blocks, why
+
+    _calls = 0
+
     # ------------------------------------------------------------------ a question
     def ask(self, text, open_=None):
         """Asks it something. open_: the name of the file that's open on the computer."""
@@ -350,10 +528,11 @@ class Assistant:
     def _go(self, text):
         self.messages.append({"role": "user", "content": text})
         try:
-            if not self.models:
+            if not self.models and not (self.service == "open" and self.model):
                 self._models()
             if not self.model:
-                raise ApiError("The key has no models to ask")
+                raise ApiError("There's no model there to ask" if self.service == "open" else
+                               "The key has no models to ask")
             for _ in range(ROUNDS):
                 if self._turn(*self._one(self.model)):
                     return

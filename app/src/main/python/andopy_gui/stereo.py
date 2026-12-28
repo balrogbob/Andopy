@@ -2,7 +2,9 @@
 
 A game draws its world once, into the left eye, and what it told GL is kept and told again for the right one, with that
 eye's lens: a game's own work is only done once a frame. Its HUD and menus (what's drawn by Dear ImGui, or with no
-perspective) go to the canvas, on glasses that go along with the head.
+perspective) go to the canvas, on glasses that go along with the head; in a cockpit it's on the glass before the seat
+and stays there, to be glanced at. Either way it's a little below what's straight ahead: scene.middle(w, h) is where
+that is on the canvas (for crosshairs), and what the camera's matrices mark is over what it marks.
 
 The head looks out of the game's own scene.Camera: view_matrix() and projection_matrix() give what the player sees, so
 what a game marks on its screen, and what it finds under a finger, are where they should be. Which kind of camera it
@@ -28,13 +30,19 @@ import math
 
 import numpy as np
 
-from andopy_gui import scene
+from andopy_gui import _platform, scene
 
 __all__ = ["World", "wide"]
 
 FOV = 43.0                                               # the glasses': degrees from top to bottom, if the player
                                                          # hasn't said (vr.settings' "glasses"): lenses blur farther out
+LOW, AWAY = 0.22, 2.0                                    # how far below the middle they are, in their own heights; and
+                                                         # how far off
 WIDE = 118.0                                             # what may be in view of either eye, if that isn't known
+SEES = 1.2, 1.0                                          # how much of the view marks may be in, each way from the
+                                                         # middle: tangents
+FAR = 30.0                                               # and how far off they are in a cockpit; else as the HUD is
+ASIDE = 10000.0                                          # where theirs begins, in a cockpit, in ImGui's pixels
 SPARE = 0.05                                             # so much farther aside than the eyes see: tangents
 STEP = 30.0                                              # degrees a push of the stick turns, by steps
 SWEEP = 140.0                                            # or a second, smoothly
@@ -75,6 +83,8 @@ def wide(projection):
     m[0, :3] = 2 / (right - left), 0.0, (right + left) / (right - left)
     m[1, :3] = 0.0, 2 / (up - down), (up + down) / (up - down)
     m[:, 3] -= back * m[:, 2] * (m[:, 3] == 0)           # (from a little behind the eyes; as near and far as it was)
+    through = scene.through                              # (in a cockpit the view's the seat's, not the head's)
+    m[:, :3] = m[:, :3] @ through.stage.head.R.T @ through.looks.R
     return m
 
 
@@ -157,6 +167,7 @@ class World:
         self._fits, self._fitting = (None, None), (None, None)   # where hands are on it (fits())
         self._swung, self._ready = [0.0, 0.0], [True, True]
         self.fov, self._cut = FOV, False                 # the glasses'; whether the game has a scissor on
+        self.low = LOW
 
     # ------------------------------------------------------------------ a weapon in the hand
     def carry(self, side=1, swings=False):
@@ -284,7 +295,7 @@ class World:
             level = self.ground @ level
         if self._cams == 1:
             self.origin[:3, :3], self.origin[:3, 3] = level * scale, at
-        turn = level @ head.R
+        turn = level @ self.looks.R
         out = np.eye(4)
         out[:3, :3] = turn.T
         out[:3, 3] = -turn.T @ (at + level @ head.p * scale)
@@ -316,8 +327,122 @@ class World:
         """What its projection_matrix() gives: the glasses' own, so that marks on them are where things are."""
         if self._where == "away" or not self._whole:
             return m
-        self.lens = scene.perspective(self.fov, aspect, camera.near, camera.far)
+        self.lens = self.glass(scene.perspective(self.fov, aspect, camera.near, camera.far))
         return self.lens
+
+    @property
+    def looks(self):
+        """The pose a game's view is from, in the seat's space: the head's; in a cockpit, only its place, for there it's
+        the glass that's looked through (each eye still sees where it looks)."""
+        head = self.stage.head
+        return head if self.kind != "riding" else type(head)(head.p, np.eye(3))
+
+    def glass(self, m):
+        """A projection of the glasses' width, as it is from where the head is to where they are."""
+        m, high = np.array(m), 2.0 * self.low
+        if self.kind == "riding":
+            p, half = self.stage.head.p, math.tan(math.radians(self.fov / 2))
+            near = max(0.5, AWAY + float(p[2])) / AWAY
+            m[0, 0], m[1, 1] = m[0, 0] * near, m[1, 1] * near
+            m[0, 2] = -float(p[0]) / (AWAY * half) * m[0, 0] / m[1, 1]
+            high += float(p[1]) / (AWAY * half)
+        m[1, 2] = -high
+        return m
+
+    def middle(self, w, h):
+        """Where straight ahead is on a canvas so big: by the head, or in a cockpit by its nose."""
+        m = self.glass(scene.perspective(self.fov, w / h))
+        return (1.0 - float(m[0, 2])) * w / 2, (1.0 + float(m[1, 2])) * h / 2
+
+    def panel(self):
+        """Where the glasses are, from the head; or in a cockpit the glass, from the seat."""
+        out = np.eye(4)
+        out[:3, 3] = 0.0, -2.0 * self.low * AWAY * math.tan(math.radians(self.fov / 2)), -AWAY
+        return out
+
+    # ------------------------------------------------------------------ marks over what's in the world
+    def sights(self):
+        """scene.sights() here. The marks have a picture of their own as wide as the view, that goes with the head. On
+        foot it's the HUD's own, carried on past its edges; in a cockpit it's apart from what's on the glass."""
+        self._marking = True
+        if self._sights is None:
+            (w, h), t = self.stage.size, math.tan(math.radians(self.fov / 2))
+            per, turn = h / 2 / t, None
+            if self.kind == "riding":
+                x, y, turn = ASIDE + SEES[0] * per, ASIDE + SEES[1] * per, self.stage.head.R.T
+                pins = x - 0.62 * per, y - 0.42 * per, x + 0.62 * per, y + 0.42 * per
+            else:
+                (x, y), pins = self.middle(w, h), (0, 0, w, h)
+            left, right, up, down, _ = self.both_eyes()
+            a, b = max(left, -SEES[0]), min(right, SEES[0])
+            rect = x + a * per, y - min(up, SEES[1]) * per, x + b * per, y - max(down, -SEES[1]) * per
+            self._sights = scene.Sights((x, y), per, rect, pins, turn)
+        return self._sights
+
+    _sights, _marking, _sheet = None, False, None
+
+    def _ready_sheet(self):
+        """Before a frame: the picture the marks go in, if there were any in the last."""
+        self._sights, was, self._marking = None, self._marking, False
+        if not was:
+            return
+        per = self.stage.size[1] / 2 / math.tan(math.radians(self.fov / 2))
+        size = [int(2 * s * per) for s in SEES]
+        k = min(1.0, (2500 if _platform.desktop() else 1400) / size[0])
+        size = [int(n * k) for n in size]
+        if self._sheet is None or [self._sheet.width, self._sheet.height] != size:
+            if self._sheet is not None:
+                self._sheet.delete()
+            self._sheet = scene.RenderTarget(*size)
+
+    def marks(self, data, draw):
+        """After ImGui's drawn on the canvas: once more, with what's beside it. data: its ImDrawData."""
+        self.marked = None
+        if not self._marking or self._sheet is None or self._sights is None or not (self._live or self.on):
+            return
+        g, raw, S, c, s = self.stage._g, self._raw, self._sights, self.stage.canvas, self._sheet
+        half = [n * S.per for n in SEES]
+        was = [(v.x, v.y) for v in (data.display_pos, data.display_size, data.framebuffer_scale)]
+        x, y = S.middle[0] - half[0], S.middle[1] - half[1]
+        k = s.width / (2 * half[0])
+        self.flat(lambda: None)
+        raw["glBindFramebuffer"](g.GL_FRAMEBUFFER, s.fbo)
+        raw["glDisable"](g.GL_SCISSOR_TEST)
+        raw["glColorMask"](True, True, True, True)
+        raw["glClearColor"](0.0, 0.0, 0.0, 0.0)
+        raw["glClear"](g.GL_COLOR_BUFFER_BIT)
+        for v, to in zip((data.display_pos, data.display_size, data.framebuffer_scale),
+                         ((x, y), (2 * half[0], 2 * half[1]), (k, s.height / (2 * half[1])))):
+            v.x, v.y = to
+        try:
+            self._over += 1
+            draw()
+        finally:
+            self._over -= 1
+            for v, to in zip((data.display_pos, data.display_size, data.framebuffer_scale), was):
+                v.x, v.y = to
+        raw["glBindFramebuffer"](g.GL_FRAMEBUFFER, s.fbo)
+        if self.kind != "riding":                        # (what the HUD's own picture has, and what's beside it)
+            w, h = self.stage.size
+            raw["glEnable"](g.GL_SCISSOR_TEST)
+            a, b = round(-x * k), round((h - y) * k)
+            g.glScissor(a, s.height - b, round(w * k), round(h * k))
+            raw["glClear"](g.GL_COLOR_BUFFER_BIT)
+            if self.stage._strip:
+                g.glScissor(a + round(w * k), 0, s.width, s.height)
+                raw["glClear"](g.GL_COLOR_BUFFER_BIT)
+            raw["glDisable"](g.GL_SCISSOR_TEST)
+        raw["glClearColor"](*self._colour)
+        raw["glBindFramebuffer"](g.GL_FRAMEBUFFER, c.fbo)
+        raw["glViewport"](0, 0, *self.stage.size)
+        if self._cut:                                    # (where, a game says before each of its own)
+            raw["glEnable"](g.GL_SCISSOR_TEST)
+        far = FAR if self.kind == "riding" else AWAY
+        at = np.eye(4)
+        at[2, 3] = -far
+        self.marked = at, 2 * SEES[0] * far
+
+    marked = None                                        # (where the marks' picture is, from the head, and how wide)
 
     # ------------------------------------------------------------------ the player's aim follows the head
     def steer(self):
@@ -385,12 +510,15 @@ class World:
         """From here on the game draws. eyes: the two, or () if there's nothing to be seen."""
         self._eyes_, self._ops, self._cams, self._live, self._both = eyes, [], 0, False, None
         self._where, self._whole, self._clear, self._program = "canvas", True, None, 0
+        self.marked = None
         self._over, self._cut = 0, False
         self._arming, self._fitting = None, (None, None)
         self.fov = min(60.0, max(30.0, float(_settings().get("glasses", FOV))))
+        self.low = min(0.4, max(0.0, float(_settings().get("low", LOW))))
         if not self.want or len(eyes) != 2:
             self.on = False
             return
+        self._ready_sheet()
         if self._wrapped is None:
             self._wrap_all()
         g = self.stage._g
@@ -549,7 +677,7 @@ class World:
 
     def _through(self, eye, sky=False):
         """What goes before a view from the middle of the head, for an eye."""
-        m = eye.view @ self.stage.head.matrix
+        m = eye.view @ self.looks.matrix
         m[:3, 3] *= 0.0 if sky else self.scale
         return m
 

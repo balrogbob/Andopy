@@ -62,6 +62,8 @@ class Bay:
 class Ship:
     """What make() gives (see the module doc)."""
 
+    dials = ()                                           # the pilot's two screens, as rooms.Interior has them
+
     def __init__(self, kind, style, seed, detail):
         self.kind, self.style, self.seed, self.detail = kind, style, seed, detail
         self.long = float(deepspace.spec_of(kind)["long"])
@@ -361,6 +363,7 @@ class Ship:
             s.box((w * 0.93, 0.225, 0.004), ("lit", tuple(glow * 0.07 + 0.012), 0.5), 0,
                   matrix=m @ place((x, 0.02, -0.040)))
             if x:  # bars, as they stand
+                self.dials = ((m @ place((x, 0.02, -0.048), yaw=180), w * 0.93, 0.225), *self.dials)
                 for i in range(6):
                     h = 0.03 + 0.13 * ((i * 7 + (3 if x > 0 else 0)) % 6) / 6
                     s.box((w * 0.09, h, 0.003), ("lit", tuple(glow), 0.6), 0,

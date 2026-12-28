@@ -579,14 +579,18 @@ class Look:
         self.colour = colour
         self.view = np.asarray(camera.view_matrix(), np.float64)
         self.fov, self.aspect = camera.fov, frame.aspect
+        self.aside = 0.0, 0.0                            # how far off the middle of the screen what's ahead is
         if scene.through is not None:                    # (in a headset it has another lens than its own)
-            self.fov = 2 * math.degrees(math.atan(1 / float(camera.projection_matrix(frame.aspect)[1][1])))
+            m = camera.projection_matrix(frame.aspect)
+            self.fov, self.aside = 2 * math.degrees(math.atan(1 / float(m[1][1]))), (float(m[0][2]), float(m[1][2]))
         rect = np.zeros(4, np.int32)
         g.glGetIntegerv(g.GL_VIEWPORT, rect)
         self.rect = tuple(int(v) for v in rect)
 
     def projection(self, near, far):
-        return scene.perspective(self.fov, self.aspect, near, far)
+        m = scene.perspective(self.fov, self.aspect, near, far)
+        m[0, 2], m[1, 2] = self.aside
+        return m
 
     def back(self):
         v = self.view.copy()

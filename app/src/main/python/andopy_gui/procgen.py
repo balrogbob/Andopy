@@ -789,7 +789,11 @@ def screen_ray(camera, frame, x, y):
 
 
 def project(camera, frame, point):
-    """A world point's pixel (x, y) on the frame, or None behind the camera."""
+    """A world point's pixel (x, y) on the frame, or None behind the camera. (In a headset it may be seen beyond the
+    frame's edges: scene.sights tells.)"""
+    if scene.through is not None:
+        x, y, ok = scene.sights(frame, camera.fov).spot((camera.view_matrix() @ np.array([*point, 1.0]))[:3])
+        return (x, y) if ok else None
     p = camera.projection_matrix(frame.aspect) @ camera.view_matrix() @ np.array([*point, 1.0], dtype=np.float32)
     if p[3] <= 1e-6:
         return None

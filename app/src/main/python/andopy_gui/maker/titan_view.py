@@ -405,7 +405,7 @@ class Field:
                                      if not e.y else imgui.color_u32(1.0, 0.7, 0.2, 1))
         dl.add_triangle_filled((cx, cy - 8), (cx - 6, cy + 6), (cx + 6, cy + 6), imgui.color_u32(0.4, 0.9, 1, 1))
         # the sight, and what it's on
-        sx, sy = w / 2, h * 0.45
+        sx, sy = (w / 2, h * 0.45) if scene.through is None else scene.middle(w, h)
         col = imgui.color_u32(1, 0.85, 0.3, 0.8)
         dl.add_circle((sx, sy), 18, col, 0, 2)
         dl.add_line((sx - 30, sy), (sx - 22, sy), col, 2)
