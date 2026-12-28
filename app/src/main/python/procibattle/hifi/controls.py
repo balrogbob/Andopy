@@ -17,7 +17,7 @@ import math
 
 import numpy as np
 
-from .geo import Solid, place
+from .geo import Solid, place, sides
 from .sculpt import Field
 
 KINDS = ("wheel", "rim", "throttle", "stick", "button", "switch", "handle", "screen", "dial")
@@ -380,34 +380,141 @@ def _bones(shape):
     return [[j - _BAR for j in f] for f in out], [np.asarray(j, float) - _BAR for j in thumb]
 
 
-@functools.lru_cache(16)
-def hand(shape="point", glove=(0.27, 0.29, 0.33), trim=(0.74, 0.76, 0.80), glow=(0.25, 0.75, 1.0), step=0.0024):
-    """A right hand in a glove, as arrays(): one of SHAPES. Mirror x for a left one. glow: a light along its back, or
-    None. step: how fine (metres)."""
-    if shape not in SHAPES:
-        raise ValueError(f"no hand {shape!r}: use one of {', '.join(SHAPES)}")
-    fingers, thumb = _bones(shape)
+class Curl:
+    """Bends a hand into its shape. A mesh can't tell two fingers apart (or a finger from the palm) where they're
+    closer than it is fine: there it joins them with threads. So a hand is made with its fingers straight and spread,
+    where nothing's near anything else, and then what's been made is bent.
+
+        c = Curl(rows, thumb, thick)                     # the joints it's to have, and how thick each finger is
+        m = field(c.rows, c.thumb).mesh(step)            # made straight,
+        pos, nor = c.bend(m["pos"], m["nor"])            # and bent
+    """
+    WIDE = 0.0095                                        # how far from a joint it begins to turn
+
+    def __init__(self, rows, thumb, thick, spread=0.2):
+        self.wrist, n = np.array([-0.033, -0.004, -0.079]), len(rows)
+        self.chains = [self._chain(j, (0.05, spread * ((n - 1) / 2 - i), 1.0), r, True)
+                       for i, (j, r) in enumerate(zip(rows, thick))]
+        self.chains.append(self._chain(thumb, (0.50, 0.55, 0.67), 0.0125, False))
+        *self.rows, self.thumb = [c[0] for c in self.chains]
+
+    @staticmethod
+    def _chain(joints, way, thick, finger):
+        joints = np.asarray(joints, float)
+        steps = np.diff(joints, axis=0)
+        long = np.linalg.norm(steps, axis=1)
+        way = np.asarray(way, float) / np.linalg.norm(way)
+        at = np.concatenate([[0.0], np.cumsum(long)])
+
+        def frame(z):
+            x = np.cross((0.0, 1.0, 0.0), z)
+            x = x / np.linalg.norm(x)
+            return np.stack([x, np.cross(z, x), z], 1)
+
+        turns, now = [np.eye(3)], way
+        for s, k in zip(steps, long):
+            z = s / k
+            if finger:                                   # (they bend about y: their soft side stays inside)
+                turns.append(frame(z) @ frame(way).T)
+            else:
+                turns.append(_swing(np.cross(now, z), math.acos(max(-1.0, min(1.0, float(now @ z))))) @ turns[-1])
+                now = z
+        return list(joints[0] + at[:, None] * way), joints, at, way, turns, thick, 0.020 if not finger else None
+
+    def bend(self, p, n):
+        """Places (n, 3) and their normals, where they come to be."""
+        far, moved, turned = [], [], []
+        for k, (old, new, at, way, turns, thick, wide) in enumerate(self.chains):
+            t = (p - old[0]) @ way
+            d = np.linalg.norm(p - old[0] - np.clip(t, 0.0, at[3])[:, None] * way, axis=1) - thick
+            if k < len(self.chains) - 1:                 # (what's in the palm goes with the finger it leads to)
+                ray = old[0] - self.wrist
+                s = np.clip((p - self.wrist) @ ray / (ray @ ray), 0.0, 1.0)
+                d = np.minimum(d, np.linalg.norm(p - self.wrist - s[:, None] * ray, axis=1) - 0.0135)
+            q, m = p.copy(), n.copy()
+            for j in range(3):
+                w = wide if wide and j == 0 else self.WIDE
+                on = t > at[j] - w
+                s = np.clip((t[on] - at[j]) / (2 * w) + 0.5, 0.0, 1.0)
+                s = s * s * (3.0 - 2.0 * s)
+                by = turns[j].T @ turns[j + 1]
+                angle = math.acos(max(-1.0, min(1.0, (np.trace(by) - 1.0) / 2)))
+                axis = np.array([by[2, 1] - by[1, 2], by[0, 2] - by[2, 0], by[1, 0] - by[0, 1]])
+                axis = axis / max(float(np.linalg.norm(axis)), 1e-9)
+                q[on] = new[j] + _about(axis, angle * s, p[on] - old[j]) @ turns[j].T
+                m[on] = _about(axis, angle * s, n[on]) @ turns[j].T
+            far.append(d)
+            moved.append(q)
+            turned.append(m)
+        far = np.array(far)
+        share = np.exp(-(far - far.min(0)) / 0.0015)
+        share = (share / share.sum(0))[..., None]
+        q, m = (np.array(moved) * share).sum(0), (np.array(turned) * share).sum(0)
+        return q, m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
+
+
+def _about(axis, angle, v):
+    """Vectors turned about an axis, each by its own angle."""
+    c, s = np.cos(angle)[:, None], np.sin(angle)[:, None]
+    return v * c + np.cross(axis, v) * s + (v @ axis)[:, None] * (1.0 - c) * axis
+
+
+def _swing(axis, angle):
+    k = float(np.linalg.norm(axis))
+    return np.eye(3) if k < 1e-9 else _about(np.asarray(axis) / k, np.full(3, angle), np.eye(3)).T
+
+
+def shade(f, p, n):
+    """How open to the sky places on a Field are: less so in a crease, or where a finger lies on another."""
+    out = np.ones(len(p))
+    for r, k in ((0.004, 0.25), (0.02, 0.40), (0.06, 0.35)):
+        out -= k * np.clip(1.0 - f(p + n * r) / r, 0.0, 1.0)
+    return np.clip(out, 0.15, 1.0)
+
+
+_THICK = (0.0098, 0.0101, 0.0096, 0.0086)
+
+
+def _gloved(fingers, thumb, wrist, fat):
+    """A gloved hand's Field."""
     f = Field()
-    wrist = np.array([-0.010, -0.004, -0.078]) - _BAR
     for i, j in enumerate(fingers):                      # the palm, a ray to each finger
         a = wrist + (0.0, 0.016 - 0.011 * i, 0.012)
-        f.cone(a, j[0], 0.0150, 0.0128, melt=0.016)
-    f.ball(np.array([-0.010, 0.0, -0.030]) - _BAR, (0.016, 0.036, 0.038), melt=0.016)
+        f.cone(a, j[0], 0.0150 * fat, 0.0128 * fat, melt=0.016)
+    f.ball(np.array([-0.010, 0.0, -0.030]) - _BAR, np.array((0.016, 0.036, 0.038)) * fat, melt=0.016)
     f.cone(wrist, wrist + (0.0, -0.002, -0.05), 0.0265, 0.0300, melt=0.02, flat=(0.84, 1.0, 1.0))
     for i, j in enumerate(fingers):
-        r = (0.0098, 0.0101, 0.0096, 0.0086)[i]
+        r = _THICK[i] * fat
         for a, b, k in zip(j[:-1], j[1:], (1.04, 0.98, 0.90)):
             f.cone(a, b, r * k, r * (k - 0.05), melt=0.0035)
             f.ball(b, r * k * 1.01, melt=0.003)
     for a, b, k in zip(thumb[:-1], thumb[1:], (0.0150, 0.0118, 0.0106)):
-        f.cone(a, b, k, k * 0.90, melt=0.007)
-    m = f.mesh(step)
+        f.cone(a, b, k * fat, k * 0.90 * fat, melt=0.007)
+    return f
+
+
+@functools.lru_cache(16)
+def hand(shape="point", glove=(0.27, 0.29, 0.33), trim=(0.74, 0.76, 0.80), glow=(0.25, 0.75, 1.0), step=0.0024,
+         joints=None, fat=1.0, sleeve=True, cloth="cloth"):
+    """A right hand in a glove, as arrays(): one of SHAPES. Mirror x for a left one. glow: a light along its back, or
+    None. step: how fine (metres); joints: its own, as hands.joints() gives them; fat: how thick; sleeve: with a
+    piece of its arm; cloth: what it's made of. (hifi.hands has bare ones, and what people wear.)"""
+    if joints is not None:
+        fingers, thumb = [j for j, _ in joints[0]], joints[1]
+    elif shape in SHAPES:
+        fingers, thumb = _bones(shape)
+    else:
+        raise ValueError(f"no hand {shape!r}: use one of {', '.join(SHAPES)}")
+    wrist = np.array([-0.010, -0.004, -0.078]) - _BAR
+    curl = Curl(fingers, thumb, [r * fat for r in _THICK[:len(fingers)]])
+    m, f = _gloved(curl.rows, curl.thumb, wrist, fat).mesh(step), _gloved(fingers, thumb, wrist, fat)
     v, n, idx = m["pos"], m["nor"], m["idx"]
     s = Solid()
     # gripping rubber where it holds, cloth over the back
     inner = np.clip(n[:, 0] * 2.0 + 0.2, 0.0, 1.0)[:, None]
-    tint = np.asarray(glove) * (1.0 - 0.55 * inner)
-    s.add(v, n, ("cloth", glove), idx, tint=tint, open_=m["open"])
+    v, n, uv, idx, tint = sides(v, n, idx, np.asarray(glove) * (1.0 - 0.55 * inner))
+    v, n = curl.bend(v, n)
+    s.add(v, n, (cloth, glove), idx, uv, shade(f, v, n), tint)
     steel, dark = ("composite", trim), ("rubber", tuple(0.5 * c for c in glove))
     for i, j in enumerate(fingers):                      # a plate over each knuckle, and one on the finger behind it
         out = np.array([-1.0, 0.0, 0.0])
@@ -430,8 +537,9 @@ def hand(shape="point", glove=(0.27, 0.29, 0.33), trim=(0.74, 0.76, 0.80), glow=
     s.lathe([(0.0285, -0.004), (0.0325, 0.0), (0.0335, 0.010), (0.0345, 0.028), (0.0315, 0.034), (0.0300, 0.038)], dark,
             28, cuff, squash=(0.88, 1.0))
     s.lathe([(0.0338, 0.011), (0.0360, 0.013), (0.0366, 0.022), (0.0346, 0.025)], steel, 28, cuff, squash=(0.88, 1.0))
-    s.lathe([(0.0310, 0.034), (0.0345, 0.060), (0.0365, 0.120), (0.0330, 0.121), (0.0, 0.121)], ("cloth", glove), 28,
-            cuff, squash=(0.90, 1.0))
+    if sleeve:
+        s.lathe([(0.0310, 0.034), (0.0345, 0.060), (0.0365, 0.120), (0.0330, 0.121), (0.0, 0.121)],
+                ("cloth", glove), 28, cuff, squash=(0.90, 1.0))
     return s.arrays()
 
 

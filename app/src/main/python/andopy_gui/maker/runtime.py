@@ -928,9 +928,10 @@ class Game(awards.Host):
             e._inside = inside
 
     def _doors(self):
-        walkers = [p.pos for p in self.company.people()] + [
-            e.pos for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
-        p = self.player
+        p, w = self.player, self.things.world
+        hands = w is not None and w.hands is not None    # (they open doors: andopy_gui.maker.things)
+        walkers = [(q.pos, 0.8 if hands and q is p else 2.6) for q in self.company.people()] + [
+            (e.pos, 2.6) for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
         for k, it in enumerate(self.level.movers.items):
             if it["kind"] != "door":
                 continue
@@ -945,9 +946,11 @@ class Game(awards.Host):
                         self.play("gate_rattle", 0.6)
                         self.say(f"Locked. It needs {self.key_name(it['locked'])}.", 2.0)
                 continue
-            near = any(float(np.linalg.norm(it["pos"][[0, 2]] - w[[0, 2]])) < 2.6
-                       and abs(float(it["pos"][1] - w[1])) < 3
-                       for w in walkers)
+            near = any(float(np.linalg.norm(it["pos"][[0, 2]] - q[[0, 2]])) < far
+                       and abs(float(it["pos"][1] - q[1])) < 3
+                       for q, far in walkers)
+            if not near and it.get("by_hand"):
+                continue                     # as they left it
             if near and it["target"] == 0.0:
                 self.play("door_creak", 0.5, random.uniform(0.9, 1.1), at=it["pos"])
             it["target"] = 1.0 if near else 0.0

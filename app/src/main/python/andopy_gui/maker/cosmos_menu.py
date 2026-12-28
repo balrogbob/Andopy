@@ -1254,6 +1254,11 @@ class Pages(Reign, Drafts, Assets):
                 imgui.same_line()
                 if imgui.small_button("Use"):
                     self.sound("heal" if O.eat(u, i) else "ui_error", 0.35)
+            if i == "grenade" and self.mode in ("foot", "raid"):
+                imgui.same_line()
+                if imgui.small_button("Throw one"):
+                    self.shut()
+                    self.kit.throw()
             if shop and O.ITEMS[i][1]:
                 imgui.same_line()
                 k = min(n, 10 if n >= 10 else 1)

@@ -168,7 +168,8 @@ def _native():
                                 ("axr_way", ctypes.c_int, [ctypes.c_int]), ("axr_by", ctypes.c_char_p, []),
                                 ("axr_frame", ctypes.c_int, [ctypes.POINTER(_FrameC)]),
                                 ("axr_take", ctypes.c_uint, [ctypes.c_int]), ("axr_give", None, [ctypes.c_int]),
-                                ("axr_part", None, [F]),
+                                ("axr_part", None, [F]), ("axr_masks", ctypes.c_int, []),
+                                ("axr_mask", ctypes.c_int, [ctypes.c_int, ctypes.POINTER(F), ctypes.c_int]),
                                 ("axr_show", ctypes.c_int, [F, F]),
                                 ("axr_buzz", None, [ctypes.c_int, F, F, F]),
                                 ("axr_controller", ctypes.c_char_p, [ctypes.c_int]), ("axr_close", None, [])):
@@ -275,6 +276,18 @@ class _OpenXR:
     def part(self, much):
         self.lib.axr_part(much)
 
+    @property
+    def masks(self):
+        return self.lib.axr_masks()
+
+    def mask(self, which):
+        """What an eye's lens hides of its picture, as triangles: (n, 3, 2), right and up a metre ahead of it."""
+        n = self.lib.axr_mask(which, None, 0)
+        out = np.zeros(n, np.float32)
+        if n and self.lib.axr_mask(which, out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), n) != n:
+            n = 0
+        return out[:n - n % 6].reshape(-1, 3, 2)
+
     def show(self, near=0.1, far=100.0):
         self._fine(self.lib.axr_show(near, far))
 
@@ -303,6 +316,7 @@ class Pretend:
 
     pretend, runtime, name, srgb = True, "none", "Pretend headset", False
     script = None                                        # for every one: vr.Pretend.script = staticmethod(func)
+    masks, hidden = 1, None                              # hidden: what the lenses hide, two of what mask() gives
 
     def __init__(self, size=(960, 960), **_):
         self.sizes = [tuple(size)] * 2 + [(0, 0)] * 4
@@ -332,6 +346,9 @@ class Pretend:
             h.trigger, h.squeeze, h.stick[:] = self.trigger[e], self.squeeze[e], self.stick[e]
             h.buttons = sum(BUTTON_BITS[b] for b in self.buttons[e])
         return c
+
+    def mask(self, which):
+        return np.zeros((0, 3, 2), np.float32) if self.hidden is None else np.asarray(self.hidden[which], np.float32)
 
     def take(self, which):
         if which > 1:
@@ -479,6 +496,16 @@ class Eye:
         return m
 
 
+_MASK_VS = """#version 300 es
+layout(location = 0) in vec3 position;
+uniform vec4 part;
+void main() { gl_Position = vec4(position.xy * part.xy - part.zw, -1.0, 1.0); }
+"""
+_MASK_FS = """#version 300 es
+precision mediump float;
+out vec4 frag;
+void main() { frag = vec4(0.0); }
+"""
 _VS = """#version 300 es
 layout(location = 0) in vec3 position;
 layout(location = 2) in vec2 uv;
@@ -523,6 +550,16 @@ void main() {
         c += vec3(0.05, 0.08, 0.12) * (1.0 - min(min(g.x, g.y), 1.0)) * exp(-length(p.xz - eye.xz) * 0.35);
     }
     frag = vec4(c, 1.0);
+}
+"""
+_EDGES_FS = """#version 300 es
+precision highp float;
+uniform float wide;                                      // how far from straight ahead it's clear (a tangent)
+in vec3 way;
+out vec4 frag;
+void main() {
+    float t = way.z < 0.0 ? length(way.xy) / -way.z : 9.0;
+    frag = vec4(0.0, 0.0, 0.0, smoothstep(wide, wide * 1.45, t));
 }
 """
 _SOLID_VS = """#version 300 es
@@ -613,8 +650,9 @@ class Stage:
         self.pad = True                                  # whether the hands are a gamepad too
         self.grips = True                                # and whether its bumpers are the grips
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
+        self.belt = None                                 # what the player wears: a belt.Belt, once a game has one
         self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
-        self.models = None                               # {shape: Mesh} for the right hand (procibattle's)
+        self.models, self._wears = {}, None              # {how dressed: {shape: Mesh}} for the right hand; see dress()
         self._g, self._scene = g, scene
         self.menu = Panel(at=place((0.0, 0.0, -1.9)), wide=2.2, move=True)          # and its menus
         self._menus = self._stepped = self._plays = False
@@ -624,7 +662,9 @@ class Stage:
         self._quad = scene.Mesh([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)], None,
                                 [(0, 0), (1, 0), (1, 1), (0, 1)], None, [0, 1, 2, 0, 2, 3])
         self._whole = scene.Mesh([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)])
-        self._shaders = {"panel": scene.Shader(_VS, _FS), "room": scene.Shader(_ROOM_VS, _ROOM_FS),
+        self._shaders = {"mask": scene.Shader(_MASK_VS, _MASK_FS), "panel": scene.Shader(_VS, _FS),
+                         "room": scene.Shader(_ROOM_VS, _ROOM_FS),
+                         "edges": scene.Shader(_ROOM_VS, _EDGES_FS),
                          "solid": scene.Shader(_SOLID_VS, _SOLID_FS)}
         self._ray = scene.Mesh.cube(1.0)
         self._dot = scene.Mesh.sphere(0.5, 12, 8)
@@ -709,6 +749,8 @@ class Stage:
         else:
             for h in self.hands:
                 h.holds = h.over = None
+        if self.belt is not None:
+            self.belt.step(dt)
         self._point(dt)
         w, h = self.size
         self.view.size_px = (w, h)
@@ -897,6 +939,7 @@ class Stage:
             return gamepad.State(name="VR hands", names=PAD_NAMES)
         axes, held = {}, set()
         flat, pointing = self._sole(), gamepad.layer(self.view).playing and self.panels is None
+        going = 0.0
         for h, side, first, second in zip(self.hands, "lr", "xa", "yb"):
             if h.busy or not h.here:
                 continue
@@ -915,6 +958,9 @@ class Stage:
             axes["rx"] = axes["ry"] = 0.0
             x, y = self.world.walk(axes.get("lx", 0.0), -axes.get("ly", 0.0))
             axes["lx"], axes["ly"] = x, -y
+            going = min(1.0, max(math.hypot(x, y) * 1.2 - 0.2, 1.3 * abs(self.world._sweep)))
+        going = going if settings().get("edges") else 0.0
+        self._going += (going - self._going) * min(1.0, (9.0 if going > self._going else 4.0) * self.period)
         self._chord(axes, held)
         if real is not None and gamepad._busy(real) > 0.05:
             held |= real.buttons
@@ -1081,7 +1127,54 @@ class Stage:
         g.glColorMask(True, True, True, True)
         g.glClearColor(*colour)
         g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT | g.GL_STENCIL_BUFFER_BIT)
+        self.hide(eye)
         return True
+
+    def hide(self, eye):
+        """What an eye's lens hides needn't be drawn: it's filled up to the front, right after its depth's cleared.
+        (An eye's framebuffer is bound; all else is left as it was.)"""
+        with self.world.unseen():
+            self._hide(eye)
+
+    def _hide(self, eye):
+        g = self._g
+        if self._masks[0] != self.headset.masks:
+            for m in self._masks[1]:
+                if m is not None:
+                    m.delete()
+            made = []
+            for e in (0, 1):
+                t = self.headset.mask(e).reshape(-1, 2)
+                p = np.concatenate([t, np.zeros((len(t), 1), np.float32)], 1)
+                made.append(self._scene.Mesh(p) if len(p) else None)
+            self._masks = self.headset.masks, made
+        mesh = self._masks[1][eye.index]
+        if mesh is None:
+            return
+        caps = [(c, g.glIsEnabled(c)) for c in (g.GL_DEPTH_TEST, g.GL_CULL_FACE, g.GL_STENCIL_TEST, g.GL_BLEND)]
+        was = [int(g.glGetIntegerv(c)) for c in (g.GL_CURRENT_PROGRAM, g.GL_VERTEX_ARRAY_BINDING, g.GL_DEPTH_FUNC)]
+        deep, colours = np.zeros(4, np.uint8), np.zeros(4, np.uint8)
+        g.glGetBooleanv(g.GL_DEPTH_WRITEMASK, deep)
+        g.glGetBooleanv(g.GL_COLOR_WRITEMASK, colours)
+        s = self._shaders["mask"].use()
+        left, right, up, down = eye.tangents
+        s.set("part", (2 / (right - left), 2 / (up - down), (right + left) / (right - left), (up + down) / (up - down)))
+        for c, _ in caps[1:]:
+            g.glDisable(c)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glDepthFunc(g.GL_ALWAYS)
+        g.glDepthMask(True)
+        g.glColorMask(False, False, False, False)
+        mesh.draw()
+        for c, on in caps:
+            (g.glEnable if on else g.glDisable)(c)
+        g.glColorMask(*map(bool, colours))
+        g.glDepthMask(bool(deep[0]))
+        g.glDepthFunc(was[2])
+        g.glUseProgram(was[0])
+        g.glBindVertexArray(was[1])
+
+    _masks = None, (None, None)
 
     def _eye(self, eye, inside=False):
         """The rest of an eye's picture: a world of the game's own, the panels and the hands."""
@@ -1090,7 +1183,7 @@ class Stage:
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, draw)
         g.glViewport(0, 0, eye.width, eye.height)
         if inside:
-            pass
+            self._edges(eye)
         elif self.scene is not None:
             self.scene(eye)
             g.glBindFramebuffer(g.GL_FRAMEBUFFER, draw)
@@ -1123,6 +1216,22 @@ class Stage:
         g.glDisable(g.GL_BLEND)
         g.glDisable(g.GL_CULL_FACE)
         self._whole.draw()
+
+    def _edges(self, eye):
+        """Darkens what's far aside while a stick moves or turns the player, if they like it so (likes())."""
+        if self._going < 0.02:
+            return
+        g, s = self._g, self._shaders["edges"].use()
+        s.set("back", np.linalg.inv(eye.projection(0.1, 10.0)).astype(np.float32))
+        s.set("wide", 1.5 - 0.95 * self._going)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+        self._whole.draw()
+        g.glEnable(g.GL_DEPTH_TEST)
+
+    _going = 0.0                                         # how much a stick's moving the player, 0 to 1, not at once
 
     def _flat(self, eye):
         g, s = self._g, self._shaders["panel"].use()
@@ -1158,18 +1267,40 @@ class Stage:
         s.set("lit", float(lit))
         mesh.draw()
 
-    def _hand_models(self):
-        if self.models is None:
+    def dress(self, wear=None, colour=(0.5, 0.35, 0.25), sleeve=(0.3, 0.3, 0.32), like=None):
+        """What the player's hands look like when the game doesn't draw them itself: "skin", "shell", "glove", "suit"
+        or "metal" in a colour, with a sleeve (procibattle's hifi.hands); like: (skin, sleeve), the names a character
+        or an fps/ model has them by. dress() is the gloves they have to begin with."""
+        if like is not None:
             try:
-                from procibattle.hifi import controls
-                self.models = {}
+                from procibattle.hifi import hands
+            except ImportError:
+                return
+            how = hands.like(*like)
+            wear, colour, sleeve = how["wear"], how["colour"], how["sleeve"]
+        self._wears = None if wear is None else (wear, tuple(colour), tuple(sleeve))
+
+    def _hand_models(self):
+        got = self.models.pop(self._wears, None)
+        if got is None:
+            try:
+                from procibattle.hifi import controls, hands
+                got = {}
                 for shape in controls.SHAPES:
-                    a = controls.hand(shape)
+                    if self._wears is None:
+                        a = controls.hand(shape)
+                    else:
+                        wear, colour, sleeve = self._wears
+                        a = hands.make(shape, wear, colour, step=0.0030, sleeve=sleeve)
                     about = np.array([-1.0, 1.0, -1.0], np.float32)          # (they look along +Z, as models do)
-                    self.models[shape] = self._scene.Mesh(a["pos"] * about, a["nor"] * about, None, a["col"], a["idx"])
+                    got[shape] = self._scene.Mesh(a["pos"] * about, a["nor"] * about, None, a["col"], a["idx"])
             except (ImportError, OSError):
-                self.models = {"point": self._scene.Mesh.cube(0.05)}
-        return self.models
+                got = {"point": self._scene.Mesh.cube(0.05)}
+        self.models[self._wears] = got
+        while len(self.models) > 4:                      # (those worn longest ago)
+            for m in self.models.pop(next(iter(self.models))).values():
+                m.delete()
+        return got
 
     def _useful(self, h):
         """Whether a hand has any business in the picture: not in a game that's seen from behind or from above, but for
@@ -1189,6 +1320,12 @@ class Stage:
             g.glEnable(g.GL_DEPTH_TEST)
         for h in self.hands:
             if not h.here or not self._useful(h) or not h.shown and h.on is None:
+                continue
+            held = None if h.keeps or self._menus else self.world.on_weapon(h.side)
+            if held is not None:
+                m = held @ np.diag([1.0 if h.side == 0 else -1.0, 1.0, -1.0, 1.0])       # (as they're modelled)
+                if h.shown:
+                    self.solid(eye, models.get("hold") or models["point"], m)
                 continue
             if self.world.armed == h.side and not h.keeps and not self._menus:
                 continue                                 # (the weapon has a hand on it)
@@ -1316,6 +1453,9 @@ def likes():
         imgui.same_line()
         if imgui.radio_button(name, steps == on) and steps != on:
             keep(steps=on)
+    changed, on = imgui.checkbox("Darken the edges while a stick moves you", bool(now.get("edges")))
+    if changed:
+        keep(edges=on)
     wide = float(now.get("glasses", stereo.FOV))
     changed, wide = imgui.slider_float("How far out words go", wide, 32.0, 56.0, "%.0f")
     if changed:

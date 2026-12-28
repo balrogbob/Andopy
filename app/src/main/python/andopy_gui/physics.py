@@ -318,6 +318,7 @@ class World:
         self.bodies = {}                                 # by number
         self.joints = {}
         self.hits = []
+        self.leaves = None                               # its doors and drawers, if it has any (andopy_gui.leaves)
         self._gravity = tuple(gravity)
 
     @property

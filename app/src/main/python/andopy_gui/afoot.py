@@ -190,6 +190,8 @@ class Climber:
         return self.at
 
     def _take(self, i, h, q, head):
+        if self.world.leaves is not None and self.world.leaves.near(q) is not None:
+            return                                       # (a drawer or a lever: that's what the hand's for)
         got = self.world.hold(q, self.REACH)
         ok = got is not None and got[4] > 0 and got[0].kind != physics.FREE and self._clear(head, q, 0.12)
         if ok or self.feel is not None and self.feel(q):

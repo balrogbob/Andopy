@@ -33,7 +33,7 @@ from . import boarding, deepspace as ds
 from .names import Names
 from . import cybernetics
 from .deepspace import add, mul, size, sub, unit
-from .outland import GUNS, Deck, Folk, foot, spend
+from .outland import GRENADE, GUNS, KNIFE, Deck, Folk, foot, spend
 from .robots import chromed, kind_of, strength
 
 ZERO = (0.0, 0.0, 0.0)
@@ -87,6 +87,7 @@ class Melee(Deck):
         """at: where you come in (a pod's door, otherwise); shut(at): whether something stands there that isn't the
         Interior's; chief: the name of whoever commands the place, if that's who you're after."""
         super().__init__(inn, "league", raid.id, 0.0)
+        self.live = []  # grenades on their way: [place, how fast, how long till they burst]
         self.scene, self.raid, self.u = scene, raid, scene.u
         self.faction = faction
         from .universe import FACTIONS
@@ -357,6 +358,68 @@ class Melee(Deck):
             self.events.append(("hit", met))
         return True
 
+    def throw(self, at=None, vel=None):
+        """A grenade out of your pack: from a place, that fast (else as far as an arm throws, the way you look).
+        Whether you had one."""
+        if self.over == "lost" or not spend(self.u, {"grenade": 1}):
+            return False
+        way = self.aim()
+        if at is None:
+            at = add(self.eye(), way, 0.4)
+        if vel is None:
+            vel = add((0.0, 2.5, 0.0), way, 11.0)
+        self.live.append([tuple(at), tuple(vel), GRENADE[2]])
+        return True
+
+    def _grenades(self, dt):
+        """They bounce about, and burst."""
+        for q in self.live:
+            (x, y, z), (a, b, c), q[2] = q[0], q[1], q[2] - dt
+            b -= 9.8 * dt
+            if not self.clear(x + a * dt, z):
+                a *= -0.4
+            if not self.clear(x + a * dt, z + c * dt):
+                c *= -0.4
+            if y + b * dt < self.y + 0.05:
+                a, b, c = a * 0.6, -b * 0.35 if b < -1.0 else 0.0, c * 0.6
+                y = self.y + 0.05 - b * dt
+            q[0], q[1] = (x + a * dt, y + b * dt, z + c * dt), (a, b, c)
+            if any(f.side == "theirs" and f.down < 0 and not f.given and math.dist(f.at, (x, z)) < 0.45 and
+                   0 < y - f.y < 1.9 for f in self.folk):
+                q[2] = 0.0
+        for at, _, left in self.live:
+            if left <= 0:
+                self.burst(at)
+        self.live = [q for q in self.live if q[2] > 0]
+
+    def burst(self, at, hurt=GRENADE[0], wide=GRENADE[1]):
+        """Something goes off: whoever's near and in sight of it is hurt, and so are you."""
+        self.events.append(("boom", tuple(at), wide))
+        for f in self.up("theirs"):
+            f.holds = False
+            d = math.dist(f.at, (at[0], at[2]))
+            if d < wide and self.sees((at[0], at[2]), f.at):
+                f.wound += hurt * (1.0 - 0.7 * d / wide)
+                while f.wound >= LIFE and f.down < 0:
+                    f.wound -= LIFE
+                    self._hit(f, True)
+                self.events.append(("hit", f.id))
+        d = math.dist(self.at, (at[0], at[2]))
+        if d < wide and self.sees((at[0], at[2]), self.at):
+            self.hurt(hurt * 0.6 * (1.0 - d / wide), "your own grenade")
+
+    def stab(self, at, way, hard=1.0):
+        """A blow with a knife, from a hand at a place: the Fighter it meets, or None. hard: how hard, 1 as a rule."""
+        _, f = self._ray(add(at, way, -0.3), way, KNIFE[1] + 0.3)
+        if f is not None and self.over != "lost":
+            f.wound += KNIFE[0] * hard * (1 + 0.25 * foot(self.u)["gear"].get("gun", 0)) * \
+                cybernetics.body(self.u)["hurt"]
+            while f.wound >= LIFE and f.down < 0:
+                f.wound -= LIFE
+                self._hit(f, True)
+            self.events.append(("hit", f.id))
+        return f
+
     def hurt(self, n, by=""):
         """You're hit."""
         f = foot(self.u)
@@ -428,6 +491,7 @@ class Melee(Deck):
             return
         self.t += dt
         self.calm += dt
+        self._grenades(dt)
         g = foot(self.u)
         most, b = cybernetics.shield(self.u), cybernetics.body(self.u)
         g["shield"] = min(most, g["shield"] + dt * 12.0 * b["regen"] * (self.calm > 5.0))

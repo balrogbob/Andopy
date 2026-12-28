@@ -320,7 +320,9 @@ class Storm:
                 g["gun"] = g["guns"][i]
         if c.tap("h") and 0 not in self.climb.took or "b" in self.hits:
             self.heal()
-        self.acts["fire"] = self._shoots("a", 1)
+        self.acts["fire"] = self.kit.armed and self._shoots("a", 1)
+        if c.tap("g"):
+            self.kit.throw()
         self.near = d.near()
         if c.tap("e", "f") or "i" in self.hits:
             if self.sc.rampage:
@@ -352,6 +354,8 @@ class Storm:
                 self._shot(*e[1:])
             elif k == "hit":
                 self.hit, self.kill = 1.0, False
+            elif k == "boom":
+                self._bursts(*e[1:])
             elif k == "fell":
                 if e[4]:
                     self.hit, self.kill = 1.0, True
@@ -382,6 +386,18 @@ class Storm:
             elif k == "slain":
                 self._slain(e[1])
                 return
+
+    def _bursts(self, at, wide):
+        """A grenade's gone off in there."""
+        for _ in range(26):
+            way = ds.unit([random.gauss(0, 1), abs(random.gauss(0.3, 0.8)), random.gauss(0, 1)])
+            far = wide * random.uniform(0.25, 0.7)
+            self.tracers.append([at, ds.add(at, way, far), (1.0, random.uniform(0.4, 0.7), 0.2),
+                                 random.uniform(0.08, 0.14)])
+        far = math.dist(at, self.deck.eye())
+        self.shake = max(self.shake, 1.2 / (1 + far / 4))
+        rumble.pulse(0.25, min(1.0, 3 / (1 + far)))
+        self.sound("small_explosion", 0.8 / (1 + far / 25), 0.9)
 
     def _shot(self, a, b, whose, _hit):
         """A shot in there: a streak, a spark and a noise."""
@@ -444,7 +460,8 @@ class Storm:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
         pack = self.u.you.pack
-        text = f"{g['gun'].capitalize()}   {pack.get('cell', 0)} cells   {pack.get('medkit', 0)} medkits"
+        text = f"{(g['gun'] if self.kit.armed else self.kit.hand).capitalize()}   {pack.get('cell', 0)} cells   " \
+            f"{pack.get('medkit', 0)} medkits   {pack.get('grenade', 0)} grenades"
         tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
         right, yy = w - 16 * k, h - 40 * k
         if self.ctl.touch:

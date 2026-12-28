@@ -128,6 +128,7 @@ static XrView g_views[EYES];
 static XrTime g_time;
 static int g_running, g_begun, g_focus, g_over, g_draw, g_recentred, g_srgb;
 static int g_has_gl, g_has_gles, g_has_egl, g_has_rate, g_has_level, g_has_foveation, g_has_warp, g_has_dx;
+static int g_has_mask, g_masks = 1;  /* what the lenses hide can be asked for; how often it has changed */
 static char g_error[400], g_runtime[XR_MAX_RUNTIME_NAME_SIZE], g_headset[XR_MAX_SYSTEM_NAME_SIZE];
 static AxrFrame g_last;
 
@@ -439,6 +440,7 @@ AXR_API int axr_open(const char* path, const char* negotiate, const char* progra
         { XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME, NULL },
         { XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME, NULL },
         { XR_FB_SPACE_WARP_EXTENSION_NAME, &g_has_warp },
+        { "XR_KHR_visibility_mask", &g_has_mask },
         { "XR_KHR_android_create_instance", NULL },
     };
     const char* names[16];
@@ -845,12 +847,48 @@ static void work_hard(void) {
     set(g_session, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
 }
 
+/* What of an eye's picture its lens hides: triangles, three corners after another, each as (right, up) a metre ahead of
+   the eye. How many numbers that is, 0 where there's nothing hidden; they're written if no more than most. */
+AXR_API int axr_mask(int eye, float* out, int most) {
+    PFN_xrGetVisibilityMaskKHR ask = NULL;
+    if (!g_has_mask || !g_session || eye < 0 || eye >= EYES) return 0;
+    g_proc(g_instance, "xrGetVisibilityMaskKHR", (PFN_xrVoidFunction*)&ask);
+    if (!ask) return 0;
+    XrVisibilityMaskKHR m;
+    memset(&m, 0, sizeof m);
+    m.type = XR_TYPE_VISIBILITY_MASK_KHR;
+    const XrViewConfigurationType both = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    const XrVisibilityMaskTypeKHR hidden = XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR;
+    if (XR_FAILED(ask(g_session, both, (uint32_t)eye, hidden, &m))) return 0;
+    if (!m.vertexCountOutput || !m.indexCountOutput || m.indexCountOutput > 100000) return 0;
+    int n = (int)m.indexCountOutput * 2;
+    if (!out || n > most) return n;
+    m.vertexCapacityInput = m.vertexCountOutput;
+    m.indexCapacityInput = m.indexCountOutput;
+    m.vertices = malloc(m.vertexCapacityInput * sizeof *m.vertices);
+    m.indices = malloc(m.indexCapacityInput * sizeof *m.indices);
+    if (!m.vertices || !m.indices || XR_FAILED(ask(g_session, both, (uint32_t)eye, hidden, &m))) n = 0;
+    for (int i = 0; i < n / 2; i++) {
+        uint32_t k = m.indices[i];
+        if (k >= m.vertexCountOutput) { n = 0; break; }
+        out[2 * i] = m.vertices[k].x;
+        out[2 * i + 1] = m.vertices[k].y;
+    }
+    free(m.vertices);
+    free(m.indices);
+    return n;
+}
+
+/* Another number once what's hidden is another. */
+AXR_API int axr_masks(void) { return g_masks; }
+
 static void events(void) {
     for (;;) {
         XrEventDataBuffer e = { XR_TYPE_EVENT_DATA_BUFFER };
         if (xr.PollEvent(g_instance, &e) != XR_SUCCESS) return;
         if (e.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) g_over = 1;
         if (e.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) g_recentred++;
+        if (e.type == XR_TYPE_EVENT_DATA_VISIBILITY_MASK_CHANGED_KHR) g_masks++;
         if (e.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) continue;
         XrSessionState s = ((const XrEventDataSessionStateChanged*)&e)->state;
         g_focus = s == XR_SESSION_STATE_FOCUSED;

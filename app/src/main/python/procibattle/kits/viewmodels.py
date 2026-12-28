@@ -224,9 +224,11 @@ def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None)
     turn = rot_y(TWIST) if (fam == "melee" and variant != "spear") or variant in ("pickaxe", "hammer") else None
     if turn:
         m.parts["weapon"].mesh = body.transformed(turn)
-    arms = {}
+    arms, m.meta["fists"] = {}, {}  # fists: how each lies in its part: +Y along the handle, +Z ahead over the knuckles
     for side, holder, offset, at, fist_turn, direction in hands:
         mesh, wrist = _hand(at, fist_turn, glove, 1 if side == "r" else -1)
+        lies = compose(translate(*at), fist_turn)
+        m.meta["fists"][f"hand_{side}"] = [list(map(float, row)) for row in (compose(turn, lies) if turn else lies)]
         if turn:
             mesh, wrist = mesh.transformed(turn), apply(turn, wrist)
         m.add(f"hand_{side}", mesh, offset, parent=holder)

@@ -21,7 +21,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import afoot, imgui, procgen, scene
+from andopy_gui import afoot, belt, imgui, procgen, scene
 
 
 def _np(v):
@@ -242,6 +242,7 @@ class FirstPerson(Walker):
         self.hands = None
         self.jump_btn = self.own(game.pad.button((0.62, 0.46, 0.8, 0.7), name="jump"))
         self.hop, self.climber, self.safe = afoot.Hop(), None, None
+        self.belt, self.holsters, self.worn = None, belt.Holsters(), {}
 
     def enter_level(self):
         if self.game.player.weapon is not None and self.hands is None:
@@ -280,6 +281,7 @@ class FirstPerson(Walker):
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
         jump = k.jump(self.jump_btn)
+        self.wear()
         if not self.climb(dt, jump):
             riding = g.works is not None and g.works.riding is not None
             if jump and not riding and not g.level.swimming(p.pos) and self.hop.jump():
@@ -291,6 +293,38 @@ class FirstPerson(Walker):
         self.actions(dt)
         if self.hands is not None:
             self.hands.update(dt, self.moving > 0)
+
+    def wear(self):
+        """In a headset the first weapons in the bag are in holsters, and there's a clip on the belt."""
+        from andopy_gui.maker import loot
+        g, p = self.game, self.game.player
+        b = self.belt = belt.of(g.view)
+        if b is None:
+            return
+        for e in b.events:
+            if e[0] == "draw":
+                self.holsters.swap(e[2], id(p.weapon) if p.weapon is not None else None)
+                loot.equip(g, e[3].key)
+            elif e[0] == "load":
+                p.ammo, p.reload_t = p.weapon["stats"]["magazine"], 0.0
+                g.play("lever", 0.6, 1.5)
+        guns = {id(w): w for w in p.bag}
+        small = {k: w["role"] in ("pistol", "smg", "melee") for k, w in guns.items()}
+        worn = {at: belt.Item(guns[k], guns[k]["name"], "gun") for at, k in self.holsters.lay(small).items()}
+        if p.weapon is not None and p.weapon["stats"].get("magazine"):
+            worn["pouch_2"] = belt.Item("clip", "Reload", "load")
+        b.wear(**worn)
+
+    def _worn(self, item):
+        """A holstered weapon's model."""
+        if item.kind != "gun":
+            return None
+        key = item.key["role"], item.key["seed"], item.key["rarity"]
+        if key not in self.worn:
+            m = dict(item.key["model"])
+            self.worn[key] = procgen.Static(procgen.build(m["asset"], m.get("variant"), m.get("seed", 0),
+                                                          **m.get("params", {})))
+        return self.worn[key]
 
     def land(self, fell):
         g = self.game
@@ -339,6 +373,8 @@ class FirstPerson(Walker):
         cam.target = eye + forward(p.yaw, p.pitch)
 
     def draw_overlay(self, r):
+        if self.belt is not None:
+            self.belt.draw(r, self._worn)
         if self.hands is not None:
             self.hands.draw(r)
 

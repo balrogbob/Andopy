@@ -8,6 +8,7 @@ with a skeleton and ways of moving that suit them all.
     who.hand(pose, "r")                                          # a matrix for what's held in its right hand
     who.reach(pose, "l", m)                                      # that hand where a matrix says (pose is changed)
     who.within(pose, pitch)                                      # as it's seen from its own eyes: no head
+    people.make("human", "crew", 4, hands="fine")                # hands to look at closely (hifi.hands); or "plain"
 
 PEOPLES: human; aumbrel (tall and pale, long skulls, robes); grown (shelled, four arms); cut (crystal, facets, a head
 that floats); engine (machines) and patched (people again, masked, in whatever they've found). ROLES: crew, engineer,
@@ -19,7 +20,7 @@ import math
 import numpy as np
 
 from ..noise import rng_for
-from . import faces, surfaces
+from . import faces, hands, surfaces
 from .geo import Solid, place
 from .sculpt import Field
 
@@ -56,10 +57,11 @@ class Person:
         self.pieces, self.height, self.joints = [], 1.8, np.zeros((len(BONES), 3))
         self.step = 0.012 / max(0.18, detail)
         self.fingers = {}  # {side: [each finger's joints, how thick it is], the thumb's last}
+        self.fine, self.palms = False, {}  # whether its hands are hifi.hands', and hands.make()'s words for each
 
     # ------------------------------------------------------------------ gathering its parts
     def add(self, m, look, tint=None, uv=None):
-        """A sculpted mesh, in a look; tint: colours of its own (n, 3)."""
+        """A sculpted mesh, in a look; tint: colours of its own (n, 3); uv: how much finer its picture is."""
         if m is None or not len(m["idx"]):
             return
         pos, nor, idx = m["pos"], m["nor"], m["idx"]
@@ -72,7 +74,7 @@ class Person:
             use, back = np.unique(tri, return_inverse=True)
             p = pos[use]
             n = len(p)
-            uv_ = p[:, [(2, 1), (0, 2), (0, 1)][ax]]
+            uv_ = p[:, [(2, 1), (0, 2), (0, 1)][ax]] * (uv or 1.0)
             c = np.broadcast_to(np.asarray(colour, float), (n, 3)) if tint is None else tint[use]
             self.pieces.append(
                 dict(pos=p, nor=nor[use], uv=uv_, col=np.concatenate([c, m["open"][use, None]], 1), mat=np.broadcast_to(
@@ -90,6 +92,8 @@ class Person:
         self.pieces.append(dict(a, bones=b, weights=w))
 
     def done(self):
+        for s in self.palms:
+            self.pieces.append(hands.on(self, s))
         out, n = {}, 0
         for k in ("pos", "nor", "uv", "col", "mat", "bones", "weights"):
             out[k] = np.concatenate([p[k] for p in self.pieces]).astype(np.float32)
@@ -98,6 +102,7 @@ class Person:
             idx.append(np.asarray(p["idx"]) + n)
             n += len(p["pos"])
         out["idx"] = np.concatenate(idx).astype(np.uint32)
+        self.rest = len(out["idx"]) - sum(len(p["idx"]) for p in self.pieces[len(self.pieces) - len(self.palms):])
         self.arrays, self.pieces = out, []
         self.bones = BONES
         self.eye = tuple(self.joints[AT["head"]] + (0, 0.10 * self.height / 1.8, 0.09))
@@ -159,18 +164,24 @@ class Person:
         return self.reach(pose, side, np.asarray(goal, float) @ out)
 
     def handed(self, shape="open"):
-        """Its hands in another shape (SHAPES), which clips don't move: {"body": arrays() without them, "l", "r":
+        """Its hands in another shape (hands.SHAPES), which clips don't move: {"body": arrays() without them, "l", "r":
         theirs}, all for the same pose. A robot's claws and the like stay as they are."""
+        if shape not in hands.SHAPES:
+            raise ValueError(f"no shape {shape!r} for a hand: use one of {', '.join(hands.SHAPES)}")
         a = self.arrays
-        hands = {s: AT["hand." + s] for s in "lr"}
+        if self.palms:                                   # (what's strapped over them goes with them, but isn't bent)
+            a = dict(a, idx=a["idx"][:self.rest])
+        sides = {s: AT["hand." + s] for s in "lr"}
         most = a["bones"][np.arange(len(a["bones"])), a["weights"].argmax(1)].astype(int)
         whose = most[a["idx"]]
         out, left = {}, np.ones(len(a["idx"]), bool)
-        for s, b in hands.items():
+        for s, b in sides.items():
             mine = (whose == b).sum(1) >= 2
             left &= ~mine
             part = _part(a, a["idx"][mine])
-            if self.fingers.get(s) and len(part["pos"]):
+            if s in self.palms:
+                part = _both(part, hands.on(self, s, shape))
+            elif self.fingers.get(s) and len(part["pos"]) and shape != "rest":
                 part["pos"], part["nor"] = _curled(self, s, part["pos"], part["nor"], shape)
             out[s] = part
         out["body"] = _part(a, a["idx"][left])
@@ -203,6 +214,12 @@ def _part(a, idx):
     """Some of a model's triangles, by themselves."""
     use, back = np.unique(idx, return_inverse=True)
     return {**{k: v[use] for k, v in a.items() if k != "idx"}, "idx": back.reshape(-1, 3).astype(np.uint32)}
+
+
+def _both(a, b):
+    """Two models' arrays as one."""
+    out = {k: np.concatenate([a[k], b[k]]) for k in a if k != "idx"}
+    return {**out, "idx": np.concatenate([a["idx"], b["idx"] + np.uint32(len(a["pos"]))])}
 
 
 def _about(axis, a):
@@ -474,8 +491,18 @@ def _body(who, k, bulk=1.0, chest=1.0, waist=1.0, hips=1.0, soft=True):
     return f
 
 
-def _hand(who, k, s, fingers=4, fat=1.0):
-    """A hand: its own Field, finer than the rest."""
+def _hand(who, k, s, fingers=4, fat=1.0, look=("skin", SKINS[1]), step=0.5):
+    """Gives somebody a hand, in a look: its own Field, finer than the rest; or, if theirs are to be fine ones, what
+    hifi.hands is to make once all of them is there."""
+    f = _knuckles(who, k, s, fingers, fat)
+    if not who.fine:
+        who.add(f.mesh(who.step * step), look)
+        return
+    wear = "suit" if fat > 1.4 else "glove" if look[0] == "rubber" else look[0]
+    who.palms["l" if s == ".l" else "r"] = (wear, tuple(float(c) for c in look[1]), fingers, 1.0)
+
+
+def _knuckles(who, k, s, fingers, fat):
     f, m = Field(), who.grip["l" if s == ".l" else "r"]
     h, bone = who.joints[AT["hand" + s]], AT["hand" + s]
     way, thumb, back = m[:3, 2], m[:3, 1], m[:3, 0]
@@ -627,10 +654,11 @@ def _clothes(who, body, k, main, trim, dark, skin, role, helmet, c, bulk):
         for s in (".l", ".r"):
             a, b = J[AT["arm" + s]], J[AT["hand" + s]]
             f = body.copy({AT["arm" + s], AT["fore" + s]})
-            who.add(f.mesh(step, 0, [(a + (J[AT["fore" + s]] - a) * 0.6, b - a), (b, a - b)]), ("skin", tuple(skin)))
+            who.add(f.mesh(step, 0, [(a + (J[AT["fore" + s]] - a) * 0.6, b - a), (b, a - b)]), ("skin", tuple(skin)),
+                    uv=hands.PORES)
     for s in (".l", ".r"):
-        f = _hand(who, k, s, 4, 1.0 if not gloves else 1.22 if role != "suit" else 1.5)
-        who.add(f.mesh(step * 0.52), ("rubber", (0.13, 0.13, 0.14)) if gloves else ("skin", tuple(skin)))
+        _hand(who, k, s, 4, 1.0 if not gloves else 1.22 if role != "suit" else 1.5,
+              ("rubber", (0.13, 0.13, 0.14)) if gloves else ("skin", tuple(skin)), 0.52)
         big = 1.0 if role != "suit" else 1.22
         f = _foot(who, k, s, big)
         leather = (0.12, 0.11, 0.11) if role != "suit" else (0.62, 0.63, 0.65)
@@ -802,7 +830,7 @@ def _aumbrel(who):
         a, h = J[AT["fore" + q]], J[AT["hand" + q]]
         planes.append((a + (h - a) * 0.86, a - h))
         f.cone(a, h, 0.040 * k, 0.062 * k, AT["fore" + q], 0.02 * k)  # wide sleeves
-        who.add(_hand(who, k, q, 3, 0.86).mesh(step * 0.5), ("skin", tuple(pale)))
+        _hand(who, k, q, 3, 0.86, ("skin", tuple(pale)))
         who.add(
             _foot(who, k, q, 0.92).mesh(step, 0, [((0, 0, 0), up), ((0, 0.2, 0), down)]),
             ("rubber", (0.30, 0.24, 0.18)))
@@ -881,7 +909,7 @@ def _grown(who):
             o.lathe([(0.014, 0), (0.010, 0.035), (0.0, 0.10)], ("shell", spot), 9,
                     place(a + np.array([m * x, y, z]) * k, roll=-m * r, pitch=(0, -30, 30)[j], size=k))
         who.fix(o, "arm" + q)
-        who.add(_hand(who, k, q, 3, 1.15).mesh(step * 0.55), ("shell", tuple(soft)))
+        _hand(who, k, q, 3, 1.15, ("shell", tuple(soft)), 0.55)
         f = _foot(who, k, q, 1.05)
         for t in (-1, 0, 1):
             h = J[AT["foot" + q]]
@@ -1144,10 +1172,13 @@ def _chrome(who, torn=False):
         o.ball(0.050 * k, dark, tuple(a), 10, 16)
         who.fix(o, "fore." + s)
         o, w = Solid(), g[:3, 2]
-        o.box((0.036, 0.078, 0.080), steel, 0.008, (0, 0, -0.045), (0.9, 0.9),
-              matrix=g @ np.diag([k * 1.25, k * 1.2, k * 1.2, 1]))
-        o.boxes([(m * -0.024, y, -0.045) for y in (-0.02, 0.0, 0.02)], [(0.004, 0.006, 0.05)] * 3, dark, 0.001,
-                matrix=g @ np.diag([k * 1.25, k * 1.2, k * 1.2, 1]))
+        if who.palms:                                    # (all of the hand's a machine, down to its fingers)
+            who.palms[s] = ("metal", (0.42, 0.44, 0.47), 4 if human else 3, 1.0)
+        else:
+            o.box((0.036, 0.078, 0.080), steel, 0.008, (0, 0, -0.045), (0.9, 0.9),
+                  matrix=g @ np.diag([k * 1.25, k * 1.2, k * 1.2, 1]))
+            o.boxes([(m * -0.024, y, -0.045) for y in (-0.02, 0.0, 0.02)], [(0.004, 0.006, 0.05)] * 3, dark, 0.001,
+                    matrix=g @ np.diag([k * 1.25, k * 1.2, k * 1.2, 1]))
         o.tube([h - w * 0.01 * k, h + w * 0.02 * k], 0.034 * k, dark, 14)
         who.fix(o, "hand." + s)
     if torn:
@@ -1300,16 +1331,22 @@ def _armour(who):
     on("head", head)
 
 
-def make(people="human", role="crew", seed=0, detail=1.0):
-    """A Person (see the module doc); the same one each time for the same words."""
+def make(people="human", role="crew", seed=0, detail=1.0, hands=None):
+    """A Person (see the module doc); the same one each time for the same words. hands: "fine" for hifi.hands',
+    with nails and knuckles or proper gloves, or "plain"; None: fine ones at detail 1.0, where they're seen closely.
+    (Machines, and crystal people, have hands of their own.)"""
     people, _, chrome = people.partition("*")
     if people not in PEOPLES + MADE or chrome not in ("", *PARTS):
         raise ValueError(f"unknown people {people!r}: use one of {PEOPLES}")
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}: use one of {ROLES}")
-    key = people, chrome, role, seed, round(detail, 2)
+    if hands not in (None, "fine", "plain"):
+        raise ValueError(f"unknown hands {hands!r}: use 'fine' or 'plain'")
+    fine = hands == "fine" or hands is None and detail >= 0.9
+    key = people, chrome, role, seed, round(detail, 2), fine
     if key not in _made:
         who = Person(people, role, seed, detail)
+        who.fine = fine
         if people in ("human", "patched"):
             _human(who, people == "patched")
         else:

@@ -30,7 +30,7 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -743,6 +743,25 @@ def drink():
         speak("You", "flask", rest=8.0)
 
 
+def wear():
+    """In a headset the flasks are on your belt, and a clip: bring one to your chest, and the other to the gun."""
+    b = belt.of(view)
+    if b is None:
+        return
+    for e in b.events:
+        if e[0] == "use":
+            drink()
+        elif e[0] == "load":
+            run["ammo"], run["reload"] = magazine(run["weapon"]), 0.0
+            procgen.play("lever", 0.6, 1.5)
+    worn = {}
+    if run["flasks"] > 0:
+        worn["pouch_1"] = belt.Item("flask", f"Flasks: {run['flasks']}", "use")
+    if run["weapon"]["stats"].get("magazine"):
+        worn["pouch_3"] = belt.Item("clip", "Reload", "load")
+    b.wear(**worn)
+
+
 def floor(p):
     """How high the floor is there: it's all at 0, where there's any."""
     return None if solid(*cell_of(p)) else 0.0
@@ -761,6 +780,7 @@ def step(dt):
     mx, my = move.value
     mx += ("d" in keys or "right" in keys) - ("a" in keys or "left" in keys)
     my += ("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)
+    wear()
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my))
@@ -1098,6 +1118,8 @@ def draw_world(f):
         r.draw(gpu["ball"], scene.translate(*b["pos"]) @ scene.scale(b["size"]), None, b["colour"], glow=1.0)
     bubbles.draw(r, run["ward"], scene.translate(*s["pos"]), visible=0.14)  # you stand inside it
     s["fx"].draw(r)
+    if (worn := belt.of(view)) is not None:
+        worn.draw(r, lambda item: gpu["flask"] if item.key == "flask" else None)
     hands().draw(r)
     r.end()
 

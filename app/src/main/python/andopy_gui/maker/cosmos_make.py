@@ -28,6 +28,7 @@ class Packed:
             for k, v in solid.arrays().items()
         }
         self.loose = list(getattr(solid, "loose", ()))   # (what in it can be picked up)
+        self.hung = list(getattr(solid, "hung", ()))     # (and what has hinges)
 
     def arrays(self):
         out = dict(self.a)

@@ -151,6 +151,9 @@ def test_openxr():
         a, b = (e.pose.p for e in s.eyes)
         check("the eyes are apart, along its right", near(b - a, turned[:, 0] * 0.064))
         check("the floor", abs(s.floor + 1.6) < 1e-5)
+        hides = [s.headset.mask(e) for e in (0, 1)]
+        check("what the lenses hide", [m.shape for m in hides] == [(2, 3, 2)] * 2 and near(hides[0][0], [
+            (-0.6, 0.5), (-9, 0.5), (-9, 9)]) and near(hides[1][1], [(0.6, 0.5), (9, 9), (0.6, 9)]), hides)
         check("the right hand", right.here and near(right.grip.p, (0.3, 1.1, -0.3)) and near(right.aim.R, turned))
         check("the left one's away", not left.here)
         check("trigger and grip", abs(right.trigger - 0.8) < 1e-6 and {"trigger", "grip", "second"} == right.held,
@@ -616,6 +619,118 @@ def test_kinds_of_camera():
     play(view, steps(), game.draw)
 
 
+def test_what_is_seen():
+    """What neither eye sees isn't drawn, nor what the lenses hide."""
+    from andopy_gui import stereo
+    view = window()
+    vr.Pretend.hidden = None
+    s, head = pretend(view, samples=1)
+    cam, got = scene.Camera(near=0.1, far=50), {}
+    cam.position, cam.target = np.array([0.0, 0.0, 4.0]), np.zeros(3)
+    game = Table(view, cam)
+    rng, wall = np.random.default_rng(3), []
+
+    def draw(f):
+        game.draw(f)
+        wall.append(scene.Mesh.cube(80)) if not wall else None
+        scene.draw(wall[0], cam, f, model=scene.translate(0, 0, -70), color=(0.9, 0.5, 0.1), lit=False)
+        if got.get("ask"):
+            lens, looks = cam.projection_matrix(f.aspect), np.asarray(cam.view_matrix(), float)
+            wide = stereo.wide(np.asarray(lens)) @ looks
+            p = rng.uniform(-1, 1, (4000, 3)) * rng.choice((0.4, 3, 40), (4000, 1)) + (0, 0, 4)
+            far = np.linalg.norm(p, axis=1) > 5
+            p = np.concatenate([p, np.ones((4000, 1))], 1)
+
+            def inside(m, spare=0.0):
+                q = p @ m.T
+                return (np.abs(q[:, :2]) <= q[:, 3:] * (1 + spare)).all(1) & (q[:, 3] > 0) & \
+                    (np.abs(q[:, 2]) <= q[:, 3])
+            both = np.zeros(4000, bool)
+            for e in s.eyes:
+                both |= inside(e.projection(0.12, 45) @ s.world._through(e) @ looks)
+            got["seen"] = both.sum(), (both & ~inside(wide)).sum(), (inside(wide) & far).sum()
+            old = np.array(lens, float)
+            old[0, 0] = old[1, 1] = 1 / math.tan(math.radians(stereo.WIDE / 2))
+            got["old"] = (inside(old @ looks) & far).sum()
+            got["ask"] = False
+
+    def look(e):
+        t = picture(head.textures[e].id, 320, 320)[:, :, :3].astype(int)
+        return t[:24, :24].mean((0, 1)), t[:24, -24:].mean((0, 1)), t[100:220, 100:220].copy()
+
+    def steps():
+        for turn in (0, 35):
+            head.head = vr.Pose((0.1, 0.05, 0.0), vr.turned(yaw=turn, tilt=-turn / 3))
+            yield
+            yield
+            got["ask"] = True
+            yield
+            check("both eyes' views are in the one that's asked", got["seen"][0] > 200 and got["seen"][1] == 0, got)
+            check("and little else", got["seen"][2] < got["old"] * 0.8, got)
+        head.head = vr.Pose()
+        for _ in range(3):
+            yield
+        got["bare"], ops = look(1), len(s.world._ops)
+        corner = lambda d: np.array([[(d * 0.5, 0.5), (d * 9, 0.5), (d * 9, 9)],
+                                     [(d * 0.5, 0.5), (d * 9, 9), (d * 0.5, 9)]])
+        head.hidden, head.masks = [corner(-1), corner(1)], 2
+        for _ in range(3):
+            yield
+        got["masked"] = look(1)
+        check("the mask isn't one of the game's own calls", len(s.world._ops) == ops, (ops, len(s.world._ops)))
+
+    play(view, steps(), draw)
+    a, b = got["bare"], got["masked"]
+    check("the middle's as it was", np.abs(a[2] - b[2]).max() <= 2, np.abs(a[2] - b[2]).max())
+    check("so is the corner that's seen", np.abs(a[0] - b[0]).max() < 2, (a[0], b[0]))
+    check("nothing's drawn in the one that isn't", np.abs(a[1] - b[1]).max() > 5, (a[1], b[1]))
+
+
+def test_edges():
+    """For who likes it: what's far aside goes dark while a stick moves the player."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    pads, cam, got = gamepad.layer(view), scene.Camera(near=0.1, far=50), {}
+    cam.position, cam.target = np.zeros(3), np.array([0.0, 0.0, -1.0])
+    game = Table(view, cam)
+
+    def draw(f):
+        pads.playing = True
+        game.draw(f)
+
+    def look():
+        t = picture(head.textures[1].id, 320, 320)[:, :, :3]     # (the left one is being drawn)
+        return [round(float(a.mean()), 1) for a in (t[150:170, 150:170], t[:24, :24])]
+
+    def steps():
+        for _ in range(4):
+            yield
+        got["still"] = look()
+        kept = dict(vr.settings())
+        try:
+            for on in (False, True):
+                vr.settings()["edges"] = on
+                head.stick[0] = (0.0, 1.0)
+                t = s.time
+                while s.time - t < 1.2:
+                    yield
+                got[on] = s._going, look()
+            head.stick[0] = (0.0, 0.0)
+            t = s.time
+            while s.time - t < 2.0:
+                yield
+            got["then"] = s._going
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+
+    play(view, steps(), draw)
+    check("not unless it's asked for", got[False][0] == 0, got)
+    check("walking, the corners go dark and the middle doesn't", got[True][0] > 0.8 and got[True][1][1] < 3 and
+          got[True][1][0] > 20 and got["still"][1] > 20, got)
+    check("and it goes when they stand still", got["then"] < 0.05, got)
+
+
 def test_menus_in_the_world():
     view = window()
     s, head = pretend(view, samples=1)
@@ -960,6 +1075,176 @@ def test_aim_by_hand():
     play(view, steps(), draw)
 
 
+def test_two_hands():
+    """The other hand takes hold of a long gun with a squeeze: then it points from hand to hand, until that opens."""
+    view = window()
+    s, head = pretend(view)
+    pads, cam, turn, seen = gamepad.layer(view), scene.Camera(near=0.1, far=50), [0.0, 0.0], {}
+    look = touch.layer(view).drag((0.0, 0.0, 1.0, 1.0))
+    gun = procgen.Viewmodel("fps/gun", "rifle")
+
+    def draw(f):
+        pads.playing = True
+        dx, dy = look.take()
+        turn[0] += dx * 0.3
+        turn[1] -= dy * 0.3
+        cam.position, cam.target = np.zeros(3), vr.turned(-turn[0], turn[1]) @ np.array([0.0, 0.0, -1.0])
+        scene.clear((0, 0, 0.2, 1))
+        r = procgen.renderer()
+        r.begin(cam, f)
+        gun.update(0.05)
+        gun.draw(r)
+        r.end()
+        seen["ahead"], seen["lb"] = cam.target, seen.get("lb", False) or "lb" in pads.held
+
+    def steps():
+        ahead_of(head, 1, 0.1, -0.3, -0.3)
+        ahead_of(head, 0, -0.4, -0.6, -0.2)              # (nowhere near it)
+        for _ in range(30):
+            yield
+        w = s.world
+        check("dressed like the arms", s._wears is not None, s._wears)
+        check("in one hand", w.armed == 1 and not w.both and w._fits[1] is not None, (w.armed, w.both, w._fits))
+        head.squeeze[0] = 1.0
+        for _ in range(3):
+            yield
+        check("a squeeze away from it isn't one of it", not w.both)
+        head.squeeze[0] = 0.0
+        yield
+        at = (w.pose(1) @ w._fits[1])[:3, 3]
+        check("ahead of the first", at[2] < -0.45, at)
+        ahead_of(head, 0, *at)
+        yield
+        yield
+        seen["lb"] = False
+        head.squeeze[0] = 1.0
+        yield
+        yield
+        check("taken hold of", w.both)
+        check("drawn on it", near(w.on_weapon(0)[:3, 3], at, 0.01), w.on_weapon(0))
+        head.grip[0] = vr.Pose((at[0] - 0.12, at[1] + 0.08, at[2]))      # (the first hand's as it was)
+        for _ in range(20):
+            yield
+        want = head.grip[0].p - head.grip[1].p
+        want /= np.linalg.norm(want)
+        lies = w.on_weapon(0)[:3, 3] - head.grip[1].p
+        check("it points from hand to hand", near(lies / np.linalg.norm(lies), want, 0.02), (lies, want))
+        check("so does the aim", seen["ahead"][0] < -0.2 and seen["ahead"][1] > 0.1 and
+              near(seen["ahead"], w.pose(1)[:3, :3] @ np.array([0.0, 0.0, -1.0]), 0.03), seen["ahead"])
+        check("and that squeeze is nothing else", not seen["lb"])
+        head.squeeze[0] = 0.0
+        for _ in range(20):
+            yield
+        check("let go of", not w.both and near(seen["ahead"], (0.0, 0.0, -1.0), 0.03), (w.both, seen["ahead"]))
+
+    play(view, steps(), draw)
+
+
+def test_belt():
+    """Holsters and pouches: guns change places, a medkit's used at the chest, a grenade's thrown, a clip's loaded."""
+    from andopy_gui import belt
+    view = window()
+    s, head = pretend(view)
+    pads, cam, got, seen = gamepad.layer(view), scene.Camera(near=0.1, far=50), [], {"lb": 0}
+    look = touch.layer(view).drag((0.0, 0.0, 1.0, 1.0))
+    gun, wears = procgen.Viewmodel("fps/gun", "pistol"), {}
+    I = belt.Item
+    wears.update(hip_right=None, shoulder_right=I("rifle", kind="gun"), pouch_1=I("medkit", "2 medkits"),
+                 pouch_2=I("grenade", kind="throw"), pouch_3=I("clip", kind="load"))
+
+    def draw(f):
+        pads.playing = True
+        look.take()
+        cam.position, cam.target = np.zeros(3), np.array([0.0, 0.0, -1.0])
+        r = procgen.renderer()
+        r.begin(cam, f)
+        b = belt.of(view)
+        if b is not None:
+            b.wear(**wears)
+            got.extend(b.events)
+            seen["shown"] = b.shown()
+        gun.draw(r)
+        r.end()
+        seen["lb"] += "lb" in pads.held
+
+    def to(side, p):
+        head.grip[side] = head.aim[side] = vr.Pose(p)
+
+    def steps():
+        to(1, (0.2, -0.3, -0.4))
+        to(0, (-0.2, -0.3, -0.4))
+        for _ in range(12):
+            yield
+        b = s.belt
+        check("it's worn", b is not None and len(seen["shown"]) == 4, seen.get("shown"))
+        at = {n: b.place(n)[:3, 3] for n in belt.PLACES}
+        check("hips to the sides, pouches ahead", at["hip_right"][0] > 0.15 > -0.15 > at["hip_left"][0] and
+              at["pouch_2"][2] < at["hip_left"][2] and -0.8 < at["hip_left"][1] < -0.4, at)
+        to(1, at["hip_right"])
+        yield
+        yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        head.squeeze[1] = 0.0
+        yield
+        check("put away", [e[:3] for e in got] == [("holster", 1, "hip_right")], got)
+        del got[:]
+        to(1, at["shoulder_right"])
+        yield
+        yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        yield
+        check("drawn, once", [e[:3] for e in got] == [("draw", 1, "shoulder_right")], got)
+        head.squeeze[1] = 0.0
+        to(1, (0.2, -0.3, -0.4))
+        yield
+        del got[:]
+        for name, end in (("pouch_1", "use"), ("pouch_3", "load")):
+            to(0, at[name])
+            yield
+            yield
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            check("it's in the hand", b.held[0] is not None and b.held[0][0] == name, b.held)
+            check("and drawn there", any(e[2] == 0 for e in seen["shown"]))
+            to(0, (-0.3, -0.35, -0.45))
+            t = s.time
+            while s.time - t < 0.5:
+                yield
+            check("not yet", not got, got)
+            to(0, tuple((b.waist() @ np.append(belt.CHEST, 1.0))[:3]) if end == "use" else (0.19, -0.32, -0.42))
+            yield
+            yield
+            check(end, [e[:2] for e in got] == [(end, 0)], got)
+            head.squeeze[0] = 0.0
+            yield
+            yield
+            del got[:]
+        for fast in (False, True):
+            to(0, at["pouch_2"])
+            yield
+            yield
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            for k in range(12):
+                to(0, (-0.2, -0.3 + (0.01 * k if fast else 0.0), -0.2 - (0.09 * k if fast else 0.0)))
+                yield
+            head.squeeze[0] = 0.0
+            yield
+            yield
+            if not fast:
+                check("put back", not got and b.held[0] is None, got)
+        check("thrown", [e[:3] for e in got] == [("throw", 0, "pouch_2")] and got[0][5][2] < -1.0, got)
+        check("none of it was the gamepad's", not seen["lb"], seen["lb"])
+
+    play(view, steps(), draw)
+
+
 def _on_foot(level):
     """A first-person game of one level, in a pretend headset, and a check that it can be jumped about and climbed."""
     from andopy_gui.maker import project as proj
@@ -1053,6 +1338,71 @@ def test_on_foot_in_blocks():
     _on_foot(proj.new_level("The blocky wilds", "voxel/world", "hills", 7, {"size": "medium"}))
 
 
+def test_belt_in_a_made_game():
+    """The Game Maker's first person: the bag's first weapons are in holsters, and a clip's on the belt."""
+    from andopy_gui.maker import loot, project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import gear
+    d = proj.default_data("first_person", "Belt")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-belt-")), view, imgui.Renderer(view),
+                        editor=True)
+
+    def steps():
+        head.grip[0] = head.grip[1] = vr.Pose((0.2, -0.3, -0.4), np.eye(3))
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        p = game.player
+        pistol, rifle, sword = (gear.roll(r, "modern", 1, seed=3) for r in ("pistol", "rifle", "melee"))
+        for w in (pistol, rifle, sword):
+            loot.take(game, w)
+        for _ in range(4):
+            yield
+        b, mode = game.mode.belt, game.mode
+        check("made: worn", b is not None and sorted(b.items) == ["hip_right", "pouch_2", "shoulder_right"],
+              b and b.items)
+
+        def grab(side, name):
+            head.grip[side] = head.aim[side] = vr.Pose(b.place(name)[:3, 3], np.eye(3))
+            yield
+            yield
+            head.squeeze[side] = 1.0
+            yield
+            yield
+
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.2, -0.4), np.eye(3))
+        yield
+        yield from grab(1, "shoulder_right")
+        head.squeeze[1] = 0.0
+        head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.3, -0.4), np.eye(3))
+        yield
+        yield
+        check("made: the rifle in the hand, the pistol where it was", p.weapon is rifle and p.bag == [sword, pistol] and
+              b.items["shoulder_right"].key is pistol, (p.weapon["name"], b.items))
+        check("made: they're drawn", len(mode.worn) == 3 and not game.scripts.errors, (mode.worn, game.scripts.errors))
+        p.ammo = 1
+        yield from grab(0, "pouch_2")
+        check("made: a clip in the hand", b.held[0] is not None)
+        t = s.time
+        while s.time - t < 0.4:
+            yield
+        head.grip[0] = head.aim[0] = vr.Pose((0.19, -0.33, -0.46), np.eye(3))
+        yield
+        yield
+        yield
+        check("made: and in the rifle", p.ammo == rifle["stats"]["magazine"] and b.held[0] is None, (p.ammo, b.held))
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        vr.stop(view)
+
+
 def test_things_in_a_made_game():
     """A Game Maker level through a headset: its things have weight, hands take them by the grip, foes mind them."""
     from andopy_gui.maker import project as proj
@@ -1133,6 +1483,190 @@ def test_things_in_a_made_game():
         play(view, steps(), game.frame)
     finally:
         game.finish()
+    check("all of it ran", done)
+    check("no errors in the game", not game.scripts.errors, game.scripts.errors[:2])
+
+
+def test_doors_by_hand():
+    """Doors, cupboards and lids go with the hand that has hold of them, or pushes."""
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    d = proj.default_data("first_person", "Doors")
+    lv = proj.new_level("The house", "walkable/medieval", None, 1)
+    lv["encounters"]["on"] = False
+    d["levels"], d["player"]["viewmodel"] = [lv], None
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-doors-")), view, imgui.Renderer(view),
+                        editor=True)
+    done = []
+
+    def steps():
+        for _ in range(1500):
+            if game.state == "play" and game.things.world is not None and game.things.world.hands is not None:
+                break
+            yield
+        me, things = game.player, game.things
+        game.entities[:] = [e for e in game.entities if e.kind not in ("npc", "enemy", "animal")]
+        kinds = [x.data["part"].split("/")[-1] for x in things._doors]
+        check("there are doors and cupboards", len(kinds) > 2 and any("door_l" in k for k in kinds), kinds)
+
+        def hand_to(p, side=1):
+            rel = np.linalg.inv(s.world.origin[:3, :3]) @ (np.asarray(p, float) - s.world.origin[:3, 3])
+            head.grip[side] = head.aim[side] = vr.Pose(rel, np.eye(3))
+
+        def stand(x, away=1.3):
+            """In front of one, on the side that it opens to."""
+            free = x.at(0.0)[:3, :3] @ ((x.lo + x.hi) / 2) + x.at(0.0)[:3, 3]
+            out = x.at(x.ends[1] * 0.3)
+            out = out[:3, :3] @ ((x.lo + x.hi) / 2) + out[:3, 3] - free
+            out[1] = 0
+            out /= np.linalg.norm(out)
+            me.pos = np.array([free[0], me.pos[1], free[2]], np.float32) + np.float32(out * away)
+            return out
+
+        def edge(x, value, r=0.0):
+            """A place on its far edge, r out from its middle, at a value."""
+            q = (x.lo + x.hi) / 2
+            along = next(i for i in range(3) if i != x.across and abs(x.axis[i]) < 0.7)
+            q[along] = (x.lo if abs(x.lo[along]) > abs(x.hi[along]) else x.hi)[along] * 0.85
+            q[x.across] += r
+            m = x.at(value)
+            return m[:3, :3] @ q + m[:3, 3]
+
+        x = next(x for x in things._doors if x.data["part"].endswith("door_l"))
+        stand(x)
+        for _ in range(90):
+            yield
+        check("a cupboard doesn't open by itself", x.share == 0, x.share)
+        hand_to(edge(x, 0.0))
+        yield
+        yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        check("a hand takes hold of it", x.hold[1] is not None and s.hands[1].shape == "hold",
+              (x.hold, s.hands[1].shape))
+        for k in range(30):
+            hand_to(edge(x, x.ends[1] * 0.6 * (k + 1) / 30))
+            yield
+        t = s.time
+        while s.time - t < 0.3:
+            yield
+        check("and it goes along", abs(x.share - 0.6) < 0.03 and abs(x.data["open"] - x.share) < 1e-6, x.share)
+        check("with the hand on it", np.linalg.norm((s.world.origin @ s.hands[1].at)[:3, 3] - edge(x, x.value)) < 0.03,
+              s.hands[1].at)
+        head.squeeze[1] = 0.0
+        yield
+        hand_to(me.pos + (0, 1.2, 0))
+        for _ in range(60):
+            yield
+        check("it stays where it's left", 0.4 < x.share < 0.8 and x.hold[1] is None, x.share)
+
+        x = max((x for x in things._doors if x.kind == "door" and not x.data["part"].endswith(("door_l", "door_r"))),
+                key=lambda x: x.hi[1] - x.lo[1])
+        stand(x, 1.4)                                    # (it opens to here: it's pushed from the other side)
+        for _ in range(90):
+            yield
+        check("nor does a door", x.share < 0.02, x.share)
+        out = stand(x, -1.3)
+        way = 1 if (x.matrix[:3, :3][:, x.across] @ out) > 0 else -1
+        for k in range(50):
+            hand_to(edge(x, 0.0, way * (-0.5 + 0.9 * k / 50)))
+            yield
+        pushed = x.share
+        check("an open hand pushes it", pushed > 0.1, pushed)
+        hand_to(me.pos + (0, 1.2, 0))
+        for _ in range(90):
+            yield
+        check("and it swings on", x.share > pushed + 0.01, (pushed, x.share))
+        x.data["open"] = x.data["target"] = 0.0
+        x.data["locked"] = "key"
+        yield
+        yield
+        for k in range(40):
+            hand_to(edge(x, 0.0, way * (-0.5 + 0.9 * k / 40)))
+            yield
+        check("a locked one doesn't move", x.share == 0, x.share)
+        done.append(True)
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        vr.stop(view)
+    check("all of it ran", done)
+    check("no errors in the game", not game.scripts.errors, game.scripts.errors[:2])
+
+
+def test_drawers():
+    """A desk's drawers slide, and what's put in one goes with it."""
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    d = proj.default_data("first_person", "Drawers")
+    lv = proj.new_level("The office", "walkable/modern", None, 1)
+    lv["encounters"]["on"] = False
+    d["levels"], d["player"]["viewmodel"] = [lv], None
+    view = window()
+    s, head = pretend(view, samples=1)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-drawers-")), view, imgui.Renderer(view),
+                        editor=True)
+    done = []
+
+    def steps():
+        for _ in range(1500):
+            if game.state == "play" and game.things.world is not None and game.things.world.hands is not None:
+                break
+            yield
+        me, things = game.player, game.things
+        game.entities[:] = [e for e in game.entities if e.kind not in ("npc", "enemy", "animal")]
+        check("there are drawers", len(things.drawers) > 10, len(things.drawers))
+        near = min(things.drawers, key=lambda x: abs(x.base[1, 3] - me.pos[1] - 0.6) +
+                   0.1 * np.linalg.norm(x.base[:3, 3] - me.pos))
+        x, out = near, near.base[:3, :3] @ near.axis
+        front = x.base[:3, 3] + x.base[:3, :3] @ np.array([0.0, x.hi[1] * 0.6, 0.02])
+
+        def hand_to(p, side=1):
+            rel = np.linalg.inv(s.world.origin[:3, :3]) @ (np.asarray(p, float) - s.world.origin[:3, 3])
+            head.grip[side] = head.aim[side] = vr.Pose(rel, np.eye(3))
+
+        me.pos = np.float32((front[0] + out[0] * 0.8, me.pos[1], front[2] + out[2] * 0.8))
+        for _ in range(5):
+            yield
+        hand_to(front)
+        yield
+        yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        check("a hand takes hold of it", x.hold[1] is not None, things.leaves.near(front))
+        for k in range(20):
+            hand_to(front + out * 0.3 * (k + 1) / 20)
+            yield
+        t = s.time
+        while s.time - t < 0.2:
+            yield
+        check("it slides", abs(x.value - 0.3) < 0.02, x.value)
+        head.squeeze[1] = 0.0
+        yield
+        hand_to(me.pos + (0, 1.5, 0))
+        ball = things.world.free(physics.Ball(0.03), front + out * 0.16, 0.2)
+        t = s.time
+        while s.time - t < 0.8:
+            yield
+        check("it holds what's put in it", ball.p[1] > x.base[1, 3] and ball.p[1] < front[1], (ball.p, front))
+        was = x.value
+        for k in range(40):                              # pushed shut with the flat of a hand
+            hand_to(front + out * (0.5 - 0.5 * k / 40))
+            yield
+        check("a push shuts it", x.value < 0.1 < was, (was, x.value))
+        rel = ball.p - x.matrix[:3, 3]
+        check("with that inside", abs(rel @ out) < x.hi[2] - x.lo[2] and ball.p[1] > x.base[1, 3], rel)
+        done.append(True)
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        vr.stop(view)
     check("all of it ran", done)
     check("no errors in the game", not game.scripts.errors, game.scripts.errors[:2])
 

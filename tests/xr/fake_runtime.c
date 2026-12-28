@@ -89,10 +89,11 @@ OUT unsigned int fake_picture(int e) { return g_chains[e].images[(g_chains[e].ne
 
 static XrResult XRAPI_CALL f_EnumerateInstanceExtensionProperties(const char* layer, uint32_t cap, uint32_t* n,
                                                                  XrExtensionProperties* out) {
-    static const char* names[] = { "XR_KHR_opengl_enable", "XR_FB_display_refresh_rate", "XR_MNDX_egl_enable" };
+    static const char* names[] = { "XR_KHR_opengl_enable", "XR_FB_display_refresh_rate", "XR_MNDX_egl_enable",
+                                   "XR_KHR_visibility_mask" };
     (void)layer;
-    *n = 3;
-    for (uint32_t i = 0; cap && i < 3; i++) {
+    *n = 4;
+    for (uint32_t i = 0; cap && i < 4; i++) {
         TYPE(&out[i], XR_TYPE_EXTENSION_PROPERTIES);
         strcpy(out[i].extensionName, names[i]);
         out[i].extensionVersion = 1;
@@ -523,7 +524,28 @@ static XrResult XRAPI_CALL f_EnumerateDisplayRefreshRatesFB(XrSession s, uint32_
     X(SuggestInteractionProfileBindings) X(AttachSessionActionSets) X(SyncActions) X(GetActionStateFloat)          \
     X(GetActionStateBoolean) X(GetActionStateVector2f) X(GetActionStatePose) X(ApplyHapticFeedback)                \
     X(GetCurrentInteractionProfile) X(GetDisplayRefreshRateFB) X(RequestDisplayRefreshRateFB)                      \
-    X(EnumerateDisplayRefreshRatesFB)
+    X(EnumerateDisplayRefreshRatesFB) X(GetVisibilityMaskKHR)
+
+/* A square off the outer upper corner of each eye. */
+static XrResult XRAPI_CALL f_GetVisibilityMaskKHR(XrSession s, XrViewConfigurationType v, uint32_t eye,
+                                                  XrVisibilityMaskTypeKHR kind, XrVisibilityMaskKHR* m) {
+    (void)s;
+    static const uint32_t order[6] = { 0, 1, 2, 0, 2, 3 };
+    TYPE(m, XR_TYPE_VISIBILITY_MASK_KHR);
+    NEED(v == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO && eye < 2, "the mask of an eye there isn't");
+    NEED(kind == XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR, "another kind of mask");
+    m->vertexCountOutput = 4;
+    m->indexCountOutput = 6;
+    if (!m->vertexCapacityInput && !m->indexCapacityInput) return XR_SUCCESS;
+    NEED(m->vertexCapacityInput >= 4 && m->indexCapacityInput >= 6, "there wasn't room for the mask");
+    float d = eye ? 1.0f : -1.0f;
+    for (int k = 0; k < 4; k++) {
+        m->vertices[k].x = d * (k == 1 || k == 2 ? 9.0f : 0.6f);
+        m->vertices[k].y = k >= 2 ? 9.0f : 0.5f;
+    }
+    memcpy(m->indices, order, sizeof order);
+    return XR_SUCCESS;
+}
 
 static XrResult XRAPI_CALL proc(XrInstance i, const char* name, PFN_xrVoidFunction* out) {
     (void)i;

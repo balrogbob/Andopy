@@ -11218,6 +11218,53 @@ def test_climbing_ashen():
     _climbs("ashen_spiral.py", _played(lambda g: g["start_run"]()), _own_feet, "climb_ashen")
 
 
+def test_belt_ashen():
+    """Flasks and clips on the belt, in a headset."""
+    from andopy_gui import belt, vr
+    seen = {}
+
+    def play(view, g):
+        yield from _played(lambda g: g["start_run"]())(view, g)
+        head, run = vr.Pretend(size=(480, 480)), g["run"]
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.2, -0.4), np.eye(3))
+        head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.3, -0.4), np.eye(3))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        try:
+            run["weapon"] = g["gear"].roll("rifle", g["ERA"], level=1, seed=3)
+            g["gpu"].pop("hands", None)
+            run.update(flasks=2, ammo=1, hp=20.0)
+            for _ in range(4):
+                yield
+            b = s.belt
+            seen["worn"] = sorted(b.items)
+            for name, to in (("pouch_1", (b.waist() @ np.append(belt.CHEST, 1.0))[:3]),
+                             ("pouch_3", (0.19, -0.33, -0.46))):
+                head.grip[0] = head.aim[0] = vr.Pose(b.place(name)[:3, 3], np.eye(3))
+                yield
+                yield
+                head.squeeze[0] = 1.0
+                yield
+                yield
+                head.grip[0] = head.aim[0] = vr.Pose((-0.25, -0.2, -0.45), np.eye(3))
+                t = s.time
+                while s.time - t < 0.4:
+                    yield
+                yield "belt_ashen_" + name
+                head.grip[0] = head.aim[0] = vr.Pose(to, np.eye(3))
+                yield
+                yield
+                head.squeeze[0] = 0.0
+                yield
+            seen["then"] = run["flasks"], run["hp"] > 60, run["ammo"] == g["magazine"](run["weapon"])
+        finally:
+            vr.stop(view)
+
+    _pictures("ashen_spiral.py", play, "ashen", 4000, size=(480, 480))
+    check("belt, ashen: a flask and a clip", seen.get("worn") == ["pouch_1", "pouch_3"], seen)
+    check("belt, ashen: one's drunk, the other's in the gun", seen.get("then") == (1, True, True), seen)
+
+
 def test_climbing_cinderhill():
     _climbs("cinderhill_vigil.py", _played(lambda g: g["begin"](3)), _own_feet, "climb_cinderhill", 24.0)
 
@@ -11227,6 +11274,237 @@ def test_climbing_blocks():
     def start(g):
         g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
     _climbs("voxel_survival.py", _played(start), _own_feet, "climb_blocks")
+
+
+def test_voyage_lockers():
+    """Lockers, drawers and the lever that turns a room's lights down, by hand."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            while game._out() is False:
+                yield
+            yield from _made(game)
+            stuff, d = game.stuff, game.deck
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+
+            def to(p, side=1):
+                rel = np.linalg.inv(np.linalg.inv(stuff.seen[1]) @ s.world.origin)
+                head.grip[side] = head.aim[side] = vr.Pose((rel @ np.append(p, 1.0))[:3], np.eye(3))
+
+            for _ in range(4):
+                yield
+            seen["kinds"] = sorted({t.leaf.kind for t in stuff.hung})
+            for kind in seen["kinds"]:
+                for t in (t for t in stuff.hung if t.leaf.kind == kind):
+                    x = t.leaf
+                    mid = np.array([(x.lo[0] + x.hi[0]) / 2, (x.lo[1] + x.hi[1]) / 2, x.hi[2]])
+                    spot = {"door": np.array([x.hi[0] - 0.09, x.hi[1] * 0.5, x.hi[2]]), "drawer": mid,
+                            "lever": np.array([0, 0, 0.165])}[kind]
+
+                    def on(v):
+                        m = x.at(v)
+                        return m[:3, :3] @ spot + m[:3, 3]
+                    out = x.base[:3, 2] * (1, 0, 1)
+                    at = on(0.0) + out / np.linalg.norm(out) * 0.6
+                    if d.inn.floor(at[0], at[2], 0.2) is not None:
+                        break
+                else:
+                    continue
+                d.at, d.yaw, d.pitch = (float(at[0]), float(at[2])), math.atan2(-out[0], -out[2]), -0.3
+                for _ in range(4):
+                    yield
+                for _ in range(10):
+                    to(on(0.0))
+                    yield
+                lit = max(max(c) for _, c, _ in stuff.lit(d.inn.lamps)[0]), stuff.lit(d.inn.lamps)[1]
+                head.squeeze[1] = 1.0
+                yield
+                yield
+                held, most = x.hold[1] is not None, x.ends[1] * 0.8
+                for k in range(30):
+                    to(on(most * (k + 1) / 30))
+                    yield
+                t0 = s.time
+                while s.time - t0 < 0.3:
+                    yield
+                seen[kind] = held, round(x.share, 2), t.moved, game.near is None
+                if kind == "lever":
+                    room = d.inn.room_of(x.data)
+                    now = [max(c) for (q, c, _), (_, w, _) in zip(stuff.lit(d.inn.lamps)[0], d.inn.lamps)
+                           if d.inn.where(q[0], q[2]) is room and max(w) > 0]
+                    seen["dim"] = lit[1], round(stuff.lit(d.inn.lamps)[1], 2), max(now) < lit[0] * 0.6
+                yield "lockers_" + kind
+                head.squeeze[1] = 0.0
+                for _ in range(3):
+                    yield
+            left = {i: t.leaf.share for i, t in enumerate(stuff.hung) if t.leaf.value}
+            game.view = "chase"
+            for _ in range(3):
+                yield
+            seen["off"] = stuff.world is None and not stuff.hung
+            game.view = "eyes"
+            for _ in range(6):
+                yield
+            back = {i: t.leaf.share for i, t in enumerate(stuff.hung) if t.leaf.value}
+            seen["kept"] = len(left) > 0 and left.keys() == back.keys(), [t.moved for t in stuff.hung].count(True)
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("lockers: there are all kinds", seen.get("kinds") == ["door", "drawer", "lever"], seen)
+    for kind in seen.get("kinds", ()):
+        got = seen.get(kind, (False, 0, False))
+        check(f"lockers: a {kind} goes with the hand", got[0] and abs(got[1] - 0.8) < 0.06 and got[2], seen)
+    check("lockers: the lever turns the lights down", seen.get("dim", (0, 1, 0))[1] < 0.5 and seen["dim"][2], seen)
+    check("lockers: they're left as they were", seen.get("off") and seen.get("kept", (0, ))[0], seen)
+
+
+def test_voyage_belt():
+    """What's worn, in a headset: guns and a knife in their holsters, grenades and medkits on the belt, on a planet."""
+    from andopy_gui import belt, vr
+    seen = {}
+
+    def ground(g, game):
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+
+    def play(game, head, s):
+        from procibattle import deepspace as ds
+        L, u, kit = game.land, game.u, game.kit
+        L.f["guns"][:] = ["pistol", "rifle", "lance"]
+        L.f["gun"] = "pistol"
+        u.you.pack.update(medkit=2, grenade=2)
+        L.f["health"], L.mobs = 40.0, {}
+
+        def to(side, p, R=np.eye(3)):
+            head.grip[side] = head.aim[side] = vr.Pose(p, R)
+
+        def grab(side, name, away):
+            to(side, b.place(name)[:3, 3])
+            yield
+            yield
+            head.squeeze[side] = 1.0
+            yield
+            yield
+            to(side, away)
+            yield
+
+        to(0, (-0.2, -0.35, -0.4))
+        to(1, (0.2, -0.3, -0.4))
+        for _ in range(20):
+            yield
+        b = kit.belt
+        seen["worn"] = b is not None and dict(kit.where)
+        head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(0.0, -50.0))
+        for _ in range(4):
+            yield
+        yield "belt_worn"
+        seen["rows"] = len(kit.rows(game.pic))
+        head.head = vr.Pose((0.0, 0.0, 0.0), np.eye(3))
+        yield from grab(1, "hip_right" if kit.where["lance"] == "hip_right" else "shoulder_right", (0.2, -0.3, -0.4))
+        head.squeeze[1] = 0.0
+        yield
+        seen["drawn"] = L.f["gun"], dict(kit.where)
+        yield from grab(1, kit.where["knife"], (0.15, -0.2, -0.4))
+        head.squeeze[1] = 0.0
+        for _ in range(4):
+            yield
+        seen["knife"] = kit.hand, game.in_hand(), len(kit.where)
+        head.trigger[1] = 1.0
+        yield
+        yield
+        head.trigger[1] = 0.0
+        yield "belt_knife"
+        m = L._beast(max(L.species, key=lambda q: q.bold), ds.add(L.p, L.ahead, 1.2))
+        L.pitch, blows = 0.0, []
+
+        def there():
+            """In front of the hand, however small it is."""
+            return ds.add(ds.add(L.eye(), L.ahead, 1.3), L.up, -0.45 - m.size * 0.5)
+        for swing in range(2):
+            m.health, m.mode = 500.0, "graze"
+            to(1, (0.1, -0.45, -0.05))
+            for k in range(20):                          # (it's drawn back slowly)
+                yield
+            t = s.time
+            while s.time - t < 0.3:
+                m.p, m.health = there(), min(m.health, 500.0)
+                to(1, (0.1, -0.45, -0.05 - min(1.2, 9.0 * (s.time - t))))
+                yield
+                seen["fast"] = max(seen.get("fast", 0.0), round(float(np.linalg.norm(s.hands[1].speed)), 2))
+            blows.append(500.0 - m.health)
+            if not swing:                                # (or with the trigger, for a hand that's still)
+                to(1, (0.1, -0.45, -0.3))
+                for k in range(20):
+                    yield
+                m.p, m.health, head.trigger[1] = there(), 500.0, 1.0
+                yield
+                yield
+                seen["thrust"], head.trigger[1] = 500.0 - m.health, 0.0
+            for k in range(20):
+                yield
+        seen["cut"] = blows
+        L.mobs = {}
+        yield from grab(0, "pouch_1", (-0.3, -0.35, -0.45))
+        t = s.time
+        while s.time - t < 0.4:
+            yield
+        yield "belt_medkit"
+        seen["held"] = b.held[0] is not None, u.you.pack.get("medkit")
+        to(0, tuple((b.waist() @ np.append(belt.CHEST, 1.0))[:3]))
+        yield
+        yield
+        seen["healed"] = L.f["health"], u.you.pack.get("medkit")
+        head.squeeze[0] = 0.0
+        yield
+        yield
+        yield from grab(0, "pouch_4", (-0.2, -0.3, -0.2))
+        for k in range(8):
+            to(0, (-0.2, -0.3 + 0.02 * k, -0.2 - 0.1 * k))
+            yield
+        head.squeeze[0] = 0.0
+        yield
+        yield
+        q = L.shells[0] if L.shells else None
+        seen["thrown"] = q is not None and (q.what, round(ds.dot(q.vel, L.ahead), 1), round(math.dist(q.p, L.eye()), 1),
+                                            u.you.pack.get("grenade"))
+        yield "belt_thrown"
+        for _ in range(400):
+            yield
+            if not L.shells:
+                break
+        seen["burst"] = not L.shells
+        game.view = "chase"
+        yield
+        yield
+        seen["behind"] = kit.belt, kit.hand
+
+    _pictures(VOYAGE, _by_hand(ground, play), "voyage", 9000, size=(640, 360))
+    w = seen.get("worn") or {}
+    check("belt: the guns that aren't in the hand, and a knife", sorted(w) == ["knife", "lance", "rifle"] and
+          w["knife"] == "hip_left" and w["rifle"].startswith("shoulder"), seen)
+    check("belt: all of it drawn", seen.get("rows") == 5, seen)
+    check("belt: a long gun from the shoulder, and the pistol where it was",
+          seen["drawn"][0] == "rifle" and seen["drawn"][1]["pistol"] == w["rifle"], seen)
+    check("belt: the knife", seen["knife"] == ("knife", "knife", 3), seen)
+    check("belt: a swing is a blow, once", len(seen["cut"]) == 2 and all(20 < n < 120 for n in seen["cut"]), seen)
+    check("belt: and a pull of the trigger", 20 < seen["thrust"] < 60, seen)
+    check("belt: a medkit in the hand", seen["held"] == (True, 2), seen)
+    check("belt: used at the chest", seen["healed"][0] > 60 and seen["healed"][1] == 1, seen)
+    check("belt: a grenade, thrown ahead", seen["thrown"] and seen["thrown"][0] == "grenade" and
+          seen["thrown"][1] > 2 and seen["thrown"][2] < 4 and seen["thrown"][3] == 1, seen)
+    check("belt: it bursts", seen["burst"], seen)
+    check("belt: seen from behind, there's a gun in the hand", seen["behind"] == (None, "gun"), seen)
 
 
 def test_voyage_climbing():

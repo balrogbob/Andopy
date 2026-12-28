@@ -26,7 +26,8 @@ import numpy as np
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins, cosmos_stuff
+from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
+                              cosmos_stuff)
 from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -76,7 +77,7 @@ PADS = {
         "rt": ("@a", "Fire"), "lt": ("@b", "Cut and dig"), "a": ("space", "Jump, jets"), "x": ("e", "Use"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
         "lb": ("r", "Turn a piece"), "up": ("v", "View"), "down": ("l", "Torch"), "select": ("tab", "Pack"),
-        "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
+        "left": ("t", "Your ship fires there"), "right": ("g", "Grenade"), "start": ("Escape", "Menu")
     }, "mech": {
         "rt": ("@a", "Fire"), "lt": ("@b", "Shoulders"), "a": ("space", "Jets"), "x": ("e", "Climb out"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "What to build"), "rb": ("r", "Strike"),
@@ -87,7 +88,7 @@ PADS = {
         "ls": ("@d", ""), "rs": ("@d", ""), "up": ("v", "View"), "start": ("Escape", "Menu")
     }, "raid": {
         "rt": ("@a", "Fire"), "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"),
-        "rb": ("x", "Next gun"),
+        "rb": ("x", "Next gun"), "right": ("g", "Grenade"),
         "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
     }, "deck": {
         "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"),
@@ -99,10 +100,11 @@ HELP = {
             ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("H", "scan"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
     "raid": (("W A S D", "walk"), ("Shift", "run"), ("Space", "jump"), ("Left button", "fire"),
-             ("X", "next gun"), ("H", "medkit"), ("E", "use")),
+             ("X", "next gun"), ("G", "grenade"), ("H", "medkit"), ("E", "use")),
     "pod": (("W A S D R C", "thrust"), ("Mouse", "steer"), ("N", "let it find the way"), ("F", "back aboard")),
-    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
-             ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
+    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("G", "grenade"),
+             ("Q", "scan"),
+             ("E", "use"), ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
     "mech": (("W A S D", "walk"), ("Space", "jets"), ("Left button", "arms"), ("Right button", "shoulders"),
              ("Right button", "great beam"), ("Right button", "arm cannon"), ("R", "strike"), ("B", "build"),
              ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
@@ -160,6 +162,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.reins = cosmos_reins.Reins(self)  # (what drives on the ground, or races)
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
+        self.kit = cosmos_belt.Kit(self)  # (and what you wear)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
 
@@ -694,6 +697,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return self._remade(self.u.you.looks)
 
     def in_hand(self):
+        if not self.kit.armed and not self.building and not self.acts.get("dig") and self.mode in ("foot", "raid"):
+            return self.kit.hand
         if self.mode == "raid":
             return "pistol" if O.foot(self.u)["gun"] == "pistol" else "rifle"
         if self.building:
@@ -935,6 +940,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.hits = {n for n, b in self.btn.items() if b.pressed}
         self.acts = {}
         self.helm.step(dt)
+        self.kit.step(dt)
         if self.then is not None:
             self.black = min(1.0, self.black + dt * 5)
             if self.black >= 1.0:
@@ -1417,7 +1423,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self._unbuild()
             a.update(fire=False, dig=False)
         else:
-            a.update(fire=self._shoots("a", 1), dig=self._shoots("b", 3) and not L.riding)
+            if c.tap("g"):
+                self.kit.throw()
+            a.update(fire=self.kit.armed and self._shoots("a", 1), dig=self._shoots("b", 3) and not L.riding)
             if c.wheel or c.tap("x") or "g" in self.hits:
                 self._gun(1 if c.wheel <= 0 else -1)
             for i, k in enumerate("1234"):
@@ -2428,6 +2436,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.mates is not None:
             self.mates.hud(dl, f, k)
         self._hud_words(dl, f, k)
+        if self.near is None and (text := self.kit.label()):
+            self.prompt(dl, text, k)
         self._buttons(dl, k)
         if self.helm.stage is None:
             self.ctl.hint(f, "Click to play  -  Esc for the menu")
@@ -2757,7 +2767,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         for label, v, c in rows:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
-        name = "Cutter" if self.acts.get("dig") else g["gun"].capitalize()
+        name = "Cutter" if self.acts.get("dig") else (g["gun"] if self.kit.armed else self.kit.hand).capitalize()
         text = f"{name}   {self.u.you.pack.get('cell', 0)} cells" if not self.building else \
             f"{O.PIECES[self.building][0]}:  " + "  ".join(f"{self.u.you.pack.get(i, 0)}/{n} {O.ITEMS[i][0].lower()}"
                                                           for i, n in O.PIECES[self.building][1].items())

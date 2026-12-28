@@ -145,6 +145,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.detail = detail
         self.store = store or cosmos_art.Store(detail)
         self.sharp = cosmos_art.Glow()  # what's lit in the rooms you're in
+        self.dimmed = lambda lamps: (lamps, 1.0)  # (cosmos_stuff.Stuff.lit, where there are hands to turn them down)
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self._machines()
@@ -1601,6 +1602,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.outs = keep
             return B, out, inn
         out.extend(game.stuff.draw(m, B))
+        self.dimmed = game.stuff.lit
+        out.extend((t, B @ m_) for t, m_ in game.kit.flying(self))
         eye = np.linalg.inv(B)[:3, 3]
         for i, f in enumerate(game.deck.folk):
             far = math.hypot(f.at[0] - eye[0], f.at[1] - eye[2])
@@ -1662,9 +1665,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if inn is None:
             v.draw(out, a, b)
             return
-        v.begin(look, sky=inn.sky, ground=inn.ground, outside=0.0)
+        lamps, dim = self.dimmed(inn.lamps)
+        v.begin(look, sky=mul(inn.sky, dim), ground=mul(inn.ground, dim), outside=0.0)
         v.counted = n
-        v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in inn.lamps])
+        v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in lamps])
         v.draw(out, a, b)
         self.sharp.draw(look, a, b)
 

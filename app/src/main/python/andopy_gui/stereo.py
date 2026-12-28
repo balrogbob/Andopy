@@ -22,6 +22,7 @@ inside has hands to begin with: in a view from behind or above they come up when
 menu, a panel to point at, a thing that's held), or with camera.hands = True, as in a cockpit with levers to take.
 """
 
+import contextlib
 import ctypes
 import math
 
@@ -33,7 +34,8 @@ __all__ = ["World", "wide"]
 
 FOV = 43.0                                               # the glasses': degrees from top to bottom, if the player
                                                          # hasn't said (vr.settings' "glasses"): lenses blur farther out
-WIDE = 118.0                                             # what may be in view of either eye, with the head turning
+WIDE = 118.0                                             # what may be in view of either eye, if that isn't known
+SPARE = 0.05                                             # so much farther aside than the eyes see: tangents
 STEP = 30.0                                              # degrees a push of the stick turns, by steps
 SWEEP = 140.0                                            # or a second, smoothly
 EASY = 25.0                                              # degrees of an outside camera's slope that are taken away
@@ -62,15 +64,17 @@ _BACK = {"inv_pv", "inverse_vp", "inv_view_projection", "back"}                 
 
 
 def wide(projection):
-    """A projection to tell what's in view with: what isn't needn't be drawn. In a headset it's a wider one than the
-    camera's own, since either eye sees farther aside."""
+    """A projection to tell what's in view with: what isn't needn't be drawn. In a headset it's one that both eyes'
+    views are in, and not much else, so that telling once does for the two of them."""
     if scene.through is None:
         return projection
-    m = np.array(projection)
+    m = np.array(projection, float)
     if m[3, 2] == 0:
         return projection
-    k = 1 / math.tan(math.radians(WIDE / 2))
-    m[0, 0], m[1, 1] = min(m[0, 0], k), min(m[1, 1], k)
+    left, right, up, down, back = scene.through.both_eyes()
+    m[0, :3] = 2 / (right - left), 0.0, (right + left) / (right - left)
+    m[1, :3] = 0.0, 2 / (up - down), (up + down) / (up - down)
+    m[:, 3] -= back * m[:, 2] * (m[:, 3] == 0)           # (from a little behind the eyes; as near and far as it was)
     return m
 
 
@@ -149,6 +153,8 @@ class World:
         self._stick = 0
         self.armed = None                                # which hand has a weapon in it (carry()), 0 or 1
         self._arming = None                              # the same, for the frame that's being drawn
+        self.both = False                                # the other hand's on the weapon too: they aim it together
+        self._fits, self._fitting = (None, None), (None, None)   # where hands are on it (fits())
         self._swung, self._ready = [0.0, 0.0], [True, True]
         self.fov, self._cut = FOV, False                 # the glasses'; whether the game has a scissor on
 
@@ -163,9 +169,56 @@ class World:
         if not h.here or h.keeps:
             return None
         self._arming = side, swings
+        return self.origin @ self.pose(side)
+
+    def fits(self, hand=None, other=None):
+        """After carry(): how hands lie on the weapon, from the matrix it gave: 4x4 matrices in the middle of what
+        each holds, +Y along it to the thumb and +Z ahead over the knuckles. hand: the one it's in, to draw it there;
+        other: where the other one can take hold too, with its grip: then the weapon points from hand to hand."""
+        self._fitting = hand, other
+
+    def pose(self, side):
+        """Where a hand is and which way it points, as a 4x4 matrix in the player's room: by both, if both have the
+        weapon."""
+        h = self.stage.hands[side]
         m = h.grip.matrix
         m[:3, :3] = h.aim.R
-        return self.origin @ m
+        if self.both and side == self.armed:
+            at = self._fits[1][:3, 3]
+            was, now = h.aim.R @ at, self.stage.hands[1 - side].grip.p - h.grip.p
+            far, long = float(np.linalg.norm(at)), float(np.linalg.norm(now))
+            if far > 0.11 and long > 0.05:               # (a pistol's is only a second hand round the first)
+                was, now = was / far, now / long
+                v, c = np.cross(was, now), float(was @ now)
+                if c > -0.9:
+                    k = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
+                    m[:3, :3] = (np.eye(3) + k + k @ k / (1.0 + c)) @ m[:3, :3]
+        return m
+
+    def on_weapon(self, side):
+        """Where to draw a hand that's on the weapon, as fits() has it but in the player's room, or None."""
+        if self.armed is None or side != self.armed and not self.both:
+            return None
+        lies = self._fits[0 if side == self.armed else 1]
+        return None if lies is None else self.pose(self.armed) @ lies
+
+    def _together(self):
+        """Whether the other hand is on the weapon: it takes hold where it's meant to, with a squeeze."""
+        was, self.both = self.both, False
+        if not self.on or self.armed is None or self._fits[1] is None or self.stage._menus:
+            return
+        a, b = self.stage.hands[self.armed], self.stage.hands[1 - self.armed]
+        if not a.here or not b.here or a.keeps or a.busy or b.busy and not was:
+            return
+        near = float(np.linalg.norm((self.pose(self.armed) @ self._fits[1])[:3, 3] - b.grip.p))
+        if was:
+            self.both = "grip" in b.held and near < 0.5
+        elif "grip" in b.pressed and near < 0.17:
+            self.both = True
+            b.buzz(0.35, 0.03)
+        if self.both:                                    # (it's not for anything else, meanwhile)
+            b.busy = True
+            b.pressed.discard("grip")
 
     def aim(self):
         """Which way the game has the player aim, from the seat: a direction. None if it's not by hand."""
@@ -270,6 +323,7 @@ class World:
     def steer(self):
         """Before the game's frame: turns whoever it is by as much as the head has turned."""
         from andopy_gui import gamepad
+        self._together()
         pads, head = gamepad.layer(self.stage.view), self.stage.head
         if not (self.on and self.kind == "inside" and self._raws is not None):
             self.base, self._sweep = None, 0.0
@@ -278,7 +332,7 @@ class World:
         have, looks = self._raws, _yaw_of(-head.R[:, 2])
         if self.base is None:
             self.base = _wrap(have[0] - looks)
-        by = head.R if self.armed is None else self.stage.hands[self.armed].aim.R
+        by = head.R if self.armed is None else self.pose(self.armed)[:3, :3]
         yaw, pitch = _yaw_of(-by[:, 2]), math.degrees(math.asin(max(-1.0, min(1.0, -by[1, 2]))))
         area = pads._look_area() if pads.playing and not pads.pointer_play else None
         if area is None:                                 # nothing to turn it with (a menu's up): the seat stays, but
@@ -329,10 +383,10 @@ class World:
 
     def begin(self, eyes):
         """From here on the game draws. eyes: the two, or () if there's nothing to be seen."""
-        self._eyes_, self._ops, self._cams, self._live = eyes, [], 0, False
+        self._eyes_, self._ops, self._cams, self._live, self._both = eyes, [], 0, False, None
         self._where, self._whole, self._clear, self._program = "canvas", True, None, 0
         self._over, self._cut = 0, False
-        self._arming = None
+        self._arming, self._fitting = None, (None, None)
         self.fov = min(60.0, max(30.0, float(_settings().get("glasses", FOV))))
         if not self.want or len(eyes) != 2:
             self.on = False
@@ -357,6 +411,7 @@ class World:
         self.on = self._live
         was, now = self.armed, self._arming if self._live and self.kind == "inside" else None
         self.armed, self._swings = now if now is not None else (None, False)
+        self._fits = self._fitting if now is not None else (None, None)
         if self.armed != was:
             self._sent = None                            # (the aim jumps from the head to the hand)
         if self._live:
@@ -470,6 +525,27 @@ class World:
                         names[g.glGetUniformLocation(program, text)] = text
             got = self._programs[program] = {"names": names, "is": None, "sky": "view_rot" in names.values()}
         return got
+
+    def both_eyes(self):
+        """What both eyes see together, from the middle of the head: tangents to the left, right, up and down of it; and
+        how far behind it that's from, in the game's units, for the eyes aren't in one place."""
+        if self._both is None:
+            t, back = math.tan(math.radians(WIDE / 2)), 0.0
+            out, R = [-t, t, t, -t], self.stage.head.R
+            corners, off = [], 0.0
+            for e in self._eyes_:
+                left, right, up, down = e.tangents
+                for x, y in ((left, up), (right, up), (left, down), (right, down)):
+                    corners.append(R.T @ e.pose.R @ (x, y, -1.0))
+                off = max(off, float(np.linalg.norm(e.pose.p - self.stage.head.p)))
+            if corners and max(c[2] for c in corners) < -0.2:
+                x, y = [c[0] / -c[2] for c in corners], [c[1] / -c[2] for c in corners]
+                out = [min(x) - SPARE, max(x) + SPARE, max(y) + SPARE, min(y) - SPARE]
+                back = off / max(0.3, min(map(abs, out))) + off
+            self._both = (*out, back * self.scale)
+        return self._both
+
+    _both = None
 
     def _through(self, eye, sky=False):
         """What goes before a view from the middle of the head, for an eye."""
@@ -653,8 +729,9 @@ class World:
                     world._clear = (tuple(map(float, world._colour)), mask)
                 return raw["glClear"](mask)
             world._to_eye()
-            world._ops.append((raw["glClear"], (mask,)))
-            return raw["glClear"](mask)
+            world._ops.append((world._cleared, (mask,)))
+            world._now = world._eyes_[0]
+            return world._cleared(mask)
 
         for f in (glUseProgram, glDepthMask, glEnable, glDisable, glUniformMatrix4fv, glBufferData, glBufferSubData,
                   glVertexAttribPointer, glBindFramebuffer, glViewport, glClearColor, glClear):
@@ -686,6 +763,24 @@ class World:
         n, f = _depths(lens)
         return (eye.projection(n, f) @ self._through(eye) @ np.linalg.inv(lens.astype(float)) @ pv).astype(np.float32)
 
+    @contextlib.contextmanager
+    def unseen(self):
+        """GL calls that are none of the game's: they aren't kept for the other eye."""
+        kept = scene.through is self
+        if kept:
+            self.stage._g.__dict__.update(self._raw)
+        try:
+            yield
+        finally:
+            if kept:
+                self.stage._g.__dict__.update(self._wrapped)
+
+    def _cleared(self, mask):
+        g = self.stage._g
+        self._raw["glClear"](mask)
+        if mask & g.GL_DEPTH_BUFFER_BIT and self._deep:
+            self.stage.hide(self._now)
+
     def draw(self, eye):
         """The world once more, for the other eye: its framebuffer is bound and clear."""
         g = self.stage._g
@@ -693,6 +788,8 @@ class World:
         if self._clear is not None:
             g.glClearColor(*self._clear[0][:3], 1.0)
             g.glClear(g.GL_COLOR_BUFFER_BIT | g.GL_DEPTH_BUFFER_BIT | g.GL_STENCIL_BUFFER_BIT)
+            self.stage.hide(eye)
+        self._now = eye
         self._baseline()
         for f, a in self._ops:
             if f is None:

@@ -39,6 +39,10 @@ First person jumps (`JUMP`, C, or space with the mouse; A on a gamepad, where X 
 the grips climb: whatever juts out of a level, its models, building or blocks, can be held on to. Nothing in a level
 has to be marked for it.
 
+First person in a headset: the player's weapons hang in holsters, with a fresh clip on the
+belt; doors, and the doors and drawers of furniture (desks, dressers, cabinets, wardrobes), go with the hand that has
+hold of them. A door that's locked stays shut to a hand too.
+
 A gamepad plays every maker game too (`andopy_gui.gamepad`, see the andopy-gl skill), with no choice to make: the
 left stick walks and the right one looks (first and third person), or the left stick moves a pointer
 (commander, builder's 2D map, tower defence). A play mode's `pad` is its table of buttons ({button: (target,

@@ -60,12 +60,22 @@ def flat_uv(p, n):
     return np.stack([np.where(a == 0, z, x), np.where(a == 1, z, y)], -1)
 
 
+def sides(p, n, idx, *more):
+    """A smooth surface's corners told apart by the side its triangles face, so that pictures laid on by flat_uv()
+    aren't stretched where one side becomes the next: (places, normals, texture places, triangles, *more)."""
+    face = np.abs(n[idx].sum(1)).argmax(1)
+    use, back = np.unique(idx + face[:, None] * len(p), return_inverse=True)
+    old, side = use % len(p), use // len(p)
+    return (p[old], n[old], flat_uv(p[old], np.eye(3)[side]), back.reshape(-1, 3), *(m[old] for m in more))
+
+
 class Solid:
     """Triangles in the making (see the module doc)."""
 
     def __init__(self):
         self.parts, self.n = [], 0
         self.loose = []  # what could be picked up: (kind, its first corner, one past its last, its 4x4 matrix)
+        self.hung = []  # doors, drawers and levers: (those four, its axis, its ends, whether it slides, what it's for)
 
     def __len__(self):
         """How many triangles."""
@@ -320,12 +330,20 @@ class Solid:
         if not flip:  # (what's been mirrored can't be put back as it was)
             m = np.eye(4) if matrix is None else np.asarray(matrix, float)
             self.loose += [(kind, a + start, b + start, m @ at) for kind, a, b, at in other.loose]
+            self.hung += [(kind, a + start, b + start, m @ at, *how) for kind, a, b, at, *how in other.hung]
         self.n += other.n
         return self
 
     def lay(self, kind, other, matrix=None):
         """merge(), of something that isn't fixed there: `loose` remembers it."""
         self.loose.append((kind, self.n, self.n + other.n, np.eye(4) if matrix is None else np.asarray(matrix, float)))
+        return self.merge(other, matrix)
+
+    def hang(self, kind, other, matrix, axis=(0, 1, 0), ends=(0.0, 1.8), slide=False, what=""):
+        """merge(), of something that moves where it is: `hung` remembers it. kind: "door", "drawer" or "lever"; axis:
+        what it turns on, or slides along, in its own axes; ends: radians or metres from how it's put in."""
+        self.hung.append((kind, self.n, self.n + other.n, np.asarray(matrix, float), tuple(axis), tuple(ends), slide,
+                          what))
         return self.merge(other, matrix)
 
     def mirrored(self):

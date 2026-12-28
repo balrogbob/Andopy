@@ -24,6 +24,14 @@ camera.scale = 1.0          # the game's units in a metre of the player's
 camera.hands = False        # the game draws arms of its own
 ctl.update(playing=in_play)  # controls.Controls: False in menus, which come up on a screen of their own
 ```
+The player's hands are dark gloves, or like the arms on the `fps/` model that a `Viewmodel` draws. To choose them:
+`vr.stage(view).dress("skin", (0.5, 0.35, 0.25), sleeve=(0.1, 0.13, 0.24))`, also `"glove"`, `"suit"`, `"metal"`,
+`"shell"`; or `dress(like=("skin_tan", "cloth_navy"))`.
+
+A weapon drawn by `procgen.Viewmodel` is in the player's hand, and a long one can be held with both: a squeeze of the
+other grip near its fore end, and it points from hand to hand (`stage.world.both`). A game that draws its own weapon
+asks `stage.world.carry(1)` for where, and says where hands go on it with `stage.world.fits(hand, other)`.
+
 It's worked out from the camera if you don't say. Turn with `camera` as ever: the head comes on top. Draw the world
 once: the second eye is made from the same calls, so don't read pixels or make framebuffers per eye. Never tilt or
 shake an `inside` camera, or take it from the player: that makes people sick.
@@ -84,7 +92,8 @@ Wheels, throttles, sticks, buttons, dials, switches and screens to build with: `
 ## Speed on a Quest
 It has 14 ms for a frame, both eyes. A frame's Python work is what's scarce there: draw much in
 few calls (andopy-gl and andopy-procgen say how), keep textures small, and leave out full-screen effects. If its GPU is late, Andopy draws
-the eyes less sharp by itself (`stage.sharp`, 0.6 to 1). `stage.samples = 2` before the first frame halves smoothing.
+the eyes less sharp by itself (`stage.sharp`, 0.6 to 1). A game that leaves out what isn't in
+its camera's view (`procgen` does) leaves out what neither eye sees, and the lens's corners aren't painted at all. `stage.samples = 2` before the first frame halves smoothing.
 
 ## Jumping and climbing: `andopy_gui.afoot`
 
@@ -111,3 +120,35 @@ eye = pos + (0, 1.6 + feet.lift, 0)
 `feet.jumped` and `feet.landed` (how hard) are for sounds, `feet.held` says the hands are busy holding on. `hops=False`
 leaves jumping to a game that has it. With a `physics.World` of your own that has the hands in it already, use
 `afoot.Climber(world, floor)` instead, before `world.step()`. Game Maker's first-person levels have all of it.
+
+## Holsters and a belt: `andopy_gui.belt`
+
+```python
+from andopy_gui import belt
+b = belt.of(view)                                # None without a headset, or on its big screen
+if b is not None:                                # each frame the player's on their feet
+    b.wear(hip_right=belt.Item("pistol", "Pistol", "gun"), pouch_1=belt.Item("medkit", "3 medkits", "use"),
+           pouch_2=belt.Item("grenade", "2 grenades", "throw"), pouch_3=belt.Item("clip", "Reload", "load"))
+    for e in b.events:
+        if e[0] == "use": heal()                 # brought to the chest, or the trigger pulled
+        elif e[0] == "throw": throw(e[4], e[5])  # from where, how fast
+        elif e[0] == "load": reload()            # brought to the weapon in the other hand
+        elif e[0] == "draw": arm(e[3].key)       # changes places with what was in the hand
+    b.draw(r, model)                             # with the world: model(item) is a procgen.Static, or None
+```
+Places: `hip_right`, `hip_left`, `shoulder_right`, `shoulder_left`, `pouch_1` to `pouch_4` (left to right). Wear only
+what there is: an item with none left isn't worn. `belt.Holsters` keeps which weapon is where. In Game Maker's
+first-person levels the player's weapons are worn already, and a clip.
+
+## Doors, drawers and levers in a room: `andopy_gui.leaves`
+
+```python
+from andopy_gui.leaves import Leaves
+leaves = Leaves(world)                           # one for a physics.World
+door = leaves.add(boxes, base, "door", (0, 1, 0), (0.0, 1.6))              # shapes, where it is shut (4x4), axis, ends
+drawer = leaves.add(boxes, base, "drawer", (0, 0, 1), (0.0, 0.4), slide=True)
+leaves.step(dt); world.step(dt, eye); leaves.after()                       # each frame, in this order
+draw(door_model, door.matrix)                    # door.share: 0 shut, 1 open; door.set(1.0); door.locked = True
+```
+Kinds: `door`, `lid`, `drawer`, `lever`. The grip takes hold, an open hand pushes, a shove swings on. What's loose in a
+drawer goes along with it. In Game Maker's levels doors and furniture have this already.

@@ -444,7 +444,12 @@ def _doors(m, w, h, y0, d, mat):
 
 def _f_cupboard(m, rng):
     w, h, d = 1.2, 1.9, 0.5
-    b = box(w, h, d, {"front": "dark_wood", "default": "oak"}, center=(0.0, h / 2, d / 2))
+    from .modern import carcass
+    b = carcass(w, h, d, "oak", t=0.04, inside="planks")
+    for y in (0.085, h - 0.085):
+        b.merge(box(w, 0.13, 0.03, "dark_wood", center=(0.0, y, d - 0.015)))
+    for y in (0.72, 1.24):
+        b.merge(box(w - 0.08, 0.03, d - 0.08, "planks", center=(0.0, y, d / 2)))
     b.merge(box(w + 0.08, 0.06, d + 0.06, "dark_wood", center=(0.0, h + 0.03, d / 2 + 0.03)))
     for k in range(rng.randint(2, 5)):  # crocks on top
         b.merge(items.rod(0.07, 0.06, h + 0.06, h + 0.26, rng.pick(["wood_light", "stone", "bone"]), 6,
@@ -455,7 +460,11 @@ def _f_cupboard(m, rng):
 
 def _f_wardrobe(m, rng):
     w, h, d = 1.3, 2.2, 0.6
-    b = box(w, h, d, {"front": "dark_wood", "default": "dark_wood"}, center=(0.0, h / 2, d / 2))
+    from .modern import carcass
+    b = carcass(w, h, d, "dark_wood", t=0.04, inside="planks")
+    b.merge(box(w, 0.13, 0.03, "dark_wood", center=(0.0, h - 0.085, d - 0.015)))
+    for k, mat in enumerate(("cloth_red", "leather", "cloth_red")):  # what hangs in it
+        b.merge(box(0.06, 1.1, 0.4, mat, center=(-0.3 + 0.28 * k, 1.35, d / 2), top=(0.6, 0.7)))
     b.merge(box(w + 0.1, 0.1, d + 0.08, "oak", center=(0.0, h + 0.05, d / 2 + 0.04)))
     b.merge(box(w, 0.1, 0.04, "oak", center=(0.0, 0.05, d + 0.02)))
     m.add("body", b)
@@ -525,16 +534,16 @@ def _f_display_counter(m, rng):
 
 def _f_dresser(m, rng):
     w, h, d = 1.2, 0.9, 0.5
-    b = box(w, h, d, {"front": "oak", "default": "dark_wood"}, center=(0.0, h / 2, d / 2))
-    for k in range(3):
-        y = 0.18 + k * 0.27
-        b.merge(box(w - 0.1, 0.02, 0.02, "dark_wood", center=(0.0, y + 0.12, d + 0.01)))
-        for x in (-0.3, 0.3):
-            b.merge(box(0.08, 0.03, 0.03, "brass", center=(x, y, d + 0.02)))
+    from .modern import carcass, drawer
+    b = carcass(w, h, d, "dark_wood", t=0.03)
+    b.merge(box(0.03, h - 0.06, d - 0.03, "dark_wood", center=(0.0, h / 2, d / 2 + 0.015)))
     b.merge(box(0.5, 0.6, 0.04, "silver", center=(0.0, h + 0.35, 0.06)))  # a mirror
     b.merge(box(0.58, 0.68, 0.03, "dark_wood", center=(0.0, h + 0.35, 0.03)))
     b.merge(items.rod(0.12, 0.1, h, h + 0.12, "stone", 8, 0.35, 0.28))  # a wash bowl
     m.add("body", b)
+    for k in range(6):
+        drawer(m, f"drawer_{k}", 0.54, 0.265, d - 0.06, ((k % 2 - 0.5) * 0.57, 0.04 + 0.275 * (k // 2), d), "oak",
+               "brass", inside="planks")
 
 
 def _f_workbench(m, rng):

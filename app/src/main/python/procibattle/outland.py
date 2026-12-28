@@ -55,12 +55,13 @@ ITEMS = {
     "crystal": ("Crystal", 45, 50), "scrap": ("Scrap", 12, 50), "metal": ("Metal", 24, 50), "glass": ("Glass", 20, 50),
     "circuit": ("Circuit", 60, 20), "meat": ("Meat", 11, 20), "pelt": ("Pelt", 30, 20), "meal": ("Meal", 26, 10),
     "medkit": ("Medkit", 90, 10), "filter": ("Filter", 55, 10), "cell": ("Cell", 2, 200), "relic": ("Relic", 420, 5),
-    "parcel": ("Parcel", 0, 1)
+    "parcel": ("Parcel", 0, 1), "grenade": ("Grenade", 70, 10)
 }
 RECIPES = {  # {what: (how many, what it takes)}
     "metal": (1, {"ore": 3}), "glass": (1, {"silica": 3}), "meal": (1, {"meat": 1, "fibre": 2}),
     "cell": (20, {"ore": 2, "resin": 1}), "filter": (1, {"fibre": 6, "resin": 1}),
-    "medkit": (1, {"fibre": 4, "resin": 2}), "circuit": (1, {"metal": 1, "glass": 1, "crystal": 1})
+    "medkit": (1, {"fibre": 4, "resin": 2}), "circuit": (1, {"metal": 1, "glass": 1, "crystal": 1}),
+    "grenade": (2, {"metal": 1, "resin": 1})
 }
 GEAR = {  # tracks of upgrades: name, what a step does
     "suit": ("Suit", "+35 shield, and lasts longer out there"), "pack": ("Pack", "+4 slots"),
@@ -78,6 +79,8 @@ GUNS = {  # damage, shots a second, how far, spread, cells a shot, pellets, pric
 GUN_NAMES = {"pistol": "Pistol", "rifle": "Rifle", "scatter": "Scatter gun", "lance": "Lance", "needler": "Needler",
              "marksman": "Marksman's rifle", "thumper": "Thumper"}
 BURST = 5.0
+GRENADE = (110, 5.5, 2.2)  # what one does, how many metres wide, and how long it takes when it doesn't hit anybody
+KNIFE = (34, 1.1)  # what a blow does, and how far a knife reaches from the hand
 SKIFF = 2600
 PIECES = {  # a base's: name, what it takes. They stand on a grid of 4 m, 3.2 m a floor
     "floor": ("Floor", {"stone": 6}), "wall": ("Wall", {"stone": 5}), "window": ("Window", {"stone": 3, "glass": 1}),
@@ -219,10 +222,10 @@ def foot(u):
     """How you are on foot (kept in the universe's save)."""
     f = u.you.more.setdefault("foot", {})
     for k, v in dict(health=100.0, shield=60.0, suit=1.0, jet=1.0, gear={}, guns=["pistol"], gun="pistol", taken={},
-                     known=[], skiff=None, bases=[], bed=None, at=None, slots=16, errands=[]).items():
+                     known=[], skiff=None, bases=[], bed=None, at=None, slots=17, errands=[]).items():
         f.setdefault(k, v)
     if not u.you.pack and not f.get("begun"):
-        u.you.pack.update(cell=120, medkit=2, filter=2, meal=2)
+        u.you.pack.update(cell=120, medkit=2, filter=2, meal=2, grenade=2)
     f["begun"] = True
     return f
 
@@ -303,7 +306,8 @@ def price(item, side="buy", like=0.0):
 
 FOR_SALE = {  # what counters have for somebody on foot
     "goods": ("medkit", "filter", "meal", "cell", "metal", "glass", "circuit", "timber", "stone"), "bar": ("meal", ),
-    "arms": ("cell", "medkit"), "healing": ("medkit", "filter"), "crafting": ("metal", "glass", "circuit", "resin")
+    "arms": ("cell", "medkit", "grenade"), "healing": ("medkit", "filter"),
+    "crafting": ("metal", "glass", "circuit", "resin")
 }
 
 
@@ -1412,6 +1416,27 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                         else max(0.4, m.size * 0.45)) and abs(y) < tall * 0.55:
                     stop, best = t, m
         return best, stop
+
+    def throw(self, at=None, vel=None):
+        """A grenade out of your pack: from a place, that fast (else as far as an arm throws, the way you look).
+        Whether you had one."""
+        if self.riding or self.mech is not None or not spend(self.u, {"grenade": 1}):
+            return False
+        if at is None:
+            at = add(self.eye(), self.aim(), 0.6)
+        if vel is None:
+            vel = add(add(self.vel, self.aim(), 15.0), self.up, 3.0)
+        self._shell(mechs.Shell(tuple(at), tuple(vel), "grenade", GRENADE[0], GRENADE[1], "you", 0, 6.0,
+                                heavy=self.gravity))
+        return True
+
+    def stab(self, at, way, hard=1.0):
+        """A blow with a knife, from a hand at a place: the mob it meets, or None. hard: how hard, 1 as a rule."""
+        m, _ = self.ray(add(at, way, -0.3), way, KNIFE[1] + 0.3)
+        if m is not None:
+            better = (1 + 0.25 * self.f["gear"].get("gun", 0)) * cybernetics.body(self.u)["hurt"]
+            self.strike(m, KNIFE[0] * hard * better)
+        return m
 
     def strike(self, m, n, pet=False, by=None, whose="you"):
         """You've hit a mob (or a creature of yours has, or by: another mob, or whose: somebody's guns)."""

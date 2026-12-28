@@ -1,7 +1,8 @@
 """The things in a level that a player in a headset can take hold of, in games made with the Game Maker: nothing in the
 project has to say so. Chairs, crates, mugs and props that aren't too big have weight; the grip button takes them, and
-letting go drops or throws them (harm to foes by weight and speed: andopy_gui.physics). A gripped hand by a chest, a
-person or a lever is USE, and by a lid it lifts it; a hand on gold or a potion takes it.
+letting go drops or throws them (harm to foes by weight and speed: andopy_gui.physics). Doors, cupboards, drawers and
+lids go with the hand that has hold of them or pushes (andopy_gui.leaves). A gripped hand by a chest or a person is
+USE; a hand on gold or a potion takes it.
 
     game.things.world                         # the physics.World, or None when it isn't seen through a headset
     entity.body                              # an entity's physics.Body, if it can be picked up"""
@@ -11,6 +12,7 @@ import math
 import numpy as np
 
 from andopy_gui import afoot, physics, procgen, vr
+from andopy_gui.leaves import Leaf, Leaves
 
 __all__ = ["Things", "loose_parts"]
 
@@ -32,6 +34,13 @@ def _word(name):
 
 def _stays(name):
     return any(b == s or b == s + "s" for b in _word(name).split("_") for s in STAYS)
+
+
+def _turn(R):
+    """The axis and the angle of a rotation."""
+    v = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
+    n = float(np.linalg.norm(v))
+    return (v / n if n > 1e-6 else np.array([0.0, 1.0, 0.0])), math.atan2(n / 2, (np.trace(R) - 1) / 2)
 
 
 def _mesh(mesh):
@@ -85,6 +94,22 @@ def loose_parts(model, but=()):
     return out
 
 
+def _drawers(model, but=()):
+    """The drawers of a level's furniture: {name: (mesh, its place when it's shut, the way it slides, how far)}."""
+    out = {}
+    for j in model.meta.get("joints", ()):
+        n = j["part"]
+        if n in but or n not in model.parts or not _word(n).startswith("drawer") or j.get("type") == "rotate":
+            continue
+        p, far = model.parts[n], float(j["range"][1])
+        if p.mesh is None or not p.mesh.tris or not far:
+            continue
+        at = np.array(model.world_matrix(n), float)
+        over = np.array(model.world_matrix(p.parent), float) if p.parent in model.parts else np.eye(4)
+        out[n] = p.mesh, at, at[:3, :3].T @ over[:3, "xyz".index(j["axis"])] * np.sign(far), abs(far)
+    return out
+
+
 class _Loose:
     """A level's own thing."""
 
@@ -98,7 +123,7 @@ class Things:
     def __init__(self, game):
         self.game, self.world, self.level = game, None, None
         self.loose, self._still, self._foes, self._struck, self._doors = [], None, {}, {}, []
-        self.blocks = None
+        self.blocks, self.leaves, self.drawers = None, None, []
 
     @property
     def wanted(self):
@@ -122,12 +147,19 @@ class Things:
                 kept = {}, None, None
             else:
                 from procibattle.views import without_parts
-                loose = loose_parts(model, movers)
-                rest = without_parts(model, sorted(set(loose) | set(movers)))
+                drawers = _drawers(model, movers)
+                loose = loose_parts(model, set(movers) | set(drawers))
+                rest = without_parts(model, sorted(set(loose) | set(movers) | set(drawers)))
                 layout = procgen._layout(model)
                 gpu = {n: procgen._gpu(procgen._arrays(m.tris, layout)) for n, (_, m, _, _) in loose.items()}
                 kept = {n: (at, gpu[n], shapes, mass) for n, (at, _, shapes, mass) in loose.items()}, \
                     procgen.Static(rest, team="blue"), _mesh(rest.world_mesh())
+                same = {}                                # (one desk's drawers are like another's)
+                for mesh, *_ in drawers.values():
+                    if id(mesh) not in same:
+                        same[id(mesh)] = procgen._gpu(procgen._arrays(mesh.tris, layout)), physics.fit(*_mesh(mesh), 6)
+                lv._drawers = [(n, *same[id(mesh)], at, axis, out)
+                                                   for n, (mesh, at, axis, out) in drawers.items()]
             lv._loose = kept
         loose, static, ground = kept
         if ground is not None:
@@ -145,7 +177,7 @@ class Things:
             b.data.name = _word(n).replace("_", " ")
             b.rest()
             self.loose.append(b.data)
-        self._doors = []
+        self._doors, self.leaves = [], Leaves(w)
         for it in lv.movers.items:                       # they shove what's in their way
             mesh, back = Mesh(), np.linalg.inv(np.array(lv.model.world_matrix(it["part"]), float))
             for n in lv.model.parts:
@@ -155,8 +187,19 @@ class Things:
                 if up is not None and lv.model.parts[n].mesh is not None:
                     mesh.merge(lv.model.parts[n].mesh, (back @ np.array(lv.model.world_matrix(n), float)).tolist())
             if mesh.tris:
-                b = w.moved(physics.fit(*_mesh(mesh), most=6), lv.movers.matrix(it))
-                self._doors.append((it, b, it["open"]))
+                shut, wide = (np.array(lv.movers.matrix(dict(it, open=k)), float) for k in (0.0, 1.0))
+                by, slide = np.linalg.inv(shut) @ wide, it["type"] != "rotate"
+                axis, much = (by[:3, 3], None) if slide else _turn(by[:3, :3])
+                much = float(np.linalg.norm(axis)) if slide else much
+                if much > 1e-3:
+                    x = self.leaves.add(physics.fit(*_mesh(mesh), most=6), shut, it["kind"], axis, (0.0, much), slide,
+                                        it)
+                    x.set(it["open"])
+                    self._doors.append(x)
+        self.drawers = []
+        for n, gpu, shapes, at, axis, out in getattr(lv, "_drawers", ()):
+            x = self.leaves.add(shapes, at, "drawer", axis, (0.0, out), True, {"part": n, "pos": at[:3, 3], "gpu": gpu})
+            self.drawers.append(x)
         self._seen = set()
         for e in self.entities:
             self._entity(e)
@@ -189,7 +232,9 @@ class Things:
             self.level.static = self._still
         self.world.close()
         self.world, self.level, self.loose, self._still, self._foes = None, None, [], None, {}
-        self.blocks = None
+        for x in self._doors:
+            x.data["by_hand"] = False
+        self.blocks, self.leaves, self._doors, self.drawers = None, None, [], []
 
     # ------------------------------------------------------------------ playing
     def step(self, dt):
@@ -214,14 +259,12 @@ class Things:
                     body.put(procgen.yaw_matrix(*e.pos, e.yaw))
         for e in [e for e in self._foes if not e.alive or e not in g.entities]:
             self._foes.pop(e).remove()
-        for k, (it, b, was) in enumerate(self._doors):
-            if it["open"] != was:
-                b.go_to(self.level.movers.matrix(it))
-                self._doors[k] = it, b, it["open"]
+        self._swing(dt)
         if self.blocks is not None:
             self.blocks.step(g.player.pos)
         eye = g.player.pos + np.array((0.0, 1.6 + g.player.lift, 0.0))
         w.step(dt, eye)
+        self.leaves.after()
         for e in g.entities:
             body = e.body
             if body is not None and not body.asleep:
@@ -233,6 +276,33 @@ class Things:
         self._hits()
         if w.hands is not None and g.talking is None and g.shop is None:
             self._reach()
+
+    def _swing(self, dt):
+        """Doors, cupboards and lids, by hand; or as the game has them."""
+        g = self.game
+        for x in self._doors:
+            x.locked = bool(x.data["locked"])
+            if abs(x.share - x.data["open"]) > 1e-4:     # (it has opened by itself)
+                x.set(x.data["open"])
+        climber = getattr(g.mode, "climber", None)
+        if climber is not None and climber.held:
+            return
+        self.leaves.step(dt)
+        for x in self._doors:
+            x.data["by_hand"] = x.by_hand
+            if x.by_hand:
+                x.data["open"] = x.data["target"] = x.share
+        for what, x in self.leaves.events:
+            at, lid = x.data["pos"], x.kind == "lid"
+            if x.kind == "drawer":
+                if what in ("take", "end"):
+                    g.play("lever", 0.25, 0.8 if what == "take" else 0.6, at=at)
+            elif what == "take" and x.share < 0.05:
+                g.play("chest_open" if lid else "door_creak", 0.35, 1.1, at=at)
+            elif what == "end" and x.share < 0.5:
+                g.play("door_slam", 0.3, 1.5 if lid else 1.2, at=at)
+            elif what == "locked":
+                g.play("gate_rattle", 0.6, at=at)
 
     def _model(self, e):
         """(corners, triangles): none if its model can't be made (drawing it says why)."""
@@ -298,18 +368,14 @@ class Things:
                 continue
             climber = getattr(g.mode, "climber", None)
             got = self.use_of(side) if climber is None or not climber.held else None
-            if got is None:
+            if got is None or isinstance(got, Leaf):     # (those see to themselves: _swing)
                 continue
             hand.buzz(0.4, 0.03)
-            if isinstance(got, dict):                    # a lid
-                got["target"] = 0.0 if got["target"] else 1.0
-                g.play("chest_open", 0.6, at=got["pos"])
-            else:
-                with g.company.acting(got):
-                    g._safe(got.use, g.player)
+            with g.company.acting(got):
+                g._safe(got.use, g.player)
 
     def use_of(self, side):
-        """What a squeeze of this hand would use, not take: an entity, a lid of the level's, or None."""
+        """What a squeeze of this hand would use, not carry: an entity, a door or a lid (a Leaf), or None."""
         best, p = None, side.body.p
         if not side.hand.here:
             return None
@@ -319,12 +385,14 @@ class Things:
                 far = max(flat - 0.3 * e.scale, abs(p[1] - e.pos[1] - 0.9) - 0.9)
                 if far < 0.35 and (best is None or far < best[0]):
                     best = far, e
-        return best[1] if best is not None else next(iter(self.level.movers.near(p, 0.6, "lid")), None)
+        return best[1] if best is not None else self.leaves.near(p) if self.leaves is not None else None
 
     def draw(self, r):
         """The level's loose things (its props draw themselves)."""
-        if self.world is None or not self.loose:
+        if self.world is None or not (self.loose or self.drawers):
             return
         tex = procgen.texture(procgen._layout(self.level.model), team="blue")
+        for x in self.drawers:
+            r.draw(x.data["gpu"], x.matrix, tex)
         for t, m in zip(self.loose, self.world.matrices([t.body for t in self.loose])):
             r.draw(t.gpu, m, tex)

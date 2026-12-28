@@ -371,6 +371,12 @@ class Machinery:
                     M[:3, :3] *= wide
                     self.outs.append((m.things["body"], M))
         for q in land.shells:
+            if q.what == "grenade":
+                m = self.store.get(("tool", "grenade", "league"), 2.0)
+                if m is not None and "body" in m.things:
+                    self.outs.append((m.things["body"], stand(q.p, unit(q.vel)) @ place(pitch=q.left * 500.0)))
+                self.glow.dot(seen(q.p), 0.10, (0.2, 0.5, 0.7))
+                continue
             c, r = LIGHT.get(q.what, LIGHT["cannon"])
             v = unit(q.vel)
             a, long = seen(q.p), min(60.0, size(q.vel) * 0.03)

@@ -1909,7 +1909,7 @@ class Viewmodel:
         self.fov, self.near = self.model.meta.get("fov", 65.0), self.model.meta.get("near", 0.03)
         self.clip = "draw" if "draw" in self.rig.clips else "idle"
         self.t = 0.0
-        self._grip = None
+        self._grip = self._fists = None
 
     def _in_hand(self):
         """In a headset the weapon is in the player's own hand: (where to draw it, what of it isn't), or None."""
@@ -1934,8 +1934,14 @@ class Viewmodel:
                 turn[:3, :3] = np.stack([x, np.cross(z, x), z])
                 back = turn @ back
             swings = muzzle is None and self.model.meta.get("asset", "").split("/")[-1] in ("melee", "fists", "tool")
-            others = ("arm_", "hand_l" if hand == "hand_r" else "hand_r")
+            fists = {k: np.asarray(v, float) for k, v in self.model.meta.get("fists", {}).items()}
+            fists = {k: v if v.shape == (4, 4) else np.vstack([v, (0, 0, 0, 1)]) for k, v in fists.items()}
+            others = ("arm_", "hand_l" if hand == "hand_r" else "hand_r", *([hand] if hand in fists else ()))
+            pair = self.model.meta.get("family") not in ("bow", "fists")         # (those aren't held with both)
+            self._fists = fists.get(hand), fists.get(others[1]) if pair else None, hand, others[1]
             self._grip = int(hand == "hand_r"), swings, back, others
+            if "skin" in self.model.meta:                # (the player's other hand is like the ones on it)
+                world.stage.dress(like=(self.model.meta["skin"], self.model.meta.get("sleeve", "")))
         side, swings, back, others = self._grip
         m = world.carry(side, swings)
         return None if m is None else ((m @ back).astype(np.float32), others, swings)
@@ -1969,6 +1975,10 @@ class Viewmodel:
         if held is not None:
             clip, t = ("idle", 0.0) if held[2] or self.clip == "walk" else (self.clip, self.t)
             self._at = held[0], clip, t
+            one, two, a, b = self._fists
+            if one is not None:                          # finer hands than its own, where those are
+                mats, back = self.rig.matrices(self.rig.frame(clip, t)), self._grip[2]
+                scene.through.fits(back @ mats[a] @ one, None if two is None else back @ mats[b] @ two)
             self.rig.draw(r, held[0], clip=clip, time=t, tint=tint, hide=held[1])
             return
         self._at = None

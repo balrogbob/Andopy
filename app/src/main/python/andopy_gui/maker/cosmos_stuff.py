@@ -8,6 +8,9 @@ everything else in them is what things lie on and bounce off.
     game.stuff.things                        # what's in it: each has a name, a body and whether it has moved
     game.stuff.takes(hand)                   # whether that hand has something, or something near enough to take
 
+Lockers, drawers and the lever by a door that turns the room's lights down go with the hand that has hold of them, or
+pushes (geo.Solid.hung, andopy_gui.leaves).
+
 What hasn't been touched is drawn with the room, as ever. A thing that moves is taken out of the room's model and drawn
 by itself, and put back when you leave.
 """
@@ -17,6 +20,7 @@ import numpy as np
 
 from andopy_gui import physics, vr
 from andopy_gui.gl import gles as g
+from andopy_gui.leaves import Leaves
 from andopy_gui.maker import hifi_view
 from procibattle import homes, storming
 from procibattle.hifi import rooms
@@ -60,6 +64,16 @@ class Thing:
         self.moved, self.gpu, self.block = False, None, None
 
 
+class Hung:
+    """A door, a drawer or a lever of a room's: like a Thing, drawn with the room till it's moved."""
+
+    own = None
+
+    def __init__(self, leaf, home, first, last):
+        self.leaf, self.home, self.first, self.last = leaf, home, first, last
+        self.moved, self.gpu = False, None
+
+
 class Stuff:
     """See the module doc."""
 
@@ -67,6 +81,7 @@ class Stuff:
         self.game, self.world, self.model = game, None, None
         self.things, self.seen, self.fits = [], None, {}
         self._people, self._struck, self._sign, self._missing = {}, {}, (), []
+        self.leaves, self.hung = None, []
 
     # ------------------------------------------------------------------ from the picture
     def draw(self, model, B):
@@ -75,9 +90,23 @@ class Stuff:
         if self.world is None or model is not self.model:
             return []
         out = [t for t in self.things if t.moved and t.own is None]
+        rows = [(self._gpu(t), B @ t.leaf.matrix) for t in self.hung if t.moved]
         if not out:
-            return []
-        return [(self._gpu(t), B @ m) for t, m in zip(out, self.world.matrices([t.body for t in out]))]
+            return rows
+        return rows + [(self._gpu(t), B @ m) for t, m in zip(out, self.world.matrices([t.body for t in out]))]
+
+    def lit(self, lamps):
+        """The rooms' lamps, turned down where a hand has turned them down."""
+        down = {t.leaf.data: 1.0 - 0.94 * t.leaf.share for t in self.hung if t.leaf.kind == "lever" and t.leaf.value}
+        if not down or self.model is None:
+            return lamps, 1.0
+        inn, d, out = self.model.interior, self.game.deck, []
+        for at, c, r in lamps:
+            room = inn.where(at[0], at[2])
+            k = down.get(room.name, 1.0) if room is not None else 1.0
+            out.append((at, tuple(v * k for v in c), r))
+        room = inn.where(d.at[0], d.at[1]) if d is not None else None
+        return out, 0.15 + 0.85 * down.get(room.name, 1.0) if room is not None else 1.0
 
     def place(self, i):
         """Where the i-th thing of a home is, if a hand has moved it: a matrix in the rooms' axes, else None."""
@@ -136,6 +165,19 @@ class Stuff:
                 t.body.grips = [((0.0, -0.045, -0.01), (0.0, 1.0, 0.0))]
             t.body.rest()
             self.things.append(t)
+        self.leaves, self.hung = Leaves(w), []
+        left = getattr(inn, "left", {})
+        for i, (kind, a, b, at, axis, ends, slide, what) in enumerate(getattr(inn.solid, "hung", ())):
+            own = (pos[a:b] - at[:3, 3]) @ at[:3, :3]
+            key = kind, b - a, tuple(np.round(np.ptp(own, axis=0), 3).tolist())
+            if key not in self.fits:
+                mine = (idx[:, 0] >= a) & (idx[:, 0] < b)
+                self.fits[key] = physics.fit(own, idx[mine].astype(np.int64) - a, most=6)
+            still[a:b] = False
+            t = Hung(self.leaves.add(self.fits[key], at, kind, axis, ends, slide, what), at, a, b)
+            if left.get(i):                              # (as you left it)
+                t.leaf.set(left[i])
+            self.hung.append(t)
         w.fixed(physics.Mesh(pos, idx[still[idx[:, 0]]]))
         for r in inn.rooms:
             if r.kind == "bay" or r.name == "out":       # (a hangar's floor is the station's, not the room's)
@@ -186,6 +228,13 @@ class Stuff:
                 self._back(t)
             if t.gpu is not None:
                 t.gpu.delete()
+        self.model.interior.left = {i: t.leaf.share for i, t in enumerate(self.hung) if t.leaf.value}
+        for t in self.hung:
+            if t.moved:
+                self._corners_of(t, _corners(self.model.interior.solid)[0][t.first:t.last])
+            if t.gpu is not None:
+                t.gpu.delete()
+        self.hung, self.leaves = [], None
         self.world.close()
         self.world, self.model, self.things = None, None, []
         self._people, self._struck, self.seen = {}, {}, None
@@ -242,7 +291,9 @@ class Stuff:
         d, w = g_.deck, self.world
         self._home()
         self._folk()
+        self._swing(dt)
         w.step(dt, (d.at[0], d.y + (1.2 if g_.seat is not None else 1.66), d.at[1]), self.seen[1])
+        self.leaves.after()
         loose = [t for t in self.things if t.own is None]
         if loose:
             off = np.abs(w.matrices([t.body for t in loose]) - self.homes).max((1, 2))
@@ -255,6 +306,20 @@ class Stuff:
             if t.moved and not t.body.asleep and t.body.p[1] < self.low:
                 t.body.put(t.home)                       # (it's gone through a wall: there's another where it was)
         self._hits()
+
+    def _swing(self, dt):
+        """Lockers, drawers and levers."""
+        self.leaves.step(dt, self.seen[1])
+        for t in self.hung:
+            if not t.moved and t.leaf.value:             # (the room's model does without it)
+                t.moved = True
+                self._corners_of(t, np.zeros((t.last - t.first, 3), np.float32))
+        for what, x in self.leaves.events:
+            shut, p = x.share < 0.5, x.matrix[:3, 3]
+            if what == "end":
+                self._heard("lever" if x.kind == "lever" else "door_slam", 0.35 if shut else 0.2, 1.4, p)
+            elif what == "take" and x.kind != "lever":
+                self._heard("lever", 0.2, 1.5, p)
 
     def _folk(self):
         """Things strike people."""
@@ -278,7 +343,11 @@ class Stuff:
         """Whether a hand of the stage's has something, or something near enough to take."""
         hands = self.world.hands if self.world is not None else None
         side = hands[hand.side] if hands is not None else None
-        return side is not None and (side.held is not None or side.took is not None or side.grip.nearest() is not None)
+        if side is None:
+            return False
+        if side.held is not None or side.took is not None or self.leaves.holding(hand.side) is not None:
+            return True
+        return side.grip.nearest() is not None or self.leaves.near(side.body.p) is not None
 
     def hand(self, side):
         """Where a hand is to be seen, as from the seat: (matrix, whether it holds something), or None."""

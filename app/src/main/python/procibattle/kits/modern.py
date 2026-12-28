@@ -210,15 +210,53 @@ def _screen(m, x, z, turn=0.0):
     m.merge(s.transformed(compose(translate(x, 0.0, z), rot_y(turn))))
 
 
-def desk():
+def carcass(w, h, d, mat, at=(0.0, 0.0, 0.0), t=0.02, inside=None):
+    """A cupboard with nothing in it and no front: at: the middle of its floor at the back; open toward +z."""
+    x, y, z = at
+    m, m2 = Mesh(), inside or mat
+    m.merge(box(w, h, t, mat, center=(x, y + h / 2, z + t / 2)))
+    for s in (-1, 1):
+        m.merge(box(t, h, d - t, mat, center=(x + s * (w - t) / 2, y + h / 2, z + (d + t) / 2)))
+    for k in (t / 2, h - t / 2):
+        m.merge(box(w - 2 * t, t, d - t, m2 if k < h / 2 else mat, center=(x, y + k, z + (d + t) / 2)))
+    return m
+
+
+def drawer(model, name, w, h, d, at, mat, handle="chrome", out=0.72, turn=0.0, inside="gunmetal"):
+    """A drawer of a model's body that slides out toward +z (turn: 0, or pi for toward -z): an open tray behind a
+    front. at: the middle of the front's foot, shut."""
+    t, m = 0.012, Mesh()
+    m.merge(box(w, h, 0.02, mat, center=(0.0, h / 2, 0.0)))
+    m.merge(box(min(0.14, w * 0.4), 0.02, 0.03, handle, center=(0.0, h * 0.62, 0.024)))
+    long, tall = d - 0.04, h * 0.7
+    m.merge(box(w - 0.05, t, long, inside, center=(0.0, 0.02, -long / 2 - 0.01)))
+    for s in (-1, 1):
+        m.merge(box(t, tall, long, inside, center=(s * (w - 0.05) / 2, 0.02 + tall / 2, -long / 2 - 0.01)))
+    m.merge(box(w - 0.05, tall, t, inside, center=(0.0, 0.02 + tall / 2, -long - 0.01)))
+    model.add(name, m, at, rot=(0.0, turn, 0.0), parent="body")
+    H.joint(model, name, "z", 0.0, d * out * (-1 if turn else 1), kind="slide")
+
+
+def _pedestal(model, x, z, turn=0.0):
+    """The drawers under a desk."""
+    s = -1 if turn else 1
+    for k, (y, h) in enumerate(((0.33, 0.25), (0.05, 0.27))):
+        drawer(model, f"drawer_{'b' if turn else 'a'}{k}", 0.36, h, 0.5, (s * x, y, z + s * 0.545), "plastic_grey",
+               turn=turn)
+
+
+def desk(drawers=True):
     """A desk with a monitor and a keyboard; you sit on its +z side."""
     m = Mesh()
     m.merge(box(1.6, 0.04, 0.8, {"top": "white_paint", "default": "steel"}, center=(0.0, 0.72, 0.0)))
     for x in (-0.76, 0.76):
         m.merge(box(0.05, 0.7, 0.7, "steel", center=(x, 0.35, 0.0)))
-    m.merge(box(0.4, 0.6, 0.55, "plastic_grey", center=(0.5, 0.3, -0.05)))  # a pedestal
+    m.merge(carcass(0.4, 0.6, 0.55, "plastic_grey", (0.5, 0.0, -0.325)))  # a pedestal
     _screen(m, -0.1, -0.15)
-    return _one("desk", m)
+    out = _one("desk", m)
+    if drawers:
+        _pedestal(out, 0.5, -0.325)
+    return out
 
 
 def office_chair():
@@ -239,14 +277,17 @@ def office_chair():
 def desk_pod():
     """Two desks back to back behind a screen, a chair at each (sitters at +z and -z)."""
     m = Mesh()
-    d = desk().parts["body"].mesh
+    d = desk(False).parts["body"].mesh
     c = office_chair().parts["body"].mesh
     for turn, z in ((0.0, 0.42), (math.pi, -0.42)):
         mat = compose(translate(0.0, 0.0, z), rot_y(turn))
         m.merge(d.transformed(mat))
         m.merge(c.transformed(compose(mat, translate(-0.1, 0.0, 0.75), rot_y(math.pi))))
     m.merge(box(1.6, 0.4, 0.04, "fabric_blue", center=(0.0, 0.94, 0.0)))
-    return _one("desk_pod", m)
+    out = _one("desk_pod", m)
+    _pedestal(out, 0.5, 0.42 - 0.325)
+    _pedestal(out, 0.5, -0.42 + 0.325, math.pi)
+    return out
 
 
 def chair():
@@ -269,12 +310,11 @@ def meeting_table():
 
 def filing_cabinet():
     m = Mesh()
-    m.merge(box(0.46, 1.32, 0.6, "plastic_grey", center=(0.0, 0.66, 0.3)))
+    m.merge(carcass(0.46, 1.32, 0.6, "plastic_grey"))
+    out = _one("filing_cabinet", m)
     for k in range(4):
-        y = 0.18 + 0.32 * k
-        m.merge(box(0.42, 0.01, 0.02, "gunmetal", center=(0.0, y + 0.14, 0.605)))
-        m.merge(box(0.14, 0.03, 0.03, "chrome", center=(0.0, y + 0.06, 0.62)))
-    return _one("filing_cabinet", m)
+        drawer(out, f"drawer_{k}", 0.42, 0.305, 0.56, (0.0, 0.03 + 0.317 * k, 0.6), "plastic_grey")
+    return out
 
 
 def bookshelf():
@@ -458,20 +498,30 @@ def bed(width=1.6, duvet="duvet"):
 
 def nightstand():
     m = Mesh()
-    m.merge(box(0.45, 0.5, 0.4, "wood_veneer", center=(0.0, 0.25, 0.2)))
+    m.merge(carcass(0.45, 0.5, 0.4, "wood_veneer"))
     m.merge(cylinder(0.08, 0.1, 0.2, "linen", 8, "y", (0.0, 0.7, 0.2)))
     m.merge(cylinder(0.02, 0.02, 0.1, "gunmetal", 4, "y", (0.0, 0.55, 0.2)))
-    return _one("nightstand", m)
+    out = _one("nightstand", m)
+    for k in range(2):
+        drawer(out, f"drawer_{k}", 0.40, 0.22, 0.36, (0.0, 0.03 + 0.23 * k, 0.4), "wood_veneer", inside="linen")
+    return out
 
 
 def wardrobe():
     """A tall wardrobe against the wall (back on z = 0)."""
     m = Mesh()
-    m.merge(box(1.2, 2.1, 0.6, "wood_veneer", center=(0.0, 1.05, 0.3)))
-    m.merge(box(0.01, 2.0, 0.01, "gunmetal", center=(0.0, 1.05, 0.605)))
-    for x in (-0.06, 0.06):
-        m.merge(box(0.02, 0.4, 0.03, "chrome", center=(x, 1.1, 0.62)))
-    return _one("wardrobe", m)
+    m.merge(carcass(1.2, 2.1, 0.58, "wood_veneer"))
+    m.merge(box(1.14, 0.03, 0.5, "wood_veneer", center=(0.0, 1.75, 0.29)))
+    m.merge(cylinder(0.015, 0.015, 1.14, "chrome", 6, "x", (0.0, 1.62, 0.3)))
+    for k, mat in enumerate(("linen", "fabric_blue", "fabric_grey", "fabric_blue")):  # what hangs in it
+        m.merge(box(0.05, 0.9, 0.42, mat, center=(-0.35 + 0.2 * k, 1.12, 0.29), top=(0.6, 0.7)))
+    out = _one("wardrobe", m)
+    for s, name in ((-1, "door_l"), (1, "door_r")):
+        leaf = box(0.585, 2.03, 0.02, "wood_veneer", center=(-s * 0.2925, 1.015, 0.01))
+        leaf.merge(box(0.02, 0.4, 0.03, "chrome", center=(-s * 0.53, 1.06, 0.035)))
+        out.add(name, leaf, (s * 0.59, 0.035, 0.58), parent="body")
+        H.joint(out, name, "y", 0.0, s * 1.7)
+    return out
 
 
 def kitchen_run(length=2.4):

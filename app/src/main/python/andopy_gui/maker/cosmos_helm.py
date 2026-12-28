@@ -38,6 +38,7 @@ NEAR = 0.12                                              # how close a hand must
 # the board: what each is called, and the key it's pressed for (or, in capitals, a button of the screen's)
 BUTTONS = (("Dock", "f"), ("Autopilot", "n"), ("Scan", "M"), ("Drones", "b"), ("View", "v"), ("Assist", "x"),
            ("Power", "y"), ("Stand up", "u"))
+FORE = place((0.0, -0.045, 0.27), yaw=-35.0) @ place(roll=-100.0)       # where a long gun's other hand goes
 SPOTS = [((0.096 - 0.064 * (i % 4)), 0.042 - 0.070 * (i // 4)) for i in range(8)]
 WEAPONS = ("Guns", "Mining beam")
 WORDS = {"f": "Dock button", "e": "Grip", "r": "Lever ahead", "n": "Autopilot button", "t": "Lever's first button",
@@ -448,18 +449,25 @@ class Helm:
         back, out, shapes = np.linalg.inv(M), [], {}
         climbs = g.climb.held and g.climb.climber.holds[1] is not None       # (then there's nothing else in it)
         gun = self._gun(pic, tool, out) if tool and not climbs else None
+        out.extend(g.kit.rows(pic))
         bars, reins = self.grips() if self.fly else {}, g.reins.bars()
         for h, side in zip(s.hands, "lr"):
             shapes[side] = "open"
             if not h.here:
                 continue
             got, G, fist = self.held[h.side], None, False
-            if h.side in reins:
+            if g.kit.holds(h.side):
+                a = np.eye(4)
+                a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
+                G, shapes[side] = W @ a, "hold"
+            elif h.side in reins:
                 G, shapes[side], fist = W @ reins[h.side], "hold", True
             elif got is not None:
                 G, shapes[side] = self._on(bars[got[0]], got[0][0], side), "hold"
             elif gun is not None and side == "r" and not climbs:
                 G, shapes[side] = gun, "hold"
+            elif gun is not None and s.world.both:
+                G, shapes[side] = gun @ FORE, "hold"
             else:
                 a = np.eye(4)
                 a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
@@ -468,10 +476,6 @@ class Helm:
                     a, fist = FLIP @ there[0] @ FLIP, there[1]
                     shapes[side] = "hold" if fist else "open"
                 G = W @ a
-                if gun is not None and tool != "pistol" and shapes[side] == "open":
-                    fore = gun @ place((0.0, -0.045, 0.27), yaw=-35.0) @ place(roll=-100.0)
-                    if np.linalg.norm(fore[:3, 3] - G[:3, 3]) < 0.14:
-                        G, shapes[side] = fore, "hold"
                 if shapes[side] == "open":
                     shapes[side] = "fist" if "grip" in h.held else "point" if self._points(h) else "open"
             if got is not None:
@@ -528,6 +532,8 @@ class Helm:
             return None
         G = m @ FLIP
         out.append((t.things["body"], G))
+        if tool not in ("pistol", "knife"):
+            self.stage.world.fits(None, FLIP @ FORE)
         return G
 
 
