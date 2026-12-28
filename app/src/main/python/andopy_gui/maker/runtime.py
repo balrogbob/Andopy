@@ -849,6 +849,9 @@ class Game(awards.Host):
         self.msg_t -= dt
         p = self.player
         self.company.step(dt)
+        voxels = getattr(self.level, "voxels", None)
+        if voxels is not None and voxels._bits:       # (before a hand looks for something to climb by)
+            voxels.bits.hands(self.view)
         p.hurt_t = max(0.0, p.hurt_t - dt)
         busy = self.ships.busy               # a shipyard's menu is open: the game waits
         if self.talking is None and not busy and self.keys.tap("m") and self.map2d.available():
@@ -904,6 +907,8 @@ class Game(awards.Host):
             if self.project.mode != "commander":
                 self.block_ice.ice_under(p, dt)
                 self.block_ice.expose(p, dt)
+        if voxels is not None:
+            self._safe(self.level.crumbs, dt, self)
         if self.music is not None:
             self.music.update()
         self._objectives()

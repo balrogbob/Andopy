@@ -30,7 +30,7 @@ LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "ando
 _DEPENDS = {"andopy_imgui": ["andopy_imconfig.h", "andopy_imgui_layout.inc", "imgui/imgui.h",
                              "imgui/backends/imgui_impl_opengl3_loader.h", "cimgui/cimgui.h"],
             "andopy_audio": ["miniaudio.h", "stb_vorbis.c"],
-            "andopy_voxel": ["stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"],
+            "andopy_voxel": ["andopy_bits.h", "stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"],
             "andopy_xr": ["andopy_xr_dx.h", "openxr/openxr.h", "openxr/openxr_loader_negotiation.h",
                           "openxr/openxr_platform_defines.h"]}
 

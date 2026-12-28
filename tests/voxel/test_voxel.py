@@ -353,6 +353,104 @@ def test_puddles():
     check("puddles: deeper water isn't", m.layer_mesh()[1] == 0)
 
 
+def test_bits():
+    """Little cubes: what a broken block bursts into (andopy_bits.h)."""
+    b = vx.default_blocks()
+
+    def yard(**how):
+        w = vx.World((24, 16, 24), b)
+        w.fill((0, 0, 0), (23, 3, 23), "stone")
+        w._bits = vx.Bits(w, **how)
+        return w
+
+    def run(w, seconds, who=()):
+        for _ in range(int(seconds * 60)):
+            w.bits.step(1 / 60, who)
+
+    def tops(rows):                                      # how high over the floor each one's middle is
+        return rows[:, 1] - 4
+
+    w = yard(life=30)
+    w.set(12, 4, 12, "grass")
+    old = w.smash(12, 4, 12)
+    r = w.bits.look().copy()
+    names = b.textures()
+    check("bits: a block bursts", old == b.id("grass") and w.get(12, 4, 12) == 0 and len(w.bits) == len(r) == 125)
+    check("bits: from where it was", (np.abs(r[:, :3] - (12.5, 4.5, 12.5)) < 0.5).all())
+    check("bits: with its own textures", {names[int(i)] for i in r[:, 8]} == {"grass", "grass_side", "dirt"})
+    run(w, 4)
+    r = w.bits.look().copy()
+    check("bits: they fall, and lie still", w.bits.awake == 0 and len(r) == 125, w.bits.awake)
+    check("bits: on the floor, some on others", tops(r).min() > 0.03 and tops(r).max() < 0.5 and
+          (tops(r) > 0.12).sum() > 5, (tops(r).min(), tops(r).max(), (tops(r) > 0.12).sum()))
+    d = np.linalg.norm(r[:, None, :3] - r[None, :, :3], axis=2) + 9 * np.eye(len(r))
+    check("bits: not in one another", d.min() > 1.6 * r[:, 3].min(), (d.min(), r[:, 3].min()))
+    w.fill((8, 3, 8), (16, 3, 16), "air")                # the floor's dug away under them
+    run(w, 4)
+    low = tops(w.bits.look())
+    check("bits: no floor, and they fall again", np.median(low) < -0.8 and low.min() > -1.0, np.median(low))
+    w = yard(life=30)
+    w.set(12, 4, 12, "stone")
+    w.smash(12, 4, 12)
+    run(w, 3)
+    before = w.bits.look()[:, 0].mean()
+    for k in range(90):                                  # somebody walks through
+        w.bits.step(1 / 60, [((9 + k * 0.07, 4.0, 12.5), 0.3, 1.8)])
+    after = w.bits.look()
+    moved = after[:, 0].mean() - before
+    check("bits: kicked aside", moved > 0.1 and tops(after).min() > 0, moved)
+    # one's picked up, carried and thrown
+    run(w, 3)
+    p = w.bits.look()[0, :3].copy()
+    i = w.bits.take(p)
+    check("bits: taken", i > 0 and w.bits.take((3, 9, 3)) == 0)
+    to = np.eye(4)
+    to[:3, 3] = 6, 8, 6
+    for _ in range(90):
+        w.bits.hold(i, to)
+        w.bits.step(1 / 60)
+    check("bits: carried", np.abs(w.bits.where(i)[:3, 3] - (6, 8, 6)).max() < 0.02, w.bits.where(i)[:3, 3])
+    w.bits.drop(i, (4, 1, 0))
+    run(w, 2)
+    m = w.bits.where(i)[:3, 3]
+    check("bits: thrown", m[0] > 8 and m[1] < 4.2, m)
+    # in water they float, in lava they burn, and in time they're gone
+    w = yard(life=30)
+    w.fill((8, 4, 8), (16, 6, 16), "water")
+    w.set(12, 5, 12, "planks")
+    w.smash(12, 5, 12, leave="water")
+    run(w, 6)
+    check("bits: they float", (tops(w.bits.look()) > 2.5).mean() > 0.9, tops(w.bits.look()).mean())
+    w = yard()
+    w.fill((8, 4, 8), (16, 5, 16), "lava")
+    w.bits.burst((12, 6, 12), block="stone")
+    run(w, 4)
+    check("bits: lava has them", len(w.bits) == 0, len(w.bits))
+    w = yard(life=2)
+    w.bits.burst((12, 4, 12), block="glass")
+    run(w, 4)
+    check("bits: they go away", len(w.bits) == 0)
+    # no more than there's room for; under a new block, none
+    w = yard(most=300)
+    n = [w.bits.burst((6 + 2 * k, 4, 12), block="dirt") for k in range(5)]
+    check("bits: at most so many", len(w.bits) <= 300 and n[0] == 125, (n, len(w.bits)))
+    w = yard(life=30)
+    w.bits.burst((12, 4, 12), block="dirt")
+    w.fill((8, 4, 8), (16, 8, 16), "stone")
+    run(w, 2)
+    r = w.bits.look()
+    inside = [w.block(*np.floor(q[:3]).astype(int)).solid for q in r]
+    check("bits: a wall where they were", not any(inside), sum(inside))
+    w.fill((4, 4, 4), (4, 4, 4), "tall_grass")
+    w.fill((5, 4, 4), (5, 4, 4), "snow_layer")
+    n = w.bits.burst((4, 4, 4)), w.bits.burst((5, 4, 4)), w.bits.burst((3, 9, 3)), w.bits.burst((-1, 4, 3))
+    check("bits: a little from plants and snow, none from air", n == (8, 25, 0, 0), n)
+    bits = w.bits
+    del w
+    bits.world = None
+    check("bits: nothing's left hanging", bits.step(0.1) >= 0)
+
+
 def test_batch():
     """andopy_draw.c against the numpy it replaces, with fake GL functions that record what they're given."""
     import ctypes
@@ -501,7 +599,8 @@ def test_image():
 
 
 def main():
-    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_puddles, test_batch,
+    for t in (test_blocks, test_world, test_light, test_sky, test_fluids, test_snow, test_puddles, test_bits,
+              test_batch,
               test_mesh, test_big_model, test_dense_chunk, test_save, test_image):
         try:
             t()

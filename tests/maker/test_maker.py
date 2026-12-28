@@ -1897,6 +1897,7 @@ def test_claim():
                       if world.block(i, world.top(i, k) - 1, k).name == "grass")
         stone0 = p.pack.count("stone")
         got = dg.dig(gx, world.top(gx, gz) - 1, gz)
+        seen["bits"] = len(world.bits), world.bits.awake
         seen["grass"] = got == {}
         # stone with the pickaxe gives a stone
         sx, sz, sy = (int(v) for v in np.argwhere(world.ids == world.blocks.id("stone"))[0])
@@ -1936,6 +1937,7 @@ def test_claim():
           seen["floor"][1] is not None and seen["floor"][0] is not None and seen["floor"][1] < seen["floor"][0],
           seen.get("floor"))
     check("claim: the ore below is still a seam", seen.get("still_ore") == "copper_vein", seen)
+    check("claim: what's dug up bursts", seen.get("bits", (0, 0))[0] > 200, seen.get("bits"))
     check("claim: grass digs up to nothing, stone gives stone", seen.get("grass") and seen.get("stone", 0) >= 1,
           seen)
     check("claim: bedrock won't budge", seen.get("bedrock"), seen)

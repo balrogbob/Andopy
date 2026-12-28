@@ -139,6 +139,7 @@ def restore(level):
     w = level.voxels
     w.ids[...], w.meta[...] = kept
     w.touched()
+    w.bits.clear()
     level._pristine = None
     level.blocks_changed()
     return True
@@ -268,7 +269,9 @@ class Digging:
                 got = {"stone": 1}
             if got:
                 A.gained(g, got, "You mine" if src else "You dig up")
-        w.set(x, y, z, 0)
+        # it bursts into little cubes, towards whoever's in front of it
+        away = np.asarray(g.player.pos, float) + (0, 1.2, 0) - (x + 0.5, y + 0.5, z + 0.5)
+        w.smash(x, y, z, push=away / max(1.0, float(np.linalg.norm(away))) * 1.2)
         w.step(None)
         self.dug += 1
         self.game.company.order("dug", [int(x), int(y), int(z)])

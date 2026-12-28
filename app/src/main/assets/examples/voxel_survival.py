@@ -676,7 +676,8 @@ def act(dt):
                 for name, n in got:
                     drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
                 trained(block, got)
-                w.set(*hit.block, block.props.get("thaws", "air"))  # broken ice leaves water
+                out = (np.array(hit.before, float) - hit.block) * 1.3      # its cubes come out the way you got in
+                w.smash(*hit.block, push=out, leave=block.props.get("thaws", "air"))  # broken ice leaves water
                 rumble.play("tap")
                 CUPS.add("mine")
                 if hit.block[1] <= 2:
@@ -1101,6 +1102,7 @@ def step(dt):
     s["msg_t"] -= dt
     s["hurt"] = max(0.0, s["hurt"] - dt)
     if s["state"] == "play":
+        s["world"].bits.hands(view)                            # in a headset, a grip picks up a little cube
         physics(dt)
         if not s["bag"] and s["trade"] is None:
             act(dt)
@@ -1111,6 +1113,9 @@ def step(dt):
     arrows_step(dt)
     drops_step(dt)
     s["world"].step(dt)
+    who = [(s["pos"], HALF, HEIGHT)] + [(m["pos"], gpu["mobs"][m["kind"]].half, gpu["mobs"][m["kind"]].height)
+                                        for m in s["mobs"] if abs(m["pos"] - s["pos"]).max() < 24]
+    s["world"].bits.step(dt, who)                              # what broken blocks burst into: kicked about
 
 
 # --------------------------------------------------------------------------- drawing

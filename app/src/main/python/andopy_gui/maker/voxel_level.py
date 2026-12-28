@@ -184,7 +184,7 @@ class Ice(climate.Exposure):
                 y = int(round(self.top[i, k] + wmod.ICE_TOP)) - 1
                 if w.block(i, y + 1, k) is not None and w.block(i, y + 1, k).shape == "layer":
                     w.set(i, y + 1, k, 0)
-                w.set(i, y, k, self.water_id, 8)
+                w.smash(i, y, k, leave=self.water_id, fine=3)
                 self.kind[i, k] = 2
                 self.top[i, k] = y + 0.9
                 changed = True
@@ -344,6 +344,16 @@ class VoxelLevel(wmod.Level):
     def blocks_changed(self):
         """After blocks are taken out or put in (maker.digging): a new walk grid."""
         self.grid = nav_grid(self.voxels)
+
+    def crumbs(self, dt, game):
+        """The little cubes of broken blocks (andopy_voxel.Bits): whoever's about pushes them aside."""
+        bits = self.voxels._bits
+        if not bits:
+            return
+        near = game.player.pos
+        who = [(e.pos, e.radius, 1.7) for e in game.entities
+               if e.alive and e.kind in ("enemy", "npc", "unit", "animal") and np.linalg.norm(e.pos - near) < 30]
+        bits.step(dt, [(near + np.array((0, getattr(game.player, "lift", 0.0), 0)), 0.35, 1.7), *who])
 
     def camera_reach(self, target, back, dist):
         hit = self.voxels.raycast(target, back, dist)

@@ -122,7 +122,11 @@ typedef struct {
     vx_bytes layer_out;                   /* the last chunk's layer quads (vx_layer_quads, vx_layer_data) */
     int layer_quads;
     float transform[3][3];
+    struct vx_bits *bits;                 /* the cubes broken blocks burst into (andopy_bits.h) */
 } vx_world;
+
+static void bits_changed(struct vx_bits *b, int x, int y, int z);
+static void bits_orphaned(struct vx_bits *b);
 
 static void ints_push(vx_ints *a, int v) {
     if (a->len == a->cap) {
@@ -212,6 +216,7 @@ VX_API vx_world *vx_new(int sx, int sy, int sz) {
 
 VX_API void vx_free(vx_world *w) {
     if (!w) return;
+    if (w->bits) bits_orphaned(w->bits);
     free(w->id); free(w->meta); free(w->light); free(w->queued); free(w->source); free(w->dirty);
     free(w->pad_type); free(w->pad_geom); free(w->pad_light); free(w->scratch[0]); free(w->scratch[1]);
     free(w->out[0].data); free(w->out[1].data); free(w->layer_out.data);
@@ -359,6 +364,7 @@ VX_API int vx_set(vx_world *w, int x, int y, int z, int id, int meta) {
         ((w->kind[old].flags | w->kind[id].flags) & F_WATER))
         want_light(w, x, z);
     wake_around(w, x, y, z);
+    if (w->bits) bits_changed(w->bits, x, y, z);
     return old;
 }
 
@@ -565,6 +571,7 @@ static void put(vx_world *w, int i, int x, int y, int z, int id, int meta) {
     if (((w->kind[old].flags | w->kind[id].flags) & (F_LAVA | F_OPAQUE)) || w->kind[old].emit != w->kind[id].emit)
         want_light(w, x, z);
     w->changes++;
+    if (w->bits) bits_changed(w->bits, x, y, z);
 }
 
 static void flow_cell(vx_world *w, int i) {
@@ -1222,6 +1229,8 @@ static float solid_height(const vx_world *w, int x, int y, int z) {
     int i = at(w, x, y, z);
     return (w->kind[w->id[i]].flags & F_LAYER) ? w->meta[i] / 16.0f : 1.0f;
 }
+
+#include "andopy_bits.h"
 
 /* Whether any solid block overlaps the box [x0,x1) x [y0,y1) x [z0,z1) (a layer only up to its top). */
 VX_API int vx_box_solid(vx_world *w, float x0, float y0, float z0, float x1, float y1, float z1) {

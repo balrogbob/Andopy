@@ -11326,6 +11326,94 @@ def test_climbing_blocks():
     _climbs("voxel_survival.py", _played(start), _own_feet, "climb_blocks")
 
 
+def test_blocks_burst():
+    """What's dug up bursts into little cubes: they pile up, and in a headset a grip picks one up and throws it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def play(view, g):
+        yield from _played(start)(view, g)
+        s = g["game"]
+        w = s["world"]
+        x, z = int(s["centre"][0]) + 14, int(s["centre"][2])
+        y = w.top(x, z)
+        w.fill((x - 5, y - 1, z - 6), (x + 5, y - 1, z + 4), "grass")
+        w.fill((x - 5, y, z - 6), (x + 5, y + 6, z + 4), "air")
+        for k, name in enumerate(("stone", "log", "glass", "leaves", "bricks", "gold_ore")):
+            w.set(x - 2 + k % 3 * 2, y + k // 3, z - 2, name)
+        s.update(clock=0.25, pos=np.array([x + 0.5, y, z + 1.5], np.float32), yaw=0.0, pitch=-20.0, mobs=[])
+        s["vel"][:] = 0.0
+        for _ in range(12):
+            yield
+        w.set(x, y + 1, z - 1, "dirt")                   # this one by digging it
+        s["pitch"] = 0.0
+        view._dispatch("keydown", "f") if hasattr(view, "_dispatch") else g["keys"].add("f")
+        for _ in range(60):
+            yield
+            if len(w.bits):
+                break
+        g["keys"].discard("f")
+        seen["dug"] = len(w.bits), w.get(x, y + 1, z - 1)
+        s["pitch"] = -20.0
+        for k in range(6):
+            w.smash(x - 2 + k % 3 * 2, y + k // 3, z - 2, push=(0, 1, 1))
+        for _ in range(9):
+            yield
+        yield "burst"
+        for _ in range(100):
+            yield
+        yield "pile"
+        seen["pile"] = len(w.bits), w.bits.awake, g["gpu"]["r"].stats.get("bits", 0)
+        head = vr.Pretend(size=(480, 480))
+        head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        stage = vr.start(view, head, samples=1)
+        stage.world.want = True
+        try:
+            for _ in range(4):
+                yield
+            rows = w.bits.look()
+            near = rows[np.argmin(np.linalg.norm(rows[:, :3] - (x + 0.5, y, z), axis=1)), :3].astype(float)
+
+            def to(p):
+                o = stage.world.origin
+                head.grip[1] = head.aim[1] = vr.Pose(np.linalg.inv(o[:3, :3]) @ (p - o[:3, 3]), np.eye(3))
+            to(near)
+            yield
+            to(near)
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            seen["held"] = dict(w.bits._held).get(1) is not None, g["feet"].climbing
+            i = w.bits._held[1][0] if seen["held"][0] else 0
+            for k in range(20):
+                to(near + (0, 0.05 * k, 0))
+                yield
+            seen["up"] = i and float(w.bits.where(i)[1, 3] - near[1])
+            yield "held"
+            for k in range(6):
+                to(near + (0, 0.95, -0.09 * k))
+                yield
+            head.squeeze[1] = 0.0
+            yield
+            yield
+            seen["left"] = not w.bits._held
+            for _ in range(30):
+                yield
+            seen["thrown"] = i and w.bits.where(i) is not None and float(near[2] - w.bits.where(i)[2, 3])
+        finally:
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "blocks_burst", 4000, size=(960, 600))
+    check("blocks: digging one out bursts it", seen.get("dug") == (125, 0), seen)
+    check("blocks: they pile up, and are drawn", seen.get("pile", (0,))[0] > 700 and seen["pile"][1] < 60 and
+          seen["pile"][2] == seen["pile"][0], seen)
+    check("blocks: a grip picks one up", seen.get("held") == (True, False) and 0.6 < seen["up"] < 1.2, seen)
+    check("blocks: and throws it", seen.get("left") and seen["thrown"] > 0.5, seen)
+
+
 def test_voyage_lockers():
     """Lockers, drawers and the lever that turns a room's lights down, by hand."""
     from andopy_gui import vr

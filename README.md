@@ -89,6 +89,8 @@ r = vx.Renderer(blocks)                      # then r.begin(camera, frame); r.dr
 boar = vx.VoxelModel(procgen.build("creatures/beast", "boar"))   # boar.draw(r, matrix, clip="walk", time=t)
 ```
 
+A block taken out with `world.smash(x, y, z)` bursts into little cubes with its own textures (`app/src/main/cpp/andopy_bits.h`). They fall, pile up, float, burn in lava, are kicked aside by whoever walks through, and shrink away after a few seconds; in a headset a grip picks one up and opening the hand throws it. Blockhaven and the Game Maker's block worlds do this by themselves. How a cube's corners meet the blocks is taken from [TruVoxel](https://github.com/balrogbob/TruVoxel), by Andopy's author, and is under Andopy's license here.
+
 The example `voxel_survival.py` (Blockhaven) is a small survival game on it: break and place blocks, craft tools at a crafting table and smelt ore at a furnace, keep fed, mind fall damage, lava and drowning, carry water and lava in a pail, and trade coins with villagers. Animals roam by day and monsters by night and in dark caves; all of them, and every item, are procibattle models as voxels. `tests/voxel/test_voxel.py` checks the library without a GPU.
 
 ### OpenGL ES

@@ -254,7 +254,8 @@ In a block world (`voxel/world`) the player digs and mines the blocks themselves
 first person). Ore blocks need a pickaxe and their `work.SOURCES` vein's mining level and give its ore
 and xp; stone gives stone; dirt, sand, gravel and snow dig quicker with a shovel; bedrock, water and
 lava won't budge. The walk grid follows the holes, and a block world kept between plays gets its blocks
-back. Copper and tin run through the stone, and a few 3 x 3 ore seams crop out near the start
+back. What's dug bursts into little cubes that people kick about (`game.level.voxels.bits`, see andopy-voxel).
+Copper and tin run through the stone, and a few 3 x 3 ore seams crop out near the start
 (`params["seams"]`, default on): ore in a column's top two blocks is ground for drills, which mine
 it without using it up. Greyvein Claim (`claim`) is the preset.
 
