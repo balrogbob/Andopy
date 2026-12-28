@@ -379,7 +379,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if cave is not None:
             return self._under(game, look, cave)
         inside = game.mode in ("deck", "aboard", "raid") or game.mode == "fly" and game.view == "cockpit" or \
-            game.view == "eyes" and game.mech_on() is not None
+            game.view == "eyes" and game.mech_on() is not None or game.reins.on is not None
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
         if ins is not None and game.helm.seat:
@@ -1568,6 +1568,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     # ------------------------------------------------------------------ indoors
     def _inside(self, game):
         """The rooms you're in: (their matrix, what to draw, the Interior), or what the pilot sits in (None for it)."""
+        if game.reins.on is not None:
+            return game.reins.cab(self)
         if game.mode == "foot":
             return self._mech_cab(game)
         if game.mode == "fly" and not in_a_room(game.u.ship):

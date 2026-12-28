@@ -1,6 +1,7 @@
 """What hands take hold of, in high detail: for virtual reality, where the player's own hands fly the ship, and for any
-cockpit seen from close by. A flight wheel, a throttle, buttons, switches, handles and small screens, the hands
-themselves in gloves, and the marks and window frames that float in front of one.
+cockpit seen from close by. A flight wheel, a car's round one ("rim") and what's round its driver (cabin()), a
+throttle, buttons, switches, handles and small screens, the hands themselves in gloves, and the marks and window frames
+that float in front of one.
 
     c = controls.make("wheel", "league")         # a Control: parts {name: Solid}, and how they move
     c.parts["wheel"].arrays()                    # for a renderer, as everything in hifi
@@ -19,7 +20,8 @@ import numpy as np
 from .geo import Solid, place
 from .sculpt import Field
 
-KINDS = ("wheel", "throttle", "stick", "button", "switch", "handle", "screen", "dial")
+KINDS = ("wheel", "rim", "throttle", "stick", "button", "switch", "handle", "screen", "dial")
+RIM, LOCK = 0.180, 1.9                                    # a car's wheel: from its middle to its rim, and each way
 SHAPES = ("point", "fist", "open", "hold")               # hold: round a bar at the origin, along Y
 MARKS = ("target", "place", "way", "danger", "goal")
 TIP = (-0.021, 0.022, 0.109)                              # a pointing forefinger's end, from the middle of the fist
@@ -126,6 +128,41 @@ def _wheel(c, body, dark, metal, glow):
     c.moves = {"shift": ("carriage", "slide", (1.0, 0.0, 0.0), -0.05, 0.05),
                "push": ("wheel", "slide", (0.0, 0.0, 1.0), -0.07, 0.07),
                "turn": ("wheel", "turn", (0.0, 0.0, 1.0), -1.25, 1.25)}
+
+
+def _rim(c, body, dark, metal, glow):
+    """A car's steering wheel on its column, that turns about its Z: right is clockwise as its driver sees it."""
+    post = c.add("post", Solid())
+    post.lathe([(0.030, 0.0), (0.030, 0.10), (0.040, 0.12), (0.040, 0.26)], dark, 24, place((0, 0, 0.030), pitch=90))
+    for x in (-1, 1):                                    # a stalk either side
+        post.tube([(x * 0.03, 0.0, 0.085), (x * 0.09, 0.012, 0.080), (x * 0.150, 0.022, 0.070)],
+                  [0.007, 0.0055, 0.0065], dark, 10)
+    w = c.add("rim", Solid(), (0.0, 0.0, 0.0), "post")
+    a = np.linspace(0, 2 * math.pi, 73)[:-1]
+    path = np.stack([np.cos(a) * RIM, np.sin(a) * RIM, 0 * a], 1)
+    w.tube(path, 0.0150, dark, 14, closed=True)
+    for s in (0.0, math.pi):                             # thicker where hands go
+        b = np.linspace(s - 0.42, s + 0.42, 15)
+        w.tube(np.stack([np.cos(b) * RIM, np.sin(b) * RIM, 0 * b], 1),
+               0.0150 + 0.0022 * np.cos(np.linspace(-1.45, 1.45, 15)), ("rubber", (0.11, 0.11, 0.12)), 14)
+    b = np.linspace(math.pi / 2 - 0.05, math.pi / 2 + 0.05, 5)                       # which way's up
+    w.tube(np.stack([np.cos(b) * RIM, np.sin(b) * RIM, 0 * b], 1), 0.0157, ("lit", glow, 0.6), 14)
+    w.box((0.112, 0.078, 0.034), body, 0.014, (0, -0.004, 0.020), (0.86, 1.0))
+    w.box((0.070, 0.044, 0.004), dark, 0.0015, (0, -0.002, 0.0015))
+    w.box((0.026, 0.004, 0.002), ("lit", glow, 0.8), 0, (0, -0.002, -0.001))
+    for s in (0.10, math.pi - 0.10, -math.pi / 2):       # three spokes, in towards the hub
+        n = np.array([math.cos(s), math.sin(s), 0.0])
+        out = np.array([-n[1], n[0], 0.0])
+        for e in (-1, 1):
+            w.tube([n * 0.038 + out * 0.014 * e + (0, 0, 0.022), n * 0.10 + out * 0.012 * e + (0, 0, 0.015),
+                    n * (RIM - 0.006) + out * 0.009 * e], [0.0085, 0.0070, 0.0060], metal, 10)
+        if n[1] > -0.5:                                  # with buttons for a thumb
+            w.box((0.036, 0.030, 0.012), dark, 0.004, n * 0.105 + (0, 0, 0.006))
+            for y in (-0.007, 0.007):
+                w.box((0.020, 0.008, 0.004), ("lit", glow, 0.35), 0.0015, n * 0.105 + (0, y, -0.0015))
+    for x in (-1, 1):
+        c.grips.append(("rim", (x * RIM, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    c.moves = {"steer": ("rim", "turn", (0.0, 0.0, 1.0), -LOCK, LOCK)}
 
 
 def _along_z(part):
@@ -245,8 +282,8 @@ def _screen(c, body, dark, metal, glow, wide=0.42, high=0.30):
     c.shows = "screen", place((0.0, 0.0, -0.002)), wide, high
 
 
-_MAKE = {"wheel": _wheel, "throttle": _throttle, "stick": _stick, "button": _button, "switch": _switch, "dial": _dial,
-         "handle": _handle, "screen": _screen}
+_MAKE = {"wheel": _wheel, "rim": _rim, "throttle": _throttle, "stick": _stick, "button": _button, "switch": _switch,
+         "dial": _dial, "handle": _handle, "screen": _screen}
 
 
 @functools.lru_cache(64)
@@ -260,6 +297,51 @@ def make(kind="wheel", style="league", glow=None, size=None):
     more = {"wide": size[0], "high": size[1]} if kind == "screen" and size else {}
     _MAKE[kind](c, body, dark, metal, tuple(glow or lit), **more)
     return c
+
+
+@functools.lru_cache(16)
+def cabin(style="league", paint=(0.30, 0.34, 0.40), wide=1.44):
+    """What's round a car's driver: arrays(), in metres from their eye. The wheel (make("rim")) goes at WHEEL_AT."""
+    body, dark, metal, glow = STYLES.get(style, STYLES["league"])
+    skin, soft, s, w = ("paint", tuple(paint)), ("cloth", (0.10, 0.10, 0.11)), Solid(), wide / 2
+    s.box((wide, 0.13, 0.46), dark, 0.035, (0, -0.355, 0.86), (1.0, 0.82), (0, 0.03))       # the dash, and its top
+    s.box((wide - 0.06, 0.30, 0.16), body, 0.030, (0, -0.55, 0.80))
+    s.box((wide - 0.16, 0.012, 0.006), ("lit", glow, 0.45), 0.002, (0, -0.435, 0.652))
+    s.box((0.40, 0.125, 0.15), dark, 0.035, (0, -0.265, 0.70), (0.90, 0.9))                  # the hood over the dials
+    back = place((0, -0.268, 0.622), pitch=14)
+    for x in (-0.085, 0.085):
+        s.disc(0.050, ("lit", tuple(0.05 * v for v in glow), 0.5), (back @ (x, 0, -0.001, 1))[:3],
+               (0, 0.24, -0.97), 32)
+        for k in range(11):
+            a = math.radians(-130 + 26 * k)
+            s.box((0.003, 0.009, 0.001), ("lit", glow if k < 8 else (1.0, 0.35, 0.2), 0.9), 0,
+                  (0, 0.042, -0.003), matrix=back @ place((x, 0, 0)) @ place(roll=math.degrees(a)))
+    s.box((0.26, 0.11, 0.012), dark, 0.006, (-0.42, -0.355, 0.630))                          # a screen, and vents
+    s.box((0.235, 0.088, 0.002), ("lit", tuple(0.06 * v for v in glow), 0.6), 0, (-0.42, -0.355, 0.622))
+    for x in (0.50, -0.62):
+        for k in range(4):
+            s.box((0.12, 0.006, 0.02), metal, 0.002, (x, -0.325 - 0.017 * k, 0.632))
+    for e in (-1, 1):
+        s.tube([(e * w, -0.30, 1.06), (e * w * 0.97, -0.02, 0.80), (e * w * 0.90, 0.24, 0.44),
+                (e * w * 0.84, 0.325, 0.10), (e * w * 0.84, 0.34, -0.50)], [0.040, 0.036, 0.034, 0.034, 0.034], skin,
+               12)                                       # its posts
+        s.box((0.09, 0.46, 1.50), skin, 0.030, (e * (w + 0.03), -0.54, 0.20))                # its doors
+        s.box((0.05, 0.34, 1.20), soft, 0.020, (e * (w - 0.03), -0.58, 0.14))
+        s.tube([(e * (w - 0.075), -0.50, 0.42), (e * (w - 0.10), -0.47, 0.30), (e * (w - 0.10), -0.47, 0.06),
+                (e * (w - 0.075), -0.50, -0.06)], 0.016, metal, 10)
+        s.tube([(e * w * 0.97, -0.30, -0.42), (e * w * 0.84, 0.34, -0.50)], 0.045, skin, 12)
+    s.tube([(-w * 0.88, 0.262, 0.40), (0, 0.300, 0.46), (w * 0.88, 0.262, 0.40)], 0.034, skin, 12)     # over the glass
+    s.box((wide * 0.86, 0.03, 0.92), soft, 0.012, (0, 0.372, -0.05))
+    s.box((0.20, 0.055, 0.02), dark, 0.010, (-0.36, 0.205, 0.50), matrix=place(yaw=0.0))                # a mirror
+    s.box((0.18, 0.040, 0.002), ("metal", (0.55, 0.60, 0.66)), 0, (-0.36, 0.205, 0.488))
+    s.box((wide, 0.05, 1.9), soft, 0.010, (0, -1.16, 0.20))                                  # the floor, and a seat
+    s.box((0.52, 0.16, 0.54), soft, 0.05, (0, -0.86, 0.02))
+    s.box((0.50, 0.70, 0.14), soft, 0.05, (0, -0.52, -0.30))
+    s.box((0.20, 0.30, 0.90), body, 0.03, (-0.40, -0.98, 0.25))
+    return s.arrays()
+
+
+WHEEL_AT = place((0.0, -0.335, 0.455), pitch=24.0)         # where a driver has it, from their eye
 
 
 # --------------------------------------------------------------------------- hands

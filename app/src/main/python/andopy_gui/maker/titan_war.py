@@ -189,7 +189,7 @@ class TitanWar(stages.Stages):
     def step(self, dt):
         b = self.battle
         if not self.held and not self.aboard:
-            levers = self.levers.read(self.keys) if b.over is None else {}
+            levers = self.levers.read(self.keys, self.field, self.view) if b.over is None else {}
             b.step(dt, **levers)
             for what, d in self.field.step(dt):
                 fn = getattr(self, "_on_" + what, None)

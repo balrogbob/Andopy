@@ -273,6 +273,8 @@ class Racing(stages.Stages):
         want = max(-1.0, min(1.0, want))
         rate = (5.0 if want else 7.0) * dt
         self.wheel += max(-rate, min(rate, want - self.wheel))
+        if VIEWS[self.view_k] == "cockpit":                     # (a headset's player has it in their hands)
+            self.wheel = self.cab.by_hand(self.view).get("steer", self.wheel)
         self.pedals = (1.0 if k.down("w", "up") else self.gas.amount,
                        1.0 if k.down("s", "down") else self.stop_btn.amount, self.wheel)
 
@@ -280,6 +282,7 @@ class Racing(stages.Stages):
         if self.intro is not None and self.intro.done:
             self.intro, self.cam.fov = None, 68
             self.cam.up = np.array((0.0, 1.0, 0.0), np.float32)      # (it may have been leaning)
+            self.cam.rides = False
             self.touched = False
         m = self.meet
         if not self.held:

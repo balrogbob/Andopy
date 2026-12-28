@@ -463,6 +463,7 @@ class Drivers:
             self.torch = not self.torch
         a.update(move=(x, z), run=run, jump=c.down("space") or self.btn["c"].held, look=(dx * k, -dy * k), fire=fire,
                  dig=second, scan=c.tap("q") or "e" in self.hits)
+        self.reins.feed(a, dt)
         self.near = None
         if c.tap("e", "f") or "i" in self.hits:
             if L.on and q.get("craft") and L.speed < 6:
@@ -759,10 +760,12 @@ class Drivers:
                  yy - (len(q["arms"]) + 0.6 + (s.gift == "leap") + 2 * (q["kind"] in R.MIGHT)) * 16 * k)
             if q["kind"] == "light" and off > L.edge() * 0.85:
                 self.did("edge")
+        self._hud_marked(dl, f, k)
         # which way its legs go
-        c, r = (w / 2, h / 2), 26 * k
+        x, y, ok = self.reins.sight(f) or (w / 2, h / 2, True)
+        c, r = (x, y), 26 * k
         a = L.twist
-        if abs(a) > 0.12:
+        if abs(a) > 0.12 and ok:
             p = c[0] + math.sin(a) * r, c[1] - math.cos(a) * r
             dl.add_line((c[0] + math.sin(a) * r * 0.62, c[1] - math.cos(a) * r * 0.62), p, hud.col(WHITE, 0.55), 2.5)
         if self.raise_kind:
@@ -775,6 +778,30 @@ class Drivers:
             more = {"builder": "what to build", "colossus": "make a base of it"}.get(q["kind"])
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: climb out" +
                         (f"      {self.press('b', 'B', 'BUILD')}: {more}" if more else ""), k, DIM)
+
+    def _hud_marked(self, dl, f, k):
+        """A frame round whoever's marked."""
+        from andopy_gui.maker.cosmos_game import far_words
+        L, on = self.land, self.pic.on
+        p = L.mark_at()
+        if p is None or on is None:
+            return
+        m, (T, eye, _) = L.mobs[L.marked], on
+        q = T[:3, :3] @ (np.asarray(p, float) - eye)
+        x, y, ok = self.spot(f, q)
+        w, h = f.width, f.height
+        far = math.dist(p, L.p)
+        label = f"{self.reins.name(m)}  {far_words(far)}"
+        if not ok or not (0 < x < w and 0 < y < h):
+            self.pointer(dl, f, tuple(q), label, RED, k)
+            return
+        tall = m.size / max(1.0, far) / (2 * math.tan(math.radians(self.pic.look.fov / 2))) * h
+        r = max(13 * k, min(0.3 * h, 0.6 * tall))
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            e, j = (x + a * r, y + b * r), 0.35 * r
+            dl.add_line(e, (e[0] - a * j, e[1]), hud.col(RED, 0.95), 2.0)
+            dl.add_line(e, (e[0], e[1] - b * j), hud.col(RED, 0.95), 2.0)
+        hud.text(dl, (x, y + r + 9 * k), RED, label, 12 * k, centre=True)
 
     def _hud_overhead(self, dl, f, k):
         """The ships that are up there, for something that can reach them."""

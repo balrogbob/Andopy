@@ -741,6 +741,130 @@ def test_pointer_games_and_real_gamepads():
     check("the gamepad's its own again", gamepad._source is None)
 
 
+def test_holds():
+    """Wheels, sticks and levers in the hands: what they're worth, where they end, and who has them."""
+    from andopy_gui import holds as H
+    turn = lambda c, r, a: np.array([math.cos(a) * r, math.sin(a) * r, 0.0])  # noqa: E731
+    w = H.Wheel("steer", scene.translate(0.0, -0.3, 0.5), 0.18, 1.7)
+    out = np.array([0.0, -0.3, 0.5])
+    w.take(0, out + turn(w, 0.18, 0.0))
+    w.take(1, out + turn(w, 0.18, math.pi))
+    w.follow({0: out + turn(w, 0.18, 0.4), 1: out + turn(w, 0.18, math.pi + 0.4)}, 0.02)
+    check("wheel: two hands turn it", near(w.angle, 0.4, 1e-6) and near(w.value, 0.4 / 1.7, 1e-6), w.angle)
+    del w.hands[1]
+    for k in range(5, 40):                                  # on and on: it stops, and slips through the hand
+        w.follow({0: out + turn(w, 0.18, 0.1 * k)}, 0.02)
+    check("wheel: it has an end", w.value == 1.0, w.value)
+    w.follow({0: out + turn(w, 0.18, 3.8)}, 0.02)
+    check("wheel: and comes straight back from it", near(w.angle, 1.6, 1e-6), w.angle)
+    w.hands.clear()
+    w.home(10.0)
+    check("wheel: it goes home", w.angle == 0.0)
+
+    y = H.Yoke("fly", np.eye(4), [(0.15, 0, 0), (-0.15, 0, 0)])
+    y.take(0, np.array([0.16, 0.0, 0.0]))
+    y.take(1, np.array([-0.16, 0.0, 0.0]))
+    check("yoke: a grip each", {y.hands[0][0], y.hands[1][0]} == {0, 1} and y.far(np.zeros(3)) == 9.0, y.hands)
+    y.follow({s: np.array([*turn(y, 0.16, a + 0.3)[:2], 0.045]) for s, a in ((0, 0.0), (1, math.pi))}, 0.02)
+    check("yoke: turned and pushed", near(y.value, (0.3 / 1.1, 0.5), 1e-6), y.value)
+
+    k = H.Stick("legs", np.eye(4), 0.2, 0.35, stays=("ahead", ))
+    k.take(0, np.array([0.0, 0.2, 0.0]))
+    k.follow({0: np.array([-0.2 * math.sin(0.35), 0.2 * math.cos(0.35), 0.0])}, 0.02)
+    check("stick: all the way to the right", near(k.value, (1.0, 0.0), 1e-6), k.value)
+    k.follow({0: np.array([0.004, 0.2, 0.2])}, 0.02)
+    check("stick: ahead, and a little's nothing", near(k.value, (0.0, 1.0), 1e-6), k.value)
+    k.hands.clear()
+    k.home(5.0)
+    check("stick: what stays, stays", k.value == (0.0, 1.0), k.value)
+
+    v = H.Lever("gear", np.eye(4), 0.2, 0.5)
+    v.take(1, np.array([0.0, 0.2, 0.0]))
+    end = v.follow({1: np.array([0.0, 0.2 * math.cos(0.9), 0.2 * math.sin(0.9)])}, 0.02)
+    check("lever: to its end, and it's felt", v.value == 1.0 and end, (v.value, end))
+    for c in (w, y, k, v):
+        c.hands.clear()
+        c.take(0, c.at[:3, 3] + (0.1, 0.15, 0.0))
+        m = c.bar(0)
+        check(f"{c.name}: a hand's place is a turn and a move", near(m[:3, :3] @ m[:3, :3].T, np.eye(3), 1e-6)
+              and near(np.linalg.det(m[:3, :3]), 1.0, 1e-6), m)
+
+    # a mech's two, held in a headset
+    view = window(320, 200)
+    s, head = pretend(view)
+    s.world.want = True
+    cam = scene.Camera(near=0.1, far=50)
+    cam.kind = "riding"
+    at = (0.3, -0.5, 0.4), (-0.3, -0.5, 0.4)
+    both = H.Holds([H.Stick(n, scene.translate(*p), 0.15, 0.3) for n, p in zip(("legs", "body"), at)])
+    both.quiet = "held"
+    m, pads, now = H.MechSticks(both), gamepad.layer(view), [0.0]
+
+    def draw(f):
+        pads.playing = True
+        scene.clear((0, 0, 0.2, 1))
+        r = procgen.renderer()
+        r.begin(cam, f)
+        r.draw(scene.Mesh.cube(0.5), scene.translate(0, 0, -4), None, (1, 1, 1))
+        r.end()
+        both.keep(view)
+        now[0] += 0.02
+        m.step(now[0])
+
+    def put(side, right=0.0, ahead=0.0):
+        x, y, z = at[side]
+        head.grip[side] = vr.Pose((-x + 0.15 * math.sin(right), y + 0.15, -z - 0.15 * math.sin(ahead)), np.eye(3))
+
+    def steps():
+        put(0)
+        put(1)
+        for _ in range(4):
+            yield
+        check("mech: nobody has them yet", m.walk is None and m.yaw is None and not any(m.pulls))
+        head.squeeze[:] = [1.0, 1.0]
+        yield
+        yield
+        check("mech: held", sorted(both.values) == ["body", "legs"], both.values)
+        put(0, 0.2, 0.25)
+        put(1, -0.2, 0.25)
+        head.trigger[0] = 1.0
+        yield
+        yield
+        check("mech: walk, turn, look", m.walk > 0.5 and m.turn > 0.3 and m.yaw < -0.2 and m.nod > 0.3,
+              (m.walk, m.turn, m.yaw, m.nod))
+        check("mech: a trigger's its own side's, and no gamepad's", m.pulls == (True, False) and "lt" not in pads.held,
+              (m.pulls, pads.held))
+        head.trigger[0] = 0.0
+        head.buttons[0] = {"first"}
+        yield
+        yield
+        check("mech: a step to the left", m.side == -1.0 and not m.both, m.side)
+        head.buttons[0] = set()
+        for _ in range(20):
+            yield
+        got = []
+        head.buttons[1] = {"first"}
+        for _ in range(4):
+            yield
+            got.append(m.both)
+        check("mech: both within a second, one after the other", sum(got) == 1 and m.lift and m.side == 1.0, got)
+        head.buttons[1] = set()
+        for _ in range(70):
+            yield
+        head.buttons[1], got = {"first", "second"}, []
+        for _ in range(4):
+            yield
+            got.append((m.both, m.weapon, m.mark))
+        check("mech: later it's only a step, and the second's for weapons", got.count((False, True, False)) == 1
+              and not any(g[0] or g[2] for g in got) and not m.lift, got)
+        head.squeeze[:] = [0.0, 0.0]
+        yield
+        yield
+        check("mech: let go of", m.walk is None and both.values == {}, both.values)
+
+    play(view, steps(), draw)
+
+
 def test_aim_by_hand():
     """A weapon in the hand: the shots go where it points, the feet where the player looks, and a swing's a blow."""
     view = window()

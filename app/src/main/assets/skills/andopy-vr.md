@@ -43,6 +43,29 @@ for hit in world.hits: hurt(hit.b, hit.harm)     # thrown things do harm by weig
 The grip button takes hold and lets go (or throws). Touching only pushes: buttons and switches work with a finger,
 while dials, levers and things to carry want the grip. Without a headset, use a `P.Grip` for picking things up.
 
+## Wheels, sticks and levers to hold
+```python
+got = cab.by_hand(view)                # procgen.Cockpit, in the seat: {"steer": 0.4}, only what's held; {} otherwise
+steer = got.get("steer", steer)
+k = mech_cab.mech_sticks(view, t)      # a mech's two sticks, or None without a headset (andopy_gui.holds.MechSticks):
+if k: ...                              # k.walk, k.turn, k.yaw, k.nod, k.side, k.pulls, k.weapon, k.mark, k.both
+```
+Call it every frame, before the seat's `draw`; the cab then moves its own wheel and shows the player's own hands. For
+a cab of the game's own, `andopy_gui.holds` has the parts:
+```python
+from andopy_gui.holds import Holds, Wheel, Stick, Lever      # and Yoke, a plane's
+from andopy_gui.scene import translate                       # places: metres from the eye, +X LEFT, +Y up, +Z ahead
+holds = Holds([Wheel("steer", translate(0, -0.33, 0.45), 0.18), Lever("gear", translate(-0.3, -0.7, 0.4), 0.15)])
+holds.keep(view)                       # each frame they're in the seat
+holds.values                           # {"steer": 0.4}: right and ahead are positive
+```
+The grip takes hold. Meanwhile that hand's trigger and buttons are still the gamepad's; with `holds.quiet = "held"`
+they aren't, and the game reads them itself: `[h.trigger for h in holds.of("steer")]`.
+
+Mechs, in every game with one: the left stick walks and turns all of it, the right one turns and tilts the body while
+the legs go straight on. A trigger fires its own side; the first buttons step aside, and both at once are jump jets or
+the mech's big weapon; the second ones choose weapons (right) and the next target (left).
+
 ## A game made for headsets
 ```python
 stage = vr.start(view)                 # None, with the reason in vr.why, if there's no headset

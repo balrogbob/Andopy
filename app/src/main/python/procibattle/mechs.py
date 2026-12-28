@@ -352,6 +352,10 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
 
     mech = None  # the one you're in: one of u.mechs
     capacitor, dropping, shield_up, hips, gliding, stepped, swing = 1.0, False, False, None, False, 0.0, 0.0
+    # driven with a stick for the legs and one for the body: how hard the legs are told to turn (-1 to 1, right); None:
+    # they come round to where you look. (It's a car's wheel, too.) Then which side's weapons are to fire (left, right),
+    # and which of arsenal()
+    by_legs, sides, armed, marked = None, (False, False), "", 0
 
     def _mech_start(self):
         self.mech, self.shells, self.loads, self.cool, self.kicks = None, [], {}, {}, {}
@@ -480,6 +484,7 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         self.ahead = self.hips = self._flat(tuple(q["way"]) if q["way"] else self.ahead)
         self.capacitor, self.dropping, self.pitch, self.stepped = 1.0, False, 0.0, 0.0
         self.gun, self.flying = 0.0, False
+        self.by_legs, self.sides, self.armed, self.marked = None, (False, False), "", 0
         self.loads, self.cool, self.kicks = {}, {}, {}
         q["order"] = "hold"
         return True
@@ -547,7 +552,10 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
         # the hips come round after the shoulders, which can't be turned further than so far
         side = cross(self.hips, self.up)
         a = math.atan2(-dot(self.ahead, side), dot(self.ahead, self.hips))
-        turn = max(-s.turn * dt, min(s.turn * dt, a))
+        turn = max(-s.turn * dt, min(s.turn * dt, a)) if self.by_legs is None else 0.0
+        if self.by_legs:  # (all of it turns)
+            round_ = ds.qabout(self.up, -s.turn * dt * max(-1.0, min(1.0, self.by_legs)))
+            self.ahead, self.hips = ds.qturn(round_, self.ahead), ds.qturn(round_, self.hips)
         self.hips = unit(ds.qturn(ds.qabout(self.up, turn), self.hips))
         most = 1.9 if q["kind"] != "tank" else math.pi
         if abs(a - turn) > most:
@@ -597,7 +605,8 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
             k = 2.0 if s.gift == "coils" else 1.0
             self.capacitor = min(1.0, self.capacitor + dt * k / (FILL_UP if high else FILL))
         self.jetting = jet
-        want = add(mul(self.right(), x * top), self.ahead, z * top)
+        on = self.ahead if self.by_legs is None else self.hips
+        want = add(mul(cross(on, self.up), x * top), on, z * top)
         grip = s.grip
         if high:
             grip = 0.5
@@ -724,6 +733,9 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
             return
         m, d = self.ray(eye, aim, 2400.0)
         goal = add(eye, aim, d)
+        at = self.mark_at() if m is None else None
+        if at is not None and dot(unit(sub(at, eye)), aim) > 0.994:  # (near enough to it: they're trained on it)
+            goal = at
         fired = False
         for mount, w in q["arms"].items():
             second = mount.startswith("shoulder") or mount == "roof"
@@ -731,11 +743,63 @@ class Pilots(genome.Unbroken, colossus.Treads, spacecar.Hover):
                 second = mount == "shoulder.r"
             if genome.HOLDS.get(mount) in q.get("lost", ()):
                 continue
-            if w and (dig if second else fire) and self.cool.get(mount, 0.0) <= 0:
+            if self.by_legs is not None:
+                pull = (self.armed in ("", self.arm_of(mount)) and
+                        (self.sides[mount.endswith(".r")] if mount[-2:] in (".l", ".r") else any(self.sides)))
+            else:
+                pull = dig if second else fire
+            if w and pull and self.cool.get(mount, 0.0) <= 0:
                 self._fires(mount, w, s, self.mech_mount(mount), goal, m)
                 fired = True
         if fired:
             self._startle(180.0)
+
+    @staticmethod
+    def arm_of(mount):
+        """Which of arsenal() a mount's in."""
+        return {"arm": "arms", "hand": "arms", "shoulder": "shoulders", "chest": "chest", "roof": "roof"}.get(
+            mount.split(".")[0], "gun")
+
+    def arsenal(self):
+        """What the mech you're in has to choose from with a button: "" (all of it), then "arms", "shoulders", "chest",
+        "gun" and "roof", if it has more than one of them, and what it's been given ("shields", "beam")."""
+        q = self.mech
+        if q is None or q["kind"] == "giant":            # (its shoulders and its arm go by the sides)
+            return [""]
+        has = []
+        for mount, w in q["arms"].items():
+            if w and genome.HOLDS.get(mount) not in q.get("lost", ()) and self.arm_of(mount) not in has:
+                has.append(self.arm_of(mount))
+        s = spec(q["kind"], q["who"])
+        given = {"domes": ["shields"], "leap": ["beam"]}.get(s.gift, [])
+        return ["", *(sorted(has) if len(has) > 1 else []), *given]
+
+    def mark_at(self):
+        """The middle of what's marked, or None."""
+        m = self.mobs.get(self.marked)
+        if m is None or m.mode == "down":
+            self.marked = 0
+            return None
+        return add(m.p, unit(m.p), m.size * 0.5 + m.lift)
+
+    def mark_next(self, far=1600.0):
+        """Marks whoever's next of those out to get you, from the nearest to where you look. The Mob, or None."""
+        eye, aim = self.eye(), self.aim()
+        foes = [m for m in self.mobs.values() if m.mode != "down" and math.dist(m.p, self.p) < far and
+                (self.foe_of_yours(m) or m.kind in ("raider", "beast", "warden") and m.mode == "fight" and not m.pet)]
+        foes.sort(key=lambda m: -dot(unit(sub(m.p, eye), aim), aim))
+        if not foes:
+            self.marked = 0
+            return None
+        ids = [m.id for m in foes]
+        if self.marked in ids:                           # (round them all, by where they are about you)
+            right = cross(aim, self.up)
+            foes.sort(key=lambda m: math.atan2(dot(sub(m.p, eye), right), dot(sub(m.p, eye), aim)))
+            ids = [m.id for m in foes]
+            self.marked = ids[(ids.index(self.marked) + 1) % len(ids)]
+        else:
+            self.marked = ids[0]
+        return self.mobs[self.marked]
 
     def mech_mount(self, mount, m=None):
         """About where a weapon is: of the mech you're in, or a mob."""

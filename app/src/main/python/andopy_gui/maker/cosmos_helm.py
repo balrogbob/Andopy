@@ -85,6 +85,7 @@ class Helm:
             if stage is not None:
                 stage.more, stage.grips = [], True
             self.fly, self.seat, self.fresh = False, False, None
+            g.reins.step(None, dt)
             return
         if self.fresh is not g.u and g.state == "play":  # (from your own eyes, to begin with)
             self.fresh = g.u
@@ -116,8 +117,9 @@ class Helm:
         else:
             self.held, self.over = [None, None], [None, None]
             self._still(dt)
-            if up:
+            if up and g.reins.on is None:                # (there it's a wheel or a stick that's squeezed)
                 self._reaches(stage)
+        g.reins.step(stage, dt)
         if g.kick > self.kick + 0.3 and stage.world.armed is not None:
             stage.hands[stage.world.armed].buzz(0.7, 0.05)
         self.kick = g.kick
@@ -320,12 +322,14 @@ class Helm:
 
     def words(self, key):
         """What a key's called here, or None."""
+        if self.game.reins.on:
+            return self.game.reins.words(key)
         return WORDS.get(key) if self.fly or key == "e" and self.stage is not None else None
 
     def tips(self):
         """What the hands' buttons do at the wheel, for the bottom of the picture."""
         if not self.fly:
-            return ""
+            return self.game.reins.tips()
         turrets = "turrets" if self.game.u.ship.guns[1] else "target"
         return f"Wheel: trigger fires, then weapon, {turrets}    " \
                "Lever: trigger is the stride drive, then target, missile"
@@ -438,13 +442,15 @@ class Helm:
         M = W @ place(head) @ turn @ np.diag([k, k, k, 1.0]) @ place(-eye - (0.0, 0.01, 0.10))
         back, out, shapes = np.linalg.inv(M), [], {}
         gun = self._gun(pic, tool, out) if tool else None
-        bars = self.grips() if self.fly else {}
+        bars, reins = self.grips() if self.fly else {}, g.reins.bars()
         for h, side in zip(s.hands, "lr"):
             shapes[side] = "open"
             if not h.here:
                 continue
             got, G, fist = self.held[h.side], None, False
-            if got is not None:
+            if h.side in reins:
+                G, shapes[side], fist = W @ reins[h.side], "hold", True
+            elif got is not None:
                 G, shapes[side] = self._on(bars[got[0]], got[0][0], side), "hold"
             elif gun is not None and side == "r":
                 G, shapes[side] = gun, "hold"
@@ -526,8 +532,9 @@ def options(game):
         return
     now = vr.settings()
     imgui.text("In the headset:")
-    for name, words, usual in (("helm", "Fly with the wheel and the lever", True),
-                               ("swapped", "Turning the wheel banks, shifting it turns", False)):
+    for name, words, usual in (("helm", "Fly and drive with the wheels, the lever and the sticks", True),
+                               ("swapped", "Turning the wheel banks, shifting it turns", False),
+                               ("nosed", "A mech's right stick pulled back looks up", False)):
         changed, on = imgui.checkbox(words, bool(now.get(name, usual)))
         if changed:
             vr.keep(**{name: on})

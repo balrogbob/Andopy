@@ -4853,6 +4853,120 @@ def test_titan_play():
         check(f"titans: {name} is drawn", busy(shot(name)) > 10)
 
 
+def test_headset_seats():
+    """In a headset: a made race's wheel, and a titan's two sticks, in the player's own hands."""
+    seen = {}
+    BY_HAND = """
+import math
+import numpy as np
+from andopy_gui import vr
+head = vr.Pretend(size=(320, 320))
+stage = vr.start(view, head, samples=1)
+stage.world.want = True
+
+
+def homes(cab, *names):
+    cs = [cab._holds[n] for n in names]
+    return cs, [(c.at @ np.append(c._spot() if hasattr(c, "_spot") else (0, 0, 0), 1.0))[:3] for c in cs]
+
+
+def put(side, x, y, z):
+    head.grip[side] = head.aim[side] = vr.Pose((-x, y, -z), np.eye(3))
+"""
+
+    def program_of(name, mod, cls):
+        text = PLAYSTAGES % {"work": WORK, "name": name, "mod": mod, "cls": cls}
+        return text.replace("\ngl.run(", BY_HAND + "\ngl.run(", 1)
+
+    def go(view, g):
+        g["game"].slot.clear()
+        g["game"].go(0)
+
+    def ready(view, g):
+        _stage_ready(g["game"])
+
+    # the race
+    def grid(view, g):
+        game = g["game"]
+        if game.intro is not None:
+            game.intro.skip()
+        for _ in range(600):
+            if not game.meet.started:
+                game.step(1 / 60)
+        game.view_k = 3
+
+    def rim(g, a):
+        w = g["game"].cab._holds.controls[0]
+        for side, b in ((0, a), (1, math.pi + a)):
+            p = w.at @ np.array([math.cos(b) * w.r, math.sin(b) * w.r, 0.0, 1.0])
+            g["put"](side, *p[:3])
+
+    def reach(view, g):
+        rim(g, 0.0)
+
+    def grip(view, g):
+        g["head"].squeeze[:] = [1.0, 1.0]
+
+    def turn(view, g):
+        rim(g, 0.5)
+
+    def steered(view, g):
+        game = g["game"]
+        seen["wheel"], seen["hands"] = game.wheel, sorted(game.cab._holds.controls[0].hands)
+        seen["race errors"] = list(game.scripts.errors)
+        g["vr"].stop(view)
+
+    r = harness.run(program("vr_racing.py", program_of("larkspur", "racing_play", "Racing")), frames=60,
+                    size=(480, 270), script={4: [go], 6: [ready], 12: [grid], 20: [reach], 24: [grip], 30: [turn],
+                                             44: [steered]})
+    check("headset seats: a made race is steered by its wheel", r.error is None and seen.get("hands") == [0, 1]
+          and seen["wheel"] > 0.1 and seen["race errors"] == [], (seen, r.error))
+
+    # the titan
+    def seat(view, g):
+        game = g["game"]
+        if game.aboard:
+            game.deck_game.on_seat(None)
+        game.keys.tapped.add("v")
+
+    def near(view, g):
+        g["sticks"], g["at"] = g["homes"](g["game"].field.cab, "stick_left", "stick_right")
+        for side in (0, 1):
+            g["put"](side, *g["at"][side])
+
+    def lean(view, g):
+        game, (x, y, z) = g["game"], g["at"][0]
+        seen["held"], seen["was"] = [sorted(c.hands) for c in g["sticks"]], (game.battle.heading, game.battle.x,
+                                                                             game.battle.z)
+        long = g["sticks"][0].long
+        g["put"](0, x - long * 0.2, y, z + long * 0.2)              # to the right, and ahead
+
+    def shoot(view, g):
+        b = g["game"].battle
+        seen["turned"] = (b.heading - seen["was"][0] + 180) % 360 - 180
+        seen["walked"] = math.hypot(b.x - seen["was"][1], b.z - seen["was"][2])
+        b.fire_t = b.salvo_t = 99.0
+        g["head"].trigger[1] = 1.0
+
+    def salvo(view, g):
+        b = g["game"].battle
+        seen["fired"] = b.fire_t < 50, b.salvo_t < 50
+        g["head"].trigger[:] = [1.0, 0.0]
+
+    def end(view, g):
+        seen["salvo"], seen["errors"] = g["game"].battle.salvo_t < 50, list(g["game"].scripts.errors)
+        g["vr"].stop(view)
+
+    r = harness.run(program("vr_titan.py", program_of("stonewake", "titan_war", "TitanWar")), frames=100,
+                    size=(480, 270), script={4: [go], 6: [ready], 14: [seat], 24: [near], 27: [grip], 32: [lean],
+                                             62: [shoot], 66: [salvo], 70: [end]})
+    check("headset seats: a titan's sticks are held", r.error is None and seen.get("held") == [[0], [1]],
+          (seen, r.error))
+    check("headset seats: the left one walks and turns it", seen.get("turned", 0) < -0.2 and seen["walked"] > 0.5, seen)
+    check("headset seats: a trigger for its guns, one for its missiles", seen.get("fired") == (True, False)
+          and seen.get("salvo") and seen["errors"] == [], seen)
+
+
 def test_saves_titan():
     def look(game):
         b = game.battle

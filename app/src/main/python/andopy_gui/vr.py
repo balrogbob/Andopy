@@ -363,6 +363,7 @@ class Hand:
         self.shape = "point"                             # how it's drawn: "point", "open", "fist"
         self.at = None                                   # where it's drawn, if not where it is: on what it holds
         self.shown = True
+        self.holds = self.over = None                    # a wheel or a stick it has, or could take (andopy_gui.holds)
 
     def buzz(self, hard=0.4, seconds=0.03, rate=0.0):
         self.stage.headset.buzz(self.side, max(0.0, min(1.0, hard)), seconds, rate)
@@ -592,6 +593,7 @@ class Stage:
         self.pad = True                                  # whether the hands are a gamepad too
         self.grips = True                                # and whether its bumpers are the grips
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
+        self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
         self.models = None                               # {shape: Mesh} for the right hand (procibattle's)
         self._g, self._scene = g, scene
         self.menu = Panel(at=place((0.0, 0.0, -1.9)), wide=2.2, move=True)          # and its menus
@@ -678,6 +680,11 @@ class Stage:
             self.before(self)
         self.world.steer()
         self._place_big()
+        if self.holds is not None:
+            self.holds.step(self, dt)
+        else:
+            for h in self.hands:
+                h.holds = h.over = None
         self._point(dt)
         w, h = self.size
         self.view.size_px = (w, h)
@@ -770,7 +777,7 @@ class Stage:
         flat = self._sole()                              # (then the triggers are the game's own)
         for h in self.hands:
             h.on, h.touching = None, False
-            if not h.here:
+            if not h.here or h.holds is not None:
                 continue
             for p in panels:
                 if p.carried and p.carried[0] is h:
@@ -866,10 +873,10 @@ class Stage:
                 continue
             if (flat or h.on is None or not h.on[0].touch) and not (h.on is not None and h.on[0].near):
                 axes[side + "t"] = 1.0 if self.world.swing(h.side) else h.trigger
-            if flat or pointing or h.on is None or not h.on[0].touch:
+            if h.holds is None and (flat or pointing or h.on is None or not h.on[0].touch):
                 axes[side + "x"], axes[side + "y"] = h.stick[0], -h.stick[1]
-            held |= {n for n, k in ((side + "b", "grip" if self.grips else ""), (first, "first"), (second, "second"),
-                                       (side + "s", "stick"))
+            grip = "grip" if self.grips and h.over is None else ""
+            held |= {n for n, k in ((side + "b", grip), (first, "first"), (second, "second"), (side + "s", "stick"))
                      if k in h.held}
         if pointing and not flat:                        # a hand points better than a stick: that one's the wheel
             y = axes.get("ly", 0.0)

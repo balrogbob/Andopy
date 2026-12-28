@@ -648,7 +648,9 @@ Any game that runs with `gl.run()` plays in a headset, unchanged:
 
 **On a PC.** `andopy run --vr GAME.py`, with SteamVR, Virtual Desktop or Meta's link set as the active OpenXR runtime (`andopy info` says which is). `ANDOPY_VR=pretend` stands in for a headset when there's none to try with, and `ANDOPY_VR_SCALE=0.8` draws fewer pixels.
 
-Games can do more with a headset than that, with `andopy_gui.vr` (panels anywhere, hands, a world of their own) and `andopy_gui.physics` (things that fall, stack and swing, and hands that hold them); the assistant's `andopy-vr` guide shows how.
+**At the wheel.** In a cockpit in a headset, reach for the wheel or the sticks and squeeze the grips. Cars have a wheel, with the right trigger to go and the left one to brake. Mechs have two sticks: the left one walks and turns it, the right one turns and tilts its body while the legs go straight on, and each trigger fires the weapons on its own side. The A and X buttons step aside, and both together are the jump jets, or the big weapon of a mech without them; B chooses weapons and Y the next target. That's so in Apexridge Racing, Brackmoor Company, the space game, and Game Maker's races and titans.
+
+Games can do more with a headset than that, with `andopy_gui.vr` (panels anywhere, hands, a world of their own) and `andopy_gui.physics` (things that fall, stack and swing, and hands that hold them), and `andopy_gui.holds` (wheels, sticks and levers to hold); the assistant's `andopy-vr` guide shows how.
 
 ## Exporting apps
 

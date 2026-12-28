@@ -26,7 +26,7 @@ import numpy as np
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar, cosmos_stuff
+from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins, cosmos_stuff
 from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -152,6 +152,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.u = self.sc = self.land = self.deck = self.house = None
         self.state = "title"
         self.helm = cosmos_helm.Helm(self)  # (what hands take hold of, in a headset)
+        self.reins = cosmos_reins.Reins(self)  # (what drives on the ground, or races)
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
@@ -2739,9 +2740,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                  "skiff": GREEN}.get(kind, DIM)
             if far > 12 and (far < 9000 or kind in ("job", "ship", "town")):
                 self.pointer(dl, f, q, f"{name[:26]}  {far_words(far)}", c, k, edge=kind in ("job", "ship"), sizes=5)
-        hud.crosshair(dl, (w / 2, h / 2), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
-                      size=6 * k)
-        hud.hit_marker(dl, (w / 2, h / 2), self.hit, self.kill, 11 * k)
+        cx, cy, ok = self.reins.sight(f) or (w / 2, h / 2, True)
+        if ok:
+            hud.crosshair(dl, (cx, cy), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
+                          size=6 * k)
+            hud.hit_marker(dl, (cx, cy), self.hit, self.kill, 11 * k)
         t = self.near
         if self.building:
             b, q = self._aimed()

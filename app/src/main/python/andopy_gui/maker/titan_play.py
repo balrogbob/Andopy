@@ -111,14 +111,26 @@ class Levers:
     def __init__(self, add_stick, add_button):
         self.btn = {name: add_button(area, name) for name, area, _ in self.BUTTONS}  # (first: they win over the stick)
         self.stick = add_stick((0, 0.3, 0.45, 1), 70, "walk")
+        self.pulled = False
 
-    def read(self, keys):
+    def read(self, keys, field=None, view=None):
+        """field, view: from the bridge in a headset, its two sticks are in the pilot's own hands: the left one walks
+        and turns it, the right trigger is its guns, the left one its missiles, and both first buttons stomp."""
         sx, sy = self.stick.value
-        return {"ahead": keys.axis(("s", "down"), ("w", "up")) - sy,
+        out = {"ahead": keys.axis(("s", "down"), ("w", "up")) - sy,
                 "turn": keys.axis(("a", "left"), ("d", "right")) + sx,
                 "fire": keys.down("space", 1) or self.btn["fire"].held,
                 "salvo": keys.tap("m", 3) or self.btn["salvo"].pressed,
                 "stomp": keys.tap("x") or self.btn["stomp"].pressed}
+        k = field.cab.mech_sticks(view, field.b.time) if field is not None and field.inside else None
+        if k is not None:
+            if k.walk is not None:
+                out["ahead"], out["turn"] = k.walk, k.turn
+            out["fire"] = out["fire"] or k.pulls[1]
+            out["salvo"] = out["salvo"] or k.pulls[0] and not self.pulled
+            out["stomp"] = out["stomp"] or k.both
+            self.pulled = k.pulls[0]
+        return out
 
     def draw(self, hide=()):
         """The thumbs' buttons and stick, over everything (touch only)."""
@@ -199,7 +211,7 @@ class Pilot:
 
     def step(self, dt):
         self.msg_t = max(0.0, self.msg_t - dt)
-        self.battle.step(dt, **self.levers.read(self.cmd.keys))
+        self.battle.step(dt, **self.levers.read(self.cmd.keys, self.field, self.cmd.view))
         cups = self.cmd.cups
         for what, d in self.field.step(dt):
             if what == "wave":

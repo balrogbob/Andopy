@@ -1997,6 +1997,7 @@ class Cockpit:
         ...draw the world, without the vehicle itself...
         cab.draw(r, speed=41.0, steer=0.3)          # last, before r.end(): over all else
         cab.leave(camera)                           # when the view changes: the camera's own lens again
+        got = cab.by_hand(view)                     # {"steer": 0.4}: what the player holds, in a headset
 
     matrix is the vehicle's, standing on the ground (or the water) and facing +z, as its model is drawn.
     The values are procibattle.kits.cockpits' (cab.values lists what this one shows); a cab passes over
@@ -2012,20 +2013,22 @@ class Cockpit:
             name, variant, own = found
             params = {**own, **params}
         self.kit, self.model = cockpits, build(name, variant, seed, **params)
+        self._made, self._team = (name, variant, seed, params), team
+        self._bare = self._holds = self._sticks = None          # (without painted hands; what's to be taken hold of)
         meta = self.model.meta
         self.values = cockpits.values(self.model)
         self.scales = cockpits.scales(self.model)
         self.eye = np.array(meta["eye"], dtype=np.float32)
         self.height = float(meta["eye_height"])
-        self.rig = Rig(self._still_as_one(), team=team, clips={})
+        self.rig = Rig(self._still_as_one(self.model), team=team, clips={})
         self._screens = {}
         self._lens = None
         self._turn = np.eye(3, dtype=np.float32)
 
-    def _still_as_one(self):
-        """The model with everything that never moves joined into one part, to draw it at one go."""
+    @staticmethod
+    def _still_as_one(m):
+        """A model with everything that never moves joined into one part, to draw it at one go."""
         from procibattle.mesh import Mesh, Model
-        m = self.model
         moving = {d["part"] for d in m.meta["drives"]}
 
         def still(name):
@@ -2054,6 +2057,11 @@ class Cockpit:
         eye = (m @ np.array([*place[:3], 1.0], dtype=np.float32))[:3]
         if self._lens is None:
             self._lens = (camera.fov, np.array(camera.up, dtype=np.float32))
+        camera.kind, camera.scale, camera.hands = "riding", 1.0, self._bare is not None
+        if scene.through is not None and scene.through.want:         # (their own head does the looking)
+            camera.position, camera.target, camera.up = eye, eye + axes[:, 2] * 10.0, axes[:, 1].copy()
+            self._turn = axes
+            return
         nod = max(-1.4, min(1.4, nod + self.model.meta["look"]))
         ahead = np.array([-math.sin(turn) * math.cos(nod), math.sin(nod), math.cos(turn) * math.cos(nod)], np.float32)
         camera.position = eye
@@ -2066,7 +2074,102 @@ class Cockpit:
         """Gives the camera back the lens it had before seat(); does nothing if it was not in the seat."""
         if self._lens is not None:
             camera.fov, camera.up = self._lens
+            camera.kind = camera.scale = camera.hands = None
+            camera.rides = False
             self._lens = None
+        if self._holds is not None:
+            self._holds.drop()
+
+    def _controls(self, stays):
+        """Its wheels, sticks and levers, as andopy_gui.holds has them."""
+        from andopy_gui import holds
+        out, m = [], self.model
+        joints = {d["part"]: 0.0 for d in m.meta["drives"]}         # (with everything in its middle)
+        mats, off = self.rig.matrices(joints=joints), np.eye(4)
+        off[:3, 3] = -self.eye
+        done = set()
+        for e in m.meta.get("grips", []):
+            name = e["part"]
+            if any(v in done for v in e["values"]):         # (the other seat's)
+                continue
+            done |= set(e["values"])
+            at = off @ np.asarray(mats[name], float)
+            if e["kind"] == "wheel":
+                c = holds.Wheel(name, at, e["r"], e["turn"])
+            elif e["kind"] == "yoke":
+                c = holds.Yoke(name, at, e["at"], e["turn"], e["slide"])
+            elif e["kind"] == "stick":
+                keeps = [k for k, v in zip(("aside", "ahead"), e["values"]) if v in stays]
+                c = holds.Stick(name, at, e["at"][0][1], e["lean"], keeps)
+            else:
+                d = next(d for d in m.meta["drives"] if d["part"] == name)
+                c = holds.Lever(name, at, e["at"][0][1], max(abs(v) for v in d["out"]), e["bar"])
+            c.values, c.drive = e["values"], [d for d in m.meta["drives"] if d["value"] in e["values"]]
+            out.append(c)
+        return out
+
+    def by_hand(self, view, stays=()):
+        """In a headset, the player's own hands take hold of its wheel, sticks and levers (andopy_gui.holds): what
+        they do with them, {value: how much}, as draw() has them; only what's held. Call it each frame they're in the
+        seat, before draw(). stays: values of a stick that keeps where it's put ("walk")."""
+        from andopy_gui import holds, vr
+        if vr.stage(view) is None:
+            return {}
+        if self._holds is None:
+            self._holds = holds.Holds(self._controls(stays))
+        if not self._holds.keep(view):
+            return {}
+        if self._bare is None:
+            name, variant, seed, params = self._made
+            self._bare = Rig(self._still_as_one(build(name, variant, seed, **{**params, "hands": "none"})),
+                             team=self._team, clips={})
+        out = {}
+        for c in self._holds.controls:
+            if c.hands:
+                got = c.value if isinstance(c.value, tuple) else (c.value, )
+                for name, v in zip(c.values, got):
+                    out[name] = self._worth(c, name, v)
+        return out
+
+    def mech_sticks(self, view, t):
+        """by_hand(), for a mech's seat: what its two sticks and their buttons say (andopy_gui.holds.MechSticks), or
+        None without a headset. t: the game's time in seconds. A hand that has a stick is no gamepad meanwhile."""
+        from andopy_gui import holds
+        self.by_hand(view)
+        if self._holds is None or self._holds.stage is None:
+            return None
+        if self._sticks is None:
+            name = {v: c.name for c in self._holds.controls for v in c.values}
+            if "walk" not in name or "pitch_stick" not in name:
+                return None
+            self._holds.quiet = "held"
+            self._sticks = holds.MechSticks(self._holds, name["walk"], name["pitch_stick"])
+        self._sticks.step(t)
+        return self._sticks
+
+    def _worth(self, c, name, v):
+        """What a value is, when what it drives has gone v of its way (-1 to 1: to the right, or ahead)."""
+        if hasattr(c, "across"):
+            d = next(d for d in c.drive if d["value"] == name)
+            (i0, i1), (o0, o1) = d["in"], d["out"]
+            return min(max(i0 + (v * c.lean - o0) / (o1 - o0) * (i1 - i0), min(i0, i1)), max(i0, i1))
+        return -v if name == "pitch_stick" else v        # (back is nose up)
+
+    def _by_hand(self, joints):
+        """The parts that hands have moved, as they are."""
+        from andopy_gui import holds
+        for c in self._holds.controls:
+            if isinstance(c, holds.Stick):
+                moved = {c.values[0]: c.aside, c.values[1]: c.ahead}
+            elif isinstance(c, holds.Yoke):
+                moved = {c.values[0]: c.angle, c.values[1]: c.push}
+            else:
+                moved = {c.values[0]: c.ahead if isinstance(c, holds.Lever) else c.angle}
+            if c.hands or not isinstance(c, holds.Lever) and any(abs(v) > 1e-3 for v in moved.values()):
+                for d in c.drive:
+                    if d["part"].startswith("arm_"):
+                        continue
+                    joints[d["part"]] = moved[d["value"]]
 
     def _screen(self, name):
         if name not in self._screens:
@@ -2083,11 +2186,21 @@ class Cockpit:
         """Draws the cab over what is on the screen, its parts moved by the values."""
         g.glClear(g.GL_DEPTH_BUFFER_BIT)
         joints = self.kit.state(self.model, values, **more)
+        head = scene.through if self._bare is not None else None
+        rig = self._bare if head is not None else self.rig
+        if head is not None and self._holds is not None:
+            self._by_hand(joints)
         cam, s = r.camera, r.shader.use()
         # drawn round the origin rather than out in the world, so a cab a kilometre away does not tremble
         view = np.array(r._view, dtype=np.float32)
         view[:3, 3] = 0.0
-        r.look(view, scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
+        if scene.through is not None:                    # (but the player's head may be anywhere about the seat)
+            v = np.asarray(r._view, float)
+            view[:3, 3] = v[:3, 3] + v[:3, :3] @ np.asarray(cam.position, float)
+        lens = scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0)
+        if scene.through is not None:
+            scene.through.lens = lens                    # (what's drawn next, hands and all, is in there too)
+        r.look(view, lens)
         s.set("eye", (0.0, 0.0, 0.0))
         s.set("n_points", 0)
         base = np.eye(4, dtype=np.float32)
@@ -2095,9 +2208,9 @@ class Cockpit:
         base[:3, 3] = -self._turn @ self.eye
         shown = {n: t for n, t in (pictures or {}).items() if n in self.model.meta["screens"]}
         hide = [self.model.meta["screens"][n]["part"] for n in shown]
-        self.rig.draw(r, base, joints=joints, tint=tint, hide=hide)
+        rig.draw(r, base, joints=joints, tint=tint, hide=hide)
         if shown:
-            mats = self.rig.matrices(joints=joints)
+            mats = rig.matrices(joints=joints)
             for n, tex in shown.items():
                 mesh, part = self._screen(n)
                 r.draw(mesh, base @ mats[part], tex)

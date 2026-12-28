@@ -369,6 +369,7 @@ class Starter:
                          throttle=0.0 if brake else go, brake=1.0 if brake else max(0.0, -z),
                          boost=c.down("shift_l", "shift_r") or self.btn["d"].held,
                          hop=c.tap("space") or "c" in self.hits)
+        self.reins.feed(self.acts, dt)
         if self.race.done and c.tap("e", "space", "return"):
             self.race.done = max(self.race.done, AFTER)
 

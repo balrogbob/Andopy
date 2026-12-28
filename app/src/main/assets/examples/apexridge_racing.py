@@ -519,6 +519,11 @@ class Game:
             return 0.0, 0.0, self.steer * 0.8
         if len(self.seats) > 1:
             return self.hands(dt)
+        if VIEWS[self.view] == "cockpit":                       # (a headset's player has the wheel in their hands)
+            held = self.cab.by_hand(view).get("steer")
+            if held is not None:
+                self.steer = held
+                return gas_btn.amount, brake_btn.amount, held
         up = "up" in keys or "w" in keys
         down = "down" in keys or "s" in keys
         throttle = 1.0 if up else gas_btn.amount     # (part of the way, with a gamepad's trigger)
@@ -582,6 +587,7 @@ class Game:
             self.intro.skip()
             self.state, self.cam.fov = "countdown", 68
             self.cam.up = np.array((0.0, 1.0, 0.0), np.float32)      # (it may have been leaning)
+            self.cam.rides = False
             self.say(self.intro.timeline.subtitles[0]["text"] if self.intro.timeline.subtitles else "", 3.0)
 
     def step(self, dt):

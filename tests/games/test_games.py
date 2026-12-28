@@ -6638,6 +6638,99 @@ def test_golf_room_trouble():
         check(f"golf room: {name}", seen.get(name), seen)
 
 
+def test_racing_headset():
+    """A race in a headset: the player's hands take the wheel and turn it, the triggers are the pedals, and out of the
+    cockpit it's all as it was."""
+    from andopy_gui import holds, vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        game = g["game"]
+        try:
+            yield
+            game.style, game.laps, game.rivals = "kart", 1, 1
+            game.start(seed=2)
+            yield from _until(lambda: game.state == "intro", 60)
+            yield
+            game.intro.skip()
+            yield from _until(lambda: game.state == "countdown")
+            game.view, game.assist = g["VIEWS"].index("cockpit"), False
+            game.count_t, game.go_at = 6.0, 6.0
+            for _ in range(4):
+                yield
+            me, cab = game.player, game.cab
+            wheel = cab._holds["wheel"]
+            seen["seat"] = game.state, s.world.kind, s.world.on, s.world.hands
+
+            def at(side, a, r=1.0):
+                """A hand on the rim, at an angle: 0 to the left, a quarter turn over the top."""
+                p = wheel.at @ np.array([math.cos(a) * wheel.r * r, math.sin(a) * wheel.r * r, 0.0, 1.0])
+                head.grip[side] = head.aim[side] = vr.Pose(holds.FLIP[:3, :3] @ p[:3], np.eye(3))
+            at(0, 0.0)
+            at(1, math.pi)
+            yield
+            at(0, 0.5)
+            yield
+            yield
+            seen["bumped"] = me.steer, wheel.angle
+            at(0, 0.0)
+            yield
+            head.squeeze[:], head.trigger[:] = [1.0, 1.0], [0.0, 1.0]
+            yield
+            yield
+            seen["held"] = sorted(wheel.hands), [h.at is not None for h in s.hands], game.view, me.throttle
+            for k in range(12):
+                at(0, 0.06 * k)
+                at(1, math.pi + 0.06 * k)
+                yield
+            yield
+            seen["right"] = me.steer, wheel.angle, me.speed
+            wide = np.linalg.norm(s.hands[0].at[:3, 3] - s.hands[0].grip.p)
+            seen["on"] = wide
+            yield "headset_drive"
+            head.squeeze[0] = 0.0                       # one hand's enough, and lets the other one move up
+            at(0, 0.0)
+            yield
+            seen["one"] = sorted(wheel.hands), wheel.angle
+            for k in range(40):
+                at(1, math.pi + 0.66 - 0.08 * k)
+                yield
+            seen["end"] = me.steer, wheel.angle
+            for k in range(4):                          # (it slipped: turned back, it comes at once)
+                at(1, math.pi + 0.66 - 0.08 * 39 + 0.08 * k)
+                yield
+            yield
+            seen["back"] = wheel.angle
+            head.squeeze[1], head.trigger[:] = 0.0, [1.0, 0.0]
+            for _ in range(14):
+                yield
+            seen["let go"] = me.steer, wheel.angle, me.brake, game.view
+            game.view = 0
+            game.cab.leave(game.cam)
+            yield
+            yield
+            seen["behind"] = s.holds is None, s.world.kind, s.world.hands
+        finally:
+            vr.stop(view)
+    _pictures("apexridge_racing.py", play, "racing", 1200, size=(640, 480))
+    check("headset racing: in the driver's seat", seen["seat"] == ("race", "riding", True, True), seen)
+    check("headset racing: a wheel that isn't gripped stays", seen["bumped"] == (0.0, 0.0), seen)
+    check("headset racing: both hands on it, and the trigger's the gas", seen["held"][:2] == ([0, 1], [True, True]) and
+          seen["held"][3] > 0.9, seen)
+    check("headset racing: turned right, the car steers right", abs(seen["right"][1] - 0.66) < 0.02 and
+          abs(seen["right"][0] - 0.66 / 1.2) < 0.01 and seen["right"][2] > 1, seen)
+    check("headset racing: the hands are drawn on the rim", seen["on"] < 0.01, seen)
+    check("headset racing: one hand has it", seen["one"][0] == [1] and abs(seen["one"][1] - 0.66) < 0.02, seen)
+    check("headset racing: hard left, to its end, and back from there", seen["end"][0] == -1.0 and
+          seen["back"] > seen["end"][1] + 0.15, seen)
+    check("headset racing: let go, it straightens, and the other trigger brakes", abs(seen["let go"][1]) < 1e-6 and
+          abs(seen["let go"][0]) < 0.05 and seen["let go"][2] > 0.9, seen)
+    check("headset racing: from behind there's no wheel", seen["behind"][0] and seen["behind"][1] == "outside", seen)
+
+
 def test_racing_two():
     """Two at one screen: a gamepad each, then the keyboard's two sides, then a thumb each on an upright phone."""
     seen = {}
@@ -6871,6 +6964,113 @@ def test_racing_room_trouble():
         q.room.close(0)
     for name in ("waits", "nonsense", "told", "asked", "stand in", "lobby"):
         check(f"racing room: {name}", seen.get(name), seen)
+
+
+def test_brackmoor_headset():
+    """The mech company from the cab, in a headset: its two sticks in the player's own hands."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(640, 640))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        game, W = g["game"], g["W"]
+        try:
+            yield
+            yield from _off_to(game, W, "hold", chassis="striker")
+            b, me = game.fight, game.fight.mech
+            b.units[:] = [me]
+            b.goals, b.plot = [], iter(lambda: None, 0)
+            game.opt["view"] = "cab"
+            for _ in range(4):
+                yield
+            cab = game.cab(me)
+            sticks = [cab._holds[n] for n in ("stick_left", "stick_right")]
+            homes = [(c.at @ np.append(c._spot(), 1.0))[:3] for c in sticks]
+
+            def lean(side, right, ahead):
+                x, y, z = homes[side]
+                head.grip[side] = vr.Pose((-x + sticks[side].long * math.sin(right), y,
+                                           -z - sticks[side].long * math.sin(ahead)), np.eye(3))
+
+            def go(frames):
+                for _ in range(frames):
+                    me.heat = 0.0
+                    yield
+            lean(0, 0, 0)
+            lean(1, 0, 0)
+            yield from go(3)
+            head.squeeze[:] = [1.0, 1.0]
+            yield from go(3)
+            seen["held"] = [sorted(c.hands) for c in sticks], [h.at is not None for h in s.hands], s.world.kind
+            yaw = me.yaw
+            lean(0, 0.0, 0.25)
+            lean(1, 0.22, 0.15)
+            yield from go(25)
+            seen["walks"] = me.v, W._turn(me.yaw - yaw), W._turn(me.look - me.yaw), me.pitch
+            yield "headset_cab"
+            lean(1, 0, 0)
+            head.buttons[1] = {"stick"}
+            yield
+            head.buttons[1] = set()
+            yield from go(30)
+            seen["middle"] = W._turn(me.look - me.yaw), me.pitch
+            lean(0, -0.25, 0.0)
+            yaw = me.yaw
+            yield from go(12)
+            seen["turns"] = W._turn(me.yaw - yaw), W._turn(me.look - me.yaw)
+            lean(0, 0, 0)
+            yield from go(30)
+            for side, name in enumerate(("left", "right")):
+                for q in me.guns.values():
+                    q.wait = q.kick = 0.0
+                head.trigger[side] = 1.0
+                shots = set()
+                for _ in range(3):
+                    yield from go(1)
+                    shots |= {k for k, q in me.guns.items() if q.wait > 0}
+                head.trigger[side] = 0.0
+                yield from go(2)
+                seen[name] = sorted(shots)
+            foe = b.add("mech", "raptor", me.x + math.sin(me.yaw) * 60, me.z + math.cos(me.yaw) * 60, 0.0, 1)
+            head.buttons[0] = {"second"}
+            yield from go(2)
+            head.buttons[0] = set()
+            seen["marked"] = b.marked is foe
+            foe.mind = None
+            yield from go(2)
+            yield "headset_target"
+            b.units.remove(foe)
+            head.buttons[1] = {"first"}
+            yield from go(12)
+            seen["aside"] = me.aside
+            me.spec = {**me.spec, "jets": True}
+            head.buttons[0] = {"first"}
+            yield from go(10)
+            seen["jets"] = me.jets_on, me.up
+            head.buttons[:] = [set(), set()]
+            head.squeeze[:] = [0.0, 0.0]
+            yield from go(3)
+            seen["let go"] = [sorted(c.hands) for c in sticks]
+            game.opt["view"] = "behind"
+            yield from go(3)
+            seen["behind"] = game.seated, s.world.kind, s.holds
+        finally:
+            vr.stop(view)
+
+    _pictures("brackmoor_company.py", play, "brackmoor", frames=900, size=(640, 360))
+    check("brackmoor, headset: a stick in each hand", seen.get("held") == ([[0], [1]], [True, True], "riding"), seen)
+    v, turned, twist, up = seen["walks"]
+    check("brackmoor, headset: it walks straight on, and looks to the right", v > 1 and abs(turned) < 1e-6 and
+          twist < -0.1 and up > 0.03, seen["walks"])
+    check("brackmoor, headset: back to the middle", max(map(abs, seen["middle"])) < 0.05, seen["middle"])
+    check("brackmoor, headset: all of it turns", seen["turns"][0] > 0.05 and abs(seen["turns"][1]) < 0.05, seen)
+    check("brackmoor, headset: each trigger its own arm", seen["left"] == ["left"] and seen["right"] == ["right"], seen)
+    check("brackmoor, headset: somebody marked", seen["marked"])
+    check("brackmoor, headset: a step aside, and both are the jets", seen["aside"] > 0.5 and seen["jets"][0], seen)
+    check("brackmoor, headset: let go of, and out of the cab", seen["let go"] == [[], []] and
+          seen["behind"][0] is False and seen["behind"][1] == "outside" and seen["behind"][2] is None, seen)
 
 
 def test_brackmoor_upright():
@@ -10321,6 +10521,301 @@ def test_voyage_headset_on_foot():
     check("headset, on foot: a push of the stick's a step round", abs(abs(seen.get("step", 0)) - 30) < 1, seen)
     check("headset, on foot: ahead's where they look", seen.get("walks", (0, 0))[0] > 0.9 and seen["walks"][1] > 0.3,
           seen.get("walks"))
+
+
+def _by_hand(start, play):
+    """For _pictures: a voyage in a pretend headset; play(game, head, stage) goes on from there. start: a generator."""
+    from andopy_gui import vr
+
+    def run(view, g):
+        head, kept = vr.Pretend(size=(640, 640)), dict(vr.settings())
+        vr.settings().update(inside=True, helm=True, swapped=False, nosed=False)
+        s = vr.start(view, head, samples=1)
+        try:
+            yield from start(g, g["game"])
+            yield from play(g["game"], head, s)
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+    return run
+
+
+def _hold(game, head, side, bar):
+    """The pretend hand goes to a place from the seat (model axes), and takes hold."""
+    from andopy_gui import vr
+    x, y, z = bar
+    head.squeeze[side] = 0.0
+    head.grip[side] = vr.Pose((-x, y, -z), np.eye(3))
+    for _ in range(3):
+        yield
+    head.squeeze[side] = 1.0
+    for _ in range(3):
+        yield
+
+
+def test_voyage_headset_mech():
+    """At a mech's two sticks, in a headset: the left one walks and turns it, the right one turns its body; each
+    trigger fires its own side's weapons; both first buttons together are jets, or fire from the sky."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "settler")
+        L = game.land
+        L.go_to(L.put_flat(L.up, 400.0, 300.0))
+        for i in [i for i, m in L.mobs.items() if not m.look.get("own")]:
+            del L.mobs[i]
+        q = seen["q"] = game.u.new_mech("heavy", "league")
+        L.set_down_mech(q)
+        assert L.climb(q)
+        yield from _made(game)
+
+    def play(game, head, s):
+        L, r = game.land, game.reins
+        seen["on"], seen["kind"] = r.on, s.world.kind
+        spots = [(p[0], p[1] + 0.20, p[2]) for p in (cosmos_reins.LEGS, cosmos_reins.BODY)]
+        for side, p in enumerate(spots):
+            yield from _hold(game, head, side, p)
+        seen["held"] = sorted(r.holds.values)
+        seen["shown"] = [h.shown for h in s.hands]
+
+        def lean(side, aside, ahead):
+            x, y, z = spots[side]
+            head.grip[side] = vr.Pose((-x + 0.18 * math.sin(aside), y, -z - 0.18 * math.sin(ahead)), np.eye(3))
+
+        def go(frames):
+            for _ in range(frames):
+                L.mech["health"] = 1.0
+                yield
+        lean(0, 0.0, 0.3)
+        lean(1, 0.25, 0.2)
+        way, look = L.hips, L.pitch
+        for _ in range(25):
+            yield
+        seen["straight"], seen["twist"], seen["up"] = _dot(way, L.hips), L.twist, L.pitch - look
+        seen["walks"] = L.speed, _dot(L.vel, L.hips) / max(1e-6, L.speed)
+        head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(tilt=-32))
+        yield
+        yield "headset_mech"
+        head.head = vr.Pose()
+        lean(1, 0.0, 0.0)
+        head.buttons[1] = {"stick"}
+        yield
+        head.buttons[1] = set()
+        yield from go(30)
+        seen["middle"] = L.twist, L.pitch
+        lean(0, -0.3, 0.0)
+        yield from go(12)
+        right = np.cross(way, L.up)
+        seen["left"] = float(np.dot(L.hips, right)), L.twist
+        lean(0, 0.0, 0.0)
+        for name, side in (("left", 0), ("right", 1)):
+            L.cool.clear()
+            L.kicks.clear()
+            yield from go(10)
+            L.cool.clear()
+            L.kicks.clear()
+            head.trigger[side] = 1.0
+            yield from go(2)
+            seen["fires " + name] = sorted(k for k, v in L.kicks.items() if v > 0)
+            head.trigger[side] = 0.0
+            yield from go(2)
+        head.buttons[1] = {"second"}
+        yield from go(2)
+        seen["armed"] = L.armed
+        head.buttons[1] = set()
+        foe = L.add_mech("light", "reavers", L.put_flat(L.up, 0.0, 120.0))
+        yield
+        head.buttons[0] = {"second"}
+        yield from go(2)
+        head.buttons[0] = set()
+        seen["marked"] = L.marked == foe.id
+        yield from _made(game, 200)
+        yield "headset_mech_marked"
+        del L.mobs[foe.id]
+        side = []
+        for i, way in ((1, 1), (0, -1)):
+            head.buttons[i] = {"first"}
+            yield from go(3)
+            side.append(game.acts["move"][0] * way)
+            head.buttons[i] = set()
+            yield from go(1)
+        seen["steps"] = side
+        called = []
+        was, game._fire_support = game._fire_support, lambda: (called.append(1) if game.ctl.tap("t") else None, was())
+        r.sticks.last = [-9.0, -9.0]
+        for i in (0, 1):
+            head.buttons[i] = {"first"}
+            yield from go(2)
+        seen["sky"] = len(called)
+        head.buttons[0], head.buttons[1] = set(), set()
+        yield from go(2)
+        L.get_off()
+        yield
+        light = game.u.new_mech("light", "league")
+        L.set_down_mech(light)
+        L.climb(light)
+        yield from _made(game)
+        for side, p in enumerate(spots):
+            yield from _hold(game, head, side, p)
+        for i in (0, 1):
+            head.buttons[i] = {"first"}
+            yield from go(2)
+        yield from go(15)
+        seen["jets"] = L.jetting, len(called)
+        yield "headset_mech_light"
+        head.buttons[0], head.buttons[1] = set(), set()
+        head.squeeze[0] = head.squeeze[1] = 0.0
+        yield from go(40)
+        seen["let go"] = L.jetting, dict(r.holds.values)
+        game.view = "chase"
+        yield from go(3)
+        seen["chase"] = r.on, L.by_legs
+
+    def _dot(a, b):
+        return float(np.dot(a, b))
+    from andopy_gui.maker import cosmos_reins
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("headset, a mech: at its sticks", seen.get("on") == "mech" and seen.get("held") == ["body", "legs"], seen)
+    check("headset, a mech: with the player's own arms", seen.get("shown") == [False, False], seen)
+    check("headset, a mech: its body turns, its legs go straight on",
+          seen.get("straight", 0) > 0.999 and seen["twist"] < -0.15 and seen["up"] > 0.08, seen)
+    check("headset, a mech: it walks", seen["walks"][0] > 1.0 and seen["walks"][1] > 0.95, seen["walks"])
+    check("headset, a mech: a stick pressed in, and its body's in the middle", abs(seen["middle"][0]) < 0.05 and
+          abs(seen["middle"][1]) < 0.05, seen["middle"])
+    check("headset, a mech: all of it turns", seen["left"][0] < -0.08 and abs(seen["left"][1]) < 0.05, seen["left"])
+    check("headset, a mech: each side's weapons", seen["fires left"] == ["chest", "shoulder.l"] and
+          seen["fires right"] == ["chest", "hand.r", "shoulder.r"], (seen["fires left"], seen["fires right"]))
+    check("headset, a mech: one kind of weapon", seen["armed"] == "arms", seen["armed"])
+    check("headset, a mech: somebody's marked", seen["marked"])
+    check("headset, a mech: steps aside", all(v > 0.9 for v in seen["steps"]), seen["steps"])
+    check("headset, a mech: both buttons, and it's the ship that fires", seen["sky"] == 1, seen["sky"])
+    check("headset, a mech: or its jets", seen["jets"] == (True, 1) and seen["let go"] == (False, {}), seen)
+    check("headset, a mech: from behind it's as it ever was", seen["chase"] == (None, None), seen["chase"])
+
+
+def test_voyage_headset_driving():
+    """By the wheel, in a headset: a car on the ground, a racing car, and a tube racer by its yoke."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "settler")
+        L = game.land
+        L.go_to(L.put_flat(L.up, 400.0, 300.0))
+        for i in [i for i, m in L.mobs.items() if not m.look.get("own")]:
+            del L.mobs[i]
+        q = game.u.buy_car("coupe" if "coupe" in citycars.CARS else next(iter(citycars.CARS)), 2,
+                           [L.system, L.body, *L.up])
+        L._mechs_about()
+        assert L.climb(q)
+        yield from _made(game)
+
+    def wheel(angle):
+        """Both hands on it, turned so far (right)."""
+        for side, a in ((0, 0.0), (1, math.pi)):
+            x, y, z = (controls.WHEEL_AT @ np.array([controls.RIM * math.cos(a + angle),
+                                                     controls.RIM * math.sin(a + angle), 0.0, 1.0]))[:3]
+            G["head"].grip[side] = vr.Pose((-x, y, -z), np.eye(3))
+
+    def play(game, head, s):
+        G["head"] = head
+        L, r = game.land, game.reins
+        seen["on"] = r.on
+        wheel(0.0)
+        for _ in range(3):
+            yield
+        head.squeeze[0] = head.squeeze[1] = 1.0
+        for _ in range(3):
+            yield
+        seen["held"] = len(r.holds["steer"].hands)
+        head.trigger[1] = 1.0
+        way = L.hips
+        for _ in range(30):
+            yield
+        seen["straight"], seen["fast"] = float(np.dot(way, L.hips)), L.speed
+        for i in range(12):
+            wheel(0.9 * (i + 1) / 12)
+            yield
+        for _ in range(10):
+            yield
+        seen["wheel"], seen["right"] = r.holds["steer"].angle, float(np.dot(L.hips, np.cross(way, L.up)))
+        yield from _made(game, 100)
+        yield "headset_car"
+        head.trigger[1], head.trigger[0] = 0.0, 1.0
+        was = L.speed
+        for _ in range(10):
+            yield
+        seen["slower"] = was - L.speed
+        head.trigger[0] = 0.0
+        for _ in range(200):
+            if L.speed < 1:
+                break
+            yield
+        head.buttons[0] = {"first"}
+        yield
+        yield
+        head.buttons[0] = set()
+        seen["out"] = L.mech is None
+        u = game.u
+        for name, kinds in (("tube", ("reef", "flare")), ("race", ("circuit", ))):
+            head.squeeze[0] = head.squeeze[1] = 0.0
+            p, way = next((p, w) for v in [u] for p in v.places.values() for w in v.raceways(p) if w["kind"] in kinds)
+            u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e4, p.system, p.system, p.id, p.id
+            g_ = game.view
+            yield from _set_out(G, "pilot", u)
+            yield from _made(game)
+            game.view = g_
+            assert game.enter_race(way, None)
+            for _ in range(6000):
+                yield
+                if game.mode == "race" and game.then is None:
+                    break
+                time.sleep(0.01)
+            yield from _made(game)
+            seen[name] = r.on
+            if name == "tube":
+                for side, x in ((0, 1.0), (1, -1.0)):
+                    at = next(m[1] for m in controls.make("wheel").grips if m[1][0] * x > 0)
+                    yield from _hold(game, head, side, np.add(cosmos_reins.YOKE, at))
+                a, b = head.grip[0].p.copy(), head.grip[1].p.copy()
+                head.grip[0] = vr.Pose(a + (0.0, 0.07, 0.035), np.eye(3))
+                head.grip[1] = vr.Pose(b + (0.0, -0.07, 0.035), np.eye(3))
+            else:
+                wheel(0.0)
+                for _ in range(3):
+                    yield
+                head.squeeze[0] = head.squeeze[1] = 1.0
+                for _ in range(3):
+                    yield
+                wheel(0.7)
+            head.trigger[1] = 0.8
+            for _ in range(6):
+                yield
+            seen[name + " acts"] = {k: game.acts.get(k) for k in ("steer", "lift", "throttle", "brake")}
+            yield f"headset_{name}"
+            head.trigger[1] = 0.0
+            game.end_race()
+            yield
+
+    from andopy_gui.maker import cosmos_reins
+    from procibattle import citycars
+    from procibattle.hifi import controls
+    G = {}
+
+    def both(view, g):
+        G.update(g)
+        yield from _by_hand(start, play)(view, g)
+    _pictures(VOYAGE, both, "voyage", 12000, size=(640, 360))
+    check("headset, a car: two hands on its wheel", seen.get("on") == "car" and seen.get("held") == 2, seen)
+    check("headset, a car: straight on, and quick", seen["straight"] > 0.999 and seen["fast"] > 5, seen)
+    check("headset, a car: turned right", abs(seen["wheel"] - 0.9) < 0.05 and seen["right"] > 0.05, seen)
+    check("headset, a car: it brakes, and you get out", seen["slower"] > 2 and seen["out"], seen)
+    t, c = seen.get("tube acts", {}), seen.get("race acts", {})
+    check("headset, a tube racer: by its yoke", seen.get("tube") == "tube" and t["steer"] > 0.15 and t["lift"] > 0.2 and
+          0.7 < t["throttle"] < 0.9, t)
+    check("headset, a racing car: by its wheel", seen.get("race") == "race" and 0.2 < c["steer"] < 0.6 and
+          0.7 < c["throttle"] < 0.9 and not c["brake"], c)
 
 
 def test_voyage_headset_picking_up():
