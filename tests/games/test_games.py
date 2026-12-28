@@ -9223,7 +9223,7 @@ def test_gamepad_crypt():
     check("gamepad: the left stick walks, slower part of the way", seen["analog"] is True, seen)
     check("gamepad: the right stick looks right", seen["look"] > 20, seen)
     check("gamepad: RT fires and B raises the ward", seen["fire"] and seen["ward"], seen)
-    check("gamepad: prompts name its button until a finger's down", seen["prompt"] == "A"
+    check("gamepad: prompts name its button until a finger's down", seen["prompt"] == "X"
           and seen["finger"] == (True, "USE") and seen["back"] is False, seen)
     check("gamepad: unplugged, the thumbs are back", seen["gone"] == (False, True), seen)
 
@@ -9527,7 +9527,7 @@ def test_gamepad_tales():
           and seen["tables"] == "menu", seen)
     check("gamepad: Thistlewick: walk, Y the party, B back", seen["saga"] and seen["party"] == "party"
           and seen["party_shut"] == "map", seen)
-    check("gamepad: the spiral's prompts name the gamepad's button", seen["spiral"] == "A", seen)
+    check("gamepad: the spiral's prompts name the gamepad's button", seen["spiral"] == "X", seen)
     check("gamepad: the vigil's flare and ward", seen["vigil"] == (True, True), seen)
 
 
@@ -11087,6 +11087,308 @@ def test_voyage_headset_driving():
           0.7 < t["throttle"] < 0.9, t)
     check("headset, a racing car: by its wheel", seen.get("race") == "race" and 0.2 < c["steer"] < 0.6 and
           0.7 < c["throttle"] < 0.9 and not c["brake"], c)
+
+
+def _climbs(example, begin, feet, name, reach=9.0):
+    """What comes of it when a player in a pretend headset jumps, and climbs the first thing to hold round about.
+    begin(view, g): a generator that starts the game; reach: how far to look;
+    feet(g): (the Feet, a function: where they are, or put there)."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        yield from begin(view, g)
+        head = vr.Pretend(size=(480, 480))
+        head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        try:
+            f, at = feet(g)
+            for _ in range(3):
+                yield
+            floor, top = at()[1], 0.0
+            head.buttons[1] = {"first"}
+            for _ in range(60):
+                yield
+                head.buttons[1] = set()
+                top = max(top, at()[1] + f.lift - floor)
+            seen["jump"], seen["down"] = round(float(top), 2), round(float(at()[1] + f.lift - floor), 2)
+            w, p, best = f.world, np.array(at(), float), None
+            for r in np.arange(0.0, reach, 0.4 if reach < 10 else 0.7):
+                for a in np.arange(0.0, 6.28, 0.52 if r else 7.0):
+                    if best is not None:
+                        break
+                    q = p + (r * np.sin(a), 0, r * np.cos(a))
+                    low = f.climber.floor(q)
+                    if low is None or abs(low - p[1]) > 0.6 or not f.climber._room(np.array([q[0], low + 0.02, q[2]])):
+                        continue
+                    eye = np.array([q[0], low + f.tall, q[2]])
+                    for b in np.arange(0.0, 6.28, 0.39):
+                        for y in (1.7, 1.45, 1.2, 1.0):
+                            h = np.array([q[0] + 0.5 * np.sin(b), low + y, q[2] + 0.5 * np.cos(b)])
+                            got = w.hold(h, 0.1)
+                            if got is not None and got[4] > 0 and got[2][1] > low + 0.6 and \
+                                    not w.near(h, 0.03) and f.climber._clear(eye, h) and best is None:
+                                best = np.array([q[0], low, q[2]]), h
+            if best is None:
+                seen["nothing"] = True
+                return
+            at(best[0])
+
+            def to(h, side):
+                rel = np.linalg.inv(s.world.origin[:3, :3]) @ (h - at() - (0, f.tall, 0))
+                head.grip[side] = head.aim[side] = vr.Pose(rel, np.eye(3))
+            for _ in range(4):
+                to(best[1], 1)
+                yield
+            was = float(at()[1])
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            seen["held"] = f.climber.held
+            q = head.grip[1].p.copy()
+            for k in range(40):
+                head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.6 * (k + 1) / 40, 0), np.eye(3))
+                yield
+            seen["up"] = round(float(at()[1]) - was, 2)
+            yield "climb"
+            head.squeeze[1] = 0.0
+            for _ in range(120):
+                yield
+            seen["then"], seen["off"] = round(float(at()[1]) - was, 2), f.climber.off and not f.climber.on
+        finally:
+            vr.stop(view)
+        for _ in range(3):
+            yield
+        seen["gone"] = f.world is None
+
+    _pictures(example, play, name, 4000, size=(640, 360))
+    check(f"{name}: a jump, and down again", 0.4 < seen.get("jump", 0) < 1.6 and abs(seen["down"]) < 0.1, seen)
+    check(f"{name}: a hold on something", seen.get("held"), seen)
+    check(f"{name}: up by it", 0.45 < seen.get("up", 0) < 0.75, seen)
+    check(f"{name}: let go of, and not left in the air", seen.get("off") is False and -1.5 < seen["then"] < 2.2, seen)
+    check(f"{name}: out of the headset, no more of it", seen.get("gone"), seen)
+
+
+def _played(call):
+    """For _climbs: the game's own way in, till it's played."""
+    def begin(view, g):
+        call(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                break
+        for n in ("foes", "wisps", "mobs"):
+            if n in g["game"]:
+                g["game"][n] = []
+    return begin
+
+
+def _own_feet(g):
+    s = g["game"]
+
+    def at(p=None):
+        if p is not None:
+            s["pos"] = np.array(p, s["pos"].dtype)
+        return s["pos"]
+    return g["feet"], at
+
+
+def test_climbing_crypt():
+    """Fists on ledges in the games that have a player of their own (andopy_gui.afoot.Feet): a dungeon."""
+    def start(g):
+        g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+    _climbs("fps_crypt.py", _played(start), _own_feet, "climb_crypt")
+
+
+def test_climbing_ashen():
+    _climbs("ashen_spiral.py", _played(lambda g: g["start_run"]()), _own_feet, "climb_ashen")
+
+
+def test_climbing_cinderhill():
+    _climbs("cinderhill_vigil.py", _played(lambda g: g["begin"](3)), _own_feet, "climb_cinderhill", 24.0)
+
+
+def test_climbing_blocks():
+    """And a world of blocks."""
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+    _climbs("voxel_survival.py", _played(start), _own_feet, "climb_blocks")
+
+
+def test_voyage_climbing():
+    """On your own feet: a jump indoors; and by hand, up the furniture of a station."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        while game._out() is False:
+            yield
+        yield from _made(game)
+
+    def play(game, head, s):
+        d = game.deck
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.6, -0.2), np.eye(3))
+        d.folk = []
+        floor, top = d.y, 0.0
+        head.buttons[1] = {"first"}
+        for k in range(60):
+            yield
+            head.buttons[1] = set()
+            top = max(top, d.y - floor)
+        seen["jump"] = round(top, 2), round(d.y - floor, 3)
+        w, best = game.stuff.world, None
+        for r in d.inn.rooms:                            # something to hold, as high as a chest, by where one can stand
+            for x in np.arange(r.x0 + 0.4, r.x1 - 0.4, 0.45):
+                for z in np.arange(r.z0 + 0.4, r.z1 - 0.4, 0.45):
+                    if best is None and d.inn.floor(x, z, 0.3) is not None:
+                        for a in np.arange(0, 6.28, 0.785):
+                            way = np.array([np.sin(a), 0.0, np.cos(a)])
+                            for y in (1.5, 1.1, 0.9):
+                                p = np.array([x, r.y + y, z]) + way * 0.45
+                                got = w.hold(p, 0.08)
+                                if best is None and got is not None and got[4] > 60 and got[2][1] - r.y > 0.7 and \
+                                        w.near(p, 0.03) == [] and game.climb.climber._clear(
+                                            np.array([x, r.y + 1.66, z]), p):
+                                    best = (x, z), float(a), p, got[2]
+        (x, z), a, p, on = best
+        d.at, d.yaw, d.pitch = (float(x), float(z)), a, 0.0
+        for _ in range(4):
+            yield
+
+        def to(q, side):
+            """A hand to a place in the rooms."""
+            rel = np.linalg.inv(np.linalg.inv(game.stuff.seen[1]) @ s.world.origin)
+            head.grip[side] = head.aim[side] = vr.Pose((rel @ np.append(q, 1.0))[:3], np.eye(3))
+        game.near = None
+        for _ in range(3):
+            to(p, 1)
+            yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        c = game.climb.climber
+        seen["held"], was = game.climb.held, d.y
+        yield "climb_room"
+        q = head.grip[1].p.copy()
+        for k in range(40):                              # and down with the hand: up with the rest
+            head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.7 * (k + 1) / 40, 0), np.eye(3))
+            yield
+        seen["up"] = round(d.y - was, 2), s.hands[1].shape
+        yield "climb_room_up"
+        head.squeeze[1] = 0.0
+        for _ in range(90):
+            yield
+        seen["then"] = round(d.y - was, 2), c.on, c.off, d.inn.floor(*d.at, 0.28)
+        head.stick[0] = (0.0, -1.0)
+        for _ in range(200):
+            yield
+            if not c.off:
+                break
+        head.stick[0] = (0.0, 0.0)
+        seen["back"] = round(d.y - was, 2), c.off
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("climbing: a jump indoors", 0.5 < seen.get("jump", (0, 1))[0] < 0.75 and seen["jump"][1] == 0, seen)
+    check("climbing: a hold on the furniture", seen.get("held"), seen)
+    check("climbing: up by it, as far as the hand came down", 0.6 < seen.get("up", (0, ))[0] < 0.75 and
+          seen["up"][1] == "hold", seen)
+    check("climbing: stood on something, then", seen.get("then", (0, 0))[1], seen)
+    check("climbing: back on the floor", seen.get("back", (1, 1)) == (0.0, False), seen)
+
+
+def test_voyage_climbing_rocks():
+    """By hand, on a planet: up a boulder, and a cliff."""
+    from andopy_gui import vr
+    seen = {}
+
+    def ground(g, game):
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+
+    def planet(game, head, s):
+        from procibattle import deepspace as ds
+        L = game.land
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.6, -0.2), np.eye(3))
+        yield
+        n = max((n for n in L.nodes.values() if n.kind not in ("tree", "crystal")), key=lambda n: n.size)
+        side = ds.unit(ds.cross(ds.unit(n.p), (0.3, 0.5, 0.8)))
+        d = ds.unit(ds.add(n.p, side, n.size * 1.3 + 0.9))
+        L.p, L.vel = ds.mul(d, L.R + L.high(d)), (0.0, 0.0, 0.0)
+        L.ahead, L.pitch = L._flat(ds.sub(n.p, L.p), d), 0.0
+        yield from _made(game)
+        c = game.climb.climber
+        seen["rock"] = round(n.size, 2), len(game.pic.firm)
+        game.climb._fill()
+        high = min(1.0, n.size * 0.6)
+        far = c.world.ray(game.climb._in(L.p) + (0, high, 0), game.climb.F.T @ np.asarray(L.ahead), 5.0)[1] - 0.4
+        d = ds.unit(ds.add(L.p, L.ahead, float(far)))
+        L.p = ds.mul(d, L.R + L.high(d))
+        yield
+        yield
+        game.climb._fill()
+        spot = None
+        for y in np.arange(2.1, 0.5, -0.1):
+            for far in np.arange(0.2, 0.75, 0.05):
+                q = c.world.hold(game.climb._in(L.p) + (0, y, 0) +
+                                 game.climb.F.T @ np.asarray(L.ahead) * far, 0.10)
+                if spot is None and q is not None:
+                    spot = game.climb._out(q[2] + q[3] * 0.03)
+        seen["spot"] = spot is not None
+        body = game.sc.space.bodies[L.body + 1]
+
+        def to(q, side):
+            p = np.asarray(body.outside(tuple(q - np.asarray(L.eye())))) @ s.world.origin[:3, :3]
+            head.grip[side] = head.aim[side] = vr.Pose(p, np.eye(3))
+        game.near = None
+        for _ in range(3):
+            to(spot, 1)
+            yield
+        gun = L.f["gun"]
+        head.squeeze[1] = 1.0
+        for _ in range(3):
+            yield
+        seen["rock held"], high = game.climb.held, ds.size(L.p)
+        seen["gun"] = L.f["gun"] == gun
+        yield "climb_rock"
+        q = head.grip[1].p.copy()
+        for k in range(40):
+            head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.8 * (k + 1) / 40, 0), np.eye(3))
+            yield
+        seen["rock up"] = round(ds.size(L.p) - high, 2)
+        yield "climb_rock_up"
+        head.squeeze[1] = 0.0
+        for _ in range(100):
+            yield
+        seen["rock then"] = L.hung is None or L.hung[2], round(ds.size(L.p) - high, 2)
+        # a cliff: all the ground's steep here, if you ask it
+        slope = L.slope
+        L.slope = lambda d, step=1.2: ds.unit(ds.add(d, L.ahead, -2.0))
+        d = ds.unit(ds.add(L.p, side, 12.0))
+        L.p, L.vel, L.hung = ds.mul(d, L.R + L.high(d)), (0.0, 0.0, 0.0), None
+        c.drop()
+        for _ in range(3):
+            to(np.asarray(ds.add(L.p, L.up, 0.05)) + np.asarray(L.ahead) * 0.4, 1)
+            yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        seen["cliff"] = game.climb.held
+        head.squeeze[1], L.slope = 0.0, slope
+        for _ in range(20):
+            yield
+        game.view = "chase"
+        yield
+        seen["gone"] = game.climb.land is None, L.hung is None
+
+    _pictures(VOYAGE, _by_hand(ground, planet), "voyage", 9000, size=(640, 360))
+    check("climbing: a hold on a boulder, and no other gun for it", seen.get("rock held") and seen["gun"], seen)
+    check("climbing: up it", 0.6 < seen.get("rock up", 0) < 0.9, seen)
+    check("climbing: and on it, or off", seen.get("rock then", (0, ))[0], seen)
+    check("climbing: a cliff", seen.get("cliff"), seen)
+    check("climbing: done with, seen from behind", seen.get("gone") == (True, True), seen)
 
 
 def test_voyage_headset_picking_up():

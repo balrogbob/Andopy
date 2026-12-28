@@ -151,6 +151,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.system, self.sky, self.sky_key = None, None, None
         self.texels, self.stood = None, None  # (drawn in texels; the matrix of the deck you're on)
         self.walls = None  # (the Cave that's drawn, {chunk: Thing})
+        self.firm, self.cars = [], set()  # what's drawn that could be climbed: (Thing, matrix, whether it's
+        # rough all over, as rock and bark are); and which of outs drive about
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
         self.zaps, self.rays, self.rings = [], [], []
@@ -343,7 +345,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def _draw(self, f, game):
         sc, self.game = game.sc, game
-        self._space = sc.space
+        self._space, self.firm = sc.space, []
         for i, v in *self.lands.items(), *((i, b) for i, (_, b) in self.balls.items()):
             v.body = self.body(i)  # (the same system entered again, in another ship, has a space of its own)
         E, ahead, top, fov = game.eye()
@@ -452,6 +454,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 parts.pop(k).delete()
             if len(a["idx"]):
                 parts[k] = hifi_view.Thing(a)
+                parts[k].of = {n: a[n] for n in ("pos", "idx")}
         m = np.eye(4)
         m[:3, :3] = np.stack(game.land.cave_axes, 1)
         m[:3, 3] = np.asarray(game.land.of_cave(*cave.way_in), float) - m[:3, :3] @ np.asarray(cave.way_in) - eye
@@ -459,6 +462,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         W[:3, :3], W[:3, 3] = T[:3, :3] @ m[:3, :3], T[:3, :3] @ m[:3, 3]
         self._on_ground(game)
         self.outs += [(t, W) for t in parts.values()]
+        self.firm += [(t, W, True) for t in parts.values()]
         glow = game.land.info["seed"] % 3
         hue = ((0.25, 0.9, 0.75), (0.45, 0.55, 1.0), (0.75, 0.95, 0.35))[glow]
         for i, (a, y, b, r, h) in enumerate(cave.rooms):  # (something grows down here that shines a little)
@@ -641,8 +645,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             burn = (0.5, 0.3, 1.0, 0.8)
         low = s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
+        first = len(self.outs)
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
                      swing=sc.swings.get(0))
+        self.firm += [(*q[:2], False) for q in self.outs[first:]]
         self._in_clamps(game, c, M, far)
         self._in_dock(c, M, far)
 
@@ -1160,6 +1166,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return float(np.linalg.norm(np.asarray(p, float) - eye)) < far
 
         t = self.time
+        first, self.cars, rough = len(self.outs), set(), range(0)
         dark = min(1.0, max(0.0, 0.25 - float(np.dot(up, T[:3, :3].T @ self.look.sun))) / 0.25)
         if land.cave is not None:
             dark = 1.0
@@ -1176,15 +1183,18 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 if near(q.p, 1800):
                     self._site(game, q, plot(q.d), dark)
         if high < 260:
+            stones = len(self.outs)
             for n in land.nodes.values():
                 far = float(np.linalg.norm(np.asarray(n.p) - eye))
                 if far < 420:
                     self._node(land, n, stand, far)
-            if land.cave is None and game.mode != "race":  # (nobody'd see it at that speed)
-                self._small(land, eye, up)
+            rough = range(stones, len(self.outs))
         for b in land.bases():
             if near(land.base_at(b), 700):
                 self._base(land, b, turn, eye, scale)
+        self.firm += [(*q[:2], i in rough) for i, q in enumerate(self.outs[first:], first) if i not in self.cars]
+        if high < 260 and land.cave is None and game.mode != "race":  # (nobody'd see it at that speed)
+            self._small(land, eye, up)
         for q in land.things.values():
             if q.kind in ("crate", "relic", "tablet", "clutch") and q.site is not None and near(q.p, 160):
                 m = store.afield(q.kind, "league", q.seed % 3 if q.kind == "tablet" else 0)

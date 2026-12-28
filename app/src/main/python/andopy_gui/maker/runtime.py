@@ -140,6 +140,7 @@ class Player:
         self.name = "you"
         self.warmth, self.chill_t, self.chill_warned = 100.0, 0.0, False   # maker.climate's exposure
         self.vel = np.zeros(3, dtype=np.float32)                            # sliding on ice
+        self.lift = 0.0                                                     # how far off the floor, in a jump
 
     def hurt(self, amount, by=None):
         if not self.alive or self.game.state != "play":

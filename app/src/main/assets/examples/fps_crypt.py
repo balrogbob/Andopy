@@ -2,19 +2,21 @@
 generator and kit, drawn with andopy_gui.procgen). The creatures, your staff and the arms that hold it,
 the sparks, the blood and cracks on the floor, every sound and the music are generated too.
 
-Left thumb: move. Right thumb: look. FIRE casts a bolt from your staff, USE opens chests, WARD raises a
+Left thumb: move. Right thumb: look. FIRE casts a bolt from your staff, USE opens chests, JUMP jumps, WARD raises a
 bubble of blue force round you for a few seconds: blows and spikes burst against it in blue flame until it
 breaks, then it needs time to come back. The II button (P or Esc; Start on a gamepad) pauses. Where you've got to is
 kept at the top of each stair, and the menu says how fierce the creatures are.
 Keyboard and mouse (pick it on the menu; Chromebooks and PCs): WASD or arrows to move, the mouse to look,
-left button or space to fire, right button or F to use, middle button or R for the ward; Esc frees the mouse.
+left button to fire, right button or F to use, space to jump, middle button or R for the ward; Esc frees the
+mouse. (Without the mouse, space fires and C jumps.) In a headset, squeeze a grip on anything that juts out to hold on
+to it, and climb.
 Find the stairs down (the minimap marks them once you've seen them) to go deeper.
 """
 import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui import hud as hudkit
 import andopy_texel as tx
 from procibattle import adaptive, shields
@@ -54,20 +56,22 @@ pad = touch.layer(view)
 fire_btn = pad.button((0.8, 0.6, 1, 1), name="fire")      # buttons first: they win over the look area
 use_btn = pad.button((0.8, 0.35, 1, 0.58), name="use")
 ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
+jump_btn = pad.button((0.62, 0.46, 0.8, 0.7), name="jump")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
-ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "b": ("@ward", "Ward"),
+ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use"), "b": ("@ward", "Ward"),
                "start": ("@pause", "Pause")})  # a gamepad's buttons
+feet = afoot.Feet(view, lambda: gpu["solid"])  # jumping; and climbing by hand in a headset
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 slot = saves.Slot("fps_crypt")
 
 
 def how_to_play():
-    return ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, middle button (or R) raises a "
-            "ward. P or Esc pauses." if ctl.mouse else
-            "Left thumb moves, right thumb looks. FIRE, USE and WARD are on the right, II pauses.")
+    return ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, middle "
+            "button (or R) raises a ward. P or Esc pauses." if ctl.mouse else
+            "Left thumb moves, right thumb looks. FIRE, USE, JUMP and WARD are on the right, II pauses.")
 
 
 pause = pausing.Pause(ctl, area=(0.91, 0.25, 1.0, 0.35), how=how_to_play, leave="Leave the crypt", awards=CUPS,
@@ -134,8 +138,9 @@ def new_level(variant, seed, depth):
                   if dr["kind"] != "arch"})  # arches have no leaf: they stay in the level mesh
     dynamic = [i for i in full.meta["instances"] if kinds.get(i["name"]) in DYNAMIC | {"door"}]
     static = without_parts(full, [i["name"] for i in dynamic])
-    gpu["level"] = procgen.Static.merge([(static, scene.identity()), (ceiling(d, st["height"], st["cap"]),
-                                                                       scene.identity())])
+    gpu["solid"] = [static, ceiling(d, st["height"], st["cap"])]
+    gpu["level"] = procgen.Static.merge([(m, scene.identity()) for m in gpu["solid"]])
+    feet.reset()
     yield 0.7, "Placing doors, chests and traps"
     lights = []
     for name, pos in procgen.sockets(full).items():
@@ -290,6 +295,11 @@ def flow_to_player():
     return game["flow"]
 
 
+def floor(p):
+    """How high the floor is there: it's all at 0, where there's any."""
+    return None if solid(*cell_of(p)) else 0.0
+
+
 # --------------------------------------------------------------------------- one step of the game
 
 def step(dt):
@@ -307,9 +317,14 @@ def step(dt):
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     speed = 4.2 * min(1.0, math.hypot(mx, my))
-    if speed > 0:
-        direction = scene.normalize(fwd * -my + right * mx)
-        s["pos"] = push_out(s["pos"] + direction * speed * dt, RADIUS)
+    want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
+    at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
+    if feet.jumped or feet.landed:
+        procgen.play("footstep_stone", 0.25 if feet.jumped else 0.5, 1.3 if feet.jumped else 0.8)
+    if at is not None:
+        s["pos"] = at
+    elif speed > 0:
+        s["pos"] = push_out(s["pos"] + want * dt, RADIUS)
         s["bob"] += dt * speed * 2.2
         s["step_t"] += dt * speed
         if s["step_t"] > 2.2:  # a footstep every couple of metres
@@ -330,10 +345,11 @@ def step(dt):
     ward.step(dt)
     gpu["bubbles"].step(dt)
     gpu["bubbles"].react(ward, scene.translate(*s["pos"]), s["fx"])
-    if (fire_btn.held or ctl.down(1) or "space" in keys or "space" in tapped) and s["cool"] <= 0:
+    if (fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped)) and s["cool"] <= 0:
         pitch = math.radians(s["pitch"])
         aim = np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
-        s["bolts"].append({"pos": s["pos"] + (0, EYE - 0.15, 0) + right * 0.15 + aim * 0.9, "vel": aim * 18.0,
+        s["bolts"].append({"pos": s["pos"] + (0, EYE + feet.lift - 0.15, 0) + right * 0.15 + aim * 0.9,
+                           "vel": aim * 18.0,
                            "life": 2.0})
         s["cool"] = 0.45
         s["spread"].kick()
@@ -541,7 +557,7 @@ def texel():
 def draw_world(f):
     s = game
     r = procgen.renderer()
-    eye = s["pos"] + (0, EYE + math.sin(s["bob"]) * 0.04, 0)
+    eye = s["pos"] + (0, EYE + feet.lift + math.sin(s["bob"]) * 0.04, 0)
     yaw, pitch = math.radians(s["yaw"]), math.radians(s["pitch"])
     cam.position = eye
     cam.target = eye + np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
@@ -625,7 +641,8 @@ def hud(f):
     hudkit.compass(dl, (cx - half, top, cx + half, top + 24), look_yaw, stairs, (s["pos"][0], s["pos"][2]))
     ward = s["ward"]
     ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
-    for btn, label in ((fire_btn, "FIRE"), (use_btn, "USE"), (ward_btn, ward_label)) if ctl.touch else ():
+    buttons = (fire_btn, "FIRE"), (use_btn, "USE"), (jump_btn, "JUMP"), (ward_btn, ward_label)
+    for btn, label in buttons if ctl.touch else ():
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                              imgui.color_u32(1, 1, 1, 0.25 if btn.held else 0.12))

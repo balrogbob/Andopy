@@ -17,7 +17,7 @@ pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar
 Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T to use, E for the bag,
 1-9 for the hotbar. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, the left button
 mines, the right places, the middle uses and the wheel picks from the hotbar. II (P or Esc; Start on a gamepad)
-pauses.
+pauses. In a headset, squeeze a grip on a block's edge that juts out to hold on to it, and climb.
 """
 import io
 import math
@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -163,6 +163,7 @@ ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump"
                "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item"),
                "start": ("@pause", "Pause")},
               menus={"y": "e"})         # a gamepad: the sticks move and look
+feet = afoot.Feet(view, lambda: game["world"], tall=EYE, hops=False)   # climbing by hand, in a headset
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -326,6 +327,7 @@ def new_world(seed, saved=None):
     for name in ITEMS:
         icon(name)
     game.clear()
+    feet.reset()
     game.update(state="play", world=world, seed=seed, centre=centre, spawn=np.array(
         [centre[0] + 0.5, centre[1], centre[2] - 4.5], np.float32), clock=0.04, time=0.0, mobs=[], drops=[],
         arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
@@ -529,6 +531,16 @@ def grip(pos, half, ground):
     return under.props.get("grip", 1.0) if under else 1.0
 
 
+def floor(p):
+    """How high the blocks under feet at p are, if they're near."""
+    x, z = math.floor(p[0]), math.floor(p[2])
+    for y in range(math.floor(p[1] + 0.45), math.floor(p[1] - 1.5), -1):
+        i = game["world"].get(x, y, z)
+        if i > 0 and blocks[i].solid:
+            return y + 1.0 if y + 1.0 <= p[1] + 0.45 else None
+    return None
+
+
 def physics(dt):
     s, w = game, game["world"]
     dx, dy = ctl.look(look)
@@ -561,6 +573,10 @@ def physics(dt):
         if jumping and s["ground"]:
             v[1] = JUMP
             s["tired"] += 0.05
+    at = feet.step(dt, s["pos"], fwd, wish, jumping, floor)      # up what a hand has hold of, in a headset
+    if at is not None:
+        s["pos"], s["vel"], s["ground"], s["top"] = np.asarray(at, s["pos"].dtype), np.zeros(3), True, float(at[1])
+        v = s["vel"]
     was_ground = s["ground"]
     pos, hits = w.move(s["pos"], v * dt, HALF, HEIGHT)
     moved = float(np.hypot(pos[0] - s["pos"][0], pos[2] - s["pos"][2]))
@@ -628,7 +644,7 @@ def act(dt):
     for k in range(HOTBAR):
         if str(k + 1) in tapped:
             s["sel"] = k
-    if ctl.wheel:                       # the wheel steps through the hotbar
+    if ctl.wheel and not feet.held:                       # the wheel steps through the hotbar
         s["sel"] = (s["sel"] - int(math.copysign(1, ctl.wheel))) % HOTBAR
     o, d = eye(), facing()
     hit = w.raycast(o, d, REACH)

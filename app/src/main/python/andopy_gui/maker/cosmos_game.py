@@ -26,13 +26,13 @@ import numpy as np
 from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins, cosmos_stuff
+from andopy_gui.maker import cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins, cosmos_stuff
 from andopy_gui.maker import cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import citycars, citylife, colossus, cybercity, genomeships, mechs, prototypes, skirmish, strongholds
-from procibattle import prometheus, voices
+from procibattle import citycars, citylife, colossus, cybercity, cybernetics, genomeships, mechs, prototypes
+from procibattle import prometheus, skirmish, strongholds, voices
 from procibattle.convoy import Told
 from procibattle.hifi.geo import place
 from procibattle.universe import GOODS
@@ -59,8 +59,8 @@ NAMES = {
         "a": "FIRE", "b": "SECOND", "c": "JETS", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "BLOW", "h": "VIEW",
         "i": "USE", "k": "SHIP", "menu": "MENU"
     }, "race": {"a": "GO", "b": "BRAKE", "c": "HOP", "d": "BOOST", "h": "VIEW", "menu": "MENU"},
-    "deck": {"a": "HUNT", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
-        "a": "FIRE", "b": "HEAL", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
+    "deck": {"a": "HUNT", "c": "JUMP", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
+        "a": "FIRE", "b": "HEAL", "c": "JUMP", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
     }
 }
 PADS = {
@@ -83,19 +83,20 @@ PADS = {
         "rt": ("@a", "Go"), "lt": ("@b", "Brake"), "a": ("space", "Hop"), "x": ("@d", "Boost"), "rb": ("@d", "Boost"),
         "ls": ("@d", ""), "rs": ("@d", ""), "up": ("v", "View"), "start": ("Escape", "Menu")
     }, "raid": {
-        "rt": ("@a", "Fire"), "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "rb": ("x", "Next gun"),
+        "rt": ("@a", "Fire"), "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"),
+        "rb": ("x", "Next gun"),
         "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
     }, "deck": {
-        "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"), "select": ("tab", "Pages"),
-        "start": ("Escape", "Menu")
+        "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"),
+        "select": ("tab", "Pages"), "start": ("Escape", "Menu")
     }
 }
 HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
             ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("H", "scan"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
-    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Left button", "fire"), ("X", "next gun"), ("H", "medkit"),
-             ("E", "use")),
+    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Space", "jump"), ("Left button", "fire"),
+             ("X", "next gun"), ("H", "medkit"), ("E", "use")),
     "pod": (("W A S D R C", "thrust"), ("Mouse", "steer"), ("N", "let it find the way"), ("F", "back aboard")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
              ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
@@ -108,7 +109,7 @@ HELP = {
                ("Tab", "map")),
     "hover": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "climb"), ("E", "get out"), ("V", "view"),
               ("Tab", "map")),
-    "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
+    "deck": (("W A S D", "walk"), ("Space", "jump"), ("E", "use"), ("Tab", "pages")),
     "race": (("W S", "go, brake"), ("Mouse or A D", "steer"), ("R C", "up, down"), ("Shift", "boost"),
              ("Space", "hop"), ("Space", "handbrake"), ("V", "view")),
     "gun": (("Mouse", "aim"), ("Left button", "fire"), ("Y", "get up")),
@@ -155,6 +156,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.helm = cosmos_helm.Helm(self)  # (what hands take hold of, in a headset)
         self.reins = cosmos_reins.Reins(self)  # (what drives on the ground, or races)
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
+        self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
 
@@ -886,8 +888,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.view == "cockpit":
             made = self.hull_of()
             e = made.eye if made is not None else (0.0, 1.0, s.spec["long"] * 0.2)
-            if s.spec["long"] > 180:  # (its bridge is deep in it)
-                c = self.u.ship
+            c = self.u.ship
+            if cosmos_view.in_a_room(c):  # (in a chair of it, not in the middle of the hull)
                 m = self.pic.store.models.get(("aboard", c.kind, c.style))
                 e = m.interior.eye if m is not None else e
             E = ds.qturn(s.q, tuple(map(float, e)))
@@ -962,6 +964,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.tune.update()
         self._noises()
         self.stuff.step(dt)
+        self.climb.step(dt)
         self.pic.step(self, dt)
 
     def bind(self):
@@ -1393,6 +1396,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if "d" in self.hits:
             self.running = not self.running
         run = c.down("shift_l", "shift_r") or self.running and c.touch
+        self.climb.outside(dt, (x, z), run, c.down("space") or self.btn["c"].held)
+        if self.climb.held:  # (your hands are full)
+            self.acts.update(move=(0.0, 0.0), run=False, jump=False, look=(dx, -dy), scan=False, fire=False, dig=False)
+            return
         a = self.acts
         if self.building:
             fire = c.tap(1) and c.locked or "a" in self.hits
@@ -1579,14 +1586,14 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         d.pitch = max(-1.3, min(1.3, d.pitch - dy))
         run = c.down("shift_l", "shift_r") or self.running and c.touch
         if self.seat is not None:
-            if x or z or c.tap("e", "f", "space") or "i" in self.hits:
+            if x or z or c.tap("e", "f", "space") or "i" in self.hits or "c" in self.hits:
                 self.stand()
             self.near = None
             return
         self._map_key()
         busy = self._arc_hands()
         was = d.at
-        d.walk((x, z), dt, run)
+        self._stride((x, z), dt, run)
         if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
             d.at = was
         if busy:
@@ -1596,6 +1603,17 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.hunt() or self.storm_in()
         elif c.tap("e", "f") or "i" in self.hits:
             self._use_inside(self.near)
+
+    def _stride(self, move, dt, run):
+        """On your feet indoors: walking, jumping, or up something by your hands."""
+        d = self.deck
+        jump = self.ctl.tap("space") or "c" in self.hits
+        if self.climb.indoors(dt, move, run, jump):
+            return
+        was = d.lift
+        d.walk(move, dt, run, cybernetics.body(self.u)["jump"] if jump and self.trip is None else 0.0)
+        if was and not d.lift:
+            self.sound("footstep_wood", 0.4, 0.8)
 
     def _report(self, h):
         """What one of your crew has to say."""

@@ -35,6 +35,10 @@ left button attacks, right button or F uses; Esc frees it); the commander select
 orders with the right and zooms with the wheel; in space the left button fires and the right uses.
 `game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
 
+First person jumps (`JUMP`, C, or space with the mouse; A on a gamepad, where X uses), block worlds too. In a headset
+the grips climb: whatever juts out of a level, its models, building or blocks, can be held on to. Nothing in a level
+has to be marked for it.
+
 A gamepad plays every maker game too (`andopy_gui.gamepad`, see the andopy-gl skill), with no choice to make: the
 left stick walks and the right one looks (first and third person), or the left stick moves a pointer
 (commander, builder's 2D map, tower defence). A play mode's `pad` is its table of buttons ({button: (target,

@@ -1,7 +1,8 @@
 """How a maker game is played: its controls, camera and HUD buttons, one class per project mode.
 
     first_person   FirstPerson: move with the left thumb (WASD), look with the right (mouse drag, Q/E),
-                   FIRE (space) attacks, USE (F) talks, opens and picks up
+                   FIRE (space) attacks, USE (F) talks, opens and picks up, JUMP (C) jumps; in a headset
+                   a squeezed grip holds on to whatever juts out, and climbs (andopy_gui.afoot)
     third_person   ThirdPerson: the same, with the camera behind your character
     commander      Commander: a camera over the battlefield; tap units to select them, the ground to move
                    them and a foe to attack it; drag to scroll, pinch (mouse wheel) to zoom; train units
@@ -20,7 +21,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import afoot, imgui, procgen, scene
 
 
 def _np(v):
@@ -107,6 +108,7 @@ class Walker(Mode):
     WASD, the locked mouse, the left button and the right)."""
     camera_relative = False
     locks_mouse = True
+    jumps = False
     pad = {"rt": ("@fire", "Attack"), "a": ("@use", "Use"), "x": ("r", "Reload"), "b": ("@ward|g", "Ward"),
            "y": ("b", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", ""), "select": ("m", "Map"),
            "start": ("Escape", ""), "up": ("i", "Skills"), "down": ("g", "Build"), "left": ("t", ""),
@@ -188,7 +190,8 @@ class Walker(Mode):
         a = g.project.player["attack"]
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)
-        if (self.fire.held or k.any("space", 1) or k.tap("space", 1)) and self.cool <= 0:
+        space = ("space", ) if not (self.jumps and k.mouse) else ()      # (with the mouse, it jumps)
+        if (self.fire.held or k.any(1, *space) or k.tap(1, *space)) and self.cool <= 0:
             self.cool = g.attack_cooldown(float(a.get("rate", 0.5)))
             self.swing = 0.5
             self.attacked()
@@ -225,16 +228,20 @@ class Walker(Mode):
 
 
 class FirstPerson(Walker):
-    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up. "
-            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use. "
+    jumps = True
+    pad = dict(Walker.pad, a=("c", "Jump"), x=("@use", "Use"), rs=("r", "Reload"))
+    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up, JUMP jumps. "
+            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use, C to jump. "
             "If the game gives you a ward, WARD (G) raises it.")
-    mouse_help = ("WASD or the arrows move; the mouse looks. Left click (or space) attacks, right click (or F) "
-                  "talks, opens and picks up, the middle button (or G) raises a ward if you have one. Esc frees "
-                  "the mouse; click to take it back.")
+    mouse_help = ("WASD or the arrows move; the mouse looks. Left click attacks, right click (or F) talks, opens "
+                  "and picks up, space (or C) jumps, the middle button (or G) raises a ward if you have one. Esc "
+                  "frees the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)
         self.hands = None
+        self.jump_btn = self.own(game.pad.button((0.62, 0.46, 0.8, 0.7), name="jump"))
+        self.hop, self.climber, self.safe = afoot.Hop(), None, None
 
     def enter_level(self):
         if self.game.player.weapon is not None and self.hands is None:
@@ -272,21 +279,72 @@ class FirstPerson(Walker):
         p.yaw -= dx / g.pad.scale * 0.3
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
-        self.walk(p.yaw, dt)
+        jump = k.jump(self.jump_btn)
+        if not self.climb(dt, jump):
+            riding = g.works is not None and g.works.riding is not None
+            if jump and not riding and not g.level.swimming(p.pos) and self.hop.jump():
+                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.25, 1.3)
+            p.lift = self.hop.step(dt)
+            if self.hop.landed:
+                self.land(self.hop.fell)
+            self.walk(p.yaw, dt)
         self.actions(dt)
         if self.hands is not None:
             self.hands.update(dt, self.moving > 0)
 
+    def land(self, fell):
+        g = self.game
+        g.play("footstep_grass" if g.level.outdoor else "footstep_stone", min(0.8, 0.25 + 0.06 * fell), 0.8)
+
+    def climb(self, dt, jump):
+        """In a headset: up whatever a hand has hold of (andopy_gui.afoot). Whether it's this that moves the player."""
+        g, p, world = self.game, self.game.player, self.game.things.world
+        if world is None or world.hands is None:
+            self.climber = None
+            return False
+        c = self.climber
+        if c is None or c.world is not world:
+            c = self.climber = afoot.Climber(world, self._floor, tall=1.6)
+        mx, my = self.stick()
+        want = (forward(p.yaw) * -my + right_of(p.yaw) * mx) * float(g.project.player.get("speed", 4.5))
+        want /= max(1.0, math.hypot(mx, my))
+        if not c.off:
+            self.safe = p.pos.copy()
+        free = [g.things.use_of(side) is None for side in world.hands.sides]
+        at = c.step(dt, p.pos + _np((0, p.lift, 0)), forward(p.yaw), want, jump and c.off, free)
+        if at is None:
+            return False
+        if at[1] < float(g.level.bounds[0][1]) - 4.0:    # (there was nothing under that)
+            c.drop()
+            at = self.safe
+        self.hop = afoot.Hop()
+        p.pos, p.lift, p.vel[:] = _np(at), 0.0, 0.0
+        self.moving = float(np.linalg.norm(want)) if c.on else 0.0
+        self.bob += dt * self.moving * 2.2
+        if c.landed:
+            self.land(c.landed)
+        return True
+
+    def _floor(self, q):
+        """How high the level's own floor is at q."""
+        grid = self.game.level.grid
+        n = grid.node_at(float(q[0]), float(q[1]), float(q[2]))
+        return None if n is None else float(grid.node_y[n])
+
     def place_camera(self, f):
         p, cam = self.game.player, self.game.cam
         cam.fov, cam.near, cam.far = 72, 0.03, 200
-        eye = p.pos + _np((0, 1.6 + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
+        eye = p.pos + _np((0, 1.6 + p.lift + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
         cam.position = eye                   # (in a headset the player's own head does the nodding)
         cam.target = eye + forward(p.yaw, p.pitch)
 
     def draw_overlay(self, r):
         if self.hands is not None:
             self.hands.draw(r)
+
+    def hud(self, f, dl):
+        super().hud(f, dl)
+        self.button(dl, self.jump_btn, "JUMP")
 
 
 class ThirdPerson(Walker):

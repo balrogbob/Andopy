@@ -11,9 +11,10 @@ your workspace, so every run starts a little stronger.
 Left thumb: move. Right thumb: look. FIRE attacks, USE picks up a weapon or opens a chest, FLASK drinks a
 healing flask, WARD casts a shield spell: a bubble of blue force that takes the blows (they burst on it in
 blue flame) until it breaks or fades, then needs a while to come back (the Sanctum's Warding makes it
-stronger and quicker). Keys: WASD or arrows, Q/E to turn, space to fire, F to use, R to reload, H for a
-flask, G for the ward. With keyboard and mouse (the Sanctum's choice, for Chromebooks and PCs) the mouse
-looks, the left button fires, the right button uses, the middle one casts the ward; Esc frees the mouse.
+stronger and quicker). Keys: WASD or arrows, Q/E to turn, space to fire, F to use, C to jump, R to reload, H
+for a flask, G for the ward. With keyboard and mouse (the Sanctum's choice, for Chromebooks and PCs) the mouse
+looks, the left button fires, the right button uses, space jumps, the middle one casts the ward; Esc frees the
+mouse. In a headset, squeeze a grip on anything that juts out to hold on to it, and climb.
 Between floors the stairs' shrine sells flasks and healing for gold. The II button (P or Esc; Start on a gamepad)
 pauses. A run is kept at the top of each floor: leave it, or close the game, and the Sanctum lets you go on with it
 or give it up for the embers it has earned.
@@ -29,7 +30,7 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -131,20 +132,22 @@ fire_btn = pad.button((0.8, 0.6, 1, 1), name="fire")      # buttons first: they 
 use_btn = pad.button((0.8, 0.35, 1, 0.58), name="use")
 flask_btn = pad.button((0.62, 0.78, 0.8, 1), name="flask")
 ward_btn = pad.button((0.62, 0.55, 0.8, 0.76), name="ward")
+jump_btn = pad.button((0.62, 0.33, 0.8, 0.53), name="jump")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
-ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("@use", "Use"), "x": ("r", "Reload"), "y": ("@flask", "Flask"),
-               "b": ("@ward", "Ward"), "start": ("@pause", "Pause")})     # a gamepad: the sticks move and look
+ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use"), "rs": ("r", "Reload"),
+               "y": ("@flask", "Flask"), "b": ("@ward", "Ward"), "start": ("@pause", "Pause")})   # a gamepad
+feet = afoot.Feet(view, lambda: gpu["solid"])  # jumping; and climbing by hand in a headset
 keys, tapped = ctl.held, ctl.tapped
 slot = saves.Slot("ashen_spiral_run")
 pause = pausing.Pause(
     ctl, area=(0.91, 0.235, 1.0, 0.335), leave="Leave for the Sanctum", awards=CUPS,
     lost="The run is kept: this floor will start again from its stairs when you go on with it.",
-    how=lambda: ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, R reloads, H drinks a "
-                 "flask, middle button (or G) raises a ward. P or Esc pauses." if ctl.mouse else
-                 "Left thumb moves, right thumb looks. FIRE, USE, FLASK and WARD are on the right, II pauses."))
+    how=lambda: ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, R "
+                 "reloads, H drinks a flask, middle button (or G) raises a ward. P or Esc pauses." if ctl.mouse else
+                 "Left thumb moves, right thumb looks. FIRE, USE, JUMP, FLASK and WARD are on the right, II pauses."))
 
 gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
@@ -423,8 +426,9 @@ def new_floor(variant, seed, depth):
     kinds.update({f"door_{dr['cell'][0]}_{dr['cell'][1]}": "door" for dr in d.doors if dr["kind"] != "arch"})
     dynamic = [i for i in full.meta["instances"] if kinds.get(i["name"]) in DYNAMIC | {"door"}]
     static = without_parts(full, [i["name"] for i in dynamic])
-    gpu["level"] = procgen.Static.merge([(static, scene.identity()),
-                                         (ceiling(d, st["height"], st["cap"]), scene.identity())])
+    gpu["solid"] = [static, ceiling(d, st["height"], st["cap"])]
+    gpu["level"] = procgen.Static.merge([(m, scene.identity()) for m in gpu["solid"]])
+    feet.reset()
     yield 0.7, "Placing doors, chests and traps"
     lights = []
     for name, pos in procgen.sockets(full).items():
@@ -622,7 +626,7 @@ def attack():
     if not (w["effect"] == "endless" and random.random() < 1 / 3):
         run["ammo"] -= 1
     up = np.cross(right, aim)
-    start = s["pos"] + (0, EYE - 0.15, 0) + right * 0.15 + aim * 0.9
+    start = s["pos"] + (0, EYE + feet.lift - 0.15, 0) + right * 0.15 + aim * 0.9
     speed = max(8.0, st["speed"])
     colour = tuple(c / 255 for c in (w["element_colour"] or (255, 225, 150)))
     for k in range(st["pellets"] * (3 if w["effect"] == "split" else 1)):
@@ -739,6 +743,11 @@ def drink():
         speak("You", "flask", rest=8.0)
 
 
+def floor(p):
+    """How high the floor is there: it's all at 0, where there's any."""
+    return None if solid(*cell_of(p)) else 0.0
+
+
 # --------------------------------------------------------------------------- one step of the game
 
 def step(dt):
@@ -755,8 +764,14 @@ def step(dt):
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my))
-    if speed > 0:
-        s["pos"] = push_out(s["pos"] + scene.normalize(fwd * -my + right * mx) * speed * dt, RADIUS)
+    want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
+    at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
+    if feet.jumped or feet.landed:
+        procgen.play("footstep_stone", 0.25 if feet.jumped else 0.5, 1.3 if feet.jumped else 0.8)
+    if at is not None:
+        s["pos"] = at
+    elif speed > 0:
+        s["pos"] = push_out(s["pos"] + want * dt, RADIUS)
         s["bob"] += dt * speed * 2.2
         s["step_t"] += dt * speed
         if s["step_t"] > 2.2:
@@ -774,7 +789,7 @@ def step(dt):
         run["reload"] -= dt
         if run["reload"] <= 0:
             run["ammo"] = magazine(run["weapon"])
-    if fire_btn.held or ctl.down(1) or "space" in keys or "space" in tapped:
+    if fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped):
         attack()
     if "r" in tapped:
         reload()
@@ -1034,7 +1049,7 @@ def draw_foes(r):
 def draw_world(f):
     s = game
     r = procgen.renderer()
-    eye = s["pos"] + (0, EYE + math.sin(s["bob"]) * 0.04, 0)
+    eye = s["pos"] + (0, EYE + feet.lift + math.sin(s["bob"]) * 0.04, 0)
     aim, _ = aim_vectors()
     cam.position, cam.target = eye, eye + aim
     L = r.lights
@@ -1108,7 +1123,7 @@ def hud(f):
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.7), 2)
     ward = run["ward"]
     ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
-    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (flask_btn, f"FLASK {run['flasks']}"),
+    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (jump_btn, "JUMP"), (flask_btn, f"FLASK {run['flasks']}"),
                (ward_btn, ward_label)) if ctl.touch else ()
     for btn, label in buttons:
         x0, y0, x1, y1 = btn.rect()

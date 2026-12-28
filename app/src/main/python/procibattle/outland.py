@@ -864,7 +864,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def step(self, dt, move=(0.0, 0.0), run=False, jump=False, look=(0.0, 0.0), fire=False, dig=False, scan=False):
         """dt seconds. move: right and ahead, -1 to 1; look: how far you've turned right and up (radians)."""
         self._turn(look)
-        self._go(dt, move, run, jump)
+        if self.hung is not None and self.mech is None and not self.riding:
+            self._hang(dt, *self.hung)
+        else:
+            self._go(dt, move, run, jump)
         self.slow += dt
         if self.slow > 0.5:
             self.slow = 0.0
@@ -906,6 +909,20 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     def right(self):
         return cross(self.ahead, self.up)
+
+    hung = None  # (p, vel, whether you stand): where your own hands or feet have you, if the game says (climbing)
+
+    def _hang(self, dt, p, vel, on):
+        """Your hands have you: up a rock, or on a roof."""
+        f = self.f
+        self.p, self.vel, self.on, self.jetting = tuple(p), tuple(vel), on, False
+        self.up = unit(self.p)
+        self.ahead = self._flat(self.ahead)
+        self.water = max(0.0, self.R - size(self.p)) if self.sea and self.cave is None else 0.0
+        self.speed = size(sub(self.vel, mul(self.up, dot(self.vel, self.up)))) if on else 0.0
+        f["jet"] = min(1.0, f["jet"] + dt / 1.8)
+        self.clip = "idle" if self.speed < 0.3 or not on else "run" if self.speed > 4.4 else "walk"
+        f["at"] = [self.system, self.body, *self.up]
 
     def _go(self, dt, move, run, jump):
         f = self.f
@@ -2368,6 +2385,9 @@ class Folk:
     make: str = ""  # and what they're made of (procibattle.robots)
 
 
+HOP = 3.6  # m/s, a jump indoors: about 0.66 m
+
+
 class Deck:
     """The people in an Interior, and you among them. style: a faction's; crowd: how full it is; crew: who they are
     (procibattle.crew.Hands), if it's a ship of yours: nobody else is aboard."""
@@ -2411,7 +2431,8 @@ class Deck:
             self._muster(crew)
         self.at = at or self._door()
         self.yaw, self.pitch, self.speed = yaw, 0.0, 0.0
-        self.y = inn.floor(*self.at) or 0.0
+        self.y = self.under = inn.floor(*self.at) or 0.0  # your feet; the floor under them
+        self.lift = self.rise = 0.0  # how far off it you've jumped, and how fast you're going up
 
     def _muster(self, crew):
         """The crew at their places, as many as are up and about: the best of each job first."""
@@ -2454,9 +2475,13 @@ class Deck:
         way = getattr(self.inn, "way_out", None)
         return tuple(way) if way else self.inn.rooms[0].middle
 
-    def walk(self, move, dt, run=False):
-        """You: move is right and ahead, as Outland's."""
+    def walk(self, move, dt, run=False, jump=0.0):
+        """You: move is right and ahead, as Outland's; jump: off the floor, as hard as that (1: most people)."""
         x, z = move
+        if abs(self.y - self.lift - self.under) > 1e-6:  # (something else has put your feet there)
+            self.under, self.lift, self.rise = self.y, 0.0, 0.0
+        if jump and not self.lift and not self.rise:
+            self.rise = HOP * float(jump)
         n = max(1.0, math.hypot(x, z))
         top = (5.2 if run else 2.9) * dt / n
         s, c = math.sin(self.yaw), math.cos(self.yaw)
@@ -2470,7 +2495,17 @@ class Deck:
         self.speed = math.dist(was, self.at) / max(dt, 1e-6)
         y = self.inn.floor(*self.at)
         if y is not None:
-            self.y += (y - self.y) * min(1.0, dt * 12)
+            self.under += (y - self.under) * min(1.0, dt * 12)
+        if self.lift or self.rise:
+            self.lift += self.rise * dt - 4.9 * dt * dt
+            self.rise -= 9.8 * dt
+            q = self.inn.where(*self.at)
+            top = max(0.0, (q.high if q is not None else 2.35) - 1.85)
+            if self.lift > top:
+                self.lift, self.rise = top, min(0.0, self.rise)
+            if self.lift <= 0 and self.rise <= 0:
+                self.lift = self.rise = 0.0
+        self.y = self.under + self.lift
 
     def step(self, dt):
         r = self.rng

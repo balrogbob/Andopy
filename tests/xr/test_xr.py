@@ -30,7 +30,7 @@ import harness  # noqa: E402
 import parts  # noqa: E402
 import tkinter as tk  # noqa: E402
 import numpy as np  # noqa: E402
-from andopy_gui import gamepad, gl, imgui, procgen, scene, stereo, touch, vr  # noqa: E402
+from andopy_gui import gamepad, gl, imgui, physics, procgen, scene, stereo, touch, vr  # noqa: E402
 from andopy_gui.gl import gles as g  # noqa: E402
 
 failures = []
@@ -958,6 +958,99 @@ def test_aim_by_hand():
         check("a swing's a blow", blows >= 1, blows)
 
     play(view, steps(), draw)
+
+
+def _on_foot(level):
+    """A first-person game of one level, in a pretend headset, and a check that it can be jumped about and climbed."""
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    d = proj.default_data("first_person", "Feet")
+    level["encounters"]["on"] = False
+    d["levels"], d["player"]["viewmodel"] = [level], None
+    p = proj.Project(d, tempfile.mkdtemp(prefix="andopy-feet-"))
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(p, view, imgui.Renderer(view), editor=True)
+    done, what = [], level["name"]
+
+    def steps():
+        for _ in range(1500):
+            if game.state == "play" and game.things.world is not None and game.things.world.hands is not None:
+                break
+            yield
+        me, mode, w = game.player, game.mode, game.things.world
+        head.grip[0] = head.grip[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        yield
+        head.buttons[1], top = {"first"}, 0.0
+        for _ in range(60):
+            yield
+            head.buttons[1] = set()
+            top = max(top, me.lift)
+        check(f"{what}: a jump, and down again", 0.5 < top < 0.75 and me.lift == 0, (top, me.lift))
+        c, here, best = mode.climber, me.pos.copy(), None
+        for r in np.arange(0.0, 12.0, 0.4):
+            for a in np.arange(0.0, 6.28, 0.52 if r else 7.0):
+                q = here + (r * np.sin(a), 0, r * np.cos(a))
+                low = mode._floor(q) if best is None else None
+                if low is None or abs(low - here[1]) > 2.5 or not c._room(np.array([q[0], low + 0.02, q[2]])):
+                    continue
+                if game.things.blocks is not None:
+                    game.things.blocks.step(q)
+                eye = np.array([q[0], low + 1.6, q[2]])
+                for b in np.arange(0.0, 6.28, 0.39):
+                    for y in (1.7, 1.45, 1.2, 1.0):
+                        h = np.array([q[0] + 0.5 * np.sin(b), low + y, q[2] + 0.5 * np.cos(b)])
+                        got = w.hold(h, 0.1)
+                        if best is None and got is not None and got[4] > 60 and got[0].kind == physics.FIXED and \
+                                got[2][1] > low + 0.6 and not w.near(h, 0.03) and c._clear(eye, h):
+                            best = np.array([q[0], low, q[2]], np.float32), h
+        check(f"{what}: there's something to hold", best is not None)
+        me.pos = best[0].copy()
+
+        def hand_to(h):
+            rel = np.linalg.inv(s.world.origin[:3, :3]) @ (h - me.pos - (0, 1.6, 0))
+            head.grip[1] = head.aim[1] = vr.Pose(rel, np.eye(3))
+        for _ in range(4):
+            hand_to(best[1])
+            yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        check(f"{what}: held", c.held and s.hands[1].shape == "hold", (c.holds, s.hands[1].shape))
+        q, low = head.grip[1].p.copy(), float(me.pos[1])
+        for k in range(40):
+            head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.6 * (k + 1) / 40, 0), np.eye(3))
+            yield
+        check(f"{what}: up by it", 0.45 < me.pos[1] - low < 0.75, me.pos[1] - low)
+        head.squeeze[1] = 0.0
+        for _ in range(120):
+            yield
+        check(f"{what}: let go", c.on or not c.off, (c.on, c.off, me.pos - best[0]))
+        head.stick[0] = (0.0, -1.0)
+        for _ in range(240):
+            yield
+            if not c.off:
+                break
+        head.stick[0] = (0.0, 0.0)
+        check(f"{what}: and back on its own floor", not c.off and abs(me.pos[1] - mode._floor(me.pos)) < 0.05,
+              me.pos - best[0])
+        done.append(True)
+
+    try:
+        play(view, steps(), game.frame)
+        check(f"{what}: it all happened", done == [True])
+    finally:
+        vr.stop(view)
+
+
+def test_on_foot_in_a_made_game():
+    from andopy_gui.maker import project as proj
+    _on_foot(proj.new_level("The inn", "walkable/tavern", None, 1))
+
+
+def test_on_foot_in_blocks():
+    from andopy_gui.maker import project as proj
+    _on_foot(proj.new_level("The blocky wilds", "voxel/world", "hills", 7, {"size": "medium"}))
 
 
 def test_things_in_a_made_game():

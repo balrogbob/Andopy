@@ -202,6 +202,14 @@ class Thing:
         self.middle, self.radius = (lo + hi) / 2, float(np.linalg.norm(hi - lo)) / 2
         self.triangles = len(idx)
 
+    of = None                                            # what it was made from, if whoever made it keeps that
+
+    @property
+    def corners(self):
+        """(corners, triangles), for what has to know its shape; none if nobody's kept them."""
+        a = getattr(self.of, "a", self.of)
+        return (a["pos"], a["idx"]) if a is not None else (np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint32))
+
     def _buffer(self, kind, data):
         b = g.glGenBuffers(1)
         g.glBindBuffer(kind, b)

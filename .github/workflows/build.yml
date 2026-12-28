@@ -121,7 +121,7 @@ jobs:
         run: python tests/xr/test_xr.py
 
       - name: Physics test (Python, builds andopy_phys with gcc)
-        run: python tests/physics/test_physics.py
+        run: python tests/physics/test_physics.py && python tests/physics/test_afoot.py
 
       - name: AndoC pip build test (Python, builds andoc with cc)
         run: python tests/andoc/test_andoc_pip.py

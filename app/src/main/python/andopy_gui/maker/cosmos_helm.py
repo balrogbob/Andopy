@@ -134,7 +134,7 @@ class Helm:
             return
         for h in stage.hands:
             if h.here and "grip" in h.pressed and stage.world.armed != h.side and g.view == "eyes" and \
-                    not g.stuff.takes(h):
+                    not g.stuff.takes(h) and not g.climb.takes(h):
                 g.hits.add("i")
                 h.buzz(0.4, 0.03)
 
@@ -446,7 +446,8 @@ class Helm:
             turn = place(yaw=math.degrees(math.atan2(z[0], z[2])))
         M = W @ place(head) @ turn @ np.diag([k, k, k, 1.0]) @ place(-eye - (0.0, 0.01, 0.10))
         back, out, shapes = np.linalg.inv(M), [], {}
-        gun = self._gun(pic, tool, out) if tool else None
+        climbs = g.climb.held and g.climb.climber.holds[1] is not None       # (then there's nothing else in it)
+        gun = self._gun(pic, tool, out) if tool and not climbs else None
         bars, reins = self.grips() if self.fly else {}, g.reins.bars()
         for h, side in zip(s.hands, "lr"):
             shapes[side] = "open"
@@ -457,12 +458,12 @@ class Helm:
                 G, shapes[side], fist = W @ reins[h.side], "hold", True
             elif got is not None:
                 G, shapes[side] = self._on(bars[got[0]], got[0][0], side), "hold"
-            elif gun is not None and side == "r":
+            elif gun is not None and side == "r" and not climbs:
                 G, shapes[side] = gun, "hold"
             else:
                 a = np.eye(4)
                 a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
-                there = g.stuff.hand(h.side)             # (stopped by a wall, or on what it's picked up)
+                there = g.climb.hand(h.side) or g.stuff.hand(h.side)     # (stopped by a wall, or on what it holds)
                 if there is not None:
                     a, fist = FLIP @ there[0] @ FLIP, there[1]
                     shapes[side] = "hold" if fist else "open"

@@ -308,17 +308,17 @@ class Storm:
         d.pitch = max(-1.3, min(1.3, d.pitch - dy))
         run = c.down("shift_l", "shift_r") or self.running and c.touch
         was = d.at
-        d.walk((x, z), dt, run)
+        self._stride((x, z), dt, run)
         if d.shut is not None and d.shut(d.at) and not d.shut(was):
             d.at = was
         g = O.foot(self.u)
-        if c.wheel or c.tap("x") or "g" in self.hits:
+        if c.wheel or c.tap("x") and 1 not in self.climb.took or "g" in self.hits:
             g["gun"] = g["guns"][(g["guns"].index(g["gun"]) + (1 if c.wheel <= 0 else -1)) % len(g["guns"])]
             self.sound("equip", 0.25, 1.4)
         for i, k in enumerate("1234"):
             if c.tap(k) and i < len(g["guns"]):
                 g["gun"] = g["guns"][i]
-        if c.tap("h") or "b" in self.hits:
+        if c.tap("h") and 0 not in self.climb.took or "b" in self.hits:
             self.heal()
         self.acts["fire"] = self._shoots("a", 1)
         self.near = d.near()

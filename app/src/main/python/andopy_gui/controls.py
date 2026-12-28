@@ -179,6 +179,11 @@ class Controls:
         """Whether any of these was pressed this frame (keysyms or mouse buttons)."""
         return any((n in self.clicked) if isinstance(n, int) else (n in self.tapped) for n in names)
 
+    def jump(self, button=None):
+        """Whether a jump was asked for in this frame, in a game seen from the eyes: Space when the mouse looks
+        (its left button fires), C, or an on-screen button (a touch region)."""
+        return self.tap("c") or self.mouse and self.tap("space") or button is not None and button.pressed
+
     def axis(self, minus, plus):
         """-1, 0 or 1 from two groups of keys: axis(("a", "left"), ("d", "right"))."""
         return float(self.down(*plus)) - float(self.down(*minus))

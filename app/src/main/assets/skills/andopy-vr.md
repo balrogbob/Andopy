@@ -85,3 +85,29 @@ Wheels, throttles, sticks, buttons, dials, switches and screens to build with: `
 It has 14 ms for a frame, both eyes. A frame's Python work is what's scarce there: draw much in
 few calls (andopy-gl and andopy-procgen say how), keep textures small, and leave out full-screen effects. If its GPU is late, Andopy draws
 the eyes less sharp by itself (`stage.sharp`, 0.6 to 1). `stage.samples = 2` before the first frame halves smoothing.
+
+## Jumping and climbing: `andopy_gui.afoot`
+
+A game seen from the player's own eyes gets a jump, and climbing by hand in a headset, from one `Feet`. A squeezed grip
+holds on to whatever fingers could close over in the level (edges, ledges, rungs, beams, blocks' corners; not flat
+walls), and then the hand stays and the player moves.
+
+```python
+from andopy_gui import afoot
+feet = afoot.Feet(view, lambda: [level_model])   # what's to climb: models, or (corners, triangles), or a voxel World
+feet.reset()                                     # whenever there's another level
+
+def floor(p):                                    # how high the game's own floor is there, or None where it has none
+    return 0.0 if walkable(p) else None
+
+at = feet.step(dt, pos, ahead, want, ctl.jump(jump_btn), floor)      # each frame; want: the velocity you'd walk at
+if at is not None:
+    pos = at                                     # climbing, or off the game's floor: it's this that moves you
+else:
+    pos = walk(pos, want * dt)                   # as always
+eye = pos + (0, 1.6 + feet.lift, 0)
+```
+
+`feet.jumped` and `feet.landed` (how hard) are for sounds, `feet.held` says the hands are busy holding on. `hops=False`
+leaves jumping to a game that has it. With a `physics.World` of your own that has the hands in it already, use
+`afoot.Climber(world, floor)` instead, before `world.step()`. Game Maker's first-person levels have all of it.

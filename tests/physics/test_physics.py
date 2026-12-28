@@ -306,6 +306,62 @@ def test_questions():
     w.close()
 
 
+def _can(r, high, sides=16):
+    """An upright pipe, as triangles."""
+    a = np.arange(sides + 1) * 2 * math.pi / sides
+    p = np.concatenate([np.stack([np.cos(a) * r, a * 0 + y, np.sin(a) * r], 1) for y in (0, high)])
+    n = sides + 1
+    return P.Mesh(p, [t for k in range(sides) for t in ((k, k + n, k + 1), (k + 1, k + n, k + n + 1))])
+
+
+def _crate(x, y, z, at):
+    """A box as triangles, facing out."""
+    c = np.array([(i, j, k) for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float) * (x / 2, y / 2, z / 2) + at
+    quads = (0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)
+    return P.Mesh(c, [t for a, b, d, e in quads for t in ((a, b, d), (a, d, e))])
+
+
+def test_holds():
+    for name, crate in (("mesh", _crate(2, 1, 2, (0, 0.5, 0))), ("solid", P.Box((2, 1, 2), (0, 0.5, 0)))):
+        w = floor()
+        w.fixed(crate)
+        got = w.hold((1.05, 1.03, 0.3))
+        check(f"a ledge: {name}", got and got[4] > 80 and near(got[2], (1, 1, 0.3), 0.08), got)
+        got = w.hold((1.05, 0.5, 0.3))
+        check(f"a wall's too flat: {name}", got and got[4] == 0 and near(got[3], (1, 0, 0)), got)
+        got = w.hold((0.2, 1.05, 0.3))
+        check(f"so is a table's middle: {name}", got and got[4] == 0 and near(got[3], (0, 1, 0)), got)
+        check(f"nothing there: {name}", w.hold((1.5, 0.5, 0)) is None)
+        got = w.hold((1.04, 0.6, 1.04))
+        check(f"a corner of it: {name}", got and got[4] > 80, got)
+        w.close()
+    w = floor()
+    w.fixed(_can(0.025, 3))
+    w.fixed(_can(0.6, 3), (5, 0, 0))
+    check("a rung", w.hold((0.06, 1.5, 0))[4] > 40)
+    check("not a tank", w.hold((5.65, 1.5, 0))[4] == 0)
+    # the corner of a room: nothing to hold, whichever way in; and a wall with a back to it
+    p = [(0, 0, 0), (3, 0, 0), (3, 0, 3), (0, 0, 3), (0, 3, 0), (0, 3, 3)]
+    w.fixed(P.Mesh(p, [(0, 2, 1), (0, 3, 2), (0, 4, 5), (0, 5, 3)]), (0, 0, 10))
+    for q in ((0.03, 0.05, 11.5), (0.05, 0.03, 11.5)):
+        check("a room's corner", w.hold(q)[4] == 0, w.hold(q))
+    w.fixed(_crate(0.04, 3, 4, (0, 1.5, 0)), (20, 0, 0))
+    check("a thin wall's side", w.hold((20.05, 1.5, 0))[4] == 0, w.hold((20.05, 1.5, 0)))
+    check("and its top", w.hold((20.03, 3.03, 0))[4] > 80)
+    w.close()
+    # quick, in a place with a lot in it
+    w = P.World()
+    w.fixed(grid(300, 300))
+    t = time.perf_counter()
+    for k in range(200):
+        w.hold((k * 0.1, 0.05, 0.03))
+        w.near((k * 0.1, 0.05, 0.03), 0.3)
+    t = (time.perf_counter() - t) / 200 * 1000
+    check("quick", t < 1.0, t)
+    print(f"  a hold and what's near among 180000 triangles: {t:.3f} ms")
+    w.close()
+
+
 def test_fit():
     def box(size, at):
         c = np.array([(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)]) * size + at
@@ -451,10 +507,8 @@ def test_speed():
     w.close()
 
 
-TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
-
-if __name__ == "__main__":
-    for t in parts.chosen(TESTS):
+def main(tests):
+    for t in parts.chosen(tests):
         try:
             t()
             print("done", t.__name__)
@@ -463,3 +517,7 @@ if __name__ == "__main__":
             failures.append(t.__name__)
     print("FAILED: " + ", ".join(failures) if failures else "all passed")
     sys.exit(bool(failures))
+
+
+if __name__ == "__main__":
+    main([v for k, v in list(globals().items()) if k.startswith("test_")])

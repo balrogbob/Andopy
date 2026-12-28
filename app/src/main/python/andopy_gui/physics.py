@@ -86,7 +86,8 @@ def _load():
             ("ap_spring", None, [W, I, D, D, D, D, I]), ("ap_pull", None, [W, I, A, A, D, D]),
             ("ap_value", D, [W, I]), ("ap_strain", D, [W, I]), ("ap_step", I, [W, D, I]),
             ("ap_hits", I, [W, A, I]), ("ap_touching", I, [W, I, A, A, I]),
-            ("ap_ray", I, [W, A, A, D, U, I, A]), ("ap_near", I, [W, A, D, U, A, A, I])):
+            ("ap_ray", I, [W, A, A, D, U, I, A]), ("ap_near", I, [W, A, D, U, A, A, I]),
+            ("ap_hold", I, [W, A, D, D, D, U, A])):
         fn = getattr(lib, name)
         fn.restype, fn.argtypes = res, args
     _lib = lib
@@ -454,6 +455,16 @@ class World:
         p, who, out = _d(p), np.zeros(most, np.int32), np.empty((most, 4))
         n = self._lib.ap_near(self._w, p.ctypes.data, float(far), layers, who.ctypes.data, out.ctypes.data, most)
         return [(self.bodies[i], o[0], o[1:].copy()) for i, o in zip(who[:n].tolist(), out) if i in self.bodies]
+
+    def hold(self, p, far=0.12, span=0.07, sharp=40.0, layers=THINGS):
+        """Something fixed that fingers could close over, near a place: an edge, a ledge, a rung, whatever juts out.
+        (Body, how far, where, the way out of it, how sharp: degrees), sharp 0 if what's there is too flat to hold; or
+        None if nothing's there. span: how much of a thing a hand feels; sharp: how far it must bend in that."""
+        p, out = _d(p), np.empty(8)
+        i = abs(self._lib.ap_hold(self._w, p.ctypes.data, float(far), float(span), math.radians(sharp), layers,
+                                  out.ctypes.data))
+        return (self.bodies[i], out[0], out[1:4].copy(), out[4:7].copy(), math.degrees(out[7])) \
+            if i in self.bodies else None
 
 
 class Body:

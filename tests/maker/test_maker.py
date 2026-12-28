@@ -7109,10 +7109,10 @@ def test_planet_view():
         if h > 1e6:                                    # a ball in the middle: as wide as its angle says
             want = px * math.tan(angle)
             r = np.hypot(*np.meshgrid(np.arange(320) - 159.5, np.arange(240) - 119.5))
-            lit = a.sum(2) > 60
+            lit, bright = a.sum(2) > 60, a.sum(2) > 200                  # (brighter than the stars round it)
             if want < 110:
                 check(f"planet {h:g}: as big as it should be", lit[r < want - 3].mean() > 0.99
-                      and lit[(r > want + 6) & (r < want + 25)].mean() < 0.25, (want, lit[r < want - 3].mean()))
+                      and bright[(r > want + 6) & (r < want + 25)].mean() < 0.25, (want, lit[r < want - 3].mean()))
             check(f"planet {h:g}: bigger", want > was, (want, was))
             was = want
         elif h < 1e5:
@@ -7994,6 +7994,10 @@ def test_gamepad_walk():
         yield from p.tap("rt")
         seen["attack"] = game.mode.cool > 0
         seen["prompt"] = game.keys.prompt("@use", "F")
+        yield from p.tap("a")
+        for _ in range(8):
+            seen["up"] = max(seen.get("up", 0.0), game.player.lift)
+            yield
         yield from p.tap("y")
         seen["bag"] = game.bag_open
         yield from p.tap("b")
@@ -8042,7 +8046,8 @@ def test_gamepad_walk():
     for name, play_ in (("crypt", crypt), ("works", works), ("skirmish", skirmish)):
         harness.pad_run(program(f"pad_{name}.py", PLAY % {"work": WORK, "name": name}), play_, size=(640, 400))
     check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
-          and seen["attack"] and seen["prompt"] == "A", seen)
+          and seen["attack"] and seen["prompt"] == "X", seen)
+    check("gamepad: A jumps", 0.1 < seen["up"] < 1.5, seen)
     check("gamepad: Y is the bag and B shuts it", seen["bag"] and seen["bag_shut"], seen)
     check("gamepad: a talk's answers by the d-pad and A", seen.get("picked") == 2 and seen["talked"], seen)
     check("gamepad: Start goes back to the editor", not seen["game"].running, seen)

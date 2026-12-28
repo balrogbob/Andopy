@@ -99,6 +99,7 @@ class Model:
             a = v if isinstance(v, dict) else v.arrays()
             if len(a["idx"]):
                 self.things[k] = hifi_view.Thing(a)
+                self.things[k].of = v
                 self.weight += len(a["pos"]) * 56 + len(a["idx"]) * 12
         return not self.todo
 

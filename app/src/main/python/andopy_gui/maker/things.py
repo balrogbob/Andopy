@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import physics, procgen, vr
+from andopy_gui import afoot, physics, procgen, vr
 
 __all__ = ["Things", "loose_parts"]
 
@@ -98,6 +98,7 @@ class Things:
     def __init__(self, game):
         self.game, self.world, self.level = game, None, None
         self.loose, self._still, self._foes, self._struck, self._doors = [], None, {}, {}, []
+        self.blocks = None
 
     @property
     def wanted(self):
@@ -131,8 +132,10 @@ class Things:
         loose, static, ground = kept
         if ground is not None:
             w.fixed(physics.Mesh(*ground))
-        else:                                            # a block world: what's underfoot, for now
-            w.fixed(physics.Floor(float(lv.start[0][1])))
+        elif getattr(lv, "voxels", None) is not None:    # a block world: the blocks round you, and its bottom
+            w.fixed(physics.Floor(0.0))
+            self.blocks = afoot.Blocks(w, lv.voxels)
+            self.blocks.step(g.player.pos)
         if static is not None:
             self._still, lv.static = lv.static, static
         self.loose = []
@@ -186,6 +189,7 @@ class Things:
             self.level.static = self._still
         self.world.close()
         self.world, self.level, self.loose, self._still, self._foes = None, None, [], None, {}
+        self.blocks = None
 
     # ------------------------------------------------------------------ playing
     def step(self, dt):
@@ -214,7 +218,9 @@ class Things:
             if it["open"] != was:
                 b.go_to(self.level.movers.matrix(it))
                 self._doors[k] = it, b, it["open"]
-        eye = g.player.pos + np.array((0.0, 1.6, 0.0))
+        if self.blocks is not None:
+            self.blocks.step(g.player.pos)
+        eye = g.player.pos + np.array((0.0, 1.6 + g.player.lift, 0.0))
         w.step(dt, eye)
         for e in g.entities:
             body = e.body
@@ -290,23 +296,30 @@ class Things:
                         g._safe(e.touched, g.player)
             if "grip" not in hand.pressed or side.held is not None:
                 continue
-            best = None
-            for e in g.entities:
-                if e.alive and e.usable:
-                    flat = math.hypot(e.pos[0] - p[0], e.pos[2] - p[2])
-                    far = max(flat - 0.3 * e.scale, abs(p[1] - e.pos[1] - 0.9) - 0.9)
-                    if far < 0.35 and (best is None or far < best[0]):
-                        best = far, e
-            if best is not None:
-                hand.buzz(0.4, 0.03)
-                with g.company.acting(best[1]):
-                    g._safe(best[1].use, g.player)
+            climber = getattr(g.mode, "climber", None)
+            got = self.use_of(side) if climber is None or not climber.held else None
+            if got is None:
                 continue
-            for it in self.level.movers.near(p, 0.6, "lid"):
-                hand.buzz(0.4, 0.03)
-                it["target"] = 0.0 if it["target"] else 1.0
-                g.play("chest_open", 0.6, at=it["pos"])
-                break
+            hand.buzz(0.4, 0.03)
+            if isinstance(got, dict):                    # a lid
+                got["target"] = 0.0 if got["target"] else 1.0
+                g.play("chest_open", 0.6, at=got["pos"])
+            else:
+                with g.company.acting(got):
+                    g._safe(got.use, g.player)
+
+    def use_of(self, side):
+        """What a squeeze of this hand would use, not take: an entity, a lid of the level's, or None."""
+        best, p = None, side.body.p
+        if not side.hand.here:
+            return None
+        for e in self.game.entities:
+            if e.alive and e.usable:
+                flat = math.hypot(e.pos[0] - p[0], e.pos[2] - p[2])
+                far = max(flat - 0.3 * e.scale, abs(p[1] - e.pos[1] - 0.9) - 0.9)
+                if far < 0.35 and (best is None or far < best[0]):
+                    best = far, e
+        return best[1] if best is not None else next(iter(self.level.movers.near(p, 0.6, "lid")), None)
 
     def draw(self, r):
         """The level's loose things (its props draw themselves)."""

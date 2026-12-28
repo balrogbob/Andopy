@@ -124,6 +124,7 @@ class Skyline:
         m = self.store.best(("traffic", kind, 0 if kind in citycars.LAW else paint % 8), much, 3.4)
         if m is None or "body" not in m.things:
             return
+        self.cars.add(len(self.outs))
         self.outs.append((m.things["body"], M))
         hover = kind in citycars.HOVER
         if lights and (dark > 0.1 or hover) and far < 400:
