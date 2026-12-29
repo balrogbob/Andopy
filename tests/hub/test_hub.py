@@ -25,7 +25,7 @@ andopy_pc.setup()
 
 import numpy as np  # noqa: E402
 from andopy_gui import gl, hub, vr  # noqa: E402
-from andopy_gui.hub import assistant, desk, worlds  # noqa: E402
+from andopy_gui.hub import assistant, desk, house, worlds  # noqa: E402
 
 failures = []
 
@@ -410,6 +410,19 @@ def test_the_computer():
         pushed.append(1)
         yield
         check("the program's being written in", h.ui.io.want_text_input)
+        # pushed on and on, off the pad and a little up, it's stopped by the edges of the screen, and only by those
+        was, ends = m(), []
+        for x, z in ((0.0, 0.6), (0.0, -0.6), (0.3, 0.0), (-0.3, 0.0)):
+            for k in range(1, 7):
+                hands.put(1, (was[0] + x * k / 6, was[1] + 0.12, was[2] + z * k / 6), False)
+                yield
+            yield
+            ends.append((*h.desk.at, *h.desk.mouse))
+        W, H = h.desk.wide - 1, h.desk.high - 1
+        check("the arrow gets to every edge without letting go", h.desk.held is not None and ends[0][0] == W and
+              ends[1][0] == 0 and ends[2][1] == 0 and ends[3][1] == H, ends)
+        check("and the mouse stays on the desk, clear of the keys", all(
+            abs(e[2] - house.DESK[0]) < 0.36 and 8 * desk.PITCH + desk.MOUSE[0] < e[3] < 0.8 for e in ends), ends)
         head.squeeze[1] = 0.0
         yield
         yield

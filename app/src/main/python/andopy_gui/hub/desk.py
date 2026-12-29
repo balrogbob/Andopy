@@ -25,7 +25,8 @@ SAT = 1.22
 WIDE, HIGH = 1.04, 0.65                                  # the screen
 TALL = 800                                               # what's on it, in pixels: so high, if there's room for that
 SCREEN = (house.DESK[0] + 0.27, TOP + 0.135 + HIGH / 2, 0.0)
-PITCH, CAP, DEEP = 0.030, 0.0265, 0.006                  # from key to key, a key's width, and how far one goes down
+PITCH, CAP, DEEP = 0.034, 0.0255, 0.006                  # from key to key, a key's top, and how far one goes down
+SLOPE = 0.003                                            # how much wider it is at its foot, on each side
 BOARD = (house.DESK[0] - 0.215, TOP + 0.020)             # the keys' middle (x), and their tops (y)
 ROWS = (("Esc", "`~", "1!", "2@", "3#", "4$", "5%", "6^", "7&", "8*", "9(", "0)", "-_", "=+", ("Back", 2.0)),
         (("Tab", 1.5), *"qwertyuiop", "[{", "]}", ("\\|", 1.5), "Del"),
@@ -39,7 +40,10 @@ CHORDS = {"Undo": "z", "Copy": "c", "Cut": "x", "Paste": "v", "Save": "s"}
 SIGNS = {"Up": "^", "Down": "v", "Left": "<", "Right": ">"}
 MOUSE = (0.034, 0.030, 0.055)                            # half as wide, how high, half as long
 PAD = (0.115, 0.13)                                      # where it goes: so far each way
-MOUSE_AT = (house.DESK[0] - 0.215, 0.42)                 # to begin with (x, z)
+MOUSE_AT = (house.DESK[0] - 0.215, 0.46)                 # to begin with (x, z)
+ROAM = (0.30, 0.055), (0.32, 0.70)                       # where it can be pushed to, off the pad too: so far from the
+                                                         # desk's middle to you, and away; and to the right, from and to
+LIFTED = 0.28                                            # over the desk by this much, a hand has picked it up
 SPEED = 5200.0                                           # pixels to a metre it's pushed
 MOD_CTRL, MOD_SHIFT = imgui.ImGuiMod_Ctrl, imgui.ImGuiMod_Shift
 BODY, DARK = ("composite", (0.10, 0.11, 0.125)), ("composite", (0.045, 0.05, 0.058))
@@ -175,8 +179,10 @@ class Desk:
         """A picture of every key's top, in one: a row of cells for each row of keys."""
         px = 64
         a = np.zeros((5 * px, 16 * px, 4), np.uint8)
-        a[..., :3], a[..., 3] = (30, 33, 38), 255
+        a[..., :3], a[..., 3] = (12, 13, 16), 255            # (their sides; the tops are lighter)
         for k in self.board.keys:
+            y, x = int((2 - k.v / PITCH) * px), round((k.u / PITCH + 8.0 - k.wide / 2) * px)
+            a[y + 2:y + px - 2, x + 2:x + round(k.wide * px) - 2, :3] = 50, 55, 63
             look = (232, 214, 176) if k.signs else (150, 190, 214)
             two = k.signs and not k.name.isalpha() and k.name
             f = fonts.font("rounded", size=17 if two else 25 if len(k.label) == 1 else 15)
@@ -244,11 +250,12 @@ class Desk:
         by, self.held = q - was, (h, q)
         h.busy = h.keeps = True
         h.shape = "open"
-        if q[1] < TOP + 0.10:                            # (lifted, it's put down somewhere else)
+        if q[1] < TOP + LIFTED:                          # (there's no desk to rest a hand on: it needn't be right down)
             self.at[0] = min(self.wide - 1.0, max(0.0, self.at[0] + by[2] * SPEED))
             self.at[1] = min(self.high - 1.0, max(0.0, self.at[1] - by[0] * SPEED))
-        for i, mid in enumerate(MOUSE_AT):
-            self.mouse[i] = min(mid + PAD[i], max(mid - PAD[i], q[i * 2]))
+        # (the arrow goes with the hand to the edges of the screen, whatever stops the mouse)
+        for i, (low, high) in enumerate(((house.DESK[0] - ROAM[0][0], house.DESK[0] + ROAM[0][1]), ROAM[1])):
+            self.mouse[i] = min(high, max(low, q[i * 2]))
         io.add_mouse_source_event(imgui.MouseSource.mouse)
         io.add_mouse_pos_event(w + self.at[0], self.at[1])
         click = "trigger" in h.held
@@ -306,11 +313,11 @@ class Desk:
             y = -DEEP if n in down or waits else 0.0
             w, d = k.wide * PITCH / 2 - (PITCH - CAP) / 2, CAP / 2
             us, vs = (k.u / PITCH + 8.0) / 16.0, 0.5 + k.v / PITCH / 5.0
-            du, dv = k.wide / 32.0 * 0.96, 0.096
+            du, dv = k.wide / 32.0, 0.1
             top = [(k.v + d * a, y, k.u + w * b) for a, b in ring]
-            foot = [(k.v + (d + 0.001) * a, -0.009, k.u + (w + 0.001) * b) for a, b in ring]
-            faces = [(top, [(us + du * b, vs + dv * a) for a, b in ring])]
-            faces += [((top[i], top[(i + 1) % 4], foot[(i + 1) % 4], foot[i]), [(us - du * 0.93, vs + dv * 0.93)] * 4)
+            foot = [(k.v + (d + SLOPE) * a, -0.009, k.u + (w + SLOPE) * b) for a, b in ring]
+            faces = [(top, [(us + (du - 0.0022) * b, vs + (dv - 0.007) * a) for a, b in ring])]
+            faces += [((top[i], top[(i + 1) % 4], foot[(i + 1) % 4], foot[i]), [(us - du, vs + dv)] * 4)
                       for i in range(4)]
             for q, t in faces:
                 at = len(pos)
