@@ -56,7 +56,7 @@ class Purse:
 class Game:
     """One of them. Its own space: the middle of its front on the floor at 0, you at +z looking to -z."""
     NAME, HOW, HAND = "", "", ""                         # its sign; what to do with A; and by hand
-    WIDE = 0.6                                           # how far to its side you may stand
+    WIDE, DEEP = 0.6, 1.15                               # how far to its side you may stand, and before it
     SIGN, BOARD = None, (0.9, 0.2)                       # where its sign is (a matrix), how wide and high
     SLOT = (-0.25, 0.42, 0.012)                          # where the tickets come out
 
@@ -110,7 +110,7 @@ class Game:
     def at(self, eye, ahead):
         """Whether somebody's standing at it, looking at it."""
         x, _, z = self.own(eye)
-        return abs(x) < self.WIDE and -0.25 < z < 1.15 and float((self.back[:3, :3] @ ahead)[2]) < -0.55
+        return abs(x) < self.WIDE and -0.25 < z < self.DEEP and float((self.back[:3, :3] @ ahead)[2]) < -0.55
 
     def swing(self, me, dt, most=1.1):
         """A held: how strong it'll be goes up and down, 0 to 1. What it was, when it's let go; else None."""
@@ -1382,7 +1382,10 @@ class Midway:
 
     def __init__(self, hall):
         hall.labels = getattr(hall, "labels", [])
+        from andopy_gui.hub import counter
         self.games = [kind(hall, x, 0.0, z, yaw) for kind, x, z, yaw in self.WHERE]
+        self.counter = counter.Counter(hall, 14.60, 0.0, -6.10, 180)        # where the tickets go
+        self.games.append(self.counter)
         self.labels, self.near, self.me, self.purse, self.time = hall.labels, None, None, None, 0.0
 
     def make(self, world, sound, purse=None):
@@ -1396,7 +1399,7 @@ class Midway:
             q.paint()
         self.ribbon, self.meter, self.dial = T.ribbon(), T.meter(), T.dial()
         self.bunches, self._drawn, self._turn = [T.Bunch() for _ in self.games], -1.0, 0
-        self.signs = T.Signs()
+        self.signs = self.counter.signs = T.Signs()
 
     busy = property(lambda self: self.near is not None and getattr(self.near, "busy", False),
                     doc="Whether the game you're at has your stick.")

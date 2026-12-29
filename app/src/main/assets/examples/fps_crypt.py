@@ -16,7 +16,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, prizes, procgen, rumble, saves, scene, touch
 from andopy_gui import hud as hudkit
 from andopy_gui import posture, wayback
 import andopy_texel as tx
@@ -513,16 +513,38 @@ def step(dt):
     s["hit_t"] = max(0.0, s["hit_t"] - dt)
     ex, ey = s["d"].exit
     if math.hypot(s["pos"][0] - (ex + 0.5) * C, s["pos"][2] - (ey + 0.5) * C) < 0.9:
-        s["state"] = "down"
-        procgen.play("level_up", 0.8)
-        CUPS.unlock("down")
-        CUPS.best("gold", s["gold"])
-        if not s.get("scratched"):
-            CUPS.unlock("whole")
+        down()
     if s["hp"] <= 0:
-        s["state"] = "dead"
-        procgen.play("death_cry", 0.9, 0.8)
-        rumble.play("fail")
+        prizes.death(fallen, risen)
+
+
+def down():
+    s = game
+    s["state"] = "down"
+    procgen.play("level_up", 0.8)
+    CUPS.unlock("down")
+    CUPS.best("gold", s["gold"])
+    if not s.get("scratched"):
+        CUPS.unlock("whole")
+
+
+def fallen():
+    game["state"] = "dead"
+    procgen.play("death_cry", 0.9, 0.8)
+    rumble.play("fail")
+
+
+def risen():
+    game["hp"] = 100                             # (bought back with a nickel: andopy_gui.prizes)
+
+
+def cube():
+    # what the rainbow cube does: this floor's done
+    pause.close()
+    down()
+
+
+prizes.levels(lambda: cube if game["state"] == "play" else None)
 
 
 def hurt(amount, text, source=None):

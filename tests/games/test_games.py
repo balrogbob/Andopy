@@ -14594,6 +14594,239 @@ def test_voyage_radar():
     check("voyage: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
 
 
+def test_prizes():
+    """The fun hall's nickel and rainbow cube (andopy_gui.prizes): what's kept, and what a death and a level ask."""
+    from andopy_gui import prizes
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "new", "hub_prizes.json")
+        a, b = prizes.Shelf(path), prizes.Shelf(path)
+        check("prizes: nothing at first", (a.nickels, a.cube, a.toys) == (0, 0, {}) and not a.spend("nickel"))
+        check("prizes: won, and there for the next game", a.win("nickel") and a.win("cube") and a.win("duck")
+              and (b.read().nickels, b.cube, b.toys) == (1, 27, {"duck": 1}))
+        check("prizes: spent in one, gone in the other", b.spend("nickel") and not a.spend("nickel"))
+        check("prizes: 27 levels, and then no more", all(a.spend("cube") for _ in range(27)) and not a.spend("cube"))
+        with open(path, "w") as f:
+            f.write('{"nickels": "many"')
+        check("prizes: a spoilt file is no prizes", a.read().nickels == 0)
+        check("prizes: 27 little cubes, the hidden one last", len(set(prizes.ORDER)) == 27
+              and prizes.ORDER[-1] == (0, 0, 0) and prizes.LEFT(1) == ((0, 0, 0), ) and len(prizes.LEFT(27)) == 27)
+        real, prizes._shelf = prizes._shelf, a
+        try:
+            said = []
+            die, live = lambda: said.append("die"), lambda: said.append("live")
+            check("prizes: no nickel, no question", not prizes.death(die, live) and said == ["die"])
+            a.win("nickel")
+            check("prizes: not with friends", not prizes.death(die, live, True) and a.read().nickels == 1)
+            check("prizes: asked once, however often it's said", prizes.death(die, live) and prizes.death(die, live)
+                  and prizes.frozen() and len(said) == 2)
+            prizes.answer(False)
+            check("prizes: no keeps it", said[2:] == ["die"] and a.read().nickels == 1 and not prizes.frozen())
+            prizes.death(die, live)
+            prizes.answer(True)
+            check("prizes: yes spends it", said[3:] == ["live"] and a.read().nickels == 0)
+            prizes.levels(lambda: die)
+            check("prizes: no cube, no clearing", not prizes.use_cube() and prizes.clears() is None)
+            a.win("cube")
+            check("prizes: one little cube for a level", prizes.use_cube() and a.read().cube == 26 and len(said) == 5)
+            prizes.levels(lambda: None)
+            check("prizes: nothing to clear, nothing spent", not prizes.use_cube() and a.read().cube == 26)
+        finally:
+            prizes._shelf = real
+            prizes.levels(None)
+
+
+def _prized(example, begin, kill, alive, cleared=None):
+    """A game of examples with two nickels and a whole cube: killed and bought back, killed and let go, and (cleared)
+    a level cleared from the pause. begin(g): a generator, till it's played."""
+    from andopy_gui import prizes
+    seen, name = {}, example.split(".")[0]
+
+    def drive(view, g):
+        shelf = prizes.shelf()
+        shelf.win("nickel")
+        shelf.nickels, shelf.cube, shelf.toys = 2, 27, {}
+        shelf.keep()
+        yield from begin(g)
+        for _ in range(3):
+            yield
+        if cleared is not None:
+            prizes.playing = False
+            clear = prizes.clears()
+            seen["offered"] = clear is not None
+            seen["used"] = prizes.use_cube(), shelf.read().cube
+            for _ in range(3):
+                yield
+            seen["cleared"] = cleared(g)
+            yield from begin(g)
+            for _ in range(3):
+                yield
+        for say in (True, False):
+            kill(g)
+            for _ in range(200):
+                yield
+                if prizes.asking():
+                    break
+            seen["asked", say] = prizes.asking()
+            for _ in range(24):                          # (nothing goes on meanwhile, and nothing's fired at)
+                yield
+            prizes.answer(say)
+            for _ in range(4):
+                yield
+            seen["alive", say] = alive(g)
+        seen["left"] = shelf.read().nickels
+
+    random.seed(3)
+    harness.run(example, frames=4000, drive=drive)
+    prizes.levels(None)
+    check(f"{name}: the end of it asks for the nickel", seen["asked", True] and seen["asked", False], seen)
+    check(f"{name}: yes, and you're up again", seen["alive", True], seen)
+    check(f"{name}: no, and it's over, the nickel kept", not seen["alive", False] and seen["left"] == 1, seen)
+    if cleared is not None:
+        check(f"{name}: the cube clears a level", seen["offered"] and seen["used"] == (True, 26) and seen["cleared"],
+              seen)
+
+
+def _state(*which):
+    return lambda g: g["game"]["state"] in which
+
+
+def _prize_ready(call):
+    def begin(g):
+        call(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                return
+    return begin
+
+
+def test_prizes_crypts():
+    """The nickel and the cube in Crypt Crawler and the Ashen Spiral."""
+    def crypt(g):
+        for old in ("loader", "ward"):
+            g["game"].pop(old, None)
+        g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, hard=1, gold=0)
+    _prized("fps_crypt.py", _prize_ready(crypt),
+            lambda g: g["game"].update(hp=0), _state("play"), _state("down"))
+
+    def hit(g):
+        g["run"].update(hp=1, second=0)
+        g["prizes"].death(g["fallen"], g["risen"])
+    _prized("ashen_spiral.py", _prize_ready(lambda g: g["start_run"]()), hit, _state("play"),
+            lambda g: g["game"]["state"] != "play" or g["run"].get("offer") is not None)
+
+
+def test_prizes_outdoors():
+    """The nickel in Cinderhill Vigil, Blockhaven and Thornbury."""
+    _prized("cinderhill_vigil.py", _prize_ready(lambda g: g["begin"](3)), lambda g: g["game"].update(embers=0),
+            _state("play"))
+    _prized("voxel_survival.py", _prize_ready(lambda g: g["game"].update(
+        state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))),
+        lambda g: g["hurt"](99, "You fell"), _state("play"))
+
+    def village(g):
+        while not g["game"].get("loader") or not g["game"]["loader"].done:
+            yield
+        g["new_game"]("knight")
+        while g["game"].get("state") != "play" or "mode" not in g["game"]:
+            yield
+        yield
+    _prized("rpg_village.py", village, lambda g: g["game"].update(hp=0, gold=100), lambda g: g["game"]["gold"] == 100)
+
+
+def test_prizes_side_on():
+    """The nickel and the cube in Mossmere Leap and Emberwing Sortie."""
+    def leap(g):
+        game = g["game"]
+        game.seed, game.movers = 4, False
+        game.start(0)
+        for _ in range(1500):
+            yield
+            if game.state == "play":
+                return
+
+    def fall(g):
+        game = g["game"]
+        game.lives = 0
+        game.lose_life()
+    _prized("mossmere_leap.py", leap, fall, lambda g: g["game"].state == "play" and g["game"].hearts > 0,
+            lambda g: g["game"].state == "clear")
+
+    def fly(g):
+        from procibattle import shooter
+        game = g["game"]
+        game.start(shooter.Run(4))
+        for _ in range(1500):
+            yield
+            if game.state == "play":
+                return
+
+    def lose(g):
+        run = g["game"].run
+        run.lives, run.player.safe, run.shield = 1, 0.0, 0
+        run._struck()
+    _prized("emberwing_sortie.py", fly, lose, lambda g: g["game"].run.state == "play" and g["game"].run.lives > 0,
+            lambda g: g["game"].run.state == "clear")
+
+
+def test_prizes_cabinets():
+    """The nickel and the cube on the arcade cabinets, asked on the cabinet's own screen."""
+    from andopy_gui import prizes
+    def pressed(view, b, sym):
+        harness.key(view, sym, "down")
+        for _ in range(3):
+            yield
+        harness.key(view, sym, "up")
+        for _ in range(14):
+            yield
+
+    for name in ("mothfall", "hailguard", "ropewalk_rumble"):
+        seen = {}
+
+        def play(view, g, seen=seen):
+            b, shelf = g["board"], prizes.shelf()
+            shelf.win("nickel")
+            shelf.nickels, shelf.cube = 2, 27
+            shelf.keep()
+            while b.state == "loading":
+                yield
+            for _ in range(14):
+                yield
+            harness.key(view, "Return")
+            for _ in range(30):
+                yield
+                if b.state == "play":
+                    break
+
+            def at():
+                return next((getattr(b.game, k) for k in ("night", "storm", "stage") if hasattr(b.game, k)), b.state)
+            was = at()
+            for _ in range(20):
+                yield
+            yield from pressed(view, b, "Return")
+            seen["paused"] = b.state
+            yield from pressed(view, b, "c")
+            for _ in range(5):
+                yield
+            seen["cleared"] = b.state, at() - was, shelf.read().cube
+            for say, k in ((True, "z"), (False, "x")):
+                b.game.over = True
+                for _ in range(45):
+                    yield
+                seen["asked", say] = b.state
+                yield from pressed(view, b, k)
+                for _ in range(8):
+                    yield
+                seen["said", say] = b.state, b.game.over, shelf.read().nickels
+
+        harness.run(name + ".py", frames=1500, size=(480, 360), drive=play)
+        check(f"{name}: the cube clears its level", seen["cleared"] == ("play", 1, 26), seen)
+        check(f"{name}: the nickel gives one more go", seen["asked", True] == "coin"
+              and seen["said", True] == ("play", False, 1), seen)
+        check(f"{name}: or it's over, and the nickel's kept", seen["asked", False] == "coin"
+              and seen["said", False][0] in ("scores", "letters") and seen["said", False][2] == 1, seen)
+
+
 def main():
     tests = parts.chosen([v for k, v in sorted(globals().items()) if k.startswith("test_")])
     for t in tests:

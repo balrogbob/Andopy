@@ -26,7 +26,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, posture, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble, saves
+from andopy_gui import scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -439,15 +440,29 @@ def hurt(amount, why):
     rumble.play("hurt")
     if s["hp"] <= 0:
         s["hp"] = 0
-        s["state"] = "dead"
-        s["why"] = why
         s["bag"], s["trade"] = False, None
-        sound("death_cry", 0.9, 0.9)
-        rumble.play("fail")
-        for i, slot in enumerate(s["inv"]):
-            if slot:
-                drop(slot[0], slot[1], s["pos"] + (0, 1, 0), 3.0)
-                s["inv"][i] = None
+        prizes.death(lambda: die(why), risen)
+
+
+def risen():
+    # bought back with a nickel (andopy_gui.prizes); out of the void, too
+    s = game
+    s["hp"] = 20
+    if s["pos"][1] < 0:
+        s["pos"] = np.array(s["spawn"], np.float32)
+        s["vel"] = np.zeros(3, np.float32)
+
+
+def die(why):
+    s = game
+    s["state"] = "dead"
+    s["why"] = why
+    sound("death_cry", 0.9, 0.9)
+    rumble.play("fail")
+    for i, slot in enumerate(s["inv"]):
+        if slot:
+            drop(slot[0], slot[1], s["pos"] + (0, 1, 0), 3.0)
+            s["inv"][i] = None
 
 
 def eye():

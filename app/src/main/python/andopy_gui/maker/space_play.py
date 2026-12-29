@@ -49,7 +49,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, pausing, procgen, rumble, saves, scene, talk
+from andopy_gui import awards, controls, imgui, pausing, prizes, procgen, rumble, saves, scene, talk
 from procibattle import shields
 from andopy_gui.maker import runtime, saving
 from andopy_gui.maker import ships as ships_mod
@@ -665,6 +665,14 @@ class Flight(awards.Host):
         for s in self.struck:
             self.bubbles.draw(r, s.bubble, procgen.yaw_matrix(*s.pos, s.yaw))
 
+    def _lost(self, ship):
+        self.state = "dead"
+        self.result = f"{ship.name} is lost."
+
+    @staticmethod
+    def _spared(ship):
+        ship.alive, ship.hull, ship.shield = True, ship.max_hull, ship.max_shield
+
     def destroyed(self, ship, by):
         if ship.team == "player" and ship is not self.craft:       # the parked carrier, or a drone
             if self.carrier is not None and ship is self.carrier.craft:
@@ -680,8 +688,7 @@ class Flight(awards.Host):
         if near < 260.0:
             self.rumble("explosion", 1.0 - 0.8 * near / 260.0)
         if ship is self.craft:
-            self.state = "dead"
-            self.result = f"{ship.name} is lost."
+            prizes.death(lambda: self._lost(ship), lambda: self._spared(ship), self.editor)
             return
         if self.target is ship:
             self.target = None

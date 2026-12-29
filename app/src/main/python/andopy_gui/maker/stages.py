@@ -28,7 +28,7 @@ true while they do. Nothing is saved then, there's no pause, and the host choose
 import math
 import random
 
-from andopy_gui import awards, imgui, procgen, rumble, saves, scene, touch
+from andopy_gui import awards, imgui, prizes, procgen, rumble, saves, scene, touch
 from andopy_gui.maker import runtime, saving, together
 
 
@@ -73,6 +73,8 @@ class Stages(awards.Host):
         self.loader, self._resumed, self.frame_, self._top = None, None, None, 0.0
         self.luck = random.Random()             # for scripts: with friends, everybody has the same luck
         self._mine = []                         # what this game put on the touch layer
+        if not editor:
+            prizes.levels(self.clears)
         self.slot = None if editor else saving.slot_for(project)
         self.cups = saving.awards_for(project, editor)
         self.auto = saves.Auto()
@@ -234,6 +236,21 @@ class Stages(awards.Host):
     def opening(self, spec, otherwise):
         """A stage's opening words (the game's, on the first), else these."""
         self.say(spec.get("intro") or (self.st.get("intro") if self.index == 0 else "") or otherwise, 7.0)
+
+    def clears(self):
+        """What the rainbow cube (andopy_gui.prizes) would do: this stage is won, if there's one being played."""
+        if self.state != "play" or self.over or self.together:
+            return None
+        return self._cube
+
+    def _cube(self):
+        self.menu_open = self.paused = False
+        self.won(1)
+        if self.index + 1 < len(self.list()):
+            self.save()
+            self.go(self.index + 1)
+        else:
+            self.leave()
 
     def won(self, stars):
         """The stage is won with 1 to 3 stars: kept if it's the best, and the end if it was the last."""

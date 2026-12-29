@@ -204,6 +204,24 @@ class Run:
 
     # -- you
 
+    ask = staticmethod(lambda die, live: die())     # the last ship's gone: a game may put a way to go on here
+
+    def _fallen(self):
+        self.state = "over"
+        self.events.append(("over",))
+
+    def _spared(self):
+        self.lives = 1                                              # (and it flies in as any new one does)
+
+    def clear_stage(self):
+        """The stage is won, whatever's left of it."""
+        for other in self.foes:
+            other.gone = True
+        self._clear_orbs()
+        last = self.mode == "campaign" and self.stage == len(STAGES) - 1
+        self.state = "won" if last else "clear"
+        self.events.append(("won",) if last else ("clear", self.theme))
+
     def _fly(self, dt, move, focus, nudge):
         p = self.player
         p.safe, p.bombing = max(0.0, p.safe - dt), max(0.0, p.bombing - dt)
@@ -211,8 +229,8 @@ class Run:
             p.dead -= dt
             if p.dead <= 0:
                 if self.lives <= 0:
-                    self.state = "over"
-                    self.events.append(("over",))
+                    p.dead = 1e-3                                   # (till it's been said which)
+                    self.ask(self._fallen, self._spared)
                     return
                 p.x, p.z, p.safe = 0.0, -HALF_L - 3.0, 3.0
             return
@@ -629,13 +647,8 @@ class Run:
         self._gain(f.score, f.x, f.z)
         if f is self.boss:
             self.events.append(("bossdown", f.kind, f.x, f.z))
-            self._clear_orbs()
             self.score += 5000 * self.bombs + 10_000 * self.lives
-            for other in self.foes:
-                other.gone = True
-            last = self.mode == "campaign" and self.stage == len(STAGES) - 1
-            self.state = "won" if last else "clear"
-            self.events.append(("won",) if last else ("clear", self.theme))
+            self.clear_stage()
             return
         self.events.append(("kill", f.kind, f.x, f.z, f.score))
         self.items.append(Thing(f.x, f.z, kind="score_gem", vx=0.0, vz=0.0, t=0.0, near=False))

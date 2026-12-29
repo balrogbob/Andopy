@@ -372,10 +372,21 @@ class Battle:
         if self.hull <= 0:
             self.hull, self.down_t = 0.0, 0.01
             self.falls += 1
-            last = self.lives is not None and self.falls > self.lives
-            self.event("down", last=last)
-            if last:
-                self.over = "lost"
+            if self.lives is not None and self.falls > self.lives:
+                self.ask(self._fallen, self._spared)
+            else:
+                self.event("down", last=False)
+
+    ask = staticmethod(lambda die, live: die())          # the last of it: andopy_gui.prizes.death may be put here
+
+    def _fallen(self):
+        self.event("down", last=True)
+        self.over = "lost"
+
+    def _spared(self):
+        """The crew get it up once more."""
+        self.falls -= 1
+        self.event("down", last=False)
 
     # -- each frame
     def step(self, dt, ahead=0.0, turn=0.0, fire=False, salvo=False, stomp=False):

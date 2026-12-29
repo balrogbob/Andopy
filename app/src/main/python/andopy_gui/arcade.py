@@ -14,6 +14,8 @@
     board.sounds({"zap": arcade.tone(900, 200, 0.12), "bang": arcade.crash(0.4)})
     board.play_forever()
 
+(Go is a Game to build your own on: the goes that are left, what was won and where, and bits that fly.)
+
 The board does the rest: the title, a go played by the bot, the scores, starting, pausing, three letters for a good
 score, and keeping it. The stick is the arrow keys or W A S D, a gamepad's, or a thumb; the buttons are Z X C (or
 Space), A B X, or on the glass. In the hub's game room it's a cabinet's own stick and buttons (andopy_gui.cabinet).
@@ -28,10 +30,10 @@ import time
 
 import numpy as np
 
-from andopy_gui import controls, gl, imgui, procgen, saves, scene, touch
+from andopy_gui import controls, gl, imgui, prizes, procgen, saves, scene, touch
 from andopy_gui.gl import gles as g
 
-__all__ = ["Board", "paint", "flipped", "figure", "tone", "crash", "tune", "mixed", "RATE"]
+__all__ = ["Board", "Go", "paint", "flipped", "figure", "facets", "tone", "crash", "tune", "mixed", "RATE"]
 
 RATE = 22050
 STEP = 1 / 60
@@ -63,7 +65,8 @@ def figure(variant, seed=0, clip="walk", high=64, kit="characters/everyday", tea
            turn=295.0):
     """One of procibattle's people in one of their clips (figure.CLIPS), as pictures for Board.pictures(): each stands
     with its feet on the point it's put at, and faces right (sprite(flip=True): left). high: pixels, for somebody of
-    1.75 metres. They're kept from one run to the next: it takes a twentieth of a second to draw one."""
+    1.75 metres. They're kept from one run to the next: it takes a twentieth of a second to draw one. An animal's kit
+    (creatures/beast, mountain/animal, ...) does too, with beast.CLIPS."""
     import hashlib
     import json
     import os
@@ -76,13 +79,13 @@ def figure(variant, seed=0, clip="walk", high=64, kit="characters/everyday", tea
         with open(path + ".json", encoding="utf-8") as f:
             spots = json.load(f)
     except (OSError, ValueError):
+        from procibattle import beast, registry, texgen, views
         from procibattle import figure as people
-        from procibattle import registry, texgen, views
-        asset = registry.get(kit)
-        m = asset.build(variant, seed, style="stylized")
+        asset, person = registry.get(kit), kit.startswith("characters/")
+        m = asset.build(variant, seed, **({"style": "stylized"} if person else {}))
         atlas = texgen.atlas_image(colours, team, 64, layout=asset.layout)
-        img, info = views.sheet(people.clips(m, [clip]), atlas, "side", high / 1.75, supersample=2,
-                                directions=[("e", turn)])
+        img, info = views.sheet((people if person else beast).clips(m, [clip]), atlas, "side", high / 1.75,
+                                supersample=2, directions=[("e", turn)])
         (w, h), (ax, ay) = info["cell"], info["anchor"]
         cut, spots = [], []
         for i in range(info["rows"]):                    # (as small as each can be)
@@ -107,6 +110,79 @@ def figure(variant, seed=0, clip="walk", high=64, kit="characters/everyday", tea
         out.append((sheet[:h, x:x + w], ax, ay))
         x += w
     return out
+
+
+def facets(variant, seed=0, clips=("idle",), kit="characters/everyday", team="blue", colours="woodland"):
+    """One of procibattle's people boiled down to a few hundred flat facets, as they were in the first games with
+    depth, for you to turn and to draw with Board.facets(): (the colour of each, 0 to 1; {clip: (its frames, each four
+    corners of every facet in metres; how many frames a second)}). They look along +z, and up is +y."""
+    from procibattle import figure as people
+    from procibattle import atlas, registry, texgen
+    asset = registry.get(kit)
+    m = asset.build(variant, seed, style="stylized")
+    lay = atlas.layout(m)
+    sheet = np.asarray(texgen.atlas_image(colours, team, 32, layout=asset.layout), np.float32)[..., :3] / 255
+    parts, hues = [], []
+    for name, part in m.parts.items():
+        if not part.mesh.tris or "/" in name and not name.startswith(("headwear", "hair")):      # (nothing held)
+            continue
+        q, hue = _boiled(part.mesh.tris, sheet, lay, 8 if name in ("head", "chest", "hips", "spine") else 5,
+                         5 if name == "head" else 3)
+        parts.append((name, q))
+        hues.append(hue)
+    out = {}
+    for clip, made in people.clips(m, list(clips)).items():
+        poses = []
+        for f in made["models"]:
+            at = {name: np.asarray(f.world_matrix(name), np.float32) for name, _ in parts}
+            poses.append(np.concatenate([q @ at[name][:3, :3].T + at[name][:3, 3] for name, q in parts]))
+        out[clip] = np.asarray(poses, np.float32), made["fps"]
+    return np.concatenate(hues).astype(np.float32), out
+
+
+def _boiled(tris, sheet, layout, sides, rings):
+    """Some triangles as a tube with that many sides and rings, round whichever way they're longest: its facets'
+    corners, and their colours from what was nearest."""
+    p = np.array([t[:3] for t in tris], np.float32)
+    h, w = sheet.shape[:2]
+    uv = np.array([layout.to_atlas(t[6], *np.mean(t[3:6], axis=0)) for t in tris], np.float32)
+    hue = sheet[np.clip((uv[:, 1] * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * w).astype(int), 0, w - 1)]
+    points = p.reshape(-1, 3)
+    low, high = points.min(0), points.max(0)
+    long = int(np.argmax((high - low) * (1.0, 1.15, 1.0)))
+    a, c = [(1, 2), (2, 0), (0, 1)][long]
+    # (more points, along the edges, so that every ring has some)
+    more = np.concatenate([p + (np.roll(p, 1, 1) - p) * k for k in (0.0, 0.25, 0.5, 0.75)]).reshape(-1, 3)
+    size = high[long] - low[long]
+    levels = np.linspace(low[long], high[long], rings)
+    turns = (np.arange(sides) + 0.5) / sides * math.tau
+    way = np.stack((np.cos(turns), np.sin(turns)), 1)
+    ring = []
+    for i, y in enumerate(levels):
+        near = more[np.abs(more[:, long] - y) <= size / (rings - 1) * (0.55 if 0 < i < rings - 1 else 0.3)]
+        near = near if len(near) > 3 else more
+        mid = (near.min(0) + near.max(0))[[a, c]] / 2
+        flat = near[:, [a, c]] - mid
+        out = np.maximum((flat @ way.T).max(0), 0.004) * (1.0 if 0 < i < rings - 1 else 0.86)
+        q = np.empty((sides, 3), np.float32)
+        q[:, long] = y
+        q[:, [a, c]] = mid + way * out[:, None]
+        ring.append(q)
+    quads = []
+    for r, s in zip(ring, ring[1:]):
+        for i in range(sides):
+            k = (i + 1) % sides
+            quads.append((r[i], r[k], s[k], s[i]))
+    for r, turned in ((ring[0], True), (ring[-1], False)):
+        r = r[::-1] if turned else r
+        for i in range(1, sides - 1, 2):
+            quads.append((r[0], r[i], r[i + 1], r[min(i + 2, sides - 1)]))
+    quads = np.array(quads, np.float32)
+    mids, at = quads.mean(1), p.mean(1)
+    area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) + 1e-7
+    d = ((mids[:, None] - at[None]) ** 2).sum(2)
+    weigh = area[None] * np.exp(-d / (0.16 * max(size, 0.05) / rings) ** 2 / 2) + 1e-12 * (d == d.min(1)[:, None])
+    return quads, (weigh @ hue) / weigh.sum(1)[:, None]
 
 
 def _wave(kind, turn, duty):
@@ -215,6 +291,74 @@ void main() {
     frag = vec4((c * row + near * near * 0.035) * (1.06 - 0.45 * dot(e, e)), 1.0);
 }
 """
+
+
+class Go:
+    """What one go at most of these games keeps, to build your own on: the score, the goes that are left and the next
+    one for points, what was won written where it was won (words), and what flies about (bits). In step(): if
+    self.tick(dt): return. In draw(): self.over_all() last."""
+    GOES, MORE, AGAIN, END = 3, 20000, 30000, "GAME OVER"
+
+    def __init__(self, b):
+        self.board, self.rng = b, random.Random(4 if b.state == "demo" else None)
+        self.score, self.over, self.goes, self.more = 0, False, self.GOES, self.MORE
+        self.words, self.bits, self.ended = [], [], 0.0
+
+    def tick(self, dt):
+        """Moves the words and the bits. True when it's all over, and there's nothing else to do."""
+        for q in self.bits:
+            q[0], q[1], q[3], q[4] = q[0] + q[2] * dt, q[1] + q[3] * dt, q[3] + q[6] * dt, q[4] - dt
+        self.bits = [q for q in self.bits if q[4] > 0]
+        for q in self.words:
+            q[1], q[3] = q[1] - 12 * dt, q[3] - dt
+        self.words = [q for q in self.words if q[3] > 0]
+        if self.ended:
+            self.ended += dt
+            self.over = self.ended > 2.6
+        return bool(self.ended)
+
+    def won(self, n, x, y, colour=(1.0, 0.95, 0.7)):
+        self.score += n
+        self.words.append([x, y, str(n), 0.9, colour])
+        if self.score >= self.more:
+            self.more += self.AGAIN
+            self.goes += 1
+            self.words.append([self.board.size[0] / 2, 112, "ANOTHER GO", 1.8, (1.0, 0.9, 0.5)])
+            self.board.play("more")
+
+    def burst(self, x, y, hues, many=16, fast=80, falls=90):
+        """Bits, from there, in those colours."""
+        for i in range(many):
+            a, v = self.rng.uniform(0, math.tau), self.rng.uniform(fast * 0.2, fast)
+            self.bits.append([x, y, math.cos(a) * v, math.sin(a) * v - falls * 0.2, self.rng.uniform(0.25, 0.9),
+                              hues[i % len(hues)], falls])
+
+    def spent(self):
+        """One go gone. True when it was the last."""
+        self.goes -= 1
+        if self.goes <= 0:
+            self.ended = 0.001
+            self.board.music()
+            self.board.play("end")
+        return self.goes <= 0
+
+    def bought(self):
+        """For revive(): one more, bought with a nickel (andopy_gui.prizes)."""
+        self.goes, self.over, self.ended = 1, False, 0.0
+
+    def over_all(self, right=None, big=None):
+        """The bits, the words, the score; what's at the top on the right, and in big letters across the middle."""
+        b, (w, _) = self.board, self.board.size
+        for x, y, _, _, t, c, _ in self.bits:
+            b.rect(round(x), round(y), 2 if t > 0.3 else 1, 2, (*c, min(1.0, t * 3)))
+        for x, y, text, t, c in self.words:
+            b.text(min(w - 18, max(18, x)), y, text, (*c, min(1.0, t * 3)), at="middle")
+        b.text(6, 4, f"{self.score:,}")
+        if right:
+            b.text(w - 6, 4, right, (0.78, 0.80, 0.95), at="right")
+        if self.ended or big:
+            b.text(w / 2, 108, self.END if self.ended else big, (1.0, 0.7, 0.6) if self.ended else (1.0, 0.9, 0.5), 2,
+                   "middle")
 
 
 class Board:
@@ -339,6 +483,18 @@ class Board:
         c = colour if len(colour) == 4 else (*colour, 1.0)
         (ax, ay), (bx, by), (cx, cy), (dx, dy) = corners
         self._quads += (ax, ay, u0, v0, *c, bx, by, u1, v0, *c, cx, cy, u1, v1, *c, dx, dy, u0, v1, *c)
+
+    def facets(self, corners, colours):
+        """Many flat pieces at once: (n, 4, 2) where their corners are, and (n, 3) or (n, 4) their colours, 0 to 1.
+        What comes later is in front. (facets(), the function, makes people of them.)"""
+        if self._texture is None:
+            self._pack()
+        n = len(corners)
+        if n:
+            a = np.empty((n, 4, 8), np.float32)
+            a[..., :2], a[..., 2:4], a[..., 7] = corners, self._white, 1.0
+            a[..., 4:4 + colours.shape[1]] = colours[:, None]
+            self._quads.extend(a.ravel().tolist())
 
     def sprite(self, name, x, y, frame=0, flip=False, colour=(1, 1, 1, 1), grow=1.0, turn=0.0, foot=False, wide=None):
         """A picture with its middle at (x, y), or with foot=True its foot's middle. grow: how much bigger (wide:
@@ -582,21 +738,43 @@ class Board:
                 self._go("paused")
                 return
             self.game.step(STEP)
-            if self.game.over:
-                self.music()
-                if self.game.score > 0 and (len(self.best) < KEPT or self.game.score > self.best[-1][0]):
-                    self.at = 0
-                    self._go("letters")
+            if self.game.over and hasattr(self.game, "revive") and prizes.shelf().read().nickels:
+                self._go("coin")
+            elif self.game.over:
+                self._finished()
+        elif s == "coin":
+            if self.since > 0.6 and self.pressed & {"a", "b"}:
+                if "a" in self.pressed and prizes.shelf().spend("nickel"):
+                    self._chirp()
+                    self.game.revive()
+                    self._go("play")
                 else:
-                    self._go("scores")
+                    self._finished()
         elif s == "paused":
             if "start" in self.pressed or "a" in self.pressed:
+                self._go("play")
+            elif "x" in self.pressed and self._cube() and prizes.shelf().spend("cube"):
+                self._chirp()
+                self.game.skip()
                 self._go("play")
             elif "b" in self.pressed:
                 self.music()
                 self._go("title")
         elif s == "letters":
             self._initials()
+
+    def _cube(self):
+        """How many of the rainbow cube's uses are left, for a game with levels (andopy_gui.prizes)."""
+        return prizes.shelf().cube if hasattr(self.game, "skip") else 0
+
+    def _finished(self):
+        """The game's over: is it one of the best?"""
+        self.music()
+        if self.game.score > 0 and (len(self.best) < KEPT or self.game.score > self.best[-1][0]):
+            self.at = 0
+            self._go("letters")
+        else:
+            self._go("scores")
 
     def _chirp(self):
         a = procgen.audio()
@@ -635,7 +813,7 @@ class Board:
     # ------------------------------------------------------------------ what's seen
     def _show(self):
         W, H, s = self.wide, self.high, self.state
-        if s in ("play", "paused", "demo", "letters") and self.game is not None:
+        if s in ("play", "paused", "demo", "letters", "coin") and self.game is not None:
             self.game.draw()
         else:
             self.rect(0, 0, W, H, (0.03, 0.03, 0.07))
@@ -676,6 +854,17 @@ class Board:
             self.text(W / 2, H * 0.40, "PAUSED", (1, 1, 1), 2, "middle")
             self.text(W / 2, H * 0.55, f"{self._called('a')}: go on    {self._called('b')}: give up", (0.8, 0.85, 1.0),
                       at="middle")
+            if self._cube():
+                self.text(W / 2, H * 0.64, f"{self._called('x')}: the rainbow cube clears this level ({self._cube()})",
+                          prizes.COLOURS[int(self.clock * 6) % len(prizes.COLOURS)], at="middle")
+        elif s == "coin":
+            self.rect(0, 0, W, H, (0, 0, 0.02, 0.72))
+            self.text(W / 2, H * 0.30, "ONE MORE GO?", (1.0, 0.9, 0.45), 2, "middle")
+            for r, c in ((15, (0.40, 0.42, 0.46)), (14, (0.80, 0.82, 0.86)), (12, (0.60, 0.62, 0.67))):
+                self.disc(W / 2, H * 0.50, r, c)
+            self.text(W / 2, H * 0.50 - 3, "1UP", (1, 1, 1), at="middle")
+            self.text(W / 2, H * 0.64, f"{self._called('a')}: use your nickel    {self._called('b')}: keep it",
+                      (0.8, 0.85, 1.0), at="middle")
         elif s == "letters":
             self.rect(0, 0, W, H, (0, 0, 0.02, 0.72))
             self.text(W / 2, H * 0.20, "ONE OF THE BEST!", (1.0, 0.9, 0.45), 2, "middle")

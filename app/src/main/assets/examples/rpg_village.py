@@ -39,8 +39,8 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, companion, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
-from andopy_gui import ears, wayback
+from andopy_gui import awards, companion, controls, gl, imgui, pausing, prizes, procgen, rumble, saves, scene
+from andopy_gui import ears, talk, touch, wayback
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -1573,21 +1573,32 @@ def step(dt):
         s["journal"] = not s["journal"]
     if "escape" in tapped:
         s["bag"] = s["journal"] = s["shop"] = False
-    if s["hp"] <= 0:  # wake up at the chapel, a little poorer
-        lost = s["gold"] // 2
-        sound("death_cry")
-        rumble.play("fail")
-        if s["inside"]:
-            go_inside(None)
-        if s["mode"] == "ride":
-            dismount()
-        set_mode(None)
-        s.update(hp=s["max_hp"] // 2, gold=s["gold"] - lost, pos=np.array([2.0, 0.0, 14.0]), attack=None)
-        say(f"You wake in the chapel. Father Olin found you, but {lost} gold didn't make it.")
-        for b in s["bandits"] + s["wolves"] + s["crypt_foes"]:
-            if b["state"] != "dead":
-                b["state"] = "home"
-        s["awake"].clear()
+    if s["hp"] <= 0:
+        prizes.death(brought_in, risen)
+
+
+def risen():
+    # bought back with a nickel (andopy_gui.prizes): up again, where you fell
+    game["hp"] = game["max_hp"]
+
+
+def brought_in():
+    # you wake up at the chapel, a little poorer
+    s = game
+    lost = s["gold"] // 2
+    sound("death_cry")
+    rumble.play("fail")
+    if s["inside"]:
+        go_inside(None)
+    if s["mode"] == "ride":
+        dismount()
+    set_mode(None)
+    s.update(hp=s["max_hp"] // 2, gold=s["gold"] - lost, pos=np.array([2.0, 0.0, 14.0]), attack=None)
+    say(f"You wake in the chapel. Father Olin found you, but {lost} gold didn't make it.")
+    for b in s["bandits"] + s["wolves"] + s["crypt_foes"]:
+        if b["state"] != "dead":
+            b["state"] = "home"
+    s["awake"].clear()
 
 
 def near_in_crypt():

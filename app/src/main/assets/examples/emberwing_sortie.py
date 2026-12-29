@@ -18,7 +18,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, hud, imgui, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import awards, controls, gl, hud, imgui, prizes, procgen, rumble, saves, scene, talk, touch
 from procibattle import shooter as S
 from procibattle import voices
 
@@ -171,6 +171,7 @@ class Game:
 
     def start(self, run):
         self.run = run
+        run.ask = prizes.death
         self.radio.stop()
         if self.control is None:
             self.control = voices.Barks(voices.voice("woman", 5), voices.Language(5, style="bright"), CONTROL, True,
@@ -819,6 +820,12 @@ class Game:
         ui.render()
         ctl.end_frame()
 
+    def cube(self):
+        """What the rainbow cube (andopy_gui.prizes) does: this stage is won."""
+        self.state = "play"
+        self.run.clear_stage()
+
 
 game = Game()
+prizes.levels(lambda: game.cube if game.state in ("play", "paused") and game.run.state == "play" else None)
 gl.run(view, game.draw)

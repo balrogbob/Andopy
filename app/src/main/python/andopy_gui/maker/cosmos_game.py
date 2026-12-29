@@ -23,7 +23,8 @@ import time
 
 import numpy as np
 
-from andopy_gui import awards, controls, hud, imgui, posture, procgen, rumble, scene, talk, touch, wayback
+from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, rumble, scene, talk, touch
+from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
@@ -206,6 +207,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if start == "settler":
             self._settle()
         self.sc = skirmish.Scene(u)
+        u.ask = lambda die, live: prizes.death(die, live, u.shared is not None)
         self.sc.ground, self.sc.solid = self._ground, self._solid
         self.pic.arrive(self.sc)
         if u.you.place or kept.get("landed"):

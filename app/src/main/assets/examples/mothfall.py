@@ -309,6 +309,19 @@ class Night:
                 left.append(d)
         self.dust = left
 
+    def revive(self):
+        """Bought back with a nickel (andopy_gui.prizes): a lantern more, and the moths up out of reach again."""
+        self.lamps, self.over, self.dead, self.wait = 1, False, 0.0, 1.6
+        up = max([m.y for m in self.moths if m.dive is None], default=0.0) - 110
+        for m in self.moths:
+            m.dive = None
+            m.y -= max(0.0, up)
+
+    def skip(self):
+        """What the rainbow cube does: on to the next night."""
+        self.dead = 0.0
+        self.dusk()
+
     def out(self):
         """The lantern's out."""
         self.lamps = max(0, self.lamps - 1)

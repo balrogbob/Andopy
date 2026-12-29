@@ -125,8 +125,16 @@ class Run:
         self.falls += 1
         self.tired = [0.0, 0.0]
         if self.spec["falls"] and self.falls > self.spec["falls"] and self.state == "climbing":
-            self.state, self.why = "lost", "That was one fall too many."
+            self.ask(self._fallen, self._spared)
         return self.at
+
+    ask = staticmethod(lambda die, live: die())          # the last of it: andopy_gui.prizes.death may be put here
+
+    def _fallen(self):
+        self.state, self.why = "lost", "That was one fall too many."
+
+    def _spared(self):
+        self.falls -= 1
 
     def gem(self, k):
         """Where the crystal is."""

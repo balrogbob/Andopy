@@ -4,7 +4,7 @@ fonts) and the OpenGL ES renderer."""
 import os
 from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import awards, gl, scene, touch
+from andopy_gui import awards, gl, prizes, scene, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -209,7 +209,7 @@ class Renderer:
         self.shown = frame.width, frame.height
         io.display_size = (frame.width + (stage._strip if stage is not None else 0), frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
-        io.delta_time = frame.dt if frame.dt > 0 else 1 / 60
+        io.delta_time = frame.dt if frame.dt > 1e-4 else 1 / 60
         lib.aim_renderer_new_frame()
         alive = lib.aim_nav_alive()
         b.new_frame()
@@ -229,6 +229,7 @@ class Renderer:
         if pads is not None:
             pads.draw()         # the pointer a gamepad moves
         awards.announce(self.io.delta_time)
+        prizes.ask()                                     # (what was won in the hub's fun hall)
         stage = getattr(self.view, "_vr", None)
         if stage is not None and stage.asking:
             stage.ask()         # (the way out of a headset)

@@ -1183,7 +1183,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if f["suit"] <= 0.0 and self.harsh() * hard > 0:
                 f["health"] -= dt * 2.5
                 if f["health"] <= 0:
-                    self._die("the weather")
+                    self.u.end(lambda: self._die("the weather"), self._reprieved, self)
         well = 40.0 if b["heal"] <= 1 else cybernetics.most(self.u) * min(1.0, 0.3 + 0.35 * b["heal"])
         if self.calm > 12.0 and f["health"] < well:
             f["health"] = min(well, f["health"] + dt * 1.2 * b["heal"])
@@ -1245,7 +1245,13 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if f["health"] <= 0 and cybernetics.spared(self.u):
             self.events.append(("spared", ))
         elif f["health"] <= 0:
-            self._die(by)
+            self.u.end(lambda: self._die(by), self._reprieved, self)
+
+    doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
+
+    def _reprieved(self):
+        f = self.f
+        f["health"], f["suit"] = 100.0, 1.0
 
     def _die(self, by):
         """You wake where you last slept, or in the nearest town, with what you wore and most of what you had."""

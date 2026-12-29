@@ -12,7 +12,7 @@ II pauses. Keys: arrows or A/D to run, W/S or up/down to climb, space, Z or K to
 import math
 import random
 
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, touch
+from andopy_gui import awards, controls, gl, imgui, prizes, procgen, rumble, saves, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import platformer as P
 from procibattle.names import Names
@@ -440,15 +440,18 @@ class Game:
         self.dying, self.body.vy = 1.2, -14.0
 
     def lose_life(self):
-        self.lives -= 1
-        if self.lives < 0:
-            self.state = "over"
-            self.keep(self.stage, 3, 0)          # the journey may go on from here, the score may not
-            self.stop_sounds()
-            self.sound("fail", 0.7)
+        if self.lives <= 0:
+            prizes.death(self.fallen, self.spawn)
             return
+        self.lives -= 1
         self.spawn()
         self.say(f"{self.lives} {'life' if self.lives == 1 else 'lives'} left", 2.0)
+
+    def fallen(self):
+        self.lives, self.state = -1, "over"
+        self.keep(self.stage, 3, 0)              # the journey may go on from here, the score may not
+        self.stop_sounds()
+        self.sound("fail", 0.7)
 
     def clear(self):
         self.state = "clear"
@@ -753,4 +756,5 @@ def centred_window(f, title, width=360):
 
 
 game = Game()
+prizes.levels(lambda: game.clear if game.state in ("play", "paused") and not game.autoplay else None)
 gl.run(view, game.draw)

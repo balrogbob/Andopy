@@ -337,6 +337,18 @@ class Brawl:
         b.do("stand")
         self.board.music(f"music{self.stage % 2}", 0.4)
 
+    def revive(self):
+        """Bought back with a nickel (andopy_gui.prizes): up again, where she fell."""
+        b = self.bess
+        self.over, self.ended, b.health = False, 0.0, b.full
+        b.do("rise")
+        b.safe = 2.5
+        self.board.music(f"music{self.stage % 2}", 0.4)
+
+    def skip(self):
+        """What the rainbow cube does: on to the next stage."""
+        self.next_stage()
+
     def won(self, n, x=None, y=None):
         self.score += n
         if x is not None:

@@ -22,7 +22,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import afoot, imgui, physics, procgen, scene, vr, wayback
+from andopy_gui import afoot, imgui, physics, prizes, procgen, scene, vr, wayback
 from andopy_gui.maker import climb, crag_view, stages
 from andopy_gui.maker.modes import forward, right_of
 
@@ -108,6 +108,8 @@ class Climbs(stages.Stages):
         self.close()
         self.crag, spec = made, self.spec
         self.run = climb.Run(spec, made, state)
+        if not self.editor:
+            self.run.ask = prizes.death
         self.yaw, self.pitch, self.shut = 180.0, 0.0, 0.0
         self.swing = self.ringing = self.ended = 0.0
         self.was, self.near = [None, None], [False, False]

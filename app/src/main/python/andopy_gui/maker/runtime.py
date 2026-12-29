@@ -33,7 +33,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, ears, imgui, pausing, procgen, saves, scene, wayback
+from andopy_gui import awards, controls, ears, imgui, pausing, prizes, procgen, saves, scene, wayback
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -144,7 +144,7 @@ class Player:
         self.head, self.quiet = np.zeros(3, dtype=np.float32), 1.0          # in a headset: andopy_gui.posture
 
     def hurt(self, amount, by=None):
-        if not self.alive or self.game.state != "play":
+        if not self.alive or self.game.state != "play" or self.game.time < self.game.spared:
             return
         if self.ward is not None and self.ward.up and getattr(by, "pos", None) is not None:
             amount = self.game.bubbles.strike(self.ward, scene.translate(*self.pos), amount,
@@ -274,6 +274,9 @@ class Game(awards.Host):
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
         self.map2d = map2d.Map2D(self)       # maker.map2d: the level from above, as sprites (M)
+        self.spared = -1.0                    # till when nothing hurts (bought back with a nickel)
+        if not editor:                        # (nor aboard a titan or a carrier, which play their own)
+            prizes.levels(self._clears)
         self.way = wayback.Way(view)          # the portal to the hub, by where you begin, if it was opened from there
         self.things = things.Things(self)     # maker.things: in a headset, things to pick up and throw
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
@@ -364,6 +367,7 @@ class Game(awards.Host):
         lv.refresh(spec)
         self.level.name = spec["name"]
         self.time, self.bolts, self.flashes, self.shots = 0.0, [], [], []
+        self.spared = -1.0
         self.fx = procgen.Effects()
         self.talking = self.shop = None
         self._flow = {}
@@ -724,11 +728,30 @@ class Game(awards.Host):
         self.scripts.call("on_won", self)
         self.saved.over()
 
-    def lose(self, text="You died."):
+    def lose(self, text="You died.", spare=True):
+        """spare: whether a nickel can buy the player back."""
         if self.company.on:
             self.company.once("lose", text)
         else:
-            self._lose(text)
+            prizes.death(lambda: self._lose(text), self._spared, self.editor or not spare)
+
+    def _spared(self):
+        """A nickel (andopy_gui.prizes) has bought the player back: up again on the spot, and safe for a moment."""
+        p = self.player
+        p.health, p.alive, p.hurt_t = p.max_health, True, 0.0
+        self.spared = self.time + 3.0
+        self.effect("sparks", p.pos + _np((0, 1.0, 0)), 1.5)
+
+    def _clears(self):
+        """What the rainbow cube would do here: the level's done, if one's being played."""
+        if self.state != "play" or self.level is None or self.company.on:
+            return None
+        return self._cube
+
+    def _cube(self):
+        if self.pause is not None:
+            self.pause.close()
+        self._exit("next")
 
     def _lose(self, text):
         self.state, self.result = "dead", text
@@ -1092,7 +1115,7 @@ class Game(awards.Host):
                 self.exit_to("next")
             elif self.project.mode == "commander" and not any(
                     e.alive and e.kind in ("unit", "base") and e.team == TEAM for e in self.entities):
-                self.lose("Your forces are destroyed.")
+                self.lose("Your forces are destroyed.", spare=False)
 
     def attack_cooldown(self, base):
         """Seconds until the player can attack again: their weapon's, else base (the project's rate)."""

@@ -337,6 +337,16 @@ class Run:
         self.dying, self.body.vy = 1.2, -14.0
         self.event("die", by=by)
 
+    ask = staticmethod(lambda die, live: die())          # the last of it: andopy_gui.prizes.death may be put here
+
+    def _fallen(self):
+        self.lives, self.dying, self.over = 0, 0.0, "lost"
+        self.event("lost", why="lives")
+
+    def _spared(self):
+        self.spawn()
+        self.event("back", lives=self.lives)
+
     # ---- time
     def step(self, dt, move=0, jump=False, climb=0):
         """dt seconds of play, in fixed ticks of the physics."""
@@ -362,6 +372,10 @@ class Run:
             b.vy = min(P.PHYS["fall"], b.vy + P.PHYS["gravity"] * dt * 0.6)
             b.y += b.vy * dt
             if self.dying <= 0:
+                if self.share is None and self.lives <= 1:
+                    self.dying = 1e-3                      # (till it's been said which)
+                    self.ask(self._fallen, self._spared)
+                    return
                 if self.share is None:
                     self.lives -= 1
                 else:

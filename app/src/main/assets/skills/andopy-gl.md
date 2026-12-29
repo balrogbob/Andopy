@@ -162,6 +162,18 @@ success, fail. `play(effect, strength)` scales one, `pulse(seconds, strong, weak
 - `controls.option(ctl)` already shows the player's switch and strength. Without it, call `rumble.option()` in a menu.
 - Tests: `rumble.set_sink(func)` hears each effect in place of the hardware (`None` puts it back).
 
+## Prizes from the hub: `andopy_gui.prizes`
+Players can win a nickel (buys them back from one death) and a rainbow cube (clears a level, 27 times) in the VR hub.
+A game takes them with two calls; it needs an `imgui.Renderer`, which draws the question and the pause menu's button:
+```python
+from andopy_gui import prizes
+if hp <= 0:
+    prizes.death(die, live)        # the end of it: die(), or live() if a nickel's spent; call it each frame if you like
+prizes.levels(lambda: next_level if playing else None)     # once, in a game with levels
+```
+Call `death` at the real end only (the last life), not in games with friends (`not_now=True`). While the player's
+asked, `f.dt` is next to nothing.
+
 ## Achievements: `andopy_gui.awards`
 ```python
 cups = awards.Awards("my_game", [

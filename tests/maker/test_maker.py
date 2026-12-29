@@ -23,7 +23,7 @@ import harness  # noqa: E402  (sets up GL, ImGui and the fake GUI first)
 import parts  # noqa: E402
 
 from andopy_gui import procgen  # noqa: E402
-from andopy_gui.maker import export, presets, space_carrier, world  # noqa: E402
+from andopy_gui.maker import export, presets, runtime, space_carrier, world  # noqa: E402
 from andopy_gui.maker import project as proj  # noqa: E402
 from procibattle import pngio  # noqa: E402
 
@@ -9157,6 +9157,127 @@ def test_editor_table():
     check("editor table: Escape goes back to a valid project", seen.get("back") and seen.get("valid") == [], seen)
     for name in ("maker_table_edit.png", "maker_table_edit2.png", "maker_table_edit3.png"):
         check(f"editor table: {name} is drawn", busy(shot(name)) > 10)
+
+
+def _prized(program_, begin, kill, alive, cleared=None):
+    """A game (not the editor's) with two nickels and a whole cube: a level cleared, then killed and bought back, and
+    killed and let go."""
+    from andopy_gui import prizes
+    seen = {}
+
+    def drive(view, g):
+        game, shelf = g["game"], prizes.shelf()
+        shelf.win("nickel")
+        shelf.nickels, shelf.cube, shelf.toys = 2, 27, {}
+        shelf.keep()
+        begin(view, g)
+        yield
+        yield
+        if cleared is not None:
+            seen["used"] = prizes.use_cube(), shelf.read().cube
+            yield
+            seen["cleared"] = cleared(game)
+            begin(view, g)
+            yield
+        for say in (True, False):
+            kill(game)
+            for _ in range(60):
+                yield
+                if prizes.asking():
+                    break
+            seen["asked", say] = prizes.asking()
+            for _ in range(5):
+                yield
+            prizes.answer(say)
+            for _ in range(3):
+                yield
+            seen["alive", say] = alive(game)
+        seen["left"] = shelf.read().nickels
+
+    try:
+        harness.run(program_, frames=900, size=(640, 400), drive=drive)
+    finally:
+        prizes.levels(None)
+    ok = seen.get("asked", True)
+    return (ok and seen["asked", True] and seen["asked", False] and seen["alive", True] and not seen["alive", False]
+            and seen["left"] == 1 and (cleared is None or seen["used"] == (True, 26) and bool(seen["cleared"]))), seen
+
+
+def test_prizes_on_foot():
+    """The hub's nickel and rainbow cube (andopy_gui.prizes) in a made game: a level on foot, and never the editor's."""
+    from andopy_gui import prizes
+    text = PLAY.replace(", editor=True", "") % {"work": os.path.join(WORK, "prized"), "name": "crypt"}
+
+    def begin(view, g):
+        game = g["game"]
+        game.start_level(0)
+        game.loader = procgen.Loader(world.build(game.spec, runtime.TEAM), "x")
+        while not game.loader.run():
+            pass
+
+    def kill(game):
+        game.spared = -1.0                               # (past the moment when nothing hurts)
+        game.player.hurt(1e6, None)
+
+    ok, seen = _prized(program("prized_crypt.py", text), begin, kill,
+                       lambda game: game.state == "play" and game.player.alive and game.player.health > 0,
+                       lambda game: game.state != "play")
+    check("prizes: a nickel in a level on foot", ok, seen)
+    shelf = prizes.shelf()
+
+    def edited(view, g):
+        game = g["game"]
+        shelf.win("nickel")
+        n = shelf.nickels
+        game.player.hurt(1e6, None)
+        seen["editor"] = game.state, prizes.asking(), shelf.read().nickels == n, prizes.clears()
+
+    harness.run(program("prized_editor.py", PLAY % {"work": os.path.join(WORK, "prized2"), "name": "crypt"}), frames=12,
+                size=(640, 400), script={10: [edited]})
+    check("prizes: not while it's being made", seen["editor"] == ("dead", False, True, None), seen)
+
+
+def test_prizes_in_stages():
+    """The nickel and the cube in made games of stages: a platformer, a tower defence, a titan's war and a climb."""
+    def made(name, mod, cls):
+        return program(f"prized_{name}.py", PLAYSTAGES % {"work": os.path.join(WORK, "prized"), "name": name,
+                                                          "mod": mod, "cls": cls})
+
+    def begin(view, g):
+        g["game"].go(0)
+        _stage_ready(g["game"])
+
+    def pit(game):
+        game.run.lives = 1
+        game.run.dying = 0.02
+
+    def second(game):
+        return game.index == 1 and len(game.stars) == 1
+    ok, seen = _prized(made("thistledown", "platformer_play", "Platformer"), begin, pit,
+                       lambda game: game.run.over is None, second)
+    check("prizes: a platformer's last life, and a stage", ok, seen)
+
+    def leak(game):
+        game.battle.lives = 0
+    ok, seen = _prized(made("starling", "tower_play", "Defence"), begin, leak,
+                       lambda game: game.battle.over is None and game.battle.lives > 0, second)
+    check("prizes: a tower defence's core, and a map", ok, seen)
+    def down(game):
+        b = game.battle
+        b.lives, b.falls, b.down_t = 0, 0, 0.0
+        b.hurt(1e9)
+    ok, seen = _prized(made("stonewake", "titan_war", "TitanWar"), begin,
+                       down,
+                       lambda game: game.battle.over is None, second)
+    check("prizes: a titan's last fall, and a battle", ok, seen)
+
+    def slip(game):
+        game.run.spec = dict(game.run.spec, falls=1)
+        game.run.falls = 1
+        game.run.fell()
+    ok, seen = _prized(made("thrumble", "climb_play", "Climbs"), begin, slip,
+                       lambda game: game.run.state == "climbing", second)
+    check("prizes: a climb's one fall too many, and a climb", ok, seen)
 
 
 def main():

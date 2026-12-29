@@ -27,7 +27,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, prizes, procgen, rumble, scene, touch
 from procibattle import shields
 from andopy_gui import hud as hudkit
 
@@ -387,9 +387,18 @@ def step(dt):
             rumble.play("hurt")
             say("A wisp's touch: an ember goes out" if s["embers"] > 0 else "Your last ember goes out")
     if s["embers"] <= 0:
-        s["state"] = "lost"
-        procgen.play("death_cry", 0.8, 0.7)
-        rumble.play("fail")
+        prizes.death(gone_out, relit)
+
+
+def gone_out():
+    game["state"] = "lost"
+    procgen.play("death_cry", 0.8, 0.7)
+    rumble.play("fail")
+
+
+def relit():
+    # bought back with a nickel (andopy_gui.prizes): the last embers, and nobody near them
+    game["embers"], game["wisps"] = 3, []
 
 
 def step_dawn(dt):

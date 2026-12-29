@@ -103,6 +103,18 @@ class Watch:
         self.crow = self.rng.uniform(5, 10) if self.storm > 1 else 1e9
         self.board.play("storm")
 
+    def revive(self):
+        """Bought back with a nickel (andopy_gui.prizes): two homes stand again, and the storm starts over."""
+        self.over, self.ended = False, 0.0
+        self.homes[2] = self.homes[3] = True
+        self.skip(0)
+
+    def skip(self, on=1):
+        """What the rainbow cube does: on to the next storm."""
+        self.ice, self.crows, self.rings, self.claps = [], [], [], []
+        self.storm += on - 1
+        self.gather()
+
     @property
     def times(self):
         return min(6, (self.storm + 1) // 2)

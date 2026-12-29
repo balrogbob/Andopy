@@ -426,10 +426,19 @@ class Melee(Deck):
             self.events.append(("hit", f.id))
         return f
 
+    doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
+
+    def _killed(self, by):
+        self.over = "lost"
+        self.events.append(("slain", by))
+
+    def _reprieved(self):
+        foot(self.u)["health"] = 100.0
+
     def hurt(self, n, by=""):
         """You're hit."""
         f = foot(self.u)
-        if self.over or n <= 0:
+        if self.over or self.doomed or n <= 0:
             return
         self.calm = 0.0
         n = cybernetics.soak(self.u, n, self.rng)
@@ -441,8 +450,7 @@ class Melee(Deck):
             self.events.append(("spared", ))
         elif f["health"] <= 0:
             f["health"] = 0.0
-            self.over = "lost"
-            self.events.append(("slain", by))
+            self.u.end(lambda: self._killed(by), self._reprieved, self)
 
     # ------------------------------------------------------------------ and everybody else
     def _hit(self, f, yours=False):

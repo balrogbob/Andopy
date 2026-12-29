@@ -30,8 +30,8 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
-from andopy_gui import ears, posture, wayback
+from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, prizes, procgen, rumble, saves, scene
+from andopy_gui import ears, posture, talk, touch, wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -866,11 +866,7 @@ def step(dt):
                 if f["state"] != "dead" and np.linalg.norm(f["pos"] - s["pos"]) < 4:
                     f["pos"] = push_out(f["pos"] + scene.normalize(f["pos"] - s["pos"]) * 2.5, 0.35)
         else:
-            s["state"] = "dead"
-            procgen.play("death_cry", 0.9, 0.8)
-            rumble.play("fail")
-            speak("You", "death", True)
-            end_run()
+            prizes.death(fallen, risen)
 
 
 def bolts(dt):
@@ -1029,6 +1025,33 @@ def use(what, thing):
             CUPS.unlock("legend")
         if thing["w"]["rarity"] in ("epic", "legendary"):
             speak("You", "loot", name=thing["w"]["name"])
+
+
+def fallen():
+    game["state"] = "dead"
+    procgen.play("death_cry", 0.9, 0.8)
+    rumble.play("fail")
+    speak("You", "death", True)
+    end_run()
+
+
+def risen():
+    # bought back with a nickel (andopy_gui.prizes): on your feet, with some room about you
+    s = game
+    run["hp"] = max_hp()
+    procgen.play("magic_explosion", 0.8)
+    for f in s["foes"]:
+        if f["state"] != "dead" and np.linalg.norm(f["pos"] - s["pos"]) < 4:
+            f["pos"] = push_out(f["pos"] + scene.normalize(f["pos"] - s["pos"]) * 2.5, 0.35)
+
+
+def cube():
+    # what the rainbow cube does: this floor's done
+    pause.close()
+    down()
+
+
+prizes.levels(lambda: cube if game.get("state") == "play" and run.get("offer") is None else None)
 
 
 def down():

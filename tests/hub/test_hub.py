@@ -1185,8 +1185,20 @@ class _Midway:
         self.head.grip[1] = self.head.aim[1] = vr.Pose(p)
         self.head.squeeze[1] = grip
 
-    def moves(self, *stops):
-        """The hand along (seconds, place, grip); the places are the game's own."""
+    def look(self, p):
+        """The head turned to a place in the world."""
+        W = np.array(self.s.world.origin)
+        W[:3, 3] += (self.h.at[0], self.h.high, self.h.at[1])
+        at = self.head.head.p
+        z = at - (np.linalg.inv(W) @ (*p, 1.0))[:3]
+        z = z / np.linalg.norm(z)
+        x = np.cross((0, 1, 0), z)
+        x = x / np.linalg.norm(x)
+        self.head.head = vr.Pose(at, np.stack([x, np.cross(z, x), z], 1))
+        self.wait(0.15)
+
+    def moves(self, *stops, tip=False):
+        """The hand along (seconds, place, grip); the places are the game's own. tip: the end of its finger."""
         n, t0 = [0], [0.0]
 
         def step(f):
@@ -1194,7 +1206,7 @@ class _Midway:
             for (a, p, _), (b, q, g) in zip(stops, stops[1:]):
                 if t < b:
                     k = max(0.0, (t - a) / (b - a))
-                    return self.hand(np.asarray(p) * (1 - k) + np.asarray(q) * k, g)
+                    return self.hand(np.asarray(p) * (1 - k) + np.asarray(q) * k, g, tip)
             n[0] = 1
         self.v.until(lambda: n[0], stops[-1][0] * 4 + 15, "moved", step)
 
@@ -1286,6 +1298,60 @@ def test_the_midway():
     v.shot("hub_midway_comet")
     check("they're kept", midway.Purse().tickets == purse.tickets, purse.path)
     check("nothing's wrong", h.report is None, h.report)
+    v.close()
+
+
+def test_the_prize_counter():
+    """A toy bought by hand and thrown in the crate, the nickel and the cube with A; and all of it's kept."""
+    from andopy_gui import prizes
+    from andopy_gui.hub import counter, midway
+    m = _Midway()
+    v, it, purse, q = m.v, m.it, m.way.purse, m.at("PRIZES", 0.75)
+    v.until(lambda: it.world.hands is not None and it.world.hands.sides[1].hand.here, 5, "a hand")
+    prizes.shelf().read()
+    i = next(k for k, p in enumerate(counter.PRIZES) if p.name == "ROCKET")
+    p, side, bell = counter.PRIZES[i], it.world.hands.sides[1], q.w(q.BELL + (0, 0.03, 0))
+    purse.tickets = 100
+    up, toy = np.array((0, 0.15, 0)), q.w(p.at)
+    grab = (0, toy + up, 0), (0.4, toy, 0.0), (0.7, toy, 1.0), (1.1, toy + up, 1.0)
+    m.moves(*grab)
+    check("it's in the hand", side.held is q.here[i])
+    v.shot("hub_counter_hand")
+
+    def rings():
+        m.moves((0, bell + up, 1.0), (0.5, bell + up, 1.0), (0.9, bell, 1.0), (1.2, bell + up, 1.0), tip=True)
+    rings()
+    check("not enough for it", q.rung > 0 and not q.yours and purse.tickets == 100, (q.said, q.rung))
+    purse.tickets = p.cost + 7
+    rings()
+    check("bought", len(q.yours) == 1 and q.yours[0][1] is side.held and purse.tickets == 7,
+          (q.said, purse.tickets, q.yours))
+    check("another's in its place", np.linalg.norm(q.here[i].p - toy) < 0.05, q.here[i].p)
+    crate = q.w(counter.CRATE + (0, 0.45, 0))
+    m.moves((0, bell + up, 1.0), (1.2, crate, 1.0), (2.2, crate, 1.0), (2.3, crate, 0.0))
+    m.wait(1.0)
+    at = q.own(q.yours[0][1].p) - counter.CRATE
+    check("in the crate", abs(at[0]) < 0.36 and abs(at[2]) < 0.35 and 0.0 < at[1] < 0.4, at)
+    for name, what in (("1UP NICKEL", "nickels"), ("RAINBOW CUBE OF DOOM", "cube")):
+        i = next(k for k, p in enumerate(counter.PRIZES) if p.name == name)
+        purse.tickets = counter.PRIZES[i].cost + 5
+        m.look(q.w(counter.PRIZES[i].at))
+        m.hold(0.1)
+        check(f"{name} is chosen", q.pick == i, (q.pick, q.said))
+        v.shot(f"hub_counter_{what}")
+        m.hold(0.1)
+        check(f"{name} is won", getattr(prizes.shelf().read(), what) == (1 if what == "nickels" else prizes.CUBES)
+              and purse.tickets == 5, (q.said, purse.tickets))
+        m.wait(3.0)
+    purse.tickets = 2000000
+    m.hold(0.1)
+    m.wait(0.2)
+    m.hold(0.1)
+    check("one whole cube's enough", purse.tickets == 2000000 and "WHOLE" in q.said, q.said)
+    v.shot("hub_counter")
+    check("they're kept", prizes.Shelf().toys.get("ROCKET") == 1 and midway.Purse().best is not None,
+          prizes.Shelf().toys)
+    check("nothing's wrong", m.h.report is None, m.h.report)
     v.close()
 
 

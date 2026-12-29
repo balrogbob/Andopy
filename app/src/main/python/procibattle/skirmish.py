@@ -1285,6 +1285,12 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self.hurt(hit, b.hurt, b.side, b.by)
         self.shots = keep[-700:]
 
+    doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
+
+    def _reprieved(self):
+        """Not yet, after all: she holds together."""
+        self.hull, self.shield = 0.5, 1.0
+
     away = False  # (whether you've left her in orbit, and are on the ground)
 
     def hurt_you(self, n, by=0, shield=True):
@@ -1293,7 +1299,6 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             return
         s = self.ship.spec
         if shield and 0 in self.safe:
-            self.events.append(("shield", 0.0))
             return
         self.calm = 0.0 if shield else self.calm
         if shield:
@@ -1315,9 +1320,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.hull = max(self.hull, 0.12)
         if self.hull <= 0:
             self.hull = 0.0
-            if self.bail(True, m.name if m else ""):
+            if self.doomed or self.bail(True, m.name if m else ""):
                 return
-            self._perish(m.name if m else "")
+            self.u.end(lambda: self._perish(m.name if m else ""), self._reprieved, self)
 
     def _perish(self, by):
         """Your ship's gone, and you with her, as far as anybody can tell: you wake in a harbour."""
