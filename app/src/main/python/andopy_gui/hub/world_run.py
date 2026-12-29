@@ -24,6 +24,10 @@ def main():
         while t is not None and t.tb_frame.f_code.co_filename != path:      # (its own lines, not these)
             t = t.tb_next
         traceback.print_exception(type(e), e, t or e.__traceback__)
+        wrong = os.environ.get("ANDOPY_WORLD_WRONG")
+        if wrong:                                        # (whole: on a console its long lines are broken)
+            with open(wrong, "w", encoding="utf-8") as f:
+                traceback.print_exception(type(e), e, t or e.__traceback__, file=f)
         sys.exit(1)
 
 

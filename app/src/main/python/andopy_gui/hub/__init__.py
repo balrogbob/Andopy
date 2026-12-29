@@ -27,7 +27,8 @@ import numpy as np
 from procibattle import pngio
 
 from andopy_gui import belt, carried, controls, gl, imgui, pieces, procgen, scene, touch, vr, wayback
-from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, place, playhall, tv, upright, workshop, worlds
+from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, pane, place, playhall, tv, upright, workshop, \
+    worlds
 from andopy_gui.maker import hifi_view
 from andopy_gui.maker.modes import forward, right_of
 
@@ -61,6 +62,8 @@ class Hub:
         self.house = self.place = self._make = None
         self.mode, self.done, self.time = "loading", 0.0, 0.0
         self.picture = None                              # the file with the hub's own, once it's been taken
+        self.pane = None                                 # what one that talks, or has windows, is shown on
+        view.master.bind("<KeyPress>", self._key, add="+")
         self.run = self.world = self.arch = None         # the world that's being gone to, and by which way
         self.menu_open, self.running, self.report = False, True, None
         self.shut, self._looked, self._stepped, self._was = 0.0, 0.0, 0.0, None
@@ -167,7 +170,7 @@ class Hub:
         if self.fire is None:
             self.fire = procgen.play("amb_fire", 0.0, loop=True, at=self.house.fire, camera=self.cam,
                                      reach=9.0) or False
-        if self.keys.tap("escape"):
+        if self.keys.tap("escape") and not (self.report == "says" and self.stage is None):       # (that's its own)
             if self.seated and self.stage is None:
                 if not self.ui.busy():
                     self.stand()
@@ -659,12 +662,14 @@ class Hub:
             return self.shop.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
         if self.fun.on:
             rooms = ("fun", "games") if self.at[0] < playhall.WEST + 3.0 else ("fun", )
-        else:                                            # (it can't be seen but from the study, and the game room)
-            rooms = [r for r in self.house.parts if r != "fun" or self.at[0] > house.R]
+        else:
+            rooms = [r for r in self.house.parts if r != "fun" or self._fun_seen()]
         worn, busy = self._worn(), self.at[0] > 3.0
+        fun = self.fun.rows() if busy and self._fun_seen() else []
         self.place.draw(self.cam, f, eye, self.time, rooms=rooms, near={} if arch is None else {arch.n: near},
                         mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
-                        **dict(more=self.desk.rows() + self.arcade.rows() + self.fun.rows() + worn, glows=self._glows)
+                        **dict(more=self.desk.rows() + self.arcade.rows() + fun + worn,
+                               glows=self._glows)
                         if busy else dict(more=worn) if worn else {})
 
     def _under(self, glow, back):
@@ -682,7 +687,14 @@ class Hub:
         self.tv.glows(glow, back)
         self.arcade.glows(glow, back)
         self._under(glow, back)
-        self.fun.glows(glow, back, (self.at[0], self.high, self.at[1]), self.place.lamps, 1.0 - min(1.0, self.shut))
+        if self._fun_seen():
+            self.fun.glows(glow, back, (self.at[0], self.high, self.at[1]), self.place.lamps,
+                           1.0 - min(1.0, self.shut))
+
+    def _fun_seen(self):
+        """Whether anything of the fun hall can be: there, or through its door."""
+        p = self.head()
+        return self.fun.on or house.to_the_fun_hall(p[0], p[2])
 
     # ------------------------------------------------------------------ into a world, and back
     def go(self, world, arch=None):
@@ -700,7 +712,9 @@ class Hub:
         self.sound("warp_in", 0.5)
         if self.fire:
             self.fire.volume = 0.0
-        self.run = worlds.Run(world, vr.stage(self.view) is not None, {wayback.PICTURE: self._own_picture()})
+        self.run = worlds.Run(world, vr.stage(self.view) is not None, {wayback.PICTURE: self._own_picture()},
+                              page=True)
+        self.pane = pane.Pane(self.run) if self.run.term is not None else None
 
     def _own_picture(self):
         """What a world's portal back here (andopy_gui.wayback) shows: the gallery, from the hall."""
@@ -725,7 +739,12 @@ class Hub:
         run, took = self.run, self.time - self._since
         if self.keys.tap("escape"):
             return self._arrive()
-        if run.over:                                     # (it went wrong, or has nothing to show but words)
+        if self.pane is not None:
+            self.pane.step()
+            if took > 1.0:                               # it's shown on a page, in the house
+                self.report, self.mode = "says", "house"
+                return
+        elif run.over:                                   # (it went wrong)
             return self._arrive()
         self.cam.target = forward(self.yaw).astype(np.float32)
         s = min(1.0, took / 1.2)
@@ -736,9 +755,8 @@ class Hub:
         if said:
             self._words(f, said, 0.88, 0.85, 0.6)
         self.ui.render()
-        if not self.world.draws:
-            if took > 1.5:                               # nothing to be seen but what it says
-                self.report, self.mode = "says", "house"
+        if self.pane is not None:
+            pass
         elif run.vr and run.ready and took > 1.2:
             vr.stop(self.view)                           # the headset's its own from here
             run.go()
@@ -785,6 +803,9 @@ class Hub:
     def _arrive(self):
         """In the house again, before the portal that was gone into."""
         run, self.run = self.run, None
+        if self.pane is not None:
+            self.pane.close()
+            self.pane = None
         run.stop()
         self.report = (self.world, run.error or run.said) if run.error or not self.world.draws and run.said else None
         app = self.desk.app
@@ -968,23 +989,41 @@ class Hub:
             arch = self.house.arches[go] if go < len(self.house.arches) else None
             self.go(self.shelf.worlds[go], arch)
 
+    def _pane(self, f):
+        """A program that talks, or has windows: on a page of its own, till it's put away."""
+        headset, p = vr.stage(self.view) is not None, self.pane
+        p.step()
+        if self.run.vr and self.run.ready:               # (it's one to be in, after all)
+            p.close()
+            self.pane, self.report, self.mode = None, None, "going"
+            return
+        over = self.run.term.over
+        if over is not None and ("Traceback" in self.run.error or not over and (self.seated or not self.run.said)):
+            return self._told()                          # (a mistake has its own page; the desk, the rest)
+        gap = 0.0 if headset else f.height * 0.04
+        em = max(15.0, min(f.height / 36, f.width / 60))
+        if p.window((gap, gap, f.width - 2 * gap, f.height - 2 * gap), em, headset):
+            self._told()
+
+    def _key(self, e):
+        """The computer's own keyboard, for whatever's on that page."""
+        if self.pane is not None and self.report == "says" and self.stage is None:
+            self.pane.key(e)
+
     def _report(self, f):
-        """What a world said: as it goes, if that's all it does; or why it stopped."""
-        going = self.report == "says"
-        world, text = (self.world, self.run.said) if going else self.report
+        """What a world said, or why it stopped."""
+        if self.report == "says":
+            return self._pane(f)
+        world, text = self.report
         em = self._window(f, world.title, 44, 0.8)
-        if going:
-            imgui.text_disabled("It's running" if not self.run.over else "It's done")
-        elif "Traceback" in text:
+        if "Traceback" in text:
             imgui.text_wrapped(f"{world.title} stopped with a mistake in its program. The last line says what:")
         if imgui.begin_child("said", (0, -em * 2.8), True):
             imgui.text_wrapped(text[-6000:])
-            if going and imgui.get_scroll_y() >= imgui.get_scroll_max_y() - em:
-                imgui.set_scroll_here_y(1.0)
         imgui.end_child()
         half = (imgui.get_content_region_avail()[0] - em * 0.5) / 2
-        fix = not going and "Traceback" in text
-        if imgui.button("Stop it" if going and not self.run.over else "Go on", (half if fix else -1, em * 2.2)):
+        fix = "Traceback" in text
+        if imgui.button("Go on", (half if fix else -1, em * 2.2)):
             self._told()
         if fix:
             imgui.same_line()
@@ -997,9 +1036,13 @@ class Hub:
 
     def _told(self):
         """That's been read: and a world that only talks is over."""
-        if self.report == "says":
-            self._arrive()
-        self.report = None
+        if self.report != "says":
+            self.report = None
+            return
+        ended = self.run.term.over is not None and not self.run.error
+        self._arrive()
+        if ended or self.report is not None and "Traceback" not in self.report[1]:       # (it's been read already)
+            self.report = None
 
     def sound(self, name, volume=0.5, pitch=1.0):
         try:
@@ -1013,6 +1056,8 @@ class Hub:
         self.shop.close()
         self.tv.off()
         self.arcade.off()
+        if self.pane is not None:
+            self.pane.close()
         if self.run is not None:
             self.run.close()
             self.run = None

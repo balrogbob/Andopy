@@ -27,7 +27,7 @@ andopy_pc.setup()
 
 import numpy as np  # noqa: E402
 from andopy_gui import carried, gl, hub, scene, vr  # noqa: E402
-from andopy_gui.hub import arcade, assistant, bench, desk, house, lights, tv, upright, worlds  # noqa: E402
+from andopy_gui.hub import alone, arcade, assistant, bench, desk, house, lights, tv, upright, worlds  # noqa: E402
 
 sys.path.insert(0, HERE)
 import holes  # noqa: E402
@@ -490,12 +490,125 @@ def test_worlds_that_only_talk_or_go_wrong():
     v.until(lambda: h.mode == "house" and h.report, 40, "it's told")
     said = h.report[1] if h.report != "says" else h.run.said
     check("what it said is there", "hello from a world" in said, h.report)
+    v.shot("hub_talk")
     h._told()
     check("and done with", h.report is None and h.run is None)
     with open(os.path.join(v.folder, "later.py"), "w") as f:
         f.write(CUBE % 10)
     v.until(lambda: len(h.shelf.worlds) == 3, 10, "one more portal")
     v.close()
+
+
+ASK = '''"""Ask: it wants to know who you are."""
+import sys
+who = input("Who are you? ")
+print("\\033[1;33mHello,", who, sys.stdin.isatty(), "\\033[0m")
+while input("> ") != "Bye!":
+    pass
+'''
+
+
+def _finger(v):
+    """What points the right hand at a pixel of the page that floats before you."""
+    def aim(x, y):
+        s = vr.stage(v.view)
+        p, (w, h) = s.menu, s.size
+        to = (p.at @ ((x / w - 0.5) * p.wide, (0.5 - y / h) * p.high(s.size), 0.0, 1.0))[:3]
+        at = np.array((0.2, -0.3, -0.2))
+        d = to - at
+        R = vr.turned(math.degrees(math.atan2(-d[0], -d[2])), math.degrees(math.asin(d[1] / np.linalg.norm(d))))
+        v.heads[-1].aim[1] = v.heads[-1].grip[1] = vr.Pose(at, R)
+    return aim
+
+
+def _press(v, at):
+    """For each frame: points there and pulls the trigger."""
+    aim = _finger(v)
+    for held in (0.0, 0.0, 1.0, 1.0, 0.0):
+        aim(*at)
+        v.heads[-1].trigger[1] = held
+        yield
+
+
+def test_programs_on_a_page():
+    """A console program, answered on the floating keyboard; and one with a window, seen and clicked."""
+    with open(os.path.join(HERE, "..", "pc", "other.py"), encoding="utf-8") as f:
+        window = '"""Window: four colours."""\nimport sys\nsys.argv = ["x", "Four colours"]\n' + f.read()
+    v = Visit({"ask": ASK, "window": window})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    kinds = {w.name: w.kind for w in h.shelf.worlds}
+    check("what kind each is", kinds == {"ask": "words", "window": "windows"}, kinds)
+    h.go(next(w for w in h.shelf.worlds if w.name == "ask"), h.house.arches[0])
+    v.until(lambda: h.report == "says" and "Who are you?" in h.run.said, 40, "it asks")
+    v.until(lambda: h.pane.board.spots and h.shut == 0, 10, "there's a keyboard")
+
+    def write(text):
+        for c in re.findall(r"<\w+>|.", text):
+            name = c.strip("<>") if len(c) > 1 else next(
+                (k for k in h.pane.board.spots if len(k) < 3 and c in (k[0], k[-1]) and k not in ("Up", )), c.lower())
+            if len(c) == 1 and (c.isupper() or len(name) == 2 and c == name[1]):
+                yield from _press(v, h.pane.board.spots["Shift"])
+            yield from _press(v, h.pane.board.spots[name])
+    run = write("Bon<Back>b!<Enter>")
+    v.until(lambda: next(run, True), 60, "it's typed")
+    v.until(lambda: "Hello, Bob! True" in h.run.said, 10, "and answered: it's a real terminal")
+    v.shot("hub_page_console")
+    run = write("Bye!<Enter>")
+    v.until(lambda: next(run, True), 60, "it's told to go")
+    v.until(lambda: h.run.term.over == 0, 10, "it has gone")
+    h._told()
+    check("and that's that", h.report is None and h.run is None and h.pane is None, h.report)
+
+    h.go(next(w for w in h.shelf.worlds if w.name == "window"), h.house.arches[1])
+    v.until(lambda: h.report == "says" and h.pane.shown and h.shut == 0, 40, "its window's on the page")
+    p = h.pane
+    check("just that one", [s.window.title for s in p.seen] == ["Four colours"] and p.tab == p.seen[0].window.id,
+          p.seen)
+    x0, y0, x1, y1 = p.shown[0][1]
+    run = _press(v, (x0 + (x1 - x0) * 0.75, y0 + (y1 - y0) * 0.75))
+    v.until(lambda: next(run, True), 20, "it's clicked")
+    v.shot("hub_page_window")
+    run = write("z")
+    v.until(lambda: next(run, True), 20, "and typed at")
+    v.until(lambda: re.search(r"press 0 4[78]\d 2[67]\d", h.run.said) and "down 90" in h.run.said, 10,
+            "it was clicked there, and got the key")
+    h._told()
+    check("and it's gone", h.report is None and h.run is None and p.seen == [], h.report)
+    v.close()
+
+
+def test_a_program_alone():
+    """andopy run --vr of a console program: on a page of its own; and which programs need none."""
+    folder = tempfile.mkdtemp(prefix="andopy-alone-")
+    texts = {"ask": ASK, "game": "import helper\n", "helper": "from andopy_gui import gl\n",
+             "odd": "import odd, tkinter\n",
+             "cube": CUBE % 60}
+    paths = {k: os.path.join(folder, k + ".py") for k in texts}
+    for k, text in texts.items():
+        with open(paths[k], "w", encoding="utf-8") as f:
+            f.write(text)
+    got = {k: alone.immersive(p) for k, p in paths.items()}
+    check("which draw a world", got == {"ask": False, "game": True, "helper": True, "odd": False, "cube": True}, got)
+    os.environ["ANDOPY_VR"] = "pretend"
+    view = gl.window("alone", size=(1100, 720))
+    page = alone.Alone(view, paths["ask"])
+    end = time.perf_counter() + 40
+
+    def until(when, what):
+        gl.run(view, lambda f: page.frame(f) and not when() and time.perf_counter() < end)
+        check(what, when(), page.run.said)
+    until(lambda: "Who are you?" in page.run.said and page.pane.board.spots, "it asks, on a page with a keyboard")
+    check("in the headset", vr.stage(view) is not None)
+    if SHOTS:
+        view._vr.step(page.frame, os.path.join(SHOTS, "alone.png"))
+    page.run.term.type("Bob\nBye!\n")
+    until(lambda: page.run.term.over is not None, "it has been answered, and has gone")
+    check("what it said", "Hello, Bob True" in page.run.said, page.run.said)
+    page.close()
+    check("what it ended with", page.code == 0, page.code)
+    vr.stop(view)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 class Hands:

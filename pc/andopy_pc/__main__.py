@@ -45,6 +45,10 @@ def cmd_run(args):
     script = os.path.abspath(args.script)
     if not os.path.exists(script):
         sys.exit(f"andopy: no such program: {args.script}")
+    if args.vr:
+        from andopy_gui.hub import alone
+        if not alone.immersive(script):                  # (a console's or tkinter's: it has a page that floats)
+            sys.exit(alone.show(script, args.args))
     folder = os.path.dirname(script)
     os.chdir(folder)
     sys.path.insert(0, folder)

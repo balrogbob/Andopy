@@ -48,6 +48,12 @@ jobs:
           python -m pip install --quiet numpy glfw
           python tests/pc/test_programs.py
 
+      - name: A program's terminal, and its windows
+        shell: bash
+        run: |
+          python -m pip install --quiet numpy glfw
+          python tests/pc/test_terminal.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: andopy-pc-${{ matrix.os }}-py${{ matrix.python }}
@@ -74,7 +80,9 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_pc.py
 
       - name: Other programs' windows
-        run: xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_programs.py
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_programs.py
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_terminal.py
 
       - name: Hub tests (a headset that isn't there, and a stand-in for the assistant's server)
         run: |

@@ -12,9 +12,11 @@ the hub's game room (hub/tv.py), or a program of your own.
 
 Only the window that's asked for is ever looked at. Keys and clicks go to whatever is in front, so nothing is sent
 unless that's the window itself. On Windows it's Windows' own capture (10, version 1903, or later; an older way
-where there's none), on Linux X11's. A film that's protected against being copied shows as black.
+where there's none), on Linux X11's, on a Mac its window list's: macOS asks first whether this program may see the
+screen, and use the keyboard. A film that's protected against being copied shows as black.
 """
 import ctypes
+import math
 import os
 import sys
 import threading
@@ -30,7 +32,8 @@ KEYS = {"escape": (0x01, 0, 0xff1b), "backspace": (0x0e, 0, 0xff08), "tab": (0x0
         "enter": (0x1c, 0, 0xff0d), "ctrl": (0x1d, 0, 0xffe3), "shift": (0x2a, 0, 0xffe1),
         "right shift": (0x36, 0, 0xffe2),
         "alt": (0x38, 0, 0xffe9), "space": (0x39, 0, 0x20), "up": (0x48, 1, 0xff52), "left": (0x4b, 1, 0xff51),
-        "right": (0x4d, 1, 0xff53), "down": (0x50, 1, 0xff54)}
+        "right": (0x4d, 1, 0xff53), "down": (0x50, 1, 0xff54), "home": (0x47, 1, 0xff50), "end": (0x4f, 1, 0xff57),
+        "delete": (0x53, 1, 0xffff)}
 for _first, _row in ((0x02, "1234567890"), (0x10, "qwertyuiop"), (0x1e, "asdfghjkl"), (0x2c, "zxcvbnm")):
     KEYS.update({_c: (_first + _i, 0, ord(_c)) for _i, _c in enumerate(_row)})
 KEYS.update({f"f{_i + 1}": (0x3b + _i if _i < 10 else 0x4d + _i, 0, 0xffbe + _i) for _i in range(12)})
@@ -38,10 +41,10 @@ BIG = 2600 * 1500                                        # more pixels than this
 
 
 class Window:
-    """A window: id, title, and name, its program's."""
+    """A window: id, title, and name, its program's. menu: it's a menu, a list or a hint, over another of its own."""
 
-    def __init__(self, id_, title, name=""):
-        self.id, self.title, self.name = id_, title, name
+    def __init__(self, id_, title, name="", menu=False):
+        self.id, self.title, self.name, self.menu = id_, title, name, menu
 
     def __repr__(self):
         return f"<Window {self.id:#x} {self.title!r} of {self.name or '?'}>"
@@ -158,7 +161,10 @@ class _Win:
         self.kernel.CloseHandle(h)
         return os.path.splitext(text.value.replace("\\", "/").rsplit("/", 1)[-1])[0] if ok else ""
 
-    def windows(self):
+    def there(self):
+        return []                                        # (it's known whose each is)
+
+    def windows(self, of=None, before=()):
         out, u = [], self.user
 
         def one(w, _):
@@ -167,7 +173,11 @@ class _Win:
             u.GetClassNameW(w, kind, 100)
             style, hidden = u.GetWindowLongW(w, -20), c_uint32()
             self.dwm.DwmGetWindowAttribute(w, 14, byref(hidden), 4)       # (on another desktop, or asleep)
-            if u.IsWindowVisible(w) and text.value and not hidden.value and not style & 0x80 and \
+            if of is not None:
+                if self.pid(w) in of and u.IsWindowVisible(w) and not hidden.value and self.client(w)[2] > 1:
+                    menu = kind.value == "#32768" or not text.value or style & 0x80 and not style & 0x100
+                    out.append(Window(w, text.value, "", bool(menu)))
+            elif u.IsWindowVisible(w) and text.value and not hidden.value and not style & 0x80 and \
                     (not u.GetWindow(w, 4) or style & 0x40000) and kind.value not in ("Progman", "WorkerW") and \
                     self.pid(w) != os.getpid():
                 out.append(Window(w, text.value, self.program(self.pid(w))))
@@ -369,6 +379,14 @@ class _Win:
         i.of.key = _Key(0, code, 8 | grey | (0 if down else 2), 0, None)
         self._send(i)
 
+    def type(self, c):
+        data = c.encode("utf-16-le")
+        for up in (0, 2):
+            for i in range(0, len(data), 2):
+                a = _Input(1)
+                a.of.key = _Key(0, data[i] | data[i + 1] << 8, 4 | up, 0, None)
+                self._send(a)
+
     def nudge(self, dx, dy):
         self._mouse(1, dx, dy)
 
@@ -403,6 +421,14 @@ class _XLook(ctypes.Structure):
                 ("override", c_int), ("screen", c_void_p)]
 
 
+class _XClient(ctypes.Structure):
+    _fields_ = [("client", c_ulong), ("what", c_uint)]
+
+
+class _XOwner(ctypes.Structure):
+    _fields_ = [("of", _XClient), ("size", c_long), ("value", c_void_p)]
+
+
 class _X:
     """How it's done with X11."""
 
@@ -413,6 +439,13 @@ class _X:
             self.comp = L("libXcomposite.so.1")
         except OSError:                                  # (then a window that's behind another shows that one, too)
             pass
+        try:
+            self.res = L("libXRes.so.1")
+            self.res.XResQueryClientIds.argtypes = c_void_p, c_long, c_void_p, c_void_p, c_void_p
+            self.res.XResGetClientPid.argtypes = (c_void_p,)
+            self.res.XResClientIdsDestroy.argtypes = c_long, c_void_p
+        except (OSError, AttributeError):                # (then only a window that says itself whose it is)
+            self.res = None
         x, D, W, P = self.x, c_void_p, c_ulong, c_void_p
         x.XInitThreads()
         for f, result, takes in (
@@ -425,7 +458,8 @@ class _X:
                 (x.XDestroyImage, c_int, (P,)), (x.XFreePixmap, c_int, (D, W)), (x.XRaiseWindow, c_int, (D, W)),
                 (x.XGetInputFocus, c_int, (D, P, P)), (x.XSetInputFocus, c_int, (D, W, c_int, c_ulong)),
                 (x.XTranslateCoordinates, c_int, (D, W, W, c_int, c_int, P, P, P)),
-                (x.XKeysymToKeycode, ctypes.c_ubyte, (D, c_ulong)), (x.XSetErrorHandler, P, (P,)),
+                (x.XKeysymToKeycode, ctypes.c_ubyte, (D, c_ulong)),
+                (x.XkbKeycodeToKeysym, c_ulong, (D, ctypes.c_ubyte, c_int, c_int)), (x.XSetErrorHandler, P, (P,)),
                 (self.test.XTestFakeKeyEvent, c_int, (D, c_uint, c_int, c_ulong)),
                 (self.test.XTestFakeButtonEvent, c_int, (D, c_uint, c_int, c_ulong)),
                 (self.test.XTestFakeMotionEvent, c_int, (D, c_int, c_int, c_int, c_ulong)),
@@ -462,24 +496,63 @@ class _X:
         a = _XLook()
         return a if self.x.XGetWindowAttributes(d or self.d, w, byref(a)) else None
 
-    def windows(self):
-        ids = self._read(self.root, "_NET_CLIENT_LIST")
+    def there(self):
+        """All there are on the screen, whosesoever they are."""
+        r, p, kids, n = c_ulong(), c_ulong(), c_void_p(), c_uint()
+        self.x.XQueryTree(self.d, self.root, byref(r), byref(p), byref(kids), byref(n))
+        ids = list(ctypes.cast(kids, ctypes.POINTER(c_ulong))[:n.value]) if kids.value else []
+        if kids.value:
+            self.x.XFree(kids)
+        return ids
+
+    def windows(self, of=None, before=()):
+        ids = self._read(self.root, "_NET_CLIENT_LIST") if of is None else None
         if not isinstance(ids, list):                    # nobody looks after the windows: all there are
-            r, p, kids, n = c_ulong(), c_ulong(), c_void_p(), c_uint()
-            self.x.XQueryTree(self.d, self.root, byref(r), byref(p), byref(kids), byref(n))
-            ids = list(ctypes.cast(kids, ctypes.POINTER(c_ulong))[:n.value]) if kids.value else []
-            if kids.value:
-                self.x.XFree(kids)
+            ids = self.there()
         out = []
         for w in ids:
             a, title = self._look(w), self._read(w, "_NET_WM_NAME") or self._read(w, "WM_NAME")
             pid = (self._read(w, "_NET_WM_PID") or [0])[0]
+            if of is not None:                           # (one that's in somebody's frame is a child of that)
+                if w in before:
+                    continue
+                pid = self.pid(w)
+                w, title, pid = (w, title, pid) if pid in of or title else self._framed(w, of)
+                a = self._look(w)                        # (one that's nobody's, and new, will be its)
+                if a is not None and a.state == 2 and a.kind == 1 and (pid in of or not pid) and a.w > 1 and a.h > 1:
+                    title = title.decode("utf-8", "replace") if isinstance(title, bytes) else ""
+                    out.append(Window(w, title, "", bool(a.override) or not title))
+                continue
             if a is None or a.kind != 1 or not isinstance(title, bytes) or not title or pid == os.getpid():
                 continue
             kind = self._read(w, "WM_CLASS")
             name = kind.split(b"\0")[0].decode("utf-8", "replace") if isinstance(kind, bytes) else ""
             out.append(Window(w, title.decode("utf-8", "replace"), name))
         return out
+
+    def pid(self, w):
+        """Whose a window is: as it says (Tk's don't), or as the server knows; 0 if neither."""
+        said = self._read(w, "_NET_WM_PID")
+        if said or self.res is None:
+            return said[0] if said else 0
+        ask, n, out = _XClient(w, 2), c_long(), c_void_p()
+        if self.res.XResQueryClientIds(self.d, 1, byref(ask), byref(n), byref(out)) or not out.value:
+            return 0
+        pids = [self.res.XResGetClientPid(out.value + i * ctypes.sizeof(_XOwner)) for i in range(n.value)]
+        self.res.XResClientIdsDestroy(n, out)
+        return max([0, *pids])
+
+    def _framed(self, w, of):
+        """What's in a frame that a window manager has put round it: (window, title, pid)."""
+        r, p, kids, n = c_ulong(), c_ulong(), c_void_p(), c_uint()
+        if self.x.XQueryTree(self.d, w, byref(r), byref(p), byref(kids), byref(n)) and kids.value:
+            ids = list(ctypes.cast(kids, ctypes.POINTER(c_ulong))[:n.value])
+            self.x.XFree(kids)
+            for k in ids:
+                title = self._read(k, "_NET_WM_NAME") or self._read(k, "WM_NAME")
+                if self.pid(k) in of or title:
+                    return k, title, self.pid(k)
+        return w, None, self.pid(w)
 
     def state(self, w, d=None):
         a = self._look(w, d)
@@ -552,6 +625,18 @@ class _X:
         self.test.XTestFakeKeyEvent(self.d, self.x.XKeysymToKeycode(self.d, KEYS[name][2]), int(down), 0)
         self.x.XSync(self.d, 0)
 
+    def type(self, c):
+        """A letter: with Shift, where the keyboard has it so. What isn't on it can't be typed."""
+        sym = ord(c) if ord(c) < 0x100 else 0x1000000 | ord(c)
+        code = self.x.XKeysymToKeycode(self.d, sym)
+        if not code:
+            return
+        shift = self.x.XKeysymToKeycode(self.d, KEYS["shift"][2])
+        up = self.x.XkbKeycodeToKeysym(self.d, code, 0, 0) != sym
+        for k, down in ((shift, 1),) * up + ((code, 1), (code, 0)) + ((shift, 0),) * up:
+            self.test.XTestFakeKeyEvent(self.d, k, down, 0)
+        self.x.XSync(self.d, 0)
+
     def nudge(self, dx, dy):
         self.test.XTestFakeRelativeMotionEvent(self.d, dx, dy, 0)
         self.x.XSync(self.d, 0)
@@ -582,6 +667,215 @@ class _X:
         self.x.XSync(self.d, 0)
 
 
+# --------------------------------------------------------------------------- macOS
+class _Point(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+class _Box(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("w", ctypes.c_double), ("h", ctypes.c_double)]
+
+
+class _Mac:
+    """How it's done on a Mac: Core Graphics' list of windows, and its events. A window's shown with its title bar."""
+    # its own numbers for the keys
+    CODES = {"escape": 53, "backspace": 51, "tab": 48, "enter": 36, "ctrl": 59, "shift": 56, "right shift": 60,
+             "alt": 58, "space": 49, "up": 126, "left": 123, "right": 124, "down": 125, "home": 115, "end": 119,
+             "delete": 117}
+    CODES.update(zip("asdfhgzxcv", range(10)), b=11, q=12, w=13, e=14, r=15, y=16, t=17, o=31, u=32, i=34, p=35, l=37,
+                 j=38, k=40, n=45, m=46)
+    CODES.update(zip("1234567890", (18, 19, 20, 21, 23, 22, 26, 28, 25, 29)))
+    CODES.update(zip((f"f{i}" for i in range(1, 13)), (122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111)))
+    FLAGS = {"shift": 0x20000, "right shift": 0x20000, "ctrl": 0x40000, "alt": 0x80000}
+
+    def __init__(self):
+        at = "/System/Library/Frameworks/%s.framework/%s"
+        self.cg = ctypes.CDLL(at % (("CoreGraphics", ) * 2))
+        self.cf = ctypes.CDLL(at % (("CoreFoundation", ) * 2))
+        ctypes.CDLL(at % (("AppKit", ) * 2))
+        self.objc = ctypes.CDLL("/usr/lib/libobjc.dylib")
+        g, f, P, U = self.cg, self.cf, c_void_p, c_uint32
+        for fn, result, takes in (
+                (g.CGWindowListCopyWindowInfo, P, (U, U)), (g.CGWindowListCreateImage, P, (_Box, U, U, U)),
+                (g.CGRectMakeWithDictionaryRepresentation, ctypes.c_bool, (P, P)),
+                (g.CGImageGetDataProvider, P, (P,)), (g.CGDataProviderCopyData, P, (P,)),
+                (g.CGImageRelease, None, (P,)),
+                (g.CGImageGetWidth, ctypes.c_size_t, (P,)), (g.CGImageGetHeight, ctypes.c_size_t, (P,)),
+                (g.CGImageGetBytesPerRow, ctypes.c_size_t, (P,)), (g.CGImageGetBitsPerPixel, ctypes.c_size_t, (P,)),
+                (g.CGEventCreate, P, (P,)), (g.CGEventGetLocation, _Point, (P,)), (g.CGEventPost, None, (U, P)),
+                (g.CGEventCreateKeyboardEvent, P, (P, ctypes.c_uint16, ctypes.c_bool)),
+                (g.CGEventSetFlags, None, (P, ctypes.c_uint64)),
+                (g.CGEventKeyboardSetUnicodeString, None, (P, c_ulong, P)),
+                (g.CGEventCreateMouseEvent, P, (P, U, _Point, U)),
+                (g.CGEventSetIntegerValueField, None, (P, U, ctypes.c_int64)),
+                (g.CGEventCreateScrollWheelEvent2, P, (P, U, U, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32)),
+                (f.CFArrayGetCount, c_long, (P,)), (f.CFArrayGetValueAtIndex, P, (P, c_long)),
+                (f.CFDictionaryGetValue, P, (P, P)), (f.CFNumberGetValue, ctypes.c_bool, (P, c_long, P)),
+                (f.CFStringCreateWithCString, P, (P, ctypes.c_char_p, U)),
+                (f.CFStringGetCString, ctypes.c_bool, (P, ctypes.c_char_p, c_long, U)),
+                (f.CFDataGetBytePtr, P, (P,)), (f.CFRelease, None, (P,)),
+                (self.objc.objc_getClass, P, (ctypes.c_char_p,)), (self.objc.sel_registerName, P, (ctypes.c_char_p,))):
+            fn.restype, fn.argtypes = result, takes
+        self.names = {n: f.CFStringCreateWithCString(None, b"kCGWindow" + n.encode(), 0x08000100) for n in
+                      ("Number", "OwnerPID", "Layer", "Name", "OwnerName", "Bounds", "IsOnscreen", "Alpha")}
+        self.held, self.mouse = 0, 0                     # Shift and the like; the button that's down, and one
+        try:
+            ask, may = g.CGRequestScreenCaptureAccess, g.CGPreflightScreenCaptureAccess
+        except AttributeError:                           # (before 10.15 nobody was asked)
+            return
+        ask.restype = may.restype = ctypes.c_bool
+        if not may():
+            ask()
+            raise OSError("allow it in System Settings, Privacy & Security, both under Screen Recording and under "
+                          "Accessibility, and start this again")
+
+    # ------------------------------------------------------------------ which there are
+    def _list(self, how=1 | 16, w=0):
+        """[{what's known of a window}], from the front to the back: all on the screen, or (how: 8) just w."""
+        f, out = self.cf, []
+        all_ = self.cg.CGWindowListCopyWindowInfo(how, w)
+        if not all_:
+            return out
+        for i in range(f.CFArrayGetCount(all_)):
+            d, one = f.CFArrayGetValueAtIndex(all_, i), {}
+            for n, key in self.names.items():
+                v = f.CFDictionaryGetValue(d, key)
+                if n in ("Name", "OwnerName"):
+                    text = ctypes.create_string_buffer(1024)
+                    one[n] = text.value.decode("utf-8", "replace") if v and f.CFStringGetCString(
+                        v, text, 1024, 0x08000100) else ""
+                elif n == "Bounds":
+                    one[n] = _Box()
+                    if v:
+                        self.cg.CGRectMakeWithDictionaryRepresentation(v, byref(one[n]))
+                elif n == "IsOnscreen":
+                    one[n] = bool(v)
+                else:
+                    number = ctypes.c_double(1.0 if n == "Alpha" else 0.0)
+                    if v:
+                        f.CFNumberGetValue(v, 13, byref(number))         # (as a double)
+                    one[n] = number.value if n == "Alpha" else int(number.value)
+            out.append(one)
+        f.CFRelease(all_)
+        return out
+
+    def there(self):
+        return []                                        # (it's known whose each is)
+
+    def windows(self, of=None, before=()):
+        out = []
+        for q in self._list():
+            title, box = q["Name"], q["Bounds"]
+            if box.w < 2 or box.h < 2 or q["Alpha"] <= 0.0:
+                continue
+            if of is not None:
+                if q["OwnerPID"] in of and q["Layer"] >= 0:
+                    out.append(Window(q["Number"], title, q["OwnerName"], q["Layer"] > 0 or not title))
+            elif q["Layer"] == 0 and title and q["OwnerPID"] != os.getpid():
+                out.append(Window(q["Number"], title, q["OwnerName"]))
+        return out
+
+    def state(self, w):
+        q = self._list(8, w)
+        return "closed" if not q else "there" if q[0]["IsOnscreen"] else "hidden"
+
+    def client(self, w):
+        q = self._list(8, w)
+        b = q[0]["Bounds"] if q else _Box(0, 0, 1, 1)
+        return int(b.x), int(b.y), max(1, int(b.w)), max(1, int(b.h))
+
+    def pictures(self, c):
+        g, f, all_of_it = self.cg, self.cf, _Box(math.inf, math.inf, 0, 0)
+        while c.running:
+            state = self.state(c.id)
+            if state == "closed":
+                return
+            i = g.CGWindowListCreateImage(all_of_it, 8, c.id, 1 | 16) if state == "there" else None
+            if i:                                        # (no shadow round it, and a dot to a point)
+                data = g.CGDataProviderCopyData(g.CGImageGetDataProvider(i))
+                if data:
+                    if g.CGImageGetBitsPerPixel(i) == 32:
+                        c.put(f.CFDataGetBytePtr(data), g.CGImageGetBytesPerRow(i),
+                              (0, 0, g.CGImageGetWidth(i), g.CGImageGetHeight(i)))
+                    f.CFRelease(data)
+                g.CGImageRelease(i)
+            c.wait()
+
+    # ------------------------------------------------------------------ played
+    def front(self, w):
+        return next((q["Number"] == w for q in self._list() if q["Layer"] == 0 and q["Alpha"] > 0.0), False)
+
+    def _tell(self, to, what, result, *args):
+        """Objective-C's way of asking: args: (its type, the value)."""
+        call = ctypes.CFUNCTYPE(result, c_void_p, c_void_p, *(t for t, _ in args))(("objc_msgSend", self.objc))
+        return call(to, self.objc.sel_registerName(what), *(v for _, v in args))
+
+    def focus(self, w):
+        q = self._list(8, w)
+        app = q and self._tell(self.objc.objc_getClass(b"NSRunningApplication"),
+                               b"runningApplicationWithProcessIdentifier:", c_void_p, (c_int, q[0]["OwnerPID"]))
+        if app:
+            self._tell(app, b"activateWithOptions:", ctypes.c_bool, (c_ulong, 3))
+
+    def _post(self, e):
+        if e:
+            self.cg.CGEventPost(0, e)
+            self.cf.CFRelease(e)
+
+    def key(self, name, down):
+        flag = self.FLAGS.get(name, 0)
+        self.held = self.held | flag if down else self.held & ~flag
+        e = self.cg.CGEventCreateKeyboardEvent(None, self.CODES[name], bool(down))
+        self.cg.CGEventSetFlags(e, self.held)
+        self._post(e)
+
+    def type(self, c):
+        """A letter, whether the keyboard has it or not."""
+        text = c.encode("utf-16-le")
+        for down in (True, False):
+            e = self.cg.CGEventCreateKeyboardEvent(None, 0, down)
+            self.cg.CGEventSetFlags(e, 0)
+            self.cg.CGEventKeyboardSetUnicodeString(e, len(text) // 2, ctypes.create_string_buffer(text))
+            self._post(e)
+
+    def _where(self):
+        e = self.cg.CGEventCreate(None)
+        p = self.cg.CGEventGetLocation(e)
+        self.cf.CFRelease(e)
+        return p
+
+    def _move(self, x, y, dx=0, dy=0):
+        kind, n = ((5, 0), (6, 0), (7, 1), (27, 2))[self.mouse]          # (it's dragged, with a button down)
+        e = self.cg.CGEventCreateMouseEvent(None, kind, _Point(x, y), n)
+        for field, v in ((4, dx), (5, dy)):
+            self.cg.CGEventSetIntegerValueField(e, field, v)
+        self._post(e)
+
+    def nudge(self, dx, dy):
+        p = self._where()
+        self._move(p.x + dx, p.y + dy, dx, dy)
+
+    def point(self, x, y):
+        p = self._where()
+        self._move(x, y, int(x - p.x), int(y - p.y))
+
+    def over(self, w, x, y):
+        for q in self._list():                           # (from the front; the Dock's own is as big as the screen)
+            b = q["Bounds"]
+            if q["Alpha"] > 0.0 and q["OwnerName"] not in ("Dock", "Window Server") and \
+                    b.x <= x < b.x + b.w and b.y <= y < b.y + b.h:
+                return q["Number"] == w
+        return False
+
+    def button(self, n, down):
+        kind = ((1, 2), (3, 4), (25, 26))[n][0 if down else 1]
+        self.mouse = n + 1 if down else 0
+        self._post(self.cg.CGEventCreateMouseEvent(None, kind, self._where(), n))
+
+    def wheel(self, y):
+        self._post(self.cg.CGEventCreateScrollWheelEvent2(None, 1, 1, 1 if y > 0 else -1, 0, 0))
+
+
 # --------------------------------------------------------------------------- what the rest uses
 _way, _why = None, ""
 
@@ -595,8 +889,10 @@ def _how():
                 _way = _Win()
             elif sys.platform.startswith("linux") and "ANDROID_DATA" not in os.environ:
                 _way = _X()
+            elif sys.platform == "darwin":
+                _way = _Mac()
             else:
-                _why = "It's for programs on Windows or Linux"
+                _why = "It's for programs on Windows, Linux or a Mac"
         except (OSError, AttributeError) as e:
             _why = f"This computer can't: {e}"
     return _way
@@ -612,6 +908,63 @@ def windows():
     """The windows there are, by their titles: not this program's own."""
     h = _how()
     return sorted(h.windows(), key=lambda w: w.title.lower()) if h is not None else []
+
+
+def family(pid):
+    """A program and all that it has started, and those: their pids."""
+    of = {}
+    try:
+        if sys.platform == "win32":
+            of = _parents()
+        else:
+            for n in os.listdir("/proc"):
+                if n.isdigit():
+                    try:
+                        with open(f"/proc/{n}/stat", "rb") as f:
+                            of[int(n)] = int(f.read().rsplit(b")", 1)[1].split()[1])
+                    except (OSError, IndexError, ValueError):
+                        pass                             # (it has just gone)
+    except OSError:
+        pass
+    out, new = {pid}, {pid}
+    while new:
+        new = {k for k, p in of.items() if p in new and k not in out}
+        out |= new
+    return out
+
+
+def _parents():
+    """(on Windows) Which program started which: {pid: its parent's}."""
+    class Entry(ctypes.Structure):
+        _fields_ = [("size", c_uint32), ("n", c_uint32), ("pid", c_uint32), ("heap", ctypes.c_size_t),
+                    ("module", c_uint32), ("threads", c_uint32), ("parent", c_uint32), ("base", c_long),
+                    ("flags", c_uint32), ("file", ctypes.c_wchar * 260)]
+    k, out = ctypes.WinDLL("kernel32"), {}
+    k.CreateToolhelp32Snapshot.restype = c_void_p
+    k.CreateToolhelp32Snapshot.argtypes = c_uint32, c_uint32
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = c_void_p, c_void_p
+    k.CloseHandle.argtypes = (c_void_p,)
+    shot, e = k.CreateToolhelp32Snapshot(2, 0), Entry()
+    e.size = ctypes.sizeof(e)
+    more = k.Process32FirstW(shot, byref(e))
+    while more:
+        out[e.pid] = e.parent
+        more = k.Process32NextW(shot, byref(e))
+    k.CloseHandle(shot)
+    return out
+
+
+def there():
+    """What's on the screen before a program's started, for windows_of()."""
+    h = _how()
+    return set(h.there()) if h is not None else set()
+
+
+def windows_of(pid, before=()):
+    """The windows of a program that we've started, and of what that has started: menus and the like, too. before: what
+    there() was when it started."""
+    h = _how()
+    return h.windows(family(pid), before) if h is not None else []
 
 
 class Capture:
@@ -739,3 +1092,44 @@ class Player:
         for n in self.down:
             self._way.button(n, False)
         self.held, self.down, self._at = set(), set(), None
+
+
+class Own(Player):
+    """The same for a program we've started ourselves, whichever of its windows has the keyboard: ids, all of them."""
+
+    def __init__(self, id_):
+        super().__init__(id_)
+        self.ids = [id_]
+
+    @property
+    def front(self):
+        return any(self._way.front(i) for i in self.ids)
+
+    def point(self, id_, u, v):
+        """The mouse goes to a place in one of its windows."""
+        if self.front:
+            x, y, w, h = self._way.client(id_)
+            self._at = x + int(min(1.0, max(0.0, u)) * (w - 1)), y + int(min(1.0, max(0.0, v)) * (h - 1))
+            self._way.point(*self._at)
+
+    def button(self, n, down):
+        if down and (not self.front or self._at is None or not any(self._way.over(i, *self._at) for i in self.ids)):
+            return
+        if down != (n in self.down):
+            self._way.button(n, down)
+            self.down ^= {n}
+
+    def type(self, text):
+        """Letters, as if they were typed."""
+        for c in text:
+            if self.front:
+                self.tap("enter") if c == "\n" else self.tap("tab") if c == "\t" else self._way.type(c)
+
+    def tap(self, name, ctrl=False):
+        """A key, pressed and let go (KEYS has their names)."""
+        if self.front and name in KEYS:
+            held = (["ctrl"] if ctrl else []) + [name]
+            for k in held:
+                self._way.key(k, True)
+            for k in reversed(held):
+                self._way.key(k, False)

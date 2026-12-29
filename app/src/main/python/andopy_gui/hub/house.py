@@ -63,6 +63,18 @@ class Arch:
 BELOW = Arch((playhall.X0 + 0.17, 0.0, -10.35), 90.0, -4)        # the fun hall's own, right by the way in
 
 
+def to_the_fun_hall(x, z):
+    """Whether the fun hall's door can be seen from here: the game room, or the study, through its way there."""
+    if x <= R:
+        return False
+    if z <= GAME[2] + 0.3:
+        return True
+    across = [x + (playhall.X0 - x) * (z - GAME[2]) / (z - q) for q in
+              (playhall.DOOR[0] - playhall.DOOR[1] / 2, playhall.DOOR[0] + playhall.DOOR[1] / 2)]
+    half = PASS[1] / 2 + 0.3                             # (and a little more: an eye's beside the head's middle)
+    return min(across) < PASS[0] + half and max(across) > PASS[0] - half
+
+
 def _wall(s, a, b, high, look, open_=None, thick=0.3, low=0.0):
     """A wall from a to b (x, z), with a skirting board and a rail, and a way through it: (how far along its middle is,
     0 to 1; how wide; how high)."""

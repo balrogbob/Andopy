@@ -15,8 +15,9 @@ Every game that runs with `gl.run()` works in a headset without a change:
 ## Trying and starting
 - On a PC: `andopy run --vr game.py`. `ANDOPY_VR=pretend` needs no headset and shows both eyes in the window.
 - On a Quest: *Run in the headset* in Andopy's menu, or export with *For a VR headset* ticked.
-- `print` can't be seen inside a headset. After an error the traceback is shown on a flat panel. tkinter windows and
-  console programs can't be shown in there: use `gl.run`, or `imgui`.
+- `print` can't be seen inside a headset. After an error the traceback is shown on a flat panel. For a headset write
+  with `gl.run`, or `imgui`: a console or tkinter program somebody already has is only shown on a flat page that floats
+  (a program that doesn't import `andopy_gui`), with a keyboard under it.
 
 - `andopy hub --vr` (on a PC) is a house with a portal for every `.py` in the `vrworlds` folder. A program needs
   nothing special to be one: its docstring's first line, `"""Title: what it is."""`, is its sign. `gl.run()` makes

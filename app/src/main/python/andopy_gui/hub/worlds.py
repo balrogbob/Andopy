@@ -22,6 +22,8 @@ import sys
 import tempfile
 import time
 
+from andopy_gui import programs, terminal
+
 LEFT_OUT = ("gl_triangle", "imgui_demo", "scene_cubes", "touch_walk")        # examples that are nothing to visit
 KEPT = ".andopy.json"                                    # what the hub knows of its folder
 PICTURES = ".pictures"                                   # what each world looked like, last time
@@ -71,15 +73,22 @@ def describe(text, name):
     return title.strip(), about[:1].upper() + about[1:]
 
 
+WORLD = re.compile(r"\bgl\.run\(|\bmaker\b.*\bplay\(|_app\.run\(")
+WINDOWS = re.compile(r"mainloop\(|^\s*(?:import|from)\s+(?:tkinter|turtle|customtkinter|easygui|pygame|pyglet|"
+                     r"arcade|glfw|wx|kivy|PyQt[56]|PySide[26]|matplotlib)\b", re.M)
+
+
 class World:
     """A program behind a portal: name (its file's, without .py), path, title, about, own (whether it's the player's,
-    not an example), draws (whether it shows more than text)."""
+    not an example), kind: "world" (it's drawn with gl.run), "windows" (it opens some of its own: tkinter's, say) or
+    "words" (it talks); draws: whether it shows more than text."""
 
     def __init__(self, path, own, text):
         self.path, self.own, self.env = path, own, {}    # env: what its program's told, beside the usual
         self.name = os.path.splitext(os.path.basename(path))[0]
         self.title, self.about = describe(text, self.name)
-        self.draws = bool(re.search(r"\bgl\.run\(|\bmaker\b.*\bplay\(|_app\.run\(|mainloop\(", text))
+        self.kind = "world" if WORLD.search(text) else "windows" if WINDOWS.search(text) else "words"
+        self.draws = self.kind != "words"
         self.mark = _mark(text)
         self.picture = os.path.join(os.path.dirname(path), PICTURES, self.name + ".png")
 
@@ -203,13 +212,14 @@ class Shelf:
 
 
 class Run:
-    """A world's program (see the module's doc). said: all it has printed so far."""
+    """A world's program (see the module's doc). said: all it has printed so far. page: there's one for a program that
+    only talks, or has windows of its own, to be shown on (hub/pane.py): then it has a terminal, term."""
 
-    def __init__(self, world, vr=True, env=None, args=()):
+    def __init__(self, world, vr=True, env=None, args=(), page=False):
         self.world, self.vr = world, vr
         self.folder = tempfile.mkdtemp(prefix="andopy-world-")
         self.gate = os.path.join(self.folder, "gate")
-        self._out = open(os.path.join(self.folder, "said.txt"), "wb")
+        self.term, self._out, self.before = None, None, set()
         env = {**world.env, "ANDOPY_HUB_LAND": os.path.join(self.folder, "land.json"), **(env or {})}
         e = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "ANDOPY_HUB": "1",
              "PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **env}
@@ -222,9 +232,14 @@ class Run:
             e["ANDOPY_VR_GATE"] = self.gate
             e["ANDOPY_VR_PICTURE"] = world.picture
         self.began = time.perf_counter()
-        self.child = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "world_run.py"),
-                                       world.path, *args], env=e, stdin=subprocess.DEVNULL, stdout=self._out,
-                                      stderr=subprocess.STDOUT)
+        args = [sys.executable, os.path.join(os.path.dirname(__file__), "world_run.py"), world.path, *args]
+        if page and (world.kind == "words" or vr and world.kind == "windows"):
+            self.before = programs.there()
+            self.term = terminal.start(args, env={**e, "ANDOPY_WORLD_WRONG": os.path.join(self.folder, "wrong.txt")})
+        else:
+            self._out = open(os.path.join(self.folder, "said.txt"), "wb")
+            self.child = subprocess.Popen(args, env=e, stdin=subprocess.DEVNULL, stdout=self._out,
+                                          stderr=subprocess.STDOUT)
         self.gone = False                                # whether it has been let in
 
     @property
@@ -239,10 +254,15 @@ class Run:
 
     @property
     def over(self):
+        if self.term is not None:
+            self.term.step()
+            return self.term.over is not None
         return self.child.poll() is not None
 
     @property
     def said(self):
+        if self.term is not None:
+            return self.term.screen.text()
         text = _read(os.path.join(self.folder, "said.txt"))
         return text.replace("\r\n", "\n")
 
@@ -258,15 +278,18 @@ class Run:
     @property
     def error(self):
         """Its traceback (or the last of what it said) if it ended badly, else ""."""
-        if not self.over or self.child.returncode == 0:
+        code = (None if not self.over else self.child.returncode) if self.term is None else self.term.over
+        if not self.over or code == 0:
             return ""
-        text = self.said.strip()
+        text = _read(os.path.join(self.folder, "wrong.txt")) or self.said.strip()
         at = text.rfind("Traceback (most recent call last)")
         text = text[at:] if at >= 0 else "\n".join(text.split("\n")[-12:])
-        return text or f"It stopped, with nothing said (code {self.child.returncode})."
+        return text or f"It stopped, with nothing said (code {code})."
 
     def stop(self):
         """Ends it, if it won't."""
+        if self.term is not None:
+            return self.term.close()
         if not self.over:
             self.child.terminate()
             try:
@@ -278,5 +301,6 @@ class Run:
     def close(self):
         """Tidies up after it."""
         self.stop()
-        self._out.close()
+        if self._out is not None:
+            self._out.close()
         shutil.rmtree(self.folder, ignore_errors=True)
