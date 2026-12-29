@@ -1056,6 +1056,153 @@ def test_the_armoury():
     v.close()
 
 
+def test_the_fun_hall():
+    """Through its door, up a ladder, down a slide, a ball picked up and thrown, and the bouncy castle."""
+    v = Visit({"cube": CUBE % 60})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    it, head, s = h.fun, v.heads[-1], vr.stage(v.view)
+    h.at, h._was, h.yaw = (11.3, -8.4), None, 90.0
+    v.until(lambda: h.yaw == 90.0, 1, "facing it")
+
+    def to(*ways, tol=0.25):
+        """Walks by the stick, to one place after another: (x, z), or with a height to be at."""
+        ways, seen = list(ways), []
+
+        def step(f):
+            seen.append(it.walker.duck if it.on else 0.0)
+            head.stick[0] = (0.0, 0.0)
+            if not ways:
+                return
+            x, z, *y = ways[0]
+            d = np.array((x - h.at[0], z - h.at[1]))
+            if np.linalg.norm(d) < tol and (not y or abs(it.p[1] - y[0]) < 0.2):
+                ways.pop(0)
+            if it.on and it.walker.riding is not None:
+                return
+            m = s.world.matrix if hasattr(s.world, "matrix") else np.array(s.world.origin)
+            a = m[:3, :3] @ (s.head.R @ (0.0, 0.0, -1.0))
+            a = a[[0, 2]] / max(1e-6, float(np.hypot(a[0], a[2])))
+            d /= max(1e-6, np.linalg.norm(d))
+            head.stick[0] = (float(-a[1] * d[0] + a[0] * d[1]), float(a @ d))
+        v.until(lambda: not ways, 120, f"walked to {ways[-1]}", step)
+        head.stick[0] = (0.0, 0.0)
+        return max(seen)
+
+    to((13.5, -8.4))
+    check("in the fun hall", it.on and not h.gaming, h.at)
+    v.shot("hub_fun_door")
+    cell = it.hall.cell
+
+    def at(i, j, k):
+        x, y, z = cell(i, j, k)
+        return x, z, y
+    it.enter((cell(2, 2, 0)[0], 0.0, cell(2, 2, 0)[2]), v.view)
+    h.at = float(it.p[0]), float(it.p[2])
+    duck = to(at(2, 3, 0), at(2, 4, 1))
+    check("up a ladder, bent down", it.p[1] > 1.2 and duck > 0.3, (it.p, duck))
+    v.shot("hub_fun_net")
+    x, y, z = cell(4, 0, 3)
+    it.enter((x, y, z), v.view)
+    h.at, went = (x, z), []
+    v.until(lambda: it.wading, 90, "down the slide, into the balls",
+            lambda f: (went.append(it.walker.riding is not None), to_slide(head, s, went)))
+    head.stick[0] = (0.0, 0.0)
+    check("it was the slide", any(went))
+    v.until(lambda: it.walker.on, 5, "on its floor")
+    v.shot("hub_fun_balls")
+    n = int(np.argmin(np.linalg.norm(it.where - (it.p + (0.3, 0.5, 0.3)), axis=1)))
+    ball, W, count = it.balls[n], [], [0]
+
+    def grab(f):
+        count[0] += 1
+        W[:] = [np.array(s.world.origin)]
+        W[0][:3, 3] += (h.at[0], h.high, h.at[1])
+        p = np.linalg.inv(W[0]) @ (*it.where[n], 1.0)
+        if count[0] < 40:
+            head.grip[1] = head.aim[1] = vr.Pose(p[:3])
+            head.squeeze[1] = 1.0 if count[0] > 15 else 0.0
+    v.until(lambda: count[0] > 45, 10, "", grab)
+    held = [q.held for q in it.world.hands.sides]
+    check("a ball in the hand", ball in held or any(b in held for b in it.balls), held)
+    was = head.grip[1].p.copy()
+
+    def throw(f):
+        count[0] += 1
+        k = min(1.0, (count[0] - 46) / 14)
+        head.grip[1] = head.aim[1] = vr.Pose(was + (0.0, 0.7 * k, -0.5 * k))
+        head.squeeze[1] = 0.0 if k > 0.8 else 1.0
+    got = next(b for b in it.balls if b in held)
+    here = it.world.matrices([got])[0, :3, 3]
+    v.until(lambda: count[0] > 66, 10, "", throw)
+    far = np.linalg.norm(it.world.matrices([got])[0, :3, 3] - here)
+    check("thrown", got not in [q.held for q in it.world.hands.sides] and far > 0.5, far)
+    it.enter((24.6, 0.45, -10.8), v.view)
+    h.at, high = (24.6, -10.8), []
+    head.buttons[1] = {"first"}
+    v.until(lambda: len(high) > 90, 90, "bounced a while", lambda f: high.append(it.p[1]))
+    head.buttons[1] = set()
+    check("bouncing", max(high) > 1.3, max(high))
+    v.shot("hub_fun_castle")
+    v.until(lambda: it.walker.on and it.p[1] < 0.6, 90, "and still again")
+    it.enter((13.0, 0.0, -8.4), v.view)
+    h.at = 13.0, -8.4
+    to((10.6, -8.2))
+    check("out again", not it.on and it.world.hands is None and h.high < 1.7, h.high)
+    check("nothing's wrong", h.report is None, h.report)
+    v.close()
+
+
+def test_the_fun_halls_ways():
+    """Every way through it can be walked with a stick alone: stairs, cages, ladders, tubes and slides."""
+    from andopy_gui.hub import fun, playhall
+    f = fun.Fun(lambda *a: None)
+    hall = playhall.Hall()
+    f.make(hall)
+
+    def cell(*c):
+        x, y, z = hall.cell(*c)
+        return x, z, y
+
+    def go(name, start, ways, most=60.0, hold=False):
+        f.enter(start, None)
+        ways, n = list(ways), 0
+        while ways and n < most * 60:
+            x, z, *y = ways[0]
+            d = np.array((x - f.p[0], 0.0, z - f.p[2]))
+            far = np.linalg.norm(d)
+            if far < 0.25 and (not y or abs(f.p[1] - y[0]) < 0.2):
+                ways.pop(0)
+                continue
+            want = d / max(far, 1e-6) * min(2.1, far * 8) * (f.walker.riding is None)
+            f.step(1 / 60, want / max(np.linalg.norm(want), 1e-6), want, False, hold)
+            n += 1
+        check(name, not ways, (f.p, ways[:1]))
+    go("up both stairs, round the top", (20, 0, -12.0),
+       [(21, -13.2), (23.4, -13.8), (23.4, -15.1), (16, -15.1, 3.6), (14.5, -7.1, 3.6), (24, -5.2, 3.6),
+        (24, -7.1, 3.6), (16, -7.1, 7.2), (15, -18, 7.2), (26.5, -18, 7.2)])
+    x, _, z = hall.cell(0, 2, 2)
+    go("through the tower", (hall.cell(0, 0, 0)[0], 0, -11.6),
+       [cell(0, 0, 0), cell(0, 1, 0), cell(2, 1, 0), cell(2, 2, 0), cell(2, 4, 1), cell(4, 4, 1), cell(4, 3, 1),
+        cell(4, 1, 2), cell(4, 2, 2), cell(2, 2, 2), cell(0, 2, 2), (27.0, z, 2.6), (27.0, -13.2, 2.6), cell(0, 0, 2),
+        cell(2, 0, 3), cell(3, 0, 3), cell(4, 0, 3), (hall.cell(4, 0, 3)[0], -11.5), (31.5, -10)], 90)
+    check("among the balls", f.wading, f.p)
+    go("out of them", tuple(f.p), [(29.55, -9.2), (28.7, -9.2), (28.0, -9.0, 0)])
+    go("the tube from the balcony", (24, 3.6, -18.4),
+       [(25.6, -18.37), cell(0, 4, 3), cell(2, 4, 3), cell(2, 3, 3), cell(4, 3, 3), cell(4, 1, 3)])
+    x, y, z = hall.cell(5, 1, 1)
+    go("the small slide", (x, y, z), [cell(5, 0, 1), (x, -8.0)])
+    go("on to the castle", (21, 0, -10.8), [(22.5, -10.8), (24.8, -10.8)])
+    f.close()
+
+
+def to_slide(head, s, went):
+    """The stick, for going the way its slide does (+z), till they're on it."""
+    a = np.array(s.world.origin)[:3, :3] @ (s.head.R @ (0.0, 0.0, -1.0))
+    a = a[[0, 2]] / max(1e-6, float(np.hypot(a[0], a[2])))
+    head.stick[0] = (0.0, 0.0) if any(went) else (float(a[0]), float(a[1]))
+
+
 def test_on_a_screen():
     v = Visit({"cube": CUBE % 600}, vr_=False)
     h = v.hub

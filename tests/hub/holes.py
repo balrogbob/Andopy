@@ -45,7 +45,7 @@ def spots(h, step):
         x0, x1, z0, z1 = (-house.R, house.R, -house.R, house.R) if kind == "round" else q
         out += [(x, 1.6, z) for x in np.arange(x0, x1 + 1e-6, step) for z in np.arange(z0, z1 + 1e-6, step)
                 if h.inside(x, z)]
-    return out
+    return out + h.fun.spots(step * 1.6)
 
 
 def look(h, step=0.9):

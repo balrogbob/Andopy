@@ -10,11 +10,13 @@ or two.
 
 In the study, on the left, is a computer: sit down at it and it's Andopy, with an assistant, to write a world with. The
 portal beside it goes to whatever's open there. In the dressing room, on the right, is a mirror, and in it whoever you'd
-like to be: their hands are yours in the worlds, too. The doorway of mist goes to the armoury.
+like to be: their hands are yours in the worlds, too. The doorway of mist goes to the armoury. Through the study is the
+game room, with a TV, and through that the fun hall: nets, tubes, slides, a pit of balls and a bouncy castle.
 
 What's in the house: house.py (its rooms), place.py (how it's drawn), worlds.py (the folder, and running a world),
 desk.py and app.py (the computer, and what's on it), assistant.py, avatar.py (who's in the mirror),
-armoury.py (what's behind the mist), tv.py and arcade.py (the game room's TV, and its cabinets).
+armoury.py (what's behind the mist), tv.py and arcade.py (the game room's TV, and its cabinets), playhall.py (the fun
+hall) and fun.py (being in it).
 """
 import math
 import os
@@ -24,7 +26,7 @@ import numpy as np
 from procibattle import pngio
 
 from andopy_gui import controls, gl, imgui, procgen, scene, touch, vr, wayback
-from andopy_gui.hub import arcade, armoury, avatar, desk, house, place, tv, upright, worlds
+from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, place, playhall, tv, upright, worlds
 from andopy_gui.maker.modes import forward, right_of
 
 __all__ = ["Hub", "play"]
@@ -65,6 +67,7 @@ class Hub:
         self.arcade, self._was_on = arcade.Arcade(self.shelf, self.sound), None
         self.me, self.choosing, self._feet = avatar.Avatar(), False, self.at
         self.store, self.armed = armoury.Armoury(self.sound), False      # the armoury, and whether you're in it
+        self.fun = fun.Fun(self.sound)                   # the fun hall, and you in it
         self.card = vr.Panel(None, None, 0.62, near=True)        # what they're chosen on, beside the mirror
 
     @property
@@ -114,6 +117,12 @@ class Hub:
         self.place = place.Place(self.house)
         for k in self.place.make():
             yield 0.4 + 0.4 * k
+        was = self.fun.p if self.fun.on else None
+        self.fun.make(self.house.fun)
+        self.fun.paint()
+        if was is not None:
+            self.fun.enter(was, self.view)
+        yield 0.8
         for w in self.shelf.worlds:                      # (one at a time: a picture takes a while)
             self.place.signs([w])
             yield 0.8
@@ -242,7 +251,8 @@ class Hub:
     at_desk = property(lambda self: self.at[0] > house.STUDY[0] + 0.4 and self.at[1] > -house.STUDY[2] and
                        not self.armed,
                        doc="Whether you're in the study.")
-    high = property(lambda self: self._sat if self.seated or self.couch or self._played else EYE,
+    high = property(lambda self: self._sat if self.seated or self.couch or self._played else EYE + (
+                        self.fun.p[1] - self.fun.duck if self.fun.on else 0.0),
                     doc="How high your eyes are.")
 
     def sit(self):
@@ -266,7 +276,8 @@ class Hub:
         self.seated, self.at, self._was, self.shut = False, (desk.SEAT[0] - 0.35, 0.0), None, 0.6
 
     # ------------------------------------------------------------------ the game room
-    gaming = property(lambda self: self.at[0] > house.GAME[0] and self.at[1] < house.GAME[2] and not self.armed,
+    gaming = property(lambda self: house.GAME[0] < self.at[0] < house.GAME[1] + 0.4 and
+                      self.at[1] < house.GAME[2] and not self.armed,
                       doc="Whether you're in the game room.")
 
     def lounge(self):
@@ -356,13 +367,28 @@ class Hub:
         if not typing and self.arcade.near is not None and k.tap("e"):
             return self._step_up(self.arcade.near)
         go = (forward(self.yaw) * -my + right_of(self.yaw) * mx) / max(1.0, math.hypot(mx, my))
-        go = go * (RUN if k.down("shift_l", "shift") else WALK) * dt
+        go = go * (RUN if k.down("shift_l", "shift") else WALK)
+        if not self.armed and playhall.Hall.through(*self.at):
+            return self._play(dt, go, not typing)
+        go = go * dt
         was, self.at = self.at, (self.store if self.armed else self.house).walk(self.at, (float(go[0]), float(go[2])))
         self._stepped += math.dist(was, self.at)
         if self._stepped > 0.75:
             self._stepped = 0.0
             self.sound("footstep_stone" if self.armed else "footstep_wood", 0.16)
         self._through()
+
+    def _play(self, dt, go, keys):
+        """In the fun hall. A jumps there, and held down it bounces higher."""
+        it, k = self.fun, self.keys
+        if not it.on:
+            near = math.dist(self.at, (it.p[0], it.p[2])) < 0.5          # (back from a world, say: where you were)
+            it.enter(it.p if near else (self.at[0], 0.0, self.at[1]), self.view)
+        jump, hold = keys and (k.tap("space") or k.tap("e")), keys and k.down("space", "e")
+        p = it.step(dt, forward(self.yaw), go, jump, hold)
+        self.at, self._was = (float(p[0]), float(p[2])), None
+        if not playhall.Hall.through(*self.at):
+            it.leave()
 
     def _by_couch(self):
         return self.gaming and not self.couch and math.dist(self.at, house.COUCH) < 1.7
@@ -438,15 +464,20 @@ class Hub:
         eye = (self.at[0], self.high, self.at[1])
         if self.armed:
             return self.store.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
-        self.place.draw(self.cam, f, eye, self.time, near={} if arch is None else {arch.n: near},
+        if self.fun.on:
+            rooms = ("fun", "games") if self.at[0] < playhall.WEST + 3.0 else ("fun", )
+        else:                                            # (it can't be seen but from the study, and the game room)
+            rooms = [r for r in self.house.parts if r != "fun" or self.at[0] > house.R]
+        self.place.draw(self.cam, f, eye, self.time, rooms=rooms, near={} if arch is None else {arch.n: near},
                         mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
-                        **dict(more=self.desk.rows() + self.arcade.rows(), glows=self._glows)
+                        **dict(more=self.desk.rows() + self.arcade.rows() + self.fun.rows(), glows=self._glows)
                         if self.at[0] > 3.0 else {})
 
     def _glows(self, glow, back):
         self.desk.glows(glow, back)
         self.tv.glows(glow, back)
         self.arcade.glows(glow, back)
+        self.fun.glows(glow, back, (self.at[0], self.high, self.at[1]), self.place.lamps, 1.0 - min(1.0, self.shut))
 
     # ------------------------------------------------------------------ into a world, and back
     def go(self, world, arch=None):
@@ -592,6 +623,8 @@ class Hub:
         said = self.arcade.words(self.stage is not None, self.keys.pads.active) if self.gaming else None
         if said:
             return self._words(f, said, 0.94 if self.arcade.playing else 0.90, 1.0)
+        if self.fun.on:
+            return self._fun_hint(f)
         if self._by_couch():
             pad = self.stage is not None or self.keys.pads.active
             return self._words(f, f"{'A' if pad else 'E'}: sit down before the TV", 0.90, 1.0)
@@ -606,6 +639,17 @@ class Hub:
         else:
             self._words(f, "Nothing's behind this one yet", 0.72, 1.0)
             self._words(f, "A .py in the vrworlds folder is a portal", 0.79, 0.9, 0.8)
+
+    def _fun_hint(self, f):
+        """What there's to be done in the fun hall, the first while."""
+        it, pad = self.fun, self.stage is not None or self.keys.pads.active
+        if it.time > 40.0:
+            return
+        said = f"Hold {'A' if pad else 'Space'} to bounce higher" if it.bouncing else \
+            "Grip a ball, and throw it" if it.wading and self.stage is not None else \
+            "Grip a net, a rung or an edge to climb" if self.stage is not None else \
+            f"{'A' if pad else 'Space'}: jump.  Walk at a ladder to climb it"
+        self._words(f, said, 0.93, 0.85, 0.7)
 
     def _try_out(self, f, near):
         """In the armoury: what's to be done there."""

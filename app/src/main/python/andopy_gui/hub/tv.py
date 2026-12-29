@@ -169,7 +169,7 @@ class TV:
                 return
         self.player.focus()
         self.playing, self.open, self.said, self._since = True, False, "", self.time
-        self._held, self._lent = True, False
+        self._held, self._lent, self._behind = True, False, 0.0
         self.sound("ui_click", 0.4)
 
     def stop(self, why=""):
@@ -248,8 +248,11 @@ class TV:
         stage.lend = self._lent = True
         if self.time - self._since < 0.5:                # (it takes a moment to come to the front)
             return
-        if not self.player.front:
+        self._behind = 0.0 if self.player.front else self._behind + min(dt, 0.1)
+        if self._behind > 0.35:                          # (a notice may come up before it, for a moment)
             return self.stop("Its window isn't in front any more: Play brings it back")
+        if self._behind:                                 # (what's in front now mustn't get the keys)
+            return self.player.keys(set())
         state, mode = state or gamepad.State(), self.mode
         if self._held:                                   # (the press on Play itself isn't the game's)
             self._held = bool(state.buttons) or max(state.axes["lt"], state.axes["rt"]) > 0.2
@@ -272,7 +275,7 @@ class TV:
         elif mode == "hand":
             self._hand(dt, stage, state)
 
-    _lent, _held, _since, _rolled, scale = False, False, 0.0, 0.0, 1.0
+    _lent, _held, _since, _rolled, _behind, scale = False, False, 0.0, 0.0, 0.0, 1.0
 
     def _hand(self, dt, stage, state):
         """A hand's the mouse: the one whose trigger was pulled last."""

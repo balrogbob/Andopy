@@ -9,7 +9,7 @@ dressing room with a tall mirror, and a doorway of mist that the armoury is behi
 
 Metres, +Y up, the floor at 0, the hall's middle at 0. The gallery is ahead (+z), the study on the left of somebody who
 looks at it (+x), the dressing room on the right (-x), and the armoury behind them (-z). The game room, with its TV,
-is through the study.
+is through the study; and through that, the fun hall (playhall.py: parts["fun"], and house.fun).
 """
 import math
 
@@ -18,7 +18,7 @@ import numpy as np
 from procibattle.hifi import furnish
 from procibattle.hifi.geo import Solid, place
 
-from andopy_gui.hub import upright
+from andopy_gui.hub import playhall, upright
 
 R = 5.6                                                  # from the hall's middle to each of its eight walls
 DOOR = (2.4, 2.9)                                        # how wide and high the ways out of it are
@@ -156,6 +156,9 @@ class House:
         self._study()
         self._games()
         self._dressing()
+        self.fun = playhall.Hall()
+        self.parts["fun"] = self.fun.solid
+        self.lamps += self.fun.lamps
 
     # ------------------------------------------------------------------ the rooms
     def _hall(self):
@@ -320,7 +323,10 @@ class House:
         mid, look, dark = (x0 + x1) / 2, ("concrete", (0.15, 0.15, 0.21)), ("composite", (0.05, 0.05, 0.06))
         _boards(s, x0 - 0.1, x1 + 0.1, z1 - 0.1, z0 + 0.35, ("composite", (0.20, 0.13, 0.09)), "x", seed=6)
         _wall(s, (x0 - 0.15, z0), (x0 - 0.15, z1), h, look)
-        _wall(s, (x1 + 0.15, z0), (x1 + 0.15, z1), h, look)
+        z, wide, tall = playhall.DOOR                    # (the way to the fun hall)
+        _wall(s, (x1 + 0.15, z0), (x1 + 0.15, z1), h, look, ((z0 - z) / (z0 - z1), wide, tall))
+        _doorway(s, place((x1 + 0.10, 0, z), 90), wide, tall, thick=0.30)
+        self._areas.append(("box", x1 - SPARE - 0.1, playhall.X0 + 0.4, z - wide / 2 + 0.12, z + wide / 2 - 0.12))
         _wall(s, (x0 - 0.3, z1 - 0.15), (x1 + 0.3, z1 - 0.15), h, look)
         _doorway(s, place((PASS[0], 0, z0 + 0.15)), PASS[1], PASS[2])
         s.quads([[(x0 - 0.3, h, z1 - 0.3), (x1 + 0.3, h, z1 - 0.3), (x1 + 0.3, h, z0), (x0 - 0.3, h, z0)]],

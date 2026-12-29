@@ -332,10 +332,13 @@ def lettered(text, wide, high, colour=(255, 226, 166), style="serif", most=None)
     return out
 
 
-def _cut(a, step):
-    """A model's arrays in pieces along z, so that each has the lamps near it."""
+CUT = {"gallery": (100.0, 100.0, 6.0), "fun": (8.0, 3.65, 8.0)}      # metres: how big a piece of a room is
+
+
+def _cut(a, step=(100.0, 100.0, 100.0)):
+    """A model's arrays in pieces, so that each has the lamps near it."""
     idx = a["idx"]
-    k = np.floor(a["pos"][idx][..., 2].mean(1) / step).astype(int)
+    k = np.floor((a["pos"][idx].mean(1) - a["pos"].min(0)) / step).astype(int) @ (1, 100, 10000)
     for n in np.unique(k):
         part = idx[k == n]
         used, new = np.unique(part, return_inverse=True)
@@ -358,7 +361,7 @@ class Place:
         self.view, self.glow = hifi_view.View(self.detail), Glow()
         parts = self.house.parts
         for i, (room, solid) in enumerate(parts.items()):
-            for a in _cut(solid.arrays(), 6.0 if room == "gallery" else 100.0):
+            for a in _cut(solid.arrays(), CUT.get(room, (100.0, 100.0, 100.0))):
                 self.rooms.append((hifi_view.Thing(a), room))
             yield (i + 1) / (len(parts) + 1)
         self.dome = hifi_view.Thing(self.house.dome.arrays())
@@ -431,9 +434,11 @@ class Place:
             v.draw([(t[0], M @ m, *t[2:])], 0.05, far)
         g.glFrontFace(g.GL_CCW)
 
-    def draw(self, camera, frame, eye, time, more=(), glows=None, near=None, mirror=None, beat=1.0):
+    def draw(self, camera, frame, eye, time, more=(), glows=None, near=None, mirror=None, beat=1.0,
+             rooms=None):
         """near: {arch number: 0 to 1}, how near somebody is; mirror: things only seen in it, if it's to be drawn;
-        glows(glow, back): draws more that shines, back being the matrix from the house's axes to the picture's."""
+        glows(glow, back): draws more that shines, back being the matrix from the house's axes to the picture's;
+        rooms: only these (all there are, or with no "hall" among them nothing of the rest)."""
         eye = np.asarray(eye, float)
         look = planet_view.Look(camera, frame, tuple(eye), sun=MOON, colour=(0.35, 0.42, 0.6))
         v, back = self.view, place(-eye)
@@ -444,9 +449,14 @@ class Place:
         self.glow.draw("sky", self.sky, np.eye(4))
         g.glDepthMask(True)
         v.begin(look, sky=np.array(SKY) * beat, ground=np.array(GROUND) * beat, outside=0.0)
-        self.solids(eye, more=more)
+        self.solids(eye, rooms, more=more)
         if mirror is not None:
             self.solids(eye, ("dressing", "hall"), self.reflection(), (*mirror, *more), 40.0)
+        if rooms is not None and "hall" not in rooms:
+            if glows is not None:
+                glows(self.glow, back)
+            g.glBindTexture(g.GL_TEXTURE_2D, 0)
+            return
         v.lights = []
         v.draw([(self.dome, back)], 0.05, 200.0)
         for arch in (*self.house.arches, self.house.here, self.house.new):
