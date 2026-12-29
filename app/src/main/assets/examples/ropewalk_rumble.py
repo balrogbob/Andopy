@@ -22,9 +22,9 @@ W, H = 320, 240
 BACK, FRONT = 164, 230                                   # how far up and down the ground they can go
 CUPS = awards.Awards("ropewalk_rumble", [
     awards.Award("ropewalk", "Out of the Shed", "Get through the ropewalk", icon="quest"),
-    awards.Award("bell", "Ding Dong", "Get the bell back", icon="crown"),
-    awards.Award("bowl", "Skittles", "Knock over two with one throw", icon="star"),
-    awards.Award("pies", "Second Breakfast", "Eat ten pies", icon="food", goal=10)])
+    awards.Award("bell", "Ding Dong", "Get the bell back", icon="trophy"),
+    awards.Award("bowl", "Skittles", "Knock over two with one throw", icon="xp"),
+    awards.Award("pies", "Second Breakfast", "Eat ten pies", icon="apple", goal=10)])
 
 # who: (outfit, which of them, pixels high)
 HERO = ("denim_jacket", 0, 66)

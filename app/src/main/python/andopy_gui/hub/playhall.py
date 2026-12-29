@@ -15,7 +15,7 @@ import math
 import numpy as np
 
 from andopy_gui import physics
-from andopy_gui.hub import midway
+from andopy_gui.hub import midway, upright
 from procibattle.hifi.geo import Solid, place
 
 X0, X1, Z0, Z1 = 12.3, 36.3, -20.4, -4.4                 # its walls
@@ -34,6 +34,9 @@ BALL = 0.10                                              # one's radius
 CASTLE = (23.2, 27.4, -12.9, -8.7)                       # the bouncy one
 FLAT = 0.45                                              # how high it's bounced on
 SCREEN = (4.8, 2.7)                                      # the big one on the wall
+CABINETS = tuple(((X0 + 0.45, UP, -6.9 - 1.15 * i), 90, c) for i, c in enumerate((      # hub.arcade's, up the stairs
+    (0.42, 0.24, 0.05), (0.09, 0.22, 0.44), (0.05, 0.32, 0.16), (0.34, 0.08, 0.34), (0.46, 0.10, 0.14),
+    (0.14, 0.10, 0.46), (0.04, 0.32, 0.36), (0.44, 0.18, 0.04), (0.10, 0.36, 0.10), (0.36, 0.30, 0.04))))
 
 CARPET, WALL, TRIM = ("cloth", (0.095, 0.065, 0.210)), ("paint", (0.24, 0.15, 0.40)), ("paint", (0.20, 0.12, 0.34))
 DARK, STEEL = ("composite", (0.06, 0.05, 0.09)), ("metal", (0.62, 0.64, 0.70))
@@ -92,6 +95,7 @@ class Hall:
         self._tower()
         self._pit()
         self._castle()
+        self._cabinets()
         self.midway = midway.Midway(self)                # the games
 
     # ------------------------------------------------------------------ what it's made with
@@ -504,6 +508,17 @@ class Hall:
         self.span(x0 - 0.75, x0 - 0.02, 0.0, 0.24, zm - 1.1, zm + 1.1, red, 0.09)       # a step up to it
         self.lamps.append((((x0 + x1) / 2 - 0.6, 3.3, zm), (4.6, 4.2, 3.9), 6.5))
         self.signs.append(("BOUNCE", place((x0 - 0.262, 2.99, zm), -90), 0.95, 0.27, NEON[1]))
+
+    def _cabinets(self):
+        """A row of screen games along the first floor's wall."""
+        for at, turn, colour in CABINETS:
+            m = place(at, turn)
+            self.solid.merge(upright.solid(colour), m)
+            self.box((upright.WIDE, 2.0, 0.84), None, (0, 1.0, 0.0), matrix=m, seen=False)
+        x, y, _ = CABINETS[0][0]
+        z = (CABINETS[0][0][2] + CABINETS[-1][0][2]) / 2
+        self.solid.box((0.10, 0.62, 3.5), DARK, 0.02, (X0 + 0.06, y + 2.42, z))
+        self.signs.append(("SCREEN GAMES", place((X0 + 0.125, y + 2.42, z), 90), 3.1, 0.42, NEON[2]))
 
     # ------------------------------------------------------------------ on foot
     @staticmethod

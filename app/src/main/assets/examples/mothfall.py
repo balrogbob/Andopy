@@ -17,9 +17,9 @@ from andopy_gui import arcade, awards, rumble
 W, H = 320, 240
 FLOOR = 216                                              # where the cart stands
 CUPS = awards.Awards("mothfall", [
-    awards.Award("night", "Lights On", "Get through a night", icon="lantern"),
+    awards.Award("night", "Lights On", "Get through a night", icon="torch"),
     awards.Award("moon", "By the Light of", "Catch the moon moth", icon="favourite"),
-    awards.Award("five", "Night Shift", "Get through five nights", icon="star"),
+    awards.Award("five", "Night Shift", "Get through five nights", icon="xp"),
     awards.Award("whole", "Good Hedges", "Finish a night without losing a lantern", icon="shield")])
 
 P = {"a": (255, 214, 120), "b": (235, 140, 70), "c": (150, 78, 60), "k": (26, 22, 40), "w": (255, 250, 230),

@@ -109,8 +109,9 @@ class Game:
     # -- for all of them
     def at(self, eye, ahead):
         """Whether somebody's standing at it, looking at it."""
-        x, _, z = self.own(eye)
-        return abs(x) < self.WIDE and -0.25 < z < self.DEEP and float((self.back[:3, :3] @ ahead)[2]) < -0.55
+        x, y, z = self.own(eye)
+        return abs(x) < self.WIDE and -0.25 < z < self.DEEP and 0.0 < y < 3.0 and \
+            float((self.back[:3, :3] @ ahead)[2]) < -0.55
 
     def swing(self, me, dt, most=1.1):
         """A held: how strong it'll be goes up and down, 0 to 1. What it was, when it's let go; else None."""

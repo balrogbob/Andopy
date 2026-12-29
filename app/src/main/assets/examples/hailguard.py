@@ -22,8 +22,8 @@ HOMES = (50, 82, 114, 206, 238, 270)
 CUPS = awards.Awards("hailguard", [
     awards.Award("storm", "Weathered It", "Get through a storm", icon="shield"),
     awards.Award("dry", "Not a Tile", "Get through a storm with every cottage you had", icon="home"),
-    awards.Award("four", "One for All", "Break four with one clap", icon="star"),
-    awards.Award("six", "Storm Warden", "Get through six storms", icon="wind")])
+    awards.Award("four", "One for All", "Break four with one clap", icon="xp"),
+    awards.Award("six", "Storm Warden", "Get through six storms", icon="defence")])
 
 P = {"w": (240, 248, 255), "c": (170, 215, 245), "b": (96, 150, 205), "k": (28, 26, 44), "g": (74, 78, 100),
      "s": (118, 122, 146), "t": (160, 164, 184), "o": (240, 170, 70), "y": (255, 226, 130), "r": (186, 78, 62),

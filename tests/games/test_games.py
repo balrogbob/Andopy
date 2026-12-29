@@ -3755,9 +3755,20 @@ def test_emberwing_sortie():
 
 
 def test_arcade_games():
-    """Mothfall, Hailguard and Ropewalk Rumble: the title, a go that a bot plays, a pause, the end, three letters for
-    a good score, and the table of the best, kept."""
-    for name, secs, least in (("mothfall", 25, 200), ("hailguard", 30, 400), ("ropewalk_rumble", 40, 100)):
+    """Mothfall, Hailguard and Ropewalk Rumble: see _arcade."""
+    _arcade(("mothfall", 25, 200), ("hailguard", 30, 400), ("ropewalk_rumble", 40, 100))
+
+
+def test_arcade_games_upstairs():
+    """And those in the hub's fun hall: Rindfall, Brolly Brawl, Bookworm Bop, Paper Squadron, and the two fights."""
+    _arcade(("rindfall", 30, 100), ("brolly_brawl", 30, 500), ("bookworm_bop", 40, 100), ("paper_squadron", 25, 200),
+            ("pier_pressure", 25, 50), ("shardlight", 25, 50))
+
+
+def _arcade(*games):
+    """Each: the title, a go that a bot plays, a pause, the end, three letters for a good score, and the table of the
+    best, kept."""
+    for name, secs, least in games:
         seen = {}
 
         def play(view, g, name=name, secs=secs):
@@ -3820,6 +3831,57 @@ def test_arcade_games():
         check(f"{name}: a good score's letters are asked for", seen["letters"] == "letters", seen)
         check(f"{name}: and kept", seen["kept"][0] == "scores" and seen["kept"][1][0] == 987654 and
               len(seen["kept"][1][1]) == 3 and seen["kept"][2], seen)
+
+
+def test_bout_rules():
+    """andopy_gui.bout, without a window: what each blow does, what stops it, the edge, and the rounds."""
+    from unittest import mock
+    from andopy_gui import bout
+
+    class Fight(bout.Bout):
+        WHO = [bout.Fighter(n) for n in ("One", "Two", "Three")]
+
+    class Deep(Fight):
+        DEEP, RING = True, 4.0
+
+    def begin(kind=Fight, apart=0.8):
+        g = kind(mock.MagicMock(size=(320, 240), clock=0.0, state="play", stick=(0.0, 0.0), pressed=()))
+        g.choose(0)
+        g.wits = lambda f, o, level, dt: (g.theirs, ())
+        g.theirs = 0.0, 0.0
+        g.mode, g.t, g.me.x, g.foe.x = "fight", 1.0, 0.0, apart
+        return g
+
+    def does(g, stick=(0.0, 0.0), press=(), secs=0.8):
+        for i in range(int(secs * 60)):
+            g.board.stick, g.board.pressed = stick, press if i == 0 else ()
+            g.step(1 / 60)
+        return 100 - g.foe.life
+
+    plain = does(begin(), press=("a",))
+    check("a jab counts", 3 <= plain <= 8, plain)
+    check("not from far off", does(begin(apart=2.5), press=("a",)) == 0)
+    g = begin()
+    g.theirs = 1.0, 0.0                                  # (away from you)
+    check("a block stops nearly all of it", does(g, press=("a",)) < plain / 2, g.foe.life)
+    g = begin(apart=g.WALL)                              # (their back's to the wall)
+    g.me.x, g.theirs = g.WALL - 0.7, (1.0, 0.0)
+    check("but not a throw", does(g, (0.6, 0.0), ("b",)) > 10, g.foe.life)
+    g = begin(apart=0.75)
+    does(g, (0.0, 1.0), ("a",), 0.45)
+    check("an uppercut lifts them", g.foe.y > 0.1 and g.foe.doing == "air", (g.foe.doing, g.foe.y))
+    g = begin(Deep, 1.0)
+    does(g, (0.0, 1.0), secs=0.5)
+    far = math.hypot(g.foe.x - g.me.x, g.foe.z - g.me.z)
+    check("with depth, down steps round them", abs(g.me.z) > 0.4 and 0.7 < far < 1.4, (g.me.x, g.me.z, far))
+    g = begin(Deep)
+    g.foe.x = 4.2
+    does(g, secs=1.0)
+    check("off the edge is out, and down", g.me.wins == 1 and g.foe.y < -0.5, (g.me.wins, g.foe.y))
+    g = begin()
+    g.me.wins, g.foe.life = 1, 1.0
+    does(g, press=("a",), secs=6.0)
+    check("two rounds, and it's the next one", g.stage == 1 and g.me.wins == 0 and g.foe.who.name == "Three", g.stage)
 
 
 def test_arcade_touch_and_pad():
@@ -14635,6 +14697,14 @@ def test_prizes():
             prizes.levels(None)
 
 
+def _spend():
+    """No nickel or cube left, for the tests that come after."""
+    from andopy_gui import prizes
+    mine = prizes.shelf()
+    mine.nickels = mine.cube = 0
+    mine.keep()
+
+
 def _prized(example, begin, kill, alive, cleared=None):
     """A game of examples with two nickels and a whole cube: killed and bought back, killed and let go, and (cleared)
     a level cleared from the pause. begin(g): a generator, till it's played."""
@@ -14678,6 +14748,7 @@ def _prized(example, begin, kill, alive, cleared=None):
     random.seed(3)
     harness.run(example, frames=4000, drive=drive)
     prizes.levels(None)
+    _spend()
     check(f"{name}: the end of it asks for the nickel", seen["asked", True] and seen["asked", False], seen)
     check(f"{name}: yes, and you're up again", seen["alive", True], seen)
     check(f"{name}: no, and it's over, the nickel kept", not seen["alive", False] and seen["left"] == 1, seen)
@@ -14771,6 +14842,14 @@ def test_prizes_side_on():
 
 def test_prizes_cabinets():
     """The nickel and the cube on the arcade cabinets, asked on the cabinet's own screen."""
+    _prized_board("mothfall", "hailguard", "ropewalk_rumble", "rindfall")
+
+
+def test_prizes_cabinets_upstairs():
+    _prized_board("brolly_brawl", "bookworm_bop", "paper_squadron", "pier_pressure", "shardlight")
+
+
+def _prized_board(*names):
     from andopy_gui import prizes
     def pressed(view, b, sym):
         harness.key(view, sym, "down")
@@ -14780,7 +14859,7 @@ def test_prizes_cabinets():
         for _ in range(14):
             yield
 
-    for name in ("mothfall", "hailguard", "ropewalk_rumble"):
+    for name in names:
         seen = {}
 
         def play(view, g, seen=seen):
@@ -14798,8 +14877,12 @@ def test_prizes_cabinets():
                 if b.state == "play":
                     break
 
+            if getattr(b.game, "mode", None) == "choose":
+                b.game.choose(0)
+
             def at():
-                return next((getattr(b.game, k) for k in ("night", "storm", "stage") if hasattr(b.game, k)), b.state)
+                ways = "night", "storm", "stage", "sheet", "round"
+                return next((getattr(b.game, k) for k in ways if hasattr(b.game, k)), b.state)
             was = at()
             for _ in range(20):
                 yield
@@ -14820,6 +14903,7 @@ def test_prizes_cabinets():
                 seen["said", say] = b.state, b.game.over, shelf.read().nickels
 
         harness.run(name + ".py", frames=1500, size=(480, 360), drive=play)
+        _spend()
         check(f"{name}: the cube clears its level", seen["cleared"] == ("play", 1, 26), seen)
         check(f"{name}: the nickel gives one more go", seen["asked", True] == "coin"
               and seen["said", True] == ("play", False, 1), seen)

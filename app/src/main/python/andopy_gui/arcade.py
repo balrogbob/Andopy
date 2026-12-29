@@ -180,8 +180,13 @@ def _boiled(tris, sheet, layout, sides, rings):
     quads = np.array(quads, np.float32)
     mids, at = quads.mean(1), p.mean(1)
     area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) + 1e-7
-    d = ((mids[:, None] - at[None]) ** 2).sum(2)
-    weigh = area[None] * np.exp(-d / (0.16 * max(size, 0.05) / rings) ** 2 / 2) + 1e-12 * (d == d.min(1)[:, None])
+    # (what's outermost is what shows: hair, not the head it's on)
+    n = np.cross(quads[:, 2] - quads[:, 0], quads[:, 3] - quads[:, 1])
+    n /= np.linalg.norm(n, axis=1)[:, None] + 1e-9
+    n *= np.where(((mids - (low + high) / 2) * n).sum(1) < 0, -1, 1)[:, None]
+    d = mids[:, None] - at[None]
+    d = (d ** 2).sum(2) + 2.0 * np.maximum(0.0, (d * n[:, None]).sum(2) + 0.004) * max(size, 0.05)
+    weigh = area[None] * np.exp(-d / (0.22 * max(size, 0.05) / rings) ** 2 / 2) + 1e-12 * (d == d.min(1)[:, None])
     return quads, (weigh @ hue) / weigh.sum(1)[:, None]
 
 

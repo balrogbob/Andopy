@@ -572,7 +572,8 @@ def at_the_arcade(part):
     check("Andopy's games, then the player's", [w.name for w in A.games()][:3] == list(arcade.FIRST[:3]) and
           [w.name for w in A.games()][-2:] == ["cube", "echo"], A.games())
     c = A.all[1]
-    check("each has its own", [q.world.name for q in A.all] == list(arcade.FIRST), [q.world for q in A.all])
+    check("each has its own", [q.world.name for q in A.all] == [*arcade.FIRST, *arcade.UPSTAIRS],
+          [q.world for q in A.all])
     A.put(c, next(w for w in A.games() if w.name == "echo"))
     check("it's remembered", arcade.Arcade(h.shelf, h.sound).names[1] == "echo")
     h.at, h.yaw, h.pitch = (8.6, -4.9), 270.0, -8.0
@@ -745,6 +746,37 @@ def test_the_arcade_on_a_screen():
     h._step_back()
     v.until(lambda: h.shut == 0, 5, "stood back")
     check("on your feet", A.playing is None and h.high == hub.EYE and A.near is c and c.on, (h.high, A.near))
+    v.close()
+
+
+def test_the_arcade_upstairs():
+    """The row of cabinets in the fun hall, on its first floor: one's played there, and nothing's begun below it."""
+    from andopy_gui.hub import playhall
+    v = Visit({"echo": ECHO}, vr_=False)
+    h, A = v.hub, v.hub.arcade
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    row = A.all[-len(playhall.CABINETS):]
+    c = min(row, key=lambda q: abs(q.at[2, 3] + 11.6))    # (over the claw machine)
+    p = (c.at @ (0, 0, 0.9, 1))[:3]
+    h.at, h.yaw, h.pitch = (float(p[0]), float(p[2])), 270.0, -10.0
+    h.fun.enter((p[0], playhall.UP, p[2]), v.view)
+    v.until(lambda: A.near is c, 5, "before it")
+    check("only the cabinet", h.fun.games.near is None and abs(h.fun.p[1] - playhall.UP) < 0.05,
+          (h.fun.games.near, h.fun.p))
+    v.until(lambda: all(q.card is not None for q in A.seen()), 9, "they've all something on")
+    check("they've pictures before they're played", all(
+        os.path.exists(os.path.join(arcade.CARDS, n + ".png")) for n in arcade.OURS))
+    v.flat("hub_arcade_upstairs")
+    A.put(c, next(w for w in A.games() if w.name == "echo"))
+    h._step_up(c)
+    v.until(lambda: c.fresh, 30, "it's on")
+    check("before your eyes", h._played is c and h.high > playhall.UP + 1.0, h.high)
+    h._step_back()
+    v.until(lambda: h.shut == 0, 5, "stood back")
+    check("still upstairs", A.near is c and abs(h.high - playhall.UP - hub.EYE) < 0.1, h.high)
+    h.fun.enter((p[0], 0.0, p[2]), v.view)
+    v.until(lambda: h.high < 2.0, 5, "down below")
+    check("and not from the floor below", A.near is None, A.near)
     v.close()
 
 

@@ -122,7 +122,9 @@ class Hub:
         self.fun.paint()
         if was is not None:
             self.fun.enter(was, self.view)
-        yield 0.8
+        yield 0.75
+        for _ in self.arcade.ready(self.stage):
+            yield 0.8
         for w in self.shelf.worlds:                      # (one at a time: a picture takes a while)
             self.place.signs([w])
             yield 0.8
@@ -160,7 +162,7 @@ class Hub:
         self._compute()
         self._telly(dt)
         self.arcade.step(dt, (self.at[0], self.high, self.at[1]), self.head(), self.stage, self.keys,
-                         self.gaming and not self.couch and not self.menu_open and self.report is None)
+                         (self.gaming or self.fun.on) and not self.couch and not self.menu_open and self.report is None)
         if self._played and self.arcade.playing is None:
             self._step_back()
         if self.mode != "house":                         # (what was written is running)
@@ -625,7 +627,7 @@ class Hub:
         if self.desk.near(self.at) and not self.seated:
             pad = self.stage is not None or self.keys.pads.active
             return self._words(f, f"{'A' if pad else 'E'}: sit down at the computer", 0.90, 1.0)
-        said = self.arcade.words(self.stage is not None, self.keys.pads.active) if self.gaming else None
+        said = self.arcade.words(self.stage is not None, self.keys.pads.active) if self.gaming or self.fun.on else None
         if said:
             return self._words(f, said, 0.94 if self.arcade.playing else 0.90, 1.0)
         if self.fun.on:

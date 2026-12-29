@@ -1,4 +1,5 @@
-"""The arcade cabinets in the hub's game room: a flat Andopy game on each, that you play with its own stick and buttons.
+"""The arcade cabinets in the hub's game room, and up the stairs in its fun hall: a flat Andopy game on each, that you
+play with its own stick and buttons.
 
     arcade = Arcade(shelf, sound)
     arcade.step(dt, eye, head, stage, keys, here)   # each frame. eye: the seat in the house; head: where theirs is
@@ -26,12 +27,15 @@ from procibattle.hifi.geo import place
 
 from andopy_gui import cabinet, gamepad, scene
 from andopy_gui.gl import gles as g
-from andopy_gui.hub import house, upright, worlds
+from andopy_gui.hub import house, playhall, upright, worlds
 from andopy_gui.hub.place import lettered
 from andopy_gui.maker import hifi_view
 
 FIRST = ("mothfall", "hailguard", "ropewalk_rumble", "emberwing_sortie")         # what's on each, to begin with
-OURS = (*FIRST, "mossmere_leap", "apexridge_racing", "larkmoor_links")
+UPSTAIRS = ("rindfall", "brolly_brawl", "bookworm_bop", "paper_squadron", "pier_pressure", "shardlight",
+            "mossmere_leap", "apexridge_racing", "larkmoor_links", "mothfall")            # and on those in the fun hall
+OURS = (*FIRST, *UPSTAIRS[:-1])
+CARDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cards")        # how they look, till they're played
 MOST = 2                                                 # programs at a time
 NEAR, HEARD = 2.4, 4.2                                   # metres: it goes on while you're this near, and is heard
 REACH, PULL = 0.095, 0.034                               # how near its ball a hand takes the stick; how far it goes
@@ -71,7 +75,9 @@ class Arcade:
 
     def __init__(self, shelf, sound):
         self.shelf, self.sound, self.time = shelf, sound, 0.0
-        self.all = [Cabinet(i, place(p, turn), c) for i, (p, turn, c) in enumerate(house.ARCADES)]
+        self.all = [Cabinet(i, place(p, turn), c) 
+                    for i, (p, turn, c) in enumerate((*house.ARCADES, *playhall.CABINETS))]
+        self.head = np.zeros(3)
         self.playing = self.near = None
         self.holding, self.over = [None, None], [None, None]     # each hand: the stick it has; where it was, by a panel
         self._from = [None, None]                        # (and where on it)
@@ -83,7 +89,8 @@ class Arcade:
                 chosen = [str(n) for n in json.load(f)["on"]]
         except (OSError, ValueError, KeyError, TypeError):
             chosen = []                                  # (it's as it comes)
-        self.names = [(chosen + [""] * 9)[i] or FIRST[i % len(FIRST)] for i in range(len(self.all))]
+        first = FIRST + UPSTAIRS
+        self.names = [(chosen + [""] * len(first))[i] or first[i] for i in range(len(self.all))]
 
     # ------------------------------------------------------------------ the games
     def games(self):
@@ -199,15 +206,16 @@ class Arcade:
         """The cabinet that somebody at p stands before, or None."""
         best = None
         for c in self.all:
-            x, _, z = (c.back @ (p[0], 0.0, p[2], 1.0))[:3]
-            if abs(x) < 0.48 and 0.2 < z < 1.35 and (best is None or abs(x) < best[0]):
+            x, _, z = (c.back @ (p[0], p[1], p[2], 1.0))[:3]
+            here = c.at[1, 3] < p[1] < c.at[1, 3] + 2.6 and abs(x) < 0.48 and 0.2 < z < 1.35
+            if here and (best is None or abs(x) < best[0]):
                 best = abs(x), c
         return best and best[1]
 
     # ------------------------------------------------------------------ each frame
     def step(self, dt, eye, head, stage=None, keys=None, here=True):
         """here: whether they're in the room, with nothing in the way. keys: the hub's controls.Controls."""
-        self.time, self._stage = self.time + dt, stage
+        self.time, self._stage, self.head = self.time + dt, stage, np.array(head, float)
         self.games()
         self._tidy()
         self.near = self.before(head) if here else None
@@ -346,7 +354,7 @@ class Arcade:
         elif new and not c.on:
             self.begin(c)
         c.deaf = bool(c.held) and (c.deaf or chose or c.choosing or not c.fresh)
-        far = math.dist((head[0], head[2]), c.at[[0, 2], 3])
+        far = math.hypot(head[0] - c.at[0, 3], head[2] - c.at[2, 3], 0.0 if 0 < head[1] - c.at[1, 3] < 2.6 else 3.6)
         if not c.on:
             return
         if c.run.over:
@@ -467,9 +475,15 @@ class Arcade:
     @staticmethod
     def _backdrop(c, a):
         """What the game looked like last time, darkened."""
-        try:
-            pic = pngio.read_png(c.world.picture)[..., :3]
-        except (OSError, ValueError, AttributeError):
+        if c.world is None:
+            return
+        for path in (c.world.picture, os.path.join(CARDS, c.world.name + ".png")):
+            try:
+                pic = pngio.read_png(path)[..., :3]
+                break
+            except (OSError, ValueError, TypeError):
+                pass
+        else:
             return
         h, w = a.shape[:2]
         ys, xs = np.arange(h) * pic.shape[0] // h, np.arange(w) * pic.shape[1] // w
@@ -493,24 +507,53 @@ class Arcade:
         return c.sign[1]
 
     # ------------------------------------------------------------------ to be drawn
+    def seen(self):
+        """The cabinets that can be seen from where they are: in the game room, or in the hall."""
+        x = self.head[0]
+        for c in self.all:
+            hall = c.at[0, 3] > playhall.X0
+            if (x > playhall.X0 - 0.3 if hall else x < playhall.WEST + 3.0) and \
+                    math.dist(self.head, c.at[:3, 3]) < 24.0:
+                yield c
+
+    def ready(self, stage):
+        """Their signs and pictures, one at a time, while the house is made. A generator."""
+        self._stage = stage
+        self.games()
+        for c in self.all:
+            self._sign(c)
+            self._card(c)
+            yield
+
+    def _close(self, c):
+        """Whether its buttons and its stick are worth drawing."""
+        return math.dist(self.head, c.at[:3, 3]) < 8.0
+
     def rows(self):
         """[(Thing, matrix)]: the sticks."""
         if self._stick is None:
             self._stick = hifi_view.Thing(upright.stick().arrays())
         foot = place((upright.STICK[0], 0.0, upright.STICK[1]))
-        return [(self._stick, c.at @ upright.PANEL @ foot @ place(pitch=c.lean[1] * upright.LEAN,
-                                                                   roll=-c.lean[0] * upright.LEAN)) for c in self.all]
+        k = upright.LEAN
+        return [(self._stick, c.at @ upright.PANEL @ foot @ place(pitch=c.lean[1] * k, roll=-c.lean[0] * k))
+                for c in self.seen() if self._close(c)]
 
     def glows(self, glow, back):
         if not self._meshes:
             self._make()
-        m = self._meshes
-        for c in self.all:
+        m, new = self._meshes, 0
+        for c in self.seen():
+            if c.card is None and not c.on and c is not self.near:
+                if new:                                  # (its picture takes a while: one at a time)
+                    continue
+                new = 1
             at = back @ c.at
             tex = c.texture if c.on and c.fresh and not c.choosing else self._card(c)
             flip = 0.0 if tex is c.texture else 1.0      # (its program's pictures have their foot first)
             glow.draw("crt", m["glass"], at @ upright.SCREEN @ place((0, 0, 0.004)), tex, time=self.time, seed=flip)
             glow.draw("picture", m["sign"], at @ upright.SIGN @ place((0, 0, 0.012)), self._sign(c))
+            if not self._close(c):
+                continue
             if c.held not in m:
                 m[c.held] = self._caps(c.held)
             glow.draw("picture", m[c.held], at @ upright.PANEL, self._letters)
