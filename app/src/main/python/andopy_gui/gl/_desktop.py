@@ -1073,6 +1073,7 @@ class _Drawable:
     _last = None
     _frames = 0
     _open = False
+    _cabinet = None                                    # the andopy_gui.cabinet.Screen it's on, if it is
 
     def _frame(self, w, h):
         now = time.perf_counter()
@@ -1262,6 +1263,10 @@ class GLView(_Drawable, _Bindable):
         from andopy_gui.gl import gles
         gles._bind_default_vao()
         gles.glBindFramebuffer(gles.GL_FRAMEBUFFER, 0)
+        if os.environ.get("ANDOPY_CABINET"):           # (it's on one in the hub's game room)
+            from andopy_gui import cabinet
+            self._cabinet = cabinet.screen()
+            self._cabinet.begin(w, ht)
         gles.glViewport(0, 0, w, ht)
         f = self._frame(w, ht)
         gamepad.layer(self).frame()
@@ -1272,6 +1277,8 @@ class GLView(_Drawable, _Bindable):
         if not self._open:
             return
         self._open = False
+        if self._cabinet is not None:
+            self._cabinet.end()
         if self.master._handle is not None:
             glfw.swap_buffers(self.master._handle)
 
@@ -1380,6 +1387,8 @@ def run(view, draw, fps=None):
             if keep is False or last:
                 break
             continue
+        if view._cabinet is not None and not view._cabinet.wait():
+            break
         f = view.begin()
         if f is None:
             _pump(0.05)

@@ -22,6 +22,9 @@ Every game that runs with `gl.run()` works in a headset without a change:
   nothing special to be one: its docstring's first line, `"""Title: what it is."""`, is its sign. `gl.run()` makes
   it a place to visit; one that only prints has its words shown. Way back: Menu held, *Warp back to the hub*. Save in
   `stage.leaving` (a function) what mustn't be lost then.
+- The hub's game room has arcade cabinets that run flat games by hand, with a real stick and buttons. A world of the
+  player's own that uses `gl.run()` can be put on one too: the stick is a gamepad's left one, the buttons its A, B, X
+  and Start, the screen 800 by 600. For a small game of that kind start from `andopy_gui.arcade`: its docstring shows how.
 - A world that's walked about in should have a portal back too, by where the player starts: `andopy_gui.wayback`, below.
 
 ## Helping a 3D game along

@@ -18,6 +18,8 @@ import numpy as np
 from procibattle.hifi import furnish
 from procibattle.hifi.geo import Solid, place
 
+from andopy_gui.hub import upright
+
 R = 5.6                                                  # from the hall's middle to each of its eight walls
 DOOR = (2.4, 2.9)                                        # how wide and high the ways out of it are
 HIGH = 3.7                                               # the hall's walls; its dome's on top of them
@@ -32,6 +34,8 @@ GAME = (6.0, 11.7, -3.4, -9.9, 3.1)                      # the game room: x from
 PASS = (8.85, 1.5, 2.45)                                 # the way into it: its middle (x), how wide and high
 TV = (4.2, 1.72)                                         # its screen: how wide, and its middle's height
 COUCH = (8.85, -6.45)                                    # and the couch before it (x, z)
+ARCADES = (((6.45, 0, -4.00), 90, (0.16, 0.10, 0.42)), ((6.45, 0, -4.82), 90, (0.05, 0.30, 0.34)),
+           ((6.45, 0, -5.64), 90, (0.45, 0.10, 0.10)), ((10.36, 0, -3.85), 180, (0.10, 0.20, 0.46)))     # and cabinets
 SPARE = 0.28                                             # how near a wall you may come
 
 PLASTER, STONE = ("concrete", (0.72, 0.66, 0.57)), ("concrete", (0.46, 0.44, 0.43))
@@ -331,8 +335,11 @@ class House:
         self._stand(s, "low table", place((cx, 0, cz - 1.25)), (0.30, 0.18, 0.10))
         for q in (-1, 1):
             self._stand(s, "armchair", place((cx + q * 2.28, 0, cz - 0.35), 180 + q * 18), (0.12, 0.40, 0.42))
-        self._stand(s, "arcade", place((x0 + 0.45, 0, z0 - 1.6), 90), (0.40, 0.09, 0.14))
-        self._stand(s, "arcade", place((x0 + 0.45, 0, z0 - 2.5), 90), (0.12, 0.40, 0.42))
+        for at, turn, colour in ARCADES:                 # (hub.arcade has what's on them)
+            m = place(at, turn)
+            s.merge(upright.solid(colour), m)
+            self._things.append((np.linalg.inv(m), upright.WIDE / 2, 0.45))
+        self.lamps.append(((x0 + 1.05, 1.55, -4.8), (0.50, 0.34, 0.75), 3.4))
         self._stand(s, "fridge", place((x1 - 0.38, 0, z0 - 1.4), -90), (0.40, 0.09, 0.14))
         self._stand(s, "bookcase", place((x1 - 0.2, 0, z0 - 2.6), -90), (0.30, 0.18, 0.10))
         for q in (-1, 1):

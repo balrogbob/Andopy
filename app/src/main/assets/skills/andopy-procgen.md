@@ -697,7 +697,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
   `procibattle.craft` among generated islands), and `emberwing_sortie.py` (a scrolling shooter on
   `procibattle.shooter`: hundreds of shots as one batch of flat quads from a sheet made with numpy, land
-  scrolling below in proper perspective, and a camera that fits the field to any window), `larkmoor_links.py`
+  scrolling below in proper perspective, and a camera that fits the field to any window), `mothfall.py`, `hailguard.py` and `ropewalk_rumble.py`
+  (small arcade games on `andopy_gui.arcade`, which also run on the cabinets in the hub), `larkmoor_links.py`
   (golf and minigolf on `procibattle.golf`: a ground shader that paints crisp edges from distance maps, a
   computer player that plans over many frames, turns on one screen), `willowmere_waters.py` (fishing on
   `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as

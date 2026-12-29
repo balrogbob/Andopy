@@ -990,9 +990,9 @@ class Stage:
         for h, side, first, second in zip(self.hands, "lr", "xa", "yb"):
             if h.busy or not h.here:
                 continue
-            if (flat or h.on is None or not h.on[0].touch) and not (h.on is not None and h.on[0].near):
+            if self.lend or (flat or h.on is None or not h.on[0].touch) and not (h.on is not None and h.on[0].near):
                 axes[side + "t"] = 1.0 if self.world.swing(h.side) else h.trigger
-            if h.holds is None and (flat or pointing or h.on is None or not h.on[0].touch):
+            if h.holds is None and (self.lend or flat or pointing or h.on is None or not h.on[0].touch):
                 axes[side + "x"], axes[side + "y"] = h.stick[0], -h.stick[1]
             grip = "grip" if self.grips and h.over is None else ""
             held |= {n for n, k in ((side + "b", grip), (first, "first"), (second, "second"), (side + "s", "stick"))

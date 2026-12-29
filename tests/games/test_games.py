@@ -3754,6 +3754,130 @@ def test_emberwing_sortie():
     check("emberwing: a tall screen flies up", seen["tall"][0] is False and seen["ahead"], seen)
 
 
+def test_arcade_games():
+    """Mothfall, Hailguard and Ropewalk Rumble: the title, a go that a bot plays, a pause, the end, three letters for
+    a good score, and the table of the best, kept."""
+    for name, secs, least in (("mothfall", 25, 200), ("hailguard", 30, 400), ("ropewalk_rumble", 40, 100)):
+        seen = {}
+
+        def play(view, g, name=name, secs=secs):
+            b = g["board"]
+            while b.state == "loading":
+                yield
+            seen["title"] = b.state, len(b.best)
+            for _ in range(12):
+                yield
+            harness.key(view, "Return")
+            for _ in range(20):
+                yield
+                if b.state == "play":
+                    break
+            seen["started"] = b.state
+            for _ in range(int(secs * 60)):              # (faster than it's shown)
+                stick, held = b.game.bot()
+                b._now = stick, b._ways(stick, held)
+                b._step()
+                if b.state != "play":
+                    break
+            seen["score"] = b.game.score
+            b._now = (0.0, 0.0), set()
+            for _ in range(4):
+                yield
+            seen["pictures"] = True
+            if b.state == "play":
+                yield from pressed(view, b, "Return")
+                was = b.game.score
+                for _ in range(5):
+                    yield
+                seen["paused"] = b.state, b.game.score == was
+                yield from pressed(view, b, "z")
+                seen["on"] = b.state
+            b.game.score, b.game.over = 987654, True
+            for _ in range(20):
+                yield
+            seen["letters"] = b.state
+            yield from pressed(view, b, "Up")
+            for _ in range(3):
+                yield from pressed(view, b, "z")
+            seen["kept"] = b.state, b.best[0], b.slot.exists()
+            for _ in range(4):
+                yield
+
+        def pressed(view, b, sym):
+            harness.key(view, sym, "down")
+            for _ in range(3):
+                yield
+            harness.key(view, sym, "up")
+            for _ in range(14):
+                yield
+        saves = {n: shot(f"{name}_{n}.png") for n in (3, 30)}
+        harness.run(name + ".py", frames=1200, size=(480, 360), dt=1 / 30, drive=play, save=saves)
+        check(f"{name}: its title, with scores to beat", seen["title"] == ("title", 5), seen)
+        check(f"{name}: Enter starts it", seen["started"] == "play", seen)
+        check(f"{name}: it can be played", seen["score"] >= least, seen)
+        if "paused" in seen:
+            check(f"{name}: it pauses, and goes on", seen["paused"] == ("paused", True) and seen["on"] == "play", seen)
+        check(f"{name}: a good score's letters are asked for", seen["letters"] == "letters", seen)
+        check(f"{name}: and kept", seen["kept"][0] == "scores" and seen["kept"][1][0] == 987654 and
+              len(seen["kept"][1][1]) == 3 and seen["kept"][2], seen)
+
+
+def test_arcade_touch_and_pad():
+    """An arcade board under a thumb, a finger that aims, and a gamepad."""
+    seen = {}
+
+    def ready(view, g):
+        b = g["board"]
+        while b.state == "loading":
+            yield
+        for _ in range(12):
+            yield
+
+    def thumbs(view, g):
+        b = g["board"]
+        yield from ready(view, g)
+        x, y, grow = b._place
+        spot = lambda u, v: (x + u * grow, y + v * grow)  # noqa: E731
+        harness.touch(view, "down", *spot(160, 60), 1)
+        yield
+        harness.touch(view, "up", *spot(160, 60), 1)
+        for _ in range(12):
+            yield
+        seen["state"] = b.state
+        harness.touch(view, "down", *spot(200, 60), 2)
+        for _ in range(4):
+            yield
+        seen["aim"] = b.game.x, b.game.y
+        harness.touch(view, "move", *spot(120, 90), 2)
+        for _ in range(4):
+            yield
+        seen["moved"] = b.game.x, b.game.y
+        harness.touch(view, "up", *spot(120, 90), 2)
+        yield
+    harness.run("hailguard.py", frames=300, size=(960, 540), drive=thumbs)
+    check("hailguard: a touch starts it", seen["state"] == "play", seen)
+    check("hailguard: a finger aims", math.dist(seen["aim"], (200, 60)) < 6 and math.dist(seen["moved"], (120, 90)) < 6,
+          seen)
+
+    def pad(view, g, p):
+        b = g["board"]
+        yield from ready(view, g)
+        yield from p.wake()
+        yield from p.tap("a")
+        for _ in range(10):
+            yield
+        seen["pad"] = b.state
+        at = b.game.x
+        yield from p.hold(25, lx=-1.0)
+        seen["went"] = at - b.game.x
+        yield from p.tap("start")
+        yield
+        seen["pad paused"] = b.state
+    harness.pad_run("mothfall.py", pad)
+    check("mothfall: a gamepad plays it", seen["pad"] == "play" and seen["went"] > 8 and seen["pad paused"] == "paused",
+          seen)
+
+
 def test_gamepad_sortie():
     seen = {}
 

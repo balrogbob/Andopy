@@ -27,7 +27,7 @@ andopy_pc.setup()
 
 import numpy as np  # noqa: E402
 from andopy_gui import gl, hub, scene, vr  # noqa: E402
-from andopy_gui.hub import assistant, desk, house, lights, tv, worlds  # noqa: E402
+from andopy_gui.hub import arcade, assistant, desk, house, lights, tv, upright, worlds  # noqa: E402
 
 failures = []
 
@@ -76,6 +76,26 @@ def draw(f):
     if here["n"] > 1500:
         print("it never went", flush=True)
     return here["n"] < 1500
+
+
+gl.run(view, draw)
+'''
+ECHO = '''"""Echo: a colour for the way the stick goes, and it says what's pressed, for the hub's tests."""
+from andopy_gui import gamepad, gl, rumble, scene
+view = gl.window("echo")
+was = set()
+
+
+def draw(f):
+    global was
+    s = gamepad.layer(view).state
+    scene.clear((0.5 + 0.5 * s.axes["lx"], 0.5 + 0.5 * s.axes["ly"], 0.25, 1))
+    for b in sorted(s.buttons - was):
+        print("pressed", b, flush=True)
+        rumble.play("tap")
+    was = set(s.buttons)
+    if "b" in was:
+        raise SystemExit(1 / 0)
 
 
 gl.run(view, draw)
@@ -522,13 +542,206 @@ def test_the_computer():
     v.heads[-1].grip[1] = vr.Pose((0.2, -0.4, -0.3))
     v.shot("hub_desk_help")
     app.open(os.path.join(v.folder, "talk.py"))
-    app._show('print("spoken from the desk")\n')
+    app._show('import time\ntime.sleep(0.5)\nprint("spoken from the desk")\n')
     app.run()
     v.until(lambda: h.mode == "going", 5, "it runs")
     v.until(lambda: h.mode == "house" and h.run is None and "spoken" in app.said, 10, "and at the desk again")
     check("still sitting", h.seated and h.report is None)
     h.stand()
     check("stood up", not h.seated and h.high == hub.EYE)
+    v.close()
+
+
+def test_the_arcade():
+    """A cabinet's stick and buttons, by hand; and its other games."""
+    at_the_arcade(0)
+
+
+def test_the_arcade_goes_on():
+    """The player's own controllers; a game that waits for them; and one that breaks."""
+    at_the_arcade(1)
+
+
+def at_the_arcade(part):
+    v = Visit({"echo": ECHO, "cube": CUBE % 60})
+    h, head, A = v.hub, v.heads[-1], v.hub.arcade
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    check("Andopy's games, then the player's", [w.name for w in A.games()][:3] == list(arcade.FIRST[:3]) and
+          [w.name for w in A.games()][-2:] == ["cube", "echo"], A.games())
+    c = A.all[1]
+    check("each has its own", [q.world.name for q in A.all] == list(arcade.FIRST), [q.world for q in A.all])
+    A.put(c, next(w for w in A.games() if w.name == "echo"))
+    check("it's remembered", arcade.Arcade(h.shelf, h.sound).names[1] == "echo")
+    h.at, h.yaw, h.pitch = (8.6, -4.9), 270.0, -8.0
+    v.until(lambda: h.gaming, 5, "in the game room")
+    if not part:
+        v.shot("hub_arcade")
+    p = (c.at @ (0, 0, 0.78, 1))[:3]
+    h.at, h.yaw = (float(p[0]), float(p[2])), 270.0
+    v.until(lambda: A.near is c, 5, "before a cabinet")
+    if not part:
+        v.shot("hub_cabinet")
+
+    def reach(i, x, y, z, tip=True):
+        """Puts a hand (its fingertip, or its grip) somewhere on the panel: right, up from it, towards the player."""
+        s = vr.stage(v.view)
+        W = np.array(s.world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        q = (np.linalg.inv(W) @ c.at @ upright.PANEL @ (x, y, z, 1.0))[:3]
+        R = vr.turned(0.0, -35.0)
+        off = s.hands[i].tip - s.hands[i].grip.p if tip and s.hands[i].here else np.zeros(3)
+        head.grip[i], head.aim[i] = vr.Pose(q - off, R), vr.Pose(q - off, R)
+
+    def said():
+        return c.run.said if c.on else ""
+
+    def wait(n=5):
+        for _ in range(n):
+            yield
+
+    def till(when, most=5.0):
+        end = time.perf_counter() + most
+        while not when() and time.perf_counter() < end:
+            yield
+
+    def press(name):
+        _, _, x, z, r = upright.BUTTONS[name]
+        for y in (0.06, 0.06, 0.05, 0.02, 0.006, 0.004, 0.004, 0.004, 0.004):
+            reach(1, x, y, z)
+            yield
+        check(f"{name} is down", name in c.held, c.held)
+        yield
+        for y in (0.02, 0.05, 0.06):
+            reach(1, x, y, z)
+            yield
+        check("and up", not c.held, c.held)
+
+    def colour():
+        at = arcade.cabinet.PIXELS + c.link.frames % 3 * c.link.each
+        return tuple(int(n) for n in c.link.map[at:at + 3])
+
+    def begin():
+        yield from wait()
+        check("nothing's running", not any(q.on for q in A.all))
+        yield from press("a")
+        check("a button begins it", c.on)
+        yield from till(lambda: c.fresh, 30)
+        check("it's on its screen", c.fresh and c.texture is not None, (c.wrong, said()))
+
+    def by_hand():
+        yield from begin()
+        yield from wait()
+        yield from press("rb")
+        yield from till(lambda: "pressed rb" in said())
+        check("its program was told", "pressed rb" in said(), said()[-60:])
+        # the stick
+        x, z = upright.STICK
+        reach(0, x, upright.TALL, z, False)
+        yield from wait(3)
+        check("near isn't holding", A.holding[0] is None)
+        head.squeeze[0] = 1.0
+        yield from wait(3)
+        check("the grip takes the stick", A.holding[0] is c)
+        reach(0, x + arcade.PULL * 1.5, upright.TALL, z, False)
+        yield from till(lambda: colour()[0] > 240)
+        check("it goes as far as it goes", abs(c.lean[0] - 1.0) < 0.05 and abs(c.lean[1]) < 0.1, c.lean)
+        check("and its game sees it", colour()[0] > 240 and 110 < colour()[1] < 145, colour())
+        check("nobody has walked", abs(h.at[0] - p[0]) < 0.01)
+        v.shot("hub_cabinet_stick")
+        yield
+        reach(1, upright.BUTTONS["y"][2], 0.05, upright.BUTTONS["y"][3])
+        yield from wait(2)
+        yield from press("y")
+        head.squeeze[0] = 0.0
+        yield from till(lambda: abs(c.lean).max() < 0.02 and colour()[0] < 145)
+        check("let go of, it stands up", abs(c.lean).max() < 0.02 and 110 < colour()[0] < 145, (c.lean, colour()))
+        # the other games
+        reach(0, 0, 0.6, 0.5, False)
+        yield from press("games")
+        check("the list", c.choosing and A.games()[c.pick] is c.world)
+        v.shot("hub_cabinet_list")
+        yield
+        yield from press("b")
+        check("and back, with its game none the wiser", not c.choosing and c.on and "pressed b" not in said())
+
+    def goes_on():
+        s = vr.stage(v.view)
+        yield from begin()
+        reach(1, 0.1, 0.5, 0.6)
+        yield from wait()
+        head.buttons[1] = {"first"}
+        yield from wait()
+        check("A: the controllers are the cabinet's", A.playing is c and s.lend, A.playing)
+        head.buttons[1] = set()
+        yield from wait()
+        head.stick[0], head.buttons[0] = (0.0, 1.0), {"first"}
+        yield from till(lambda: "pressed x" in said() and colour()[1] < 15)
+        check("X and up", "pressed x" in said() and colour()[1] < 15, (said()[-60:], colour()))
+        check("still nobody walks", abs(h.at[0] - p[0]) < 0.01)
+        head.stick[0], head.buttons[0] = (0.0, 0.0), {"menu", "first"}
+        yield from wait()
+        head.buttons[0] = set()
+        yield from wait(12)
+        check("Menu + X: they're back", A.playing is None and not s.lend and not h.menu_open)
+        # it waits while nobody's there
+        h.at, h._was = (10.8, -8.8), None
+        yield from wait(12)
+        n = c.link.frames
+        yield from wait(12)
+        check("it waits", c.on and c.link.frames == n, (n, c.link.frames))
+        h.at, h._was = (float(p[0]), float(p[2])), None
+        yield from till(lambda: c.link.frames > n + 5)
+        check("and goes on", c.link.frames > n + 5, (n, c.link.frames))
+        # it breaks
+        yield from press("b")
+        yield from till(lambda: not c.on, 10)
+        check("out of order", not c.on and "ZeroDivisionError" in c.wrong, c.wrong)
+        yield
+        v.shot("hub_cabinet_broken")
+        yield
+        yield from press("a")
+        check("a button tries again", c.on)
+        A.begin(A.all[0])
+        A.begin(A.all[2])
+        check("no more than two", sum(q.on for q in A.all) == arcade.MOST and not c.on)
+    run = goes_on() if part else by_hand()
+    done = []
+
+    def step(f):
+        if not done and next(run, "over") == "over":
+            done.append(1)
+    v.until(lambda: bool(done), 90, "played through", step)
+    runs = [q.run for q in A.all if q.on]
+    v.close()
+    check("they all end with the hub", runs and all(r.over for r in runs) and not A.ending)
+
+
+def test_the_arcade_on_a_screen():
+    """With keys: E before a cabinet, and it's before your eyes; Escape, and you've stood back."""
+    v = Visit({"echo": ECHO}, vr_=False)
+    h, A = v.hub, v.hub.arcade
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    c = A.all[3]
+    A.put(c, next(w for w in A.games() if w.name == "echo"))
+    p = (c.at @ (0, 0, 0.9, 1))[:3]
+    h.at, h.yaw, h.pitch = (float(p[0]), float(p[2])), 0.0, -10.0
+    v.until(lambda: A.near is c, 5, "before it")
+    v.flat("hub_cabinet_flat")
+    h._step_up(c)
+    v.until(lambda: c.fresh, 30, "it's on")
+    n = [0]
+
+    def keys(f):
+        n[0] += 1
+        if n[0] == 4:
+            h.keys.held.update({"right", "z"})
+    v.until(lambda: "pressed a" in c.run.said and n[0] > 8, 20, "the keys are its buttons", keys)
+    check("and its stick", c.state.axes["lx"] == 1.0 and h._played is c, c.state.axes)
+    v.flat("hub_cabinet_played")
+    h.keys.held.clear()
+    h._step_back()
+    v.until(lambda: h.shut == 0, 5, "stood back")
+    check("on your feet", A.playing is None and h.high == hub.EYE and A.near is c and c.on, (h.high, A.near))
     v.close()
 
 

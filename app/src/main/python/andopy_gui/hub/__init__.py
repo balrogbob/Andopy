@@ -14,7 +14,7 @@ like to be: their hands are yours in the worlds, too. The doorway of mist goes t
 
 What's in the house: house.py (its rooms), place.py (how it's drawn), worlds.py (the folder, and running a world),
 desk.py and app.py (the computer, and what's on it), assistant.py, avatar.py (who's in the mirror),
-armoury.py (what's behind the mist).
+armoury.py (what's behind the mist), tv.py and arcade.py (the game room's TV, and its cabinets).
 """
 import math
 import os
@@ -24,7 +24,7 @@ import numpy as np
 from procibattle import pngio
 
 from andopy_gui import controls, gl, imgui, procgen, scene, touch, vr, wayback
-from andopy_gui.hub import armoury, avatar, desk, house, place, tv, worlds
+from andopy_gui.hub import arcade, armoury, avatar, desk, house, place, tv, upright, worlds
 from andopy_gui.maker.modes import forward, right_of
 
 __all__ = ["Hub", "play"]
@@ -62,7 +62,7 @@ class Hub:
         self._try, self._since, self.fire = 0.0, 0.0, None
         self.desk, self.seated = desk.Desk(self.shelf, self.sound), False
         self.tv, self.couch = tv.TV(self.sound), False   # the game room's, and whether you're on the couch
-        self._was_on = None
+        self.arcade, self._was_on = arcade.Arcade(self.shelf, self.sound), None
         self.me, self.choosing, self._feet = avatar.Avatar(), False, self.at
         self.store, self.armed = armoury.Armoury(self.sound), False      # the armoury, and whether you're in it
         self.card = vr.Panel(None, None, 0.62, near=True)        # what they're chosen on, beside the mirror
@@ -77,11 +77,11 @@ class Hub:
     def frame(self, f):
         dt = min(f.dt, 0.05)
         self.time += dt
-        self.keys.pads.bind({} if self.tv.playing else PAD)
-        self.keys.lock_wanted = not self.tv.playing
+        self.keys.pads.bind({} if self.tv.playing or self.arcade.playing else PAD)
+        self.keys.lock_wanted = not self.tv.playing and not self.arcade.playing
         inside = self.mode == "house" and not self.menu_open and self.report is None and \
             not (self.seated and self.stage is None) and not self.choosing and \
-            not (self.couch and self.stage is None)
+            not (self.couch and self.stage is None) and not self.arcade.playing
         self.keys.update(playing=inside)
         self.stick.enabled = self.drag.enabled = inside
         getattr(self, "_" + self.mode)(f, dt)
@@ -141,6 +141,8 @@ class Hub:
                 self.choosing = False
             elif self.tv.playing:                        # (the computer's own Escape: the controllers' is the game's)
                 self.tv.stop()
+            elif self.arcade.playing:
+                self._step_back()
             elif self.couch and self.stage is None:
                 self.rise()
             else:
@@ -148,6 +150,10 @@ class Hub:
                 self._told()
         self._compute()
         self._telly(dt)
+        self.arcade.step(dt, (self.at[0], self.high, self.at[1]), self.head(), self.stage, self.keys,
+                         self.gaming and not self.couch and not self.menu_open and self.report is None)
+        if self._played and self.arcade.playing is None:
+            self._step_back()
         if self.mode != "house":                         # (what was written is running)
             return self._going(f, 0.0)
         if self.seated and self.stage is None and self.report is None:
@@ -156,7 +162,8 @@ class Hub:
             self.desk.app.draw((0, 0, f.width, f.height), max(15.0, min(f.height / 38, f.width / 62)), "Stand up")
             self.ui.render()
             return
-        if not self.menu_open and self.report is None and not self.choosing and not self.tv.playing:
+        if not self.menu_open and self.report is None and not self.choosing and not self.tv.playing and \
+                not self.arcade.playing:
             self._walk(dt)
             if self.armed:
                 self._store(dt)
@@ -235,7 +242,8 @@ class Hub:
     at_desk = property(lambda self: self.at[0] > house.STUDY[0] + 0.4 and self.at[1] > -house.STUDY[2] and
                        not self.armed,
                        doc="Whether you're in the study.")
-    high = property(lambda self: self._sat if self.seated or self.couch else EYE, doc="How high your eyes are.")
+    high = property(lambda self: self._sat if self.seated or self.couch or self._played else EYE,
+                    doc="How high your eyes are.")
 
     def sit(self):
         """Down at the computer."""
@@ -270,6 +278,26 @@ class Hub:
     def rise(self):
         self.tv.stop()
         self.couch, self.at, self._was, self.shut = False, (SEAT[0] + 1.40, SEAT[1]), None, 0.6
+
+    _played = False                                      # whether you're bent over a cabinet, on a screen
+
+    def _step_up(self, c):
+        """To a cabinet, to play it with the controllers or the keys. On a screen, that's what you look at then."""
+        self.arcade.play(c)
+        if self.stage is None:
+            m = c.at @ upright.SCREEN
+            n = m[:3, 2]
+            p = m[:3, 3] + n * 0.50 - m[:3, 1] * 0.03
+            self.at, self._sat, self._was, self.shut = (float(p[0]), float(p[2])), float(p[1]), None, 0.5
+            self.yaw, self.pitch = math.degrees(math.atan2(-n[0], -n[2])), math.degrees(math.asin(-n[1]))
+            self._played = c
+            self.keys.unlock()
+
+    def _step_back(self):
+        self.arcade.stop()
+        if self._played:
+            p = self._played.at @ (0.0, 0.0, 0.95, 1.0)
+            self.at, self.pitch, self._was, self.shut, self._played = (float(p[0]), float(p[2])), -6.0, None, 0.5, False
 
     def _telly(self, dt):
         """What's on the TV, and who has the controllers."""
@@ -325,6 +353,8 @@ class Hub:
         if not typing and self.dressing and self.stage is None and k.tap("e"):
             self.choosing = True
             self.keys.unlock()
+        if not typing and self.arcade.near is not None and k.tap("e"):
+            return self._step_up(self.arcade.near)
         go = (forward(self.yaw) * -my + right_of(self.yaw) * mx) / max(1.0, math.hypot(mx, my))
         go = go * (RUN if k.down("shift_l", "shift") else WALK) * dt
         was, self.at = self.at, (self.store if self.armed else self.house).walk(self.at, (float(go[0]), float(go[2])))
@@ -410,17 +440,21 @@ class Hub:
             return self.store.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
         self.place.draw(self.cam, f, eye, self.time, near={} if arch is None else {arch.n: near},
                         mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
-                        **dict(more=self.desk.rows(), glows=self._glows) if self.at[0] > 3.0 else {})
+                        **dict(more=self.desk.rows() + self.arcade.rows(), glows=self._glows)
+                        if self.at[0] > 3.0 else {})
 
     def _glows(self, glow, back):
         self.desk.glows(glow, back)
         self.tv.glows(glow, back)
+        self.arcade.glows(glow, back)
 
     # ------------------------------------------------------------------ into a world, and back
     def go(self, world, arch=None):
         """Off to a world, through an arch if that's how."""
         self.world, self.arch, self._was_on = world, arch, self.tv.shown
         self.tv.off()
+        self._step_back()
+        self.arcade.off()
         self.desk.app.save()
         self.menu_open, self.mode, self._since = False, "going", self.time
         if self.armed:                                   # (from the menu)
@@ -555,6 +589,9 @@ class Hub:
         if self.desk.near(self.at) and not self.seated:
             pad = self.stage is not None or self.keys.pads.active
             return self._words(f, f"{'A' if pad else 'E'}: sit down at the computer", 0.90, 1.0)
+        said = self.arcade.words(self.stage is not None, self.keys.pads.active) if self.gaming else None
+        if said:
+            return self._words(f, said, 0.94 if self.arcade.playing else 0.90, 1.0)
         if self._by_couch():
             pad = self.stage is not None or self.keys.pads.active
             return self._words(f, f"{'A' if pad else 'E'}: sit down before the TV", 0.90, 1.0)
@@ -655,6 +692,7 @@ class Hub:
 
     def close(self):
         self.tv.off()
+        self.arcade.off()
         if self.run is not None:
             self.run.close()
             self.run = None

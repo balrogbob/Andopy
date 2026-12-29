@@ -197,6 +197,22 @@ void main() {
     frag = vec4(c, 1.0);
 }
 """,
+    "picture": """
+void main() { frag = vec4(texture(picture, v_uv).rgb * shade, 1.0); }
+""",
+    # an arcade cabinet's glass: it bulges a little, and its corners are round. seed: whether its picture's top is first
+    "crt": """
+void main() {
+    vec2 q = v_uv * 2.0 - 1.0;
+    q *= 1.0 + 0.028 * q.yx * q.yx;
+    vec2 p = q * 0.5 + 0.5, e = max(vec2(0.0), abs(q) - vec2(0.93, 0.907));
+    float in_ = 1.0 - smoothstep(0.055, 0.075, length(e * vec2(1.0, 0.75)));
+    vec3 c = texture(picture, p).rgb * 1.10;
+    c *= 1.0 - 0.18 * dot(q * q, q * q) * 0.5;
+    float sheen = smoothstep(0.55, 0.0, length(v_uv - vec2(0.20, 0.95)));
+    frag = vec4(mix(vec3(0.012, 0.013, 0.016), c, in_) + vec3(0.030, 0.034, 0.040) * sheen, 1.0);
+}
+""",
     # (v_uv: how solid it is, and how bright)
     "lit": _LIGHT + """
 void main() {
