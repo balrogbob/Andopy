@@ -2300,8 +2300,10 @@ def test_backrooms_game():
               and not r.lying, game.hands.held)
         bot.hand(1, (0.2, 0.0, 0.0))
         yield
-        for k in range(1, 5):
-            bot.hand(1, (0.2, 0.03 * k, -0.28 * k))
+        began = time.perf_counter()
+        for k in range(1, 5):                            # (four metres a second, however slowly it's drawn)
+            far = 4.0 * (time.perf_counter() - began)
+            bot.hand(1, (0.2, 0.0, -far - 0.05))
             if k == 4:
                 head.squeeze[1] = 0.0
             yield

@@ -623,7 +623,7 @@ class Wanders(stages.Stages):
 
     def _prompt(self, f, dl, s):
         u, r = self.target, self.run
-        text = u.words if self.keys.touch else f"{self.keys.prompt('@use', 'E')}  {u.words}"
+        text = u.words if self.keys.touch or self.stage is not None else f"{self.keys.prompt('@use', 'E')}  {u.words}"
         w, h = imgui.calc_text_size(text)
         x, y = (f.width - w) / 2, f.height * 0.56
         dl.add_rect_filled((x - 10 * s, y - 5 * s), (x + w + 10 * s, y + h + 5 * s), imgui.color_u32(0, 0, 0, 0.5), 5.0)
