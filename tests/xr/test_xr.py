@@ -2059,6 +2059,132 @@ def test_blows_in_a_made_game():
         vr.stop(view)
 
 
+def test_the_keyboard():
+    """A text field anywhere brings up a keyboard: fingers and pointed triggers type on it, and it goes with the field."""
+    for playing in (False, True):
+        view = window()
+        vr.settings().update(inside=playing, keyboard=True, wrist="off")
+        head = vr.Pretend(size=(900, 900))
+        s = vr.start(view, head, scale=1.6)
+        ui, cam, cube = imgui.Renderer(view, ini=None), scene.Camera(near=0.1, far=50), scene.Mesh.cube(1.0)
+        text, ask, pressed = ["", ""], [0], []
+
+        def draw(f):
+            fill(f, (0.1, 0.2, 0.3))
+            if playing:
+                cam.position, cam.target = np.zeros(3), np.array([0.0, 0.0, -1.0])
+                r = procgen.renderer()
+                r.begin(cam, f)
+                r.draw(cube, vr.place((0, -1.5, -4)).astype(np.float32), None, (0.3, 0.4, 0.3, 1))
+                r.end()
+            ui.new_frame(f)
+            imgui.set_next_window_pos((20, 20))
+            imgui.set_next_window_size((500, 300))
+            imgui.begin("Names")
+            for i in (0, 1):
+                if ask[0] == i + 1:
+                    imgui.set_keyboard_focus_here()
+                    ask[0] = 0
+                _, text[i] = imgui.input_text(f"name {i}", text[i])
+            if imgui.button("Press"):
+                pressed.append(1)
+            imgui.end()
+            ui.render()
+
+        def spot(what):
+            p = s.board.panel
+            x0, y0, x1, y1 = p.area
+            a, b, c, d = dict(s.board.keys.places((x0, y0, x1 - x0, y1 - y0)))[what]
+            u, v = ((a + c) / 2 - x0) / (x1 - x0), ((b + d) / 2 - y0) / (y1 - y0)
+            return lambda far: p.at[:3, :3] @ ((u - 0.5) * p.wide, (0.5 - v) * p.high(s.size), far) + p.at[:3, 3]
+
+        def tap(what, hand=1):
+            """A finger onto a key and back."""
+            at = spot(what)
+            for far in (0.05, 0.02, -0.004, 0.03, 0.06):
+                head.grip[hand] = head.aim[hand] = vr.Pose(at(far) - np.array([0.0, 0.012, -0.105]), np.eye(3))
+                yield
+                yield
+
+        def steps():
+            head.grip[0] = head.grip[1] = head.aim[0] = head.aim[1] = vr.Pose((0.6, -0.9, 0.3), np.eye(3))
+            for _ in range(4):
+                yield
+            check("keys: none with nothing to type", not s.board.open and s.beside == s._cuff, s.beside)
+            ask[0] = 1
+            for _ in range(5):
+                yield
+            p = s.board.panel
+            check("keys: up with a field", s.board.open and p in s._shown_panels() and p.area is not None)
+            check("keys: within reach, facing the eyes", 0.4 < np.linalg.norm(p.at[:3, 3] - s.head.p) < 0.8 and
+                  (s.head.p - p.at[:3, 3]) @ p.at[:3, 2] > 0.4, p.at)
+            for k, hand in (("Shift", 0), ("h", 1), ("i", 0), ("1!", 1), (" ", 0), ("x", 1), ("Back", 1), ("o", 1)):
+                yield from tap(k, hand)
+            check("keys: typed by hand", text == ["Hi1 o", ""], text)
+            x0, y0, x1, y1 = p.area
+            part = picture(s.canvas.texture.id, s.canvas.width, s.canvas.height)[y0:y1, x0:x1]
+            check("keys: they're drawn", part[..., :3].max() > 200 and part[..., 3].min() > 240, part.max())
+            if os.environ.get("ANDOPY_SHOTS"):
+                head.head = vr.Pose((0, 0, 0), vr.turned(0, -25))
+                yield
+                yield
+                from PIL import Image
+                fbo = s._target(s.eyes[0])[1]
+                g.glBindFramebuffer(g.GL_FRAMEBUFFER, fbo)
+                raw = g.glReadPixels(0, 0, 900, 900, g.GL_RGBA, g.GL_UNSIGNED_BYTE)
+                g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
+                Image.frombytes("RGBA", (900, 900), raw).convert("RGB").transpose(1).save(
+                    os.path.join(os.environ["ANDOPY_SHOTS"], f"keyboard{int(playing)}.png"))
+                head.head = vr.Pose((0, 0, 0), np.eye(3))
+                yield
+            # pointed at from further off, both hands
+            at = spot("z")(0.0)
+            way = np.array([0.05, 0.25, 0.35])
+            back = way / np.linalg.norm(way)
+            right = np.cross((0, 1, 0), back)
+            right /= np.linalg.norm(right)
+            pose = vr.Pose(at + way, np.stack([right, np.cross(back, right), back], axis=1))
+            head.grip[0] = vr.Pose((0.6, -0.9, 0.3), np.eye(3))
+            head.aim[0] = head.grip[0]
+            head.grip[1] = head.aim[1] = pose
+            yield
+            yield
+            check("keys: a hand points at one", s.board.key(s.hands[1]) == "z", s.board.key(s.hands[1]))
+            head.trigger[1] = 1.0
+            yield
+            yield
+            head.trigger[1] = 0.0
+            yield
+            yield
+            check("keys: and types with the trigger", text[0] == "Hi1 oz" and not pressed, text)
+            ask[0] = 2
+            for _ in range(4):
+                yield
+            check("keys: still there for the next field", s.board.open)
+            yield from tap("q")
+            check("keys: which it types in", text == ["Hi1 oz", "q"], text)
+            yield from tap("Enter")
+            t = time.perf_counter()
+            while time.perf_counter() - t < 0.4:
+                yield
+            check("keys: gone with the field", not s.board.open and p not in s._shown_panels())
+            vr.settings()["keyboard"] = False
+            ask[0] = 1
+            for _ in range(5):
+                yield
+            check("keys: not if it isn't wanted", ui.io.want_text_input and not s.board.open)
+            vr.settings()["keyboard"] = True
+            for _ in range(3):
+                s.board.rest()
+                yield
+            check("keys: nor where there's another", not s.board.open)
+
+        try:
+            play(view, steps(), draw)
+        finally:
+            vr.settings().pop("keyboard", None)
+
+
 def test_wrist():
     """The display on an arm: lit for a glance; its menu, touched open and worked by the other hand; and on a screen."""
     from andopy_gui import wrist, wristmenu

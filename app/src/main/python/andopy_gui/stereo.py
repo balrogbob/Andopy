@@ -440,7 +440,7 @@ class World:
             a, b = round(-x * k), round((h - y) * k)
             g.glScissor(a, s.height - b, round(w * k), round(h * k))
             raw["glClear"](g.GL_COLOR_BUFFER_BIT)
-            if self.stage._strip or self.stage._cuff:
+            if self.stage.beside:
                 g.glScissor(a + round(w * k), 0, s.width, s.height)
                 raw["glClear"](g.GL_COLOR_BUFFER_BIT)
             raw["glDisable"](g.GL_SCISSOR_TEST)

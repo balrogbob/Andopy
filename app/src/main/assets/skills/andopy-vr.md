@@ -167,6 +167,12 @@ when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, li
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
 Endless rooms with handles, wheels, ladders and water to swim in: its mode `"backrooms"` (`maker/backrooms_hands.py`).
 
+### Something to type
+
+Nothing to do: while any Dear ImGui text field (`imgui.input_text`) is being written in, a keyboard is up in front of
+the player (`andopy_gui.typist`, `stage.board`), and what's typed on it goes into the field. A world with a keyboard of
+its own calls `stage.board.rest()` each frame.
+
 ### Swimming, and no weight at all
 
 Arms that pull through water carry the player, on top of what the stick does:

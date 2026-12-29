@@ -31,45 +31,57 @@ class Keyboard:
         self.more, self._held = False, 0.0
         self.spots = {}                                  # {key: its middle}, as it was last drawn
 
-    def draw(self, rect, name="keyboard"):
-        """In (left, top, wide, high). What has been pressed: [(key, with Ctrl)]."""
+    def places(self, rect):
+        """Where the keys are in (left, top, wide, high): (the key, (left, top, right, bottom)) of each."""
         x, y, w, h = rect
-        dl, out = imgui.get_window_draw_list(), []
         rows = [ROWS[0]] + list(ROWS[1:])
         if self.more:
             rows[0] = ("Esc", *(f"F{n}" for n in range(1, 13)), ("Back", 3.0))
-        tall, dt = h / len(rows), imgui.get_io().delta_time
-        size = min(tall * 0.46, w / 16 * 0.44)
-        imgui.push_id(name)
+        tall = h / len(rows)
         for r, row in enumerate(rows):
             at = x
-            for i, k in enumerate(row):
+            for k in row:
                 what, wide = k if isinstance(k, tuple) else (k, 1.0)
-                kw, gap = w / 16 * wide, max(1.0, w * 0.0018)
-                imgui.set_cursor_screen_pos((at, y + r * tall))
-                imgui.invisible_button(f"{r}.{i}", (kw, tall))
-                go, on = imgui.is_item_activated(), imgui.is_item_active()
-                if go:
-                    self._held = -WAIT
-                elif on:
-                    self._held += dt
-                    if self._held >= 0 and what not in ("Shift", "Ctrl", "F keys"):
-                        go, self._held = True, self._held - AGAIN
-                stays = what == "Shift" and self.shift or what == "Ctrl" and self.ctrl or what == "F keys" and self.more
-                c = (0.42, 0.52, 0.72, 1) if on else (0.30, 0.38, 0.55, 1) if stays else \
-                    (0.24, 0.27, 0.34, 1) if imgui.is_item_hovered() else (0.155, 0.17, 0.21, 1)
-                dl.add_rect_filled((at + gap, y + r * tall + gap), (at + kw - gap, y + (r + 1) * tall - gap),
-                                   imgui.color_u32(*c), tall * 0.14)
-                t, s = self._label(what), size if len(what) < 3 else size * 0.78
-                f = imgui.get_font()
-                k_ = s / imgui.get_font_size()
-                tw, th = imgui.calc_text_size(t)
-                dl.add_text_font_ptr(f, s, (at + (kw - tw * k_) / 2, y + r * tall + (tall - th * k_) / 2),
-                                     imgui.color_u32(0.92, 0.94, 0.97, 1), t)
-                self.spots[what] = at + kw / 2, y + (r + 0.5) * tall
-                if go:
-                    self._press(what, out)
-                at += kw
+                yield what, (at, y + r * tall, at + w / 16 * wide, y + (r + 1) * tall)
+                at += w / 16 * wide
+
+    def paint(self, dl, rect, down=(), over=()):
+        """Draws the keys, those that are down and pointed at in other colours."""
+        for what, box in self.places(rect):
+            self._paint(dl, rect, what, box, what in down, what in over)
+
+    def _paint(self, dl, rect, what, box, on, over):
+        w, tall, gap = rect[2], box[3] - box[1], max(1.0, rect[2] * 0.0018)
+        stays = what == "Shift" and self.shift or what == "Ctrl" and self.ctrl or what == "F keys" and self.more
+        c = (0.42, 0.52, 0.72, 1) if on else (0.30, 0.38, 0.55, 1) if stays else \
+            (0.24, 0.27, 0.34, 1) if over else (0.155, 0.17, 0.21, 1)
+        dl.add_rect_filled((box[0] + gap, box[1] + gap), (box[2] - gap, box[3] - gap), imgui.color_u32(*c), tall * 0.14)
+        size = min(tall * 0.46, w / 16 * 0.44)
+        t, s = self._label(what), size if len(what) < 3 else size * 0.78
+        k = s / imgui.get_font_size()
+        tw, th = imgui.calc_text_size(t)
+        middle = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        dl.add_text_font_ptr(imgui.get_font(), s, (middle[0] - tw * k / 2, middle[1] - th * k / 2),
+                             imgui.color_u32(0.92, 0.94, 0.97, 1), t)
+        self.spots[what] = middle
+
+    def draw(self, rect, name="keyboard"):
+        """In (left, top, wide, high). What has been pressed: [(key, with Ctrl)]."""
+        dl, out, dt = imgui.get_window_draw_list(), [], imgui.get_io().delta_time
+        imgui.push_id(name)
+        for i, (what, box) in enumerate(list(self.places(rect))):
+            imgui.set_cursor_screen_pos(box[:2])
+            imgui.invisible_button(f"{i}", (box[2] - box[0], box[3] - box[1]))
+            go, on = imgui.is_item_activated(), imgui.is_item_active()
+            if go:
+                self._held = -WAIT
+            elif on:
+                self._held += dt
+                if self._held >= 0 and what not in ("Shift", "Ctrl", "F keys"):
+                    go, self._held = True, self._held - AGAIN
+            self._paint(dl, rect, what, box, on, imgui.is_item_hovered())
+            if go:
+                self._press(what, out)
         imgui.pop_id()
         return out
 

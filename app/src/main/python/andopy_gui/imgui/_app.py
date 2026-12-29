@@ -207,7 +207,7 @@ class Renderer:
         io = self.io
         stage = getattr(self.view, "_vr", None)          # (in a headset there may be more beside it: vr.Stage.strip)
         self.shown = frame.width, frame.height
-        io.display_size = (frame.width + (stage._strip + stage._cuff if stage is not None else 0), frame.height)
+        io.display_size = (frame.width + (stage.beside if stage is not None else 0), frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
         io.delta_time = frame.dt if frame.dt > 1e-4 else 1 / 60
         lib.aim_renderer_new_frame()
@@ -238,6 +238,8 @@ class Renderer:
             arm.draw()          # (what's on the player's arm, and its menu)
         if stage is not None and stage.asking:
             stage.ask()         # (the way out of a headset)
+        if stage is not None:
+            stage.board.draw(stage)
         b.render()
         if scene.through is not None:                    # (in a headset: it's for the glasses, not the world)
             scene.through.flat(lib.aim_renderer_draw)
@@ -245,7 +247,7 @@ class Renderer:
         else:
             lib.aim_renderer_draw()
         self._check()
-        want = bool(self.io.want_text_input)
+        want = bool(self.io.want_text_input) and (stage is None or not stage.board.open)
         if want != self._keyboard:
             self._show_keyboard(want)
 

@@ -424,6 +424,7 @@ class Hub:
         app, s = self.desk.app, self.stage
         if s is not None:
             if self.at_desk and not self.menu_open and self.report is None:
+                s.board.rest()
                 self.desk.hands(s, (self.at[0], self.high, self.at[1]), self.ui)
             else:
                 self.desk.leave(s, self.ui.io)

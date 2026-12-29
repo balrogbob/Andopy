@@ -686,6 +686,9 @@ class Stage:
         self.canvas, self.size = None, canvas            # size: what the game sees of it; the rest's to its right
         self.strip = self._strip = 0                     # so many pixels more, for panels of a world's own (more)
         self.cuff = self._cuff = 0                       # and beside that, for what's on the player's arm
+        self.typed = self._typed = 0                     # and for the keyboard, once there's been something to type
+        from andopy_gui import typist                    # (it needs this one)
+        self.board = typist.Board()                      # that keyboard
         self.more = []                                   # Panels in a game's world, with its glasses: it fills this
         self.asking = False                              # whether the way out's up: Menu, held down (ask())
         self.leaving = None                              # called before the game's quit from there: to save it
@@ -705,8 +708,8 @@ class Stage:
     # ------------------------------------------------------------------ the canvas
     def resize(self, width, height):
         """Makes the canvas another size."""
-        self.size, self._strip, self._cuff = (width, height), self.strip, self.cuff
-        width += self.strip + self.cuff
+        self.size, self._strip, self._cuff, self._typed = (width, height), self.strip, self.cuff, self.typed
+        width += self.beside
         if self.canvas is not None:
             if (self.canvas.width, self.canvas.height) == (width, height):
                 return
@@ -718,6 +721,11 @@ class Stage:
         g.glGenerateMipmap(g.GL_TEXTURE_2D)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
         self.view.size_px = self.size
+
+    @property
+    def beside(self):
+        """How many pixels wide what's to the right of the game's part of the canvas is."""
+        return self._strip + self._cuff + self._typed
 
     # ------------------------------------------------------------------ a frame
     def step(self, draw, shot=None):
@@ -741,7 +749,7 @@ class Stage:
         g, now = self._g, time.perf_counter()
         dt = 0.0 if self._t is None else now - self._t
         self._now, self.took = now, dt
-        if (self.strip, self.cuff) != (self._strip, self._cuff):
+        if (self.strip, self.cuff, self.typed) != (self._strip, self._cuff, self._typed):
             self.resize(*self.size)
         moved = c.time - self.time                       # (where hands are is told for when a frame's seen: what's
         moved = moved if 1e-4 < moved < 0.5 else dt      # between two of those is what their speeds go by)
@@ -774,6 +782,7 @@ class Stage:
             self.belt.step(dt)
         if self.wrist is not None:
             self.wrist.step(self, dt)
+        self.board.step(self, getattr(self.view, "_imgui", None), dt)
         self._point(dt)
         w, h = self.size
         self.view.size_px = (w, h)
@@ -884,6 +893,9 @@ class Stage:
             self._g._bind_default_vao()
 
     def _shown_panels(self):
+        return self._games_panels() + self.board.panels()
+
+    def _games_panels(self):
         if self.panels is not None:
             return [p for p in self.panels if p.shown]
         if not self.world.on:
@@ -935,9 +947,9 @@ class Stage:
             if best is not None and best[0].move and not best[0].head and "grip" in h.pressed and not h.touching:
                 best[0].carried = h, back_from(h.aim.matrix) @ best[0].at
                 h.busy = True
-        self._press(size)
+        self._press(size, dt)
 
-    def _press(self, size):
+    def _press(self, size, dt):
         from andopy_gui import touch
         layer, ui = touch.layer(self.view), getattr(self.view, "_imgui", None)
         pads = gamepad.layer(self.view)
@@ -957,9 +969,11 @@ class Stage:
                 return h.on[3] < (0.012 if was else 0.0)
             return "trigger" in h.held
 
+        typing = self.board.panel                        # (it's no part of the game: its presses go no further)
+        self.board.press(self, ui, pushing, dt)
         if self._down is not None:
             h, last = self._down
-            if h.on is not None and pushing(h, True) and h.here:
+            if h.on is not None and h.on[0] is not typing and pushing(h, True) and h.here:
                 at = spot(h)
                 self._down = h, at
                 layer._move(event(*at))
@@ -968,7 +982,7 @@ class Stage:
                 layer._up(event(*last))
         else:
             for h in sorted(self.hands, key=lambda h: h is not getattr(self, "_leads", self.hands[1])):
-                if h.on is None or h.busy:
+                if h.on is None or h.busy or h.on[0] is typing:
                     continue
                 start = pushing(h, False) and (not getattr(h, "_in", False) if h.touching else "trigger" in h.pressed)
                 if start:
@@ -979,7 +993,8 @@ class Stage:
                     break
         for h in self.hands:                             # (a finger that has come from behind isn't pushing)
             h._in = h.touching and h.on is not None and h.on[3] < 0.012
-        lead = next((h for h in (getattr(self, "_leads", self.hands[1]), *self.hands[::-1]) if h.on is not None), None)
+        lead = next((h for h in (getattr(self, "_leads", self.hands[1]), *self.hands[::-1])
+                     if h.on is not None and h.on[0] is not typing), None)
         if ui is not None and self._down is None:
             ui.hover(*(spot(lead) if lead is not None else (-3.4e38, -3.4e38)))
         if lead is not None:
@@ -1570,7 +1585,7 @@ def _own_hands():
 
 def likes():
     """What the player likes, to choose, in an ImGui window: a game's options may have it too."""
-    from andopy_gui import imgui, wrist
+    from andopy_gui import imgui, typist, wrist
     now = settings()
     posture.options()
     body.option()
@@ -1587,6 +1602,7 @@ def likes():
         keep(edges=on)
     wide = float(now.get("glasses", stereo.FOV))
     wrist.options()
+    typist.option()
     changed, wide = imgui.slider_float("How far out words go", wide, 32.0, 56.0, "%.0f")
     if changed:
         keep(glasses=round(wide))
