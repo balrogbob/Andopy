@@ -1153,6 +1153,142 @@ def test_the_fun_hall():
     v.close()
 
 
+class _Midway:
+    """A visit to the fun hall's games."""
+
+    def __init__(self):
+        self.v = v = Visit({"cube": CUBE % 60})
+        self.h, self.head, self.s = v.hub, v.heads[-1], vr.stage(v.view)
+        v.until(lambda: self.h.mode == "house" and self.h.shut == 0, what="the house is up")
+        self.it, self.way = self.h.fun, self.h.fun.games
+
+    def at(self, name, back=0.30):
+        """Goes and stands at one."""
+        q = next(g for g in self.way.games if g.NAME == name)
+        p, d = q.w((0, 0, back)), q.way((0, 0, -1))
+        if not self.it.on:
+            self.h.at = float(p[0]), float(p[2])
+            self.v.until(lambda: self.it.on, 5, "in the hall")
+        self.it.enter(p, self.v.view)
+        self.h.at, self.h.yaw = (float(p[0]), float(p[2])), math.degrees(math.atan2(d[0], d[2]))
+        self.v.until(lambda: self.way.near is q, 5, f"at {name}")
+        return q
+
+    def hand(self, p, grip=0.0, tip=False):
+        """The right hand to a place in the world: or the end of its finger."""
+        W = np.array(self.s.world.origin)
+        W[:3, 3] += (self.h.at[0], self.h.high, self.h.at[1])
+        p = (np.linalg.inv(W) @ (*p, 1.0))[:3]
+        if tip:
+            hand = self.it.world.hands.sides[1].hand
+            p = p + hand.grip.p - hand.tip if hand.here else p
+        self.head.grip[1] = self.head.aim[1] = vr.Pose(p)
+        self.head.squeeze[1] = grip
+
+    def moves(self, *stops):
+        """The hand along (seconds, place, grip); the places are the game's own."""
+        n, t0 = [0], [0.0]
+
+        def step(f):
+            t = t0[0] = t0[0] + min(0.05, f.dt)               # (as the hub counts them)
+            for (a, p, _), (b, q, g) in zip(stops, stops[1:]):
+                if t < b:
+                    k = max(0.0, (t - a) / (b - a))
+                    return self.hand(np.asarray(p) * (1 - k) + np.asarray(q) * k, g)
+            n[0] = 1
+        self.v.until(lambda: n[0], stops[-1][0] * 4 + 15, "moved", step)
+
+    def hold(self, seconds):
+        """A, held down so long."""
+        self.head.buttons[1] = {"first"}
+        self.wait(seconds)
+        self.head.buttons[1] = set()
+
+    def wait(self, seconds):
+        """Till so much of the hall's own time has gone by."""
+        t = self.it.time
+        self.v.until(lambda: self.it.time - t > seconds, seconds * 8 + 10)
+
+
+def test_the_midway_by_hand():
+    """A dart thrown, a lever bent, a wheel pulled round and a button pushed, all with the hand itself."""
+    m = _Midway()
+    v, it, purse = m.v, m.it, m.way.purse
+    q = m.at("NIGHT DARTS")
+    v.until(lambda: it.world.hands is not None and it.world.hands.sides[1].hand.here, 5, "a hand")
+    dart = q.w(q.homes[2])
+    m.moves((0, dart + (0, 0.1, 0), 0), (0.5, dart, 0.0), (0.9, dart, 1.0))
+    check("a dart in the hand", it.world.hands.sides[1].held is q.darts.all[2])
+    v.shot("hub_midway_dart")
+    back, on = q.w((0.1, 1.55, 0.10)), q.w((0.1, 1.66, -0.55))
+    m.moves((0, dart, 1), (0.4, back, 1.0), (0.6, back, 1.0), (0.74, on, 1.0), (0.80, on + (on - back) * 0.4, 0.0))
+    v.until(lambda: q.state[2] in ("stuck", "missed"), 5, "it's flown")
+    check("thrown at the board", q.state[2] in ("stuck", "missed"), (q.state, q.said))
+    q = m.at("FROG FLIGHT")
+    up = q.where()
+    m.moves((0, up, 0), (0.4, up, 0.0), (0.7, up, 1.0), (1.2, up - (0, 0.18, 0), 1.0), (1.4, up - (0, 0.18, 0), 1.0))
+    check("the lever's bent", q.pull > 0.25, q.pull)
+    v.shot("hub_midway_frog")
+    m.moves((0, up - (0, 0.18, 0), 0), (0.1, up, 0.0))
+    v.until(lambda: "waits" not in q.state[:1] and q.state[0] != "flies", 8, "the frog's come down")
+    q = m.at("THE BIG WHEEL", 0.40)
+    a, had = [q.w(q.AT + (q.R * math.cos(t), q.R * math.sin(t), 0.03)) for t in (0.3, 0.0, -0.3, -0.6)], purse.tickets
+    m.moves((0, a[0], 0), (0.4, a[0], 0.0), (0.7, a[0], 1.0), (0.78, a[1], 1.0), (0.86, a[2], 1.0), (0.94, a[3], 1.0),
+            (1.0, a[3], 0.0))
+    v.until(lambda: q.state == "spins", 5, "round it goes")
+    v.shot("hub_midway_wheel")
+    v.until(lambda: q.over is not None, 40, "it's stopped")
+    check("it paid", purse.tickets == had + q.PAYS[q._part()], (purse.tickets, q.said))
+    q = m.at("TIDE OF COINS")
+    n, t = len(q.coins), it.time
+    b = q.M @ np.append(q.BUTTON, 1.0)
+
+    def push(f):
+        k = min(1.0, (it.time - t) / 1.0)
+        m.hand(b[:3] + (0, 0.12 * (1 - k) - 0.01, 0), 0.0, True)
+    v.until(lambda: len(q.coins) > n, 20, "a coin's fallen", push)
+    v.shot("hub_midway_coins")
+    check("nothing's wrong", m.h.report is None, m.h.report)
+    v.close()
+
+
+def test_the_midway():
+    """The same with A and the stick; and tickets are kept."""
+    from andopy_gui.hub import midway
+    m = _Midway()
+    v, h, it, purse = m.v, m.h, m.it, m.way.purse
+    q = m.at("MOON ROLLER")
+    high = it.p[1]
+    m.hold(0.4)
+    check("A doesn't jump there", it.p[1] < high + 0.05, it.p)
+    v.until(lambda: q.gone, 60, "a ball's in")
+    v.shot("hub_midway_roller")
+    q = m.at("RIM RUSH")
+    m.hold(0.7)
+    v.until(lambda: max(float(q.own(b.p)[1]) for b in q.balls) > 1.5, 8, "a ball's in the air")
+    v.shot("hub_midway_hoops")
+    q = m.at("DEEP SEA CLAW")
+    m.hold(0.1)
+    v.until(lambda: m.way.busy, 5, "the claw has the stick")
+    was, here = q.at_.copy(), h.at
+    m.head.stick[0] = (0.8, 0.0)
+    m.wait(0.8)
+    m.head.stick[0] = (0.0, 0.0)
+    check("it steers, and you stand still", abs(q.at_[0] - was[0]) > 0.1 and math.dist(here, h.at) < 0.05,
+          (q.at_, h.at))
+    m.hold(0.1)
+    v.shot("hub_midway_claw")
+    v.until(lambda: not m.way.busy, 5, "down it goes")
+    m.at("CATCH THE COMET")
+    had = purse.tickets
+    m.hold(0.1)
+    v.until(lambda: purse.tickets > had, 5, "that always gives some")
+    v.shot("hub_midway_comet")
+    check("they're kept", midway.Purse().tickets == purse.tickets, purse.path)
+    check("nothing's wrong", h.report is None, h.report)
+    v.close()
+
+
 def test_the_fun_halls_ways():
     """Every way through it can be walked with a stick alone: stairs, cages, ladders, tubes and slides."""
     from andopy_gui.hub import fun, playhall

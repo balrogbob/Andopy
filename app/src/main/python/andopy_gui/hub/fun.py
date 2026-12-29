@@ -254,6 +254,8 @@ class Fun:
         x0, x1, z0, z1 = H.PIT
         mid = (x0 + x1) / 2, (z0 + z1) / 2
         self.world.fixed([physics.Box((x1 - x0, H.BED, z1 - z0), (mid[0], H.BED / 2, mid[1]))], layer=ONLY_BALLS)
+        self.games = hall.midway
+        self.games.make(self.world, self.sound)
         rng = np.random.default_rng(5)
         self.balls, r = [], H.BALL
         for i in range(BALLS):
@@ -291,6 +293,7 @@ class Fun:
 
     def paint(self):
         """Puts it on the GPU."""
+        self.games.paint()
         self.gpu = _Balls(H.BALL)
         self.pictures = [scene.Texture(_words(text, w, h, c), repeat=False) for text, _, w, h, c in self.hall.signs]
         self.boards = [_board(w, h) for _, _, w, h, _ in self.hall.signs]
@@ -325,9 +328,20 @@ class Fun:
                 self.world.hands = None
             self.body.put((0, -60, 0))
 
-    def step(self, dt, ahead, want, jump=False, hold=False):
-        """dt seconds more in there. Your feet."""
+    def step(self, dt, ahead, want, jump=False, hold=False, look=None):
+        """dt seconds more in there. Your feet. look: where the eyes are and which way they look, for the games, if
+        it's known better than by standing up straight."""
         w, self.time = self.walker, self.time + dt
+        ahead, want = np.asarray(ahead, float), np.asarray(want, float)
+        eye, see = look or (w.at + UP * (TALL - w.duck), ahead)
+        at = self.games.near is not None                 # (by a game, what jumps elsewhere plays it)
+        side = np.cross(ahead, UP)
+        self.games.step(dt, eye, see, at and jump, at and hold, (float(want @ side), -float(want @ ahead)) if at else
+                        (0.0, 0.0))
+        if at:
+            jump = hold = False
+            if self.games.busy:
+                want = want * 0.0
         was = w.p.copy()
         self.p = w.go(dt, self.view, ahead, want, jump, hold)
         self.body.go_to(place(w.p + UP * (0.05 - min(0.5, w.low * 0.5))))
@@ -393,7 +407,8 @@ class Fun:
 
     # ------------------------------------------------------------------ seen
     def rows(self):
-        return [(t, place((x, -s, 0))) for t, x, s in zip(self.things, self.rolls, self.sunk)]
+        return [(t, place((x, -s, 0))) for t, x, s in zip(self.things, self.rolls, self.sunk)] + \
+            self.games.rows(self.p if self.on else np.array((H.X0 - 1.0, 0.0, H.DOOR[0])))
 
     def glows(self, glow, back, eye, lamps, dark=1.0):
         where = getattr(self, "where", None)
@@ -404,6 +419,7 @@ class Fun:
         glow.draw("picture", self.sheet, back @ self.hall.screen, self.poster, shade=dark)
         for (_, m, _, _, _), t, b in zip(self.hall.signs, self.pictures, self.boards):
             glow.draw("sign", b, back @ m, t, clear=True, colour=(dark, dark, dark))
+        self.games.glows(glow, back, eye, dark)
 
 
 FLOOR = H.FLAT

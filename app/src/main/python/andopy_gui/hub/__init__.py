@@ -385,7 +385,12 @@ class Hub:
             near = math.dist(self.at, (it.p[0], it.p[2])) < 0.5          # (back from a world, say: where you were)
             it.enter(it.p if near else (self.at[0], 0.0, self.at[1]), self.view)
         jump, hold = keys and (k.tap("space") or k.tap("e")), keys and k.down("space", "e")
-        p = it.step(dt, forward(self.yaw), go, jump, hold)
+        look = None
+        if self.stage is not None and self.stage.world.on:
+            look = self.head(), -(self.stage.world.origin[:3, :3] @ self.stage.head.R)[:, 2]
+        elif it.on:
+            look = it.p + (0.0, fun.TALL - it.duck, 0.0), forward(self.yaw, self.pitch)
+        p = it.step(dt, forward(self.yaw), go, jump, hold, look)
         self.at, self._was = (float(p[0]), float(p[2])), None
         if not playhall.Hall.through(*self.at):
             it.leave()
@@ -643,6 +648,11 @@ class Hub:
     def _fun_hint(self, f):
         """What there's to be done in the fun hall, the first while."""
         it, pad = self.fun, self.stage is not None or self.keys.pads.active
+        said = it.games.words(pad, self.stage is not None)
+        if said is not None:
+            n = it.games.purse.tickets
+            self._words(f, said, 0.86, 0.9, 0.9)
+            return self._words(f, f"{n:,} TICKET{'S' if n != 1 else ''}", 0.93, 0.8, 0.7)
         if it.time > 40.0:
             return
         said = f"Hold {'A' if pad else 'Space'} to bounce higher" if it.bouncing else \

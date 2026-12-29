@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 from andopy_gui import physics
+from andopy_gui.hub import midway
 from procibattle.hifi.geo import Solid, place
 
 X0, X1, Z0, Z1 = 12.3, 36.3, -20.4, -4.4                 # its walls
@@ -91,6 +92,7 @@ class Hall:
         self._tower()
         self._pit()
         self._castle()
+        self.midway = midway.Midway(self)                # the games
 
     # ------------------------------------------------------------------ what it's made with
     def box(self, size, look, at, bevel=0.0, matrix=None, seen=True):
