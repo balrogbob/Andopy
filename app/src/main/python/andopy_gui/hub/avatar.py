@@ -15,10 +15,10 @@ import numpy as np
 
 from andopy_gui import imgui, vr
 from andopy_gui.maker import hifi_view
+from andopy_gui.presence import SHAPES, crouch
 from procibattle.hifi import people
 from procibattle.hifi.geo import place
 
-FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # from a headset's axes to a model's
 PEOPLES = (("human", "Human"), ("patched", "Masked wanderer"), ("aumbrel", "Aumbrel"), ("grown", "Grown, with a shell"),
            ("cut", "Cut crystal"), ("engine", "Engine folk"), ("robot", "Robot"))
 PARTS = (("", "None"), ("cyborg", "New limbs"), ("wolf", "Showing through torn skin"))
@@ -26,35 +26,7 @@ CLOTHES = (("civilian", "Everyday"), ("crew", "Ship's crew"), ("engineer", "Engi
            ("pilot", "Pilot"), ("guard", "Guard"), ("trader", "Trader"), ("suit", "Space suit"),
            ("armour", "Power armour"))
 FIRST = {"people": "human", "parts": "", "role": "civilian", "looks": 7}
-SHAPES = ("open", "fist", "point")
 METAL = ("metal", (0.42, 0.44, 0.47), (0.16, 0.17, 0.19))    # the hands of those who are built
-
-
-def crouch(who, pose, by):
-    """Lowers somebody by so many metres: their knees bend, and their feet stay where they are."""
-    A = people.AT
-    ends = {s: who.joint(pose, "foot." + s) for s in "lr"}
-    low = min(by, 0.52 * who.height / 1.8)
-    legs = [A[n + s] for n in ("thigh.", "shin.", "foot.") for s in "lr"]
-    rest = [i for i in range(len(pose)) if i not in legs]
-    pose[rest, 1, 3] -= low
-    J = who.joints
-    for s in "lr":
-        t, k, f = (A[n + s] for n in ("thigh.", "shin.", "foot."))
-        hip = who.joint(pose, "thigh." + s) - (0.0, low, 0.0)
-        one, two = np.linalg.norm(J[k] - J[t]), np.linalg.norm(J[f] - J[k])
-        way = ends[s] - hip
-        d = min(float(np.linalg.norm(way)), (one + two) * 0.999)
-        way = way / max(1e-6, np.linalg.norm(way))
-        out = np.array([0.18 if s == "l" else -0.18, 0.0, 1.0])          # where a knee goes
-        out = out - way * (out @ way)
-        out /= np.linalg.norm(out)
-        a = (one ** 2 - two ** 2 + d * d) / (2 * d)
-        knee = hip + way * a + out * math.sqrt(max(0.0, one ** 2 - a * a))
-        for i, at, to, p in ((t, hip, knee, J[k] - J[t]), (k, knee, hip + way * d, J[f] - J[k])):
-            r = people._along(to - at, out) @ people._along(p, np.array([0.0, 0.0, 1.0])).T
-            pose[i, :, :3], pose[i, :, 3] = r, at - r @ J[i]
-    return pose
 
 
 class Avatar:

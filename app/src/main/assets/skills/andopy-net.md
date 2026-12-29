@@ -65,6 +65,12 @@ no person plays. Start on a time, not on a message: the host sends `{"start": ro
 ("laps: 2"), not changes ("another lap"), so that a lost connection does no harm. For cars this is ready-made:
 `procibattle.racetrack.FarRacer` and `take_over` (`Paddock` in `examples/apexridge_racing.py`).
 
+Somebody in a headset has a head and hands to show, and `andopy_gui.presence` shows them: `presence.tell(stage, feet)`
+is a short list to send with the rest (None without a headset), and at the other end a `presence.Seen()` for each
+friend takes it (`heard(row)`, which raises ValueError for nonsense, and `step(dt)` each frame) and `presence.pose(rig,
+clip, t, seen)` gives a figure's parts for `rig.draw(r, m, placed=...)`, arms, head and bent knees and all.
+`andopy_gui/maker/company.py` does it so.
+
 A world that belongs to the host, where friends come and go: the host has the real one and sends what has changed (a
 few cells five times a second, not the whole field); a guest has a copy that only shows it, moves its own machine at
 once and asks for everything else (`andopy_gui/maker/farm_together.py`, for `examples/bramblecombe_farm.py`). When the

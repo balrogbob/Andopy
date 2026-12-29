@@ -126,6 +126,9 @@ jobs:
       - name: Virtual reality test (Python, builds andopy_xr and a stand-in for a headset's program with gcc)
         run: python tests/xr/test_xr.py
 
+      - name: Friends' heads and hands (Python)
+        run: python tests/xr/test_presence.py
+
       - name: Physics test (Python, builds andopy_phys with gcc)
         run: python tests/physics/test_physics.py && python tests/physics/test_afoot.py
 

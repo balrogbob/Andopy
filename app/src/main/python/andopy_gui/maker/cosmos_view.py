@@ -17,7 +17,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import scene
+from andopy_gui import presence, scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
@@ -29,6 +29,7 @@ from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from andopy_gui.maker.cosmos_base import Standing
 from andopy_gui.maker.cosmos_work import Racks
+from procibattle import convoy
 from procibattle import deepspace as ds
 from procibattle import citycars, cybercity, hollow, prometheus
 from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
@@ -1207,7 +1208,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                             t, 30.0)
         if high < 900:
             for m in land.mobs.values():
-                self._mob(land, m, stand, eye)
+                self._mob(game, land, m, stand, eye)
         k = land.f["skiff"]
         m = store.afield("skiff") if k and k["on"] == land.key else None
         if m is not None and land.cave is None and (not land.riding or land.mount is not None):
@@ -1405,12 +1406,18 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.glow.dot((M @ np.array([0, 4.05, 0, 1.0]))[:3], 1.4, (0.35, 0.7, 1.0))
 
     # ------------------------------------------------------------------ people and creatures
-    def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False):
+    def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False,
+               them=None):
+        """them: a friend's presence.Seen, if they're in a headset."""
         kind = people.made(who["people"], who.get("make", ""))
         m = self.store.person(kind, who["role"], who.get("seed", 1), 1.0 if mine else self.much(1.8, far))
         if m is None or "body" not in m.things:
             return None
-        pose = m.made.pose(clip, t, speed=speed, look=look, phase=phase)
+        if them is not None and them.here and clip in ("idle", "walk", "run", "aim", "talk"):
+            pose = presence.person(m.made, "idle" if clip == "aim" else clip, t, them, speed)
+            M = M @ turn_y(math.radians(them.facing), (0.0, 0.0, 0.0))
+        else:
+            pose = m.made.pose(clip, t, speed=speed, look=look, phase=phase)
         row = m.things["body"], M, pose
         self.outs.append(row + ({"burn": burn}, ) if burn else row)
         if tool and far < 60:
@@ -1455,7 +1462,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             q = sub(sc.rel(sc.spot(p, at)), self.E)
             self.ship_at(who.kind, *self._style(who), matrix(sc.turned(p), q), size(q), 0.0, gear=True, glow=False)
 
-    def _mob(self, land, m, stand, eye):
+    def _mob(self, game, land, m, stand, eye):
         far = float(np.linalg.norm(np.asarray(m.p) - eye))
         if m.kind == "mech":
             self._mech_mob(land, m, stand, eye, far)
@@ -1491,7 +1498,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         clip = "down" if m.mode == "down" else m.clip
         self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
                     tool="rifle" if m.kind in ("raider", "warden", "wolf") or m.friend or m.kind in (
-                        "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn)
+                        "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn,
+                    them=game.mates.seen.get(m.id - convoy.FRIEND) if m.friend and game.mates is not None else None)
 
     def _you(self, game, land, stand):
         """Yourself, or what's in your hands."""
@@ -1533,6 +1541,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def held(self, game, tool, M, clip, speed, pitch, high=1.66):
         """Yourself and what you hold, seen from your own eyes: all of you but your head. M: where you stand."""
+        self.stands = M, self.time                       # (for friends: where your hands are from there)
         if game.view != "eyes":
             return
         if (rows := game.helm.body(self, tool, "sit" if game.seat else clip, speed, None if game.seat else high)):
@@ -1623,10 +1632,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self._arc_home(game, B, eye)
         if game.house:
             self._city_home(game, B)
-        for look, at, yaw, clip, speed, pitch in game.mates.figures() if game.mates is not None else ():
+        for look, at, yaw, clip, speed, them in game.mates.figures() if game.mates is not None else ():
             far = math.dist(at, eye)
             if far > 0.45:
-                self.person(look, B @ turn_y(yaw, at), clip, self.time + 0.7, far, speed or None)
+                self.person(look, B @ turn_y(yaw, at), clip, self.time + 0.7, far, speed or None, them=them)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"

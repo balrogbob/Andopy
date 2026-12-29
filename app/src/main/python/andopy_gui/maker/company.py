@@ -26,7 +26,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import imgui, net, procgen
+from andopy_gui import imgui, net, presence, procgen, vr
 from andopy_gui.maker import together
 from andopy_gui.maker.together import NONSENSE, number
 
@@ -73,6 +73,7 @@ class Friend:
         self.yaw = self.yaw_to = 0.0
         self.clip, self.t = "idle", 0.0
         self.health, self.max_health = 100.0, 100.0
+        self.seen = presence.Seen()                 # their head and hands, if they're in a headset
         self.visit, self.standing = -1, False       # the level they're in (Company.visit), and whether they're up
 
     @property
@@ -104,9 +105,11 @@ class Friend:
         if self.to is None or self.visit != m[1] or float(np.linalg.norm(pos - self.pos)) > 6.0:
             self.pos, self.yaw = pos.copy(), self.yaw_to
         self.to, self.visit, self.standing = pos, m[1], self.health > 0
+        self.seen.heard(m[8] if len(m) > 8 else None)
 
     def step(self, dt):
         self.t += dt
+        self.seen.step(dt)
         if self.to is not None:
             k = min(1.0, dt * 11.0)
             self.pos = self.pos + (self.to - self.pos) * k
@@ -283,9 +286,10 @@ class Company:
         if self.pose_t <= 0:
             self.pose_t = POSES
             clip, t = g.mode.pose() if p.alive else ("die", DOWN - self.down_t)
-            self.party.say(["me", self.visit, [round(float(v), 3) for v in p.pos], round(float(p.yaw), 1), clip,
-                            round(max(0.0, float(t)), 2), round(float(max(0.0, p.health)), 1), float(p.max_health)],
-                           key="me")
+            row = ["me", self.visit, [round(float(v), 3) for v in p.pos], round(float(p.yaw), 1), clip,
+                   round(max(0.0, float(t)), 2), round(float(max(0.0, p.health)), 1), float(p.max_health)]
+            real = presence.tell(vr.stage(g.view), p.pos) if p.alive else None
+            self.party.say(row + [real] if real is not None else row, key="me")
         if not p.alive:
             self._get_up(dt)
         if self.party.hosting:
@@ -804,7 +808,11 @@ class Company:
             rig = g.models.get(model, "blue", True)
             if f.clip not in rig.clips:
                 rig = activities.worker_rig(g, model)
-            rig.draw(r, procgen.yaw_matrix(*f.pos, f.yaw), clip=f.clip if f.clip in rig.clips else "idle", time=f.t)
+            clip, placed, yaw = f.clip if f.clip in rig.clips else "idle", None, f.yaw
+            if f.seen.here and f.standing:               # (their own arms strike, and work)
+                clip = clip if clip in ("walk", "run") else "idle"
+                placed, yaw = presence.pose(rig, clip, f.t, f.seen), f.seen.facing
+            rig.draw(r, procgen.yaw_matrix(*f.pos, yaw), clip=clip, time=f.t, placed=placed)
 
     def tags(self, f):
         """Their names over their heads."""

@@ -26,7 +26,8 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import belt, carried, controls, gl, imgui, pieces, procgen, scene, touch, vr, wayback, wrist, wristmenu
+from andopy_gui import belt, carried, controls, gl, imgui, pieces, presence, procgen, scene, touch, vr, wayback, wrist
+from andopy_gui import wristmenu
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, pane, place, playhall, tv, upright, workshop, \
     worlds
 from andopy_gui.maker import hifi_view
@@ -281,7 +282,7 @@ class Hub:
             for h in s.hands:
                 m = np.eye(4)
                 m[:3, :3], m[:3, 3] = h.aim.R, h.grip.p
-                hands.append((W @ m @ avatar.FLIP, {"hold": "fist"}.get(h.shape, h.shape)) if h.here else None)
+                hands.append((W @ m @ presence.FLIP, {"hold": "fist"}.get(h.shape, h.shape)) if h.here else None)
             if self.dressing:
                 p = (house.GLASS + 0.62, 1.42, -house.MIRROR[0] / 2 - 0.22)
                 tall = min(CARD[1], s.size[1])

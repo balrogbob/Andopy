@@ -288,6 +288,9 @@ def beside(game, thing, off=1.0):
     game.player.pos = game.level.walk(thing.pos.copy(), (off, 0, 0))
 
 
+WAVES = [[0, 1650, 0, 0, 0, 0, 1000], [250, 1900, 300, 0, 0, 0, 1000, 2], None]     # (presence.tell's)
+
+
 def play_quest(game, seen, me):
     """Village Quest: each does some of it, and all of it is everybody's."""
     p, co = game.player, game.company
@@ -295,6 +298,15 @@ def play_quest(game, seen, me):
     captain = next(e for e in game.entities if e.name == "Captain Hale")
     wolves = [e for e in game.entities if e.name == "Wolf"]
     yield from until(lambda: other.here, 20)
+    from andopy_gui import presence
+    if me:                                                  # the guest's in a headset, with a hand up
+        presence.tell = lambda stage, feet, world=None: WAVES
+        yield from tell(game, "waves")
+    else:
+        yield from until(lambda: other.seen.here, 10)
+        at = [round(float(v), 2) for v in other.seen.hand(0)[:3, 3]]
+        seen["waves"] = [other.seen.here, other.seen.shapes[0], at]
+        yield from tell(game, "waves")
     if me:                                                  # the guest takes the quest
         beside(game, captain)
         game.use()
@@ -458,6 +470,11 @@ def play_cosmos(game, seen, me):
     yield from until(lambda: False, 1.0)
     seen["drawn"] = len(game.company.wanted()) == 2 and all(k in store.models for k in game.company.wanted())
     seen["where"] = [round(v, 1) for v in helm.deck.at], [round(v, 1) for v in game.company.shown[1 - me][:3:2]]
+    if me:                                                      # the guest's in a headset, with a hand up
+        game.company._hands = lambda dt: game.company.tell("hands", WAVES, key="hands")
+    else:
+        seen["waves"] = yield from until(lambda: 1 in game.company.seen and game.company.seen[1].here, 20)
+        yield from until(lambda: False, 1.0)
     yield shot(f"friends_cosmos_deck{me}.png")
     yield from both(game, "deck")
     helm.open("Friends")
@@ -731,6 +748,7 @@ def test_friends_cosmos():
     same("cosmos", a, b, "galaxy", "stages", "progress")
     check("friends cosmos: they meet on the deck, where each says they are", a.get("deck") and b.get("deck") and all(
         abs(p - q) < 0.4 for x, y in ((a, b), (b, a)) for p, q in zip(x["where"][0], y["where"][1])), (a, b))
+    check("friends cosmos: the guest's own hands are seen", a.get("waves"), a)
     check("friends cosmos: the models of whoever's there are made", a.get("drawn") and b.get("drawn"), (a, b))
     check("friends cosmos: and out in their ships, by name on the radar", a.get("ship") and b.get("ship")
           and a.get("tag") and b.get("tag"), (a, b))
@@ -803,6 +821,7 @@ def test_friends_quest():
         "items"), (a, b))
     check("friends quest: with nobody up it's lost, and begun again", a.get("lost", [0])[0] == "dead"
           and a.get("again", [0, 0])[1] is True, (a, b))
+    check("friends quest: the guest's own hand is seen", a.get("waves") == [True, "point", [0.25, 1.9, 0.3]], a)
     check("friends quest: it's drawn", busy(shot("friends_quest.png")) > 10)
 
 

@@ -411,7 +411,7 @@ class Rig:
         return len(c["models"]) / c.get("fps", 8)
 
     def draw(self, r, matrix=None, pose=None, clip=None, time=0.0, tint=(1, 1, 1, 1), hide=(), joints=None,
-             turn=None):
+             turn=None, placed=None):
         """Draws the model placed by matrix: as built, in a pose, at a time of a clip, with parts moved
         along joints or turned (see matrices); parts whose names start with an entry of hide are left out.
         Nothing is drawn of a model that's out of the renderer's view."""
@@ -423,7 +423,9 @@ class Rig:
                 return
         if clip is not None:
             pose = self.frame(clip, time)
-        if clip is not None and not joints and not turn:
+        if placed is not None:                # {part: 4x4 matrix}, worked out already (presence.pose)
+            places = self._places(placed)
+        elif clip is not None and not joints and not turn:
             places = self._posed(pose)
         else:
             places = self._places(self.matrices(pose, joints, turn))

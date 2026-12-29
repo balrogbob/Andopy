@@ -20,7 +20,7 @@ import zlib
 
 import numpy as np
 
-from andopy_gui import hud, imgui, saves
+from andopy_gui import hud, imgui, presence, saves, vr
 from andopy_gui.maker import cosmos, cosmos_tale, together
 from andopy_gui.maker.together import number
 from procibattle import convoy
@@ -142,7 +142,8 @@ class Company:
         self.sunk = set()  # whose ships stand on the bottom of a sea
         self.got, self.down, self.shown, self.yous = {}, {}, {}, dict(deal.get("yous") or {})
         self.first, self.over = None, None  # who was there first, and how it ended ("won", "lost")
-        self.pose_t = self.tell_t = self.mine_t = 0.0
+        self.seen, self.showed = {}, False  # {seat: the head and hands of whoever's in a headset}; and yours were told
+        self.pose_t = self.tell_t = self.mine_t = self.hands_t = 0.0
         self.keep_t, self.said, self.told_t, self.standing, self.began = 0.0, "", 0.0, "", 0.0
         self.sum, self.picked = 1000, None
         self.slot = slot_for(game) if self.hosting else None
@@ -217,6 +218,7 @@ class Company:
             self.c.left(seat)
         self.down.pop(seat, None)
         self.shown.pop(seat, None)
+        self.seen.pop(seat, None)
 
     def back(self, who):
         """Somebody had lost touch (or you had): what they missed."""
@@ -256,6 +258,7 @@ class Company:
             self.pose_t = POSES
             self._stand(on)
         self._figures(dt)
+        self._hands(dt)
         self.tell_t -= dt
         if self.tell_t <= 0:
             self.tell_t = TELLS
@@ -290,6 +293,27 @@ class Company:
         elif self.standing and not on:
             self.c.sit()
         self.standing = where
+
+    def _hands(self, dt):
+        """Your head and hands, for them, if you're in a headset and on your feet; and theirs."""
+        for them in self.seen.values():
+            them.step(dt)
+        self.hands_t -= dt
+        if self.hands_t > 0:
+            return
+        self.hands_t = POSES
+        helm, row = self.helm, None
+        stands = getattr(helm.pic, "stands", None)
+        if stands is not None and helm.mode in ("foot", "deck") and helm.seat is None and helm.pic.time - stands[1] < 1:
+            stage = vr.stage(helm.gl)
+            if stage is not None:
+                row = presence.tell(stage, (0.0, 0.0, 0.0), np.linalg.inv(stands[0]) @ stage.world.origin)
+        if row is not None or self.showed:
+            self.tell("hands", row, key="hands")
+        self.showed = row is not None
+
+    def _hear_hands(self, seat, row):
+        self.seen.setdefault(seat, presence.Seen()).heard(row)
 
     def _figures(self, dt):
         """Friends in the same rooms, gliding to where they were last seen."""
@@ -533,12 +557,12 @@ class Company:
 
     # ------------------------------------------------------------------ for the picture
     def figures(self):
-        """Friends in the rooms you're in: [(their looks, (x, y, z), yaw, clip, speed, pitch)]."""
+        """Friends in the rooms you're in: [(their looks, (x, y, z), yaw, clip, speed, their presence.Seen or None)]."""
         out = []
         for seat, at in self.shown.items():
             f = self.friends.get(seat)
             if f is not None and f.pose is not None and f.look:
-                out.append((f.look, tuple(at[:3]), at[3], f.pose["clip"], f.pose["speed"], f.pose["pitch"]))
+                out.append((f.look, tuple(at[:3]), at[3], f.pose["clip"], f.pose["speed"], self.seen.get(seat)))
         return out
 
     def wanted(self):
