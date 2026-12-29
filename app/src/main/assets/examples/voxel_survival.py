@@ -26,8 +26,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble, saves
-from andopy_gui import scene, touch
+from andopy_gui import afoot, awards, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble
+from andopy_gui import saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -433,6 +433,7 @@ def hurt(amount, why):
     s = game
     if s["state"] != "play" or amount <= 0:
         return
+    amount *= carried.soak()
     s["hp"] -= amount
     s["hurt"] = 0.4
     s["tired"] += 0.1
@@ -549,6 +550,37 @@ def trained(block, got):
     return up
 
 
+def shot(at, way, far, harm):
+    """Something from the hub's bag flies: how far off it hits a block or a creature, or None."""
+    if not np.all(np.isfinite(at)):
+        return None
+    hit = game["world"].raycast(at, way, far)
+    best, who = hit.distance if hit else None, None
+    for m in game["mobs"]:
+        if m["state"] == "die" or m["tame"]:
+            continue
+        vm = gpu["mobs"][m["kind"]]
+        t = ray_box(at, way, m["pos"] - (vm.half, 0, vm.half), m["pos"] + (vm.half, vm.height, vm.half))
+        if t is not None and t <= far and (best is None or t < best):
+            best, who = t, m
+    if who is not None:
+        strike(who, harm, way)
+    return best
+
+
+def burst(at, reach, harm):
+    """And a grenade goes off."""
+    rumble.play("explosion")
+    for m in list(game["mobs"]):
+        to = m["pos"] + (0, 0.7, 0) - at
+        d = float(np.linalg.norm(to))
+        if m["state"] != "die" and not m["tame"] and d < reach:
+            strike(m, harm * (1.0 - 0.6 * d / reach), to / max(d, 0.1))
+
+
+arms = carried.Arms(view, shot, foe=15.0, burst=burst)       # what's brought along from the hub
+
+
 def drops_of(block):
     props = block.props
     if "drop" in props and props["drop"] is None:
@@ -595,6 +627,7 @@ def physics(dt):
     # on ice, feet hardly grip: you speed up and slow down slowly, and slide on when you stop
     hold = grip(s["pos"], HALF, s["ground"])
     speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if hold < 0.5 else 1.0)
+    speed *= carried.pace()
     amount = min(1.0, math.hypot(mx, my))
     wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
     v = s["vel"]
@@ -682,8 +715,10 @@ def act(dt):
     for k in range(HOTBAR):
         if str(k + 1) in tapped:
             s["sel"] = k
+            arms.away()
     if ctl.wheel and not feet.held:                       # the wheel steps through the hotbar
         s["sel"] = (s["sel"] - int(math.copysign(1, ctl.wheel))) % HOTBAR
+        arms.away()
     o, d = sights(), facing()
     hit = w.raycast(o, d, REACH)
     s["target"] = hit
@@ -691,12 +726,14 @@ def act(dt):
     if mob and hit and hit.distance < mob[1]:
         mob = None
     mining = mine_btn.held or ctl.down(1) or "f" in keys or "f" in tapped
+    if arms.step(dt, o, d, mining):
+        mining = False
     if mob and mob[0]["tame"] and mining:
         mob = None
     if mining and mob and s["cool"] <= 0:
         m = mob[0]
         it = ITEMS[held()] if held() else None
-        strike(m, it["damage"] if it else 1.0, d)
+        strike(m, (it["damage"] if it else 1.0) * carried.strength(), d)
         s["cool"], s["swing"] = 0.45, 1.0
         s["mine"] = None
     elif mining and hit and not mob:
@@ -1256,6 +1293,8 @@ def draw_world(f):
         r.draw_outline(hit.block, (k, 0, 0, 0.55 + 0.45 * k))
     # what you hold, in front of the camera and never inside a wall
     name = held()
+    if s["state"] == "play" and arms.draw(cam, f, 0.25 + 0.65 * sky.daylight):
+        name = None
     if name and s["state"] == "play":
         g.glClear(g.GL_DEPTH_BUFFER_BIT)
         inv_view = np.linalg.inv(np.asarray(cam.view_matrix(), np.float32))

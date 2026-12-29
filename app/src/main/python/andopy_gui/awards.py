@@ -120,6 +120,8 @@ class Awards:
         self.counts.pop(id, None)
         self.write()
         _queue.append([a, 0.0])
+        from andopy_gui import carried
+        carried.earned(a.title)                 # (a charm, in the hub's bag)
         return True
 
     def add(self, id, n=1):  # noqa: A002

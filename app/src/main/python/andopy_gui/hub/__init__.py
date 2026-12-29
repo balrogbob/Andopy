@@ -25,7 +25,7 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import controls, gl, imgui, procgen, scene, touch, vr, wayback
+from andopy_gui import belt, carried, controls, gl, imgui, procgen, scene, touch, vr, wayback
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, place, playhall, tv, upright, worlds
 from andopy_gui.maker.modes import forward, right_of
 
@@ -68,6 +68,8 @@ class Hub:
         self.arcade, self._was_on = arcade.Arcade(self.shelf, self.sound), None
         self.me, self.choosing, self._feet = avatar.Avatar(), False, self.at
         self.store, self.armed = armoury.Armoury(self.sound), False      # the armoury, and whether you're in it
+        self._packed = None                              # when you came out of it with something
+        carried.here = True
         self.fun = fun.Fun(self.sound)                   # the fun hall, and you in it
         self.below, self._below = None, None             # what's behind the fun hall's own portal, and how it looks
         self._land, self._came = land, None              # (and when the slide let you out there)
@@ -451,17 +453,59 @@ class Hub:
     def _in(self):
         """Through the mist: the way you look stays as it is."""
         self.armed, self.at, self._was, self.shut = True, (0.0, 3.0), None, 0.8
-        self.store.enter()
+        bag = carried.bag()
+        mine = [q for q in bag.weapons if q["look"]["maker"] == "hub"]
+        out = next((i for i, q in enumerate(mine) if q is bag.out), None) if self.stage is None else None
+        self.store.enter([(q["look"]["kind"], q["look"]["style"]) for q in mine], out)
         if self.fire:
             self.fire.volume = 0.0
 
     def _out(self):
         self.armed, self.at, self._was, self.shut = False, (0.0, -house.R + 1.3), None, 0.8
+        self._pack()
         self.store.leave()
         self.sound("warp_in", 0.2)
 
+    def _pack(self):
+        """What's in your hands and holsters goes with you, into every world: all full, as this is where that's done."""
+        bag, (some, out) = carried.bag(), self.store.carried()
+        mine = [carried.weapon(*q) for q in some]
+        bag.things = [q for q in bag.things if q["kind"] != "weapon" or q["look"]["maker"] != "hub"] + mine
+        for q in bag.weapons:
+            q["shots"] = q["full"]
+        bag.out = mine[out] if out is not None else bag.out if any(q is bag.out for q in bag.things) else None
+        bag.keep()
+        self._packed = self.time if mine else None
+
+    def _holsters(self):
+        """With a headset: where they are, in the house's axes or the armoury's: {name: a 4x4 matrix}."""
+        b = belt.of(self.view)
+        if b is None:
+            return {}
+        b.lend()                                         # (its waist follows you: what's in it is our own affair)
+        W = np.array(self.stage.world.origin, float)
+        W[:3, 3] += (self.at[0], self.high, self.at[1])
+        return {p: W @ b.place(p) @ belt.MODEL @ belt.LIES.get(p, np.eye(4)) for p in (*carried.SMALL, "pouch_4")}
+
+    def _worn(self):
+        """What you have on you, for Place.draw's more: not in the fun hall, where it's nobody's business."""
+        if self.stage is None or self.fun.on or self.mode != "house":
+            return []
+        rows, places = [], self._holsters()
+        for q in carried.bag().weapons:
+            if q["look"]["maker"] != "hub":
+                continue
+            kind, style = q["look"]["kind"], q["look"]["style"]
+            at = next((p for p in armoury.HOLSTERS[kind] if p in places), None)
+            if at is not None:
+                rows.append((self.store.thing(kind, style), places.pop(at)))
+        return rows
+
     def _store(self, dt):
         s, k = self.stage, self.keys
+        self.store.places = self._holsters()
+        if s is None and k.tap("r"):
+            self.store.swap()
         if s is not None:
             W = np.array(s.world.origin, float)
             W[:3, 3] += (self.at[0], self.high, self.at[1])
@@ -493,10 +537,11 @@ class Hub:
             rooms = ("fun", "games") if self.at[0] < playhall.WEST + 3.0 else ("fun", )
         else:                                            # (it can't be seen but from the study, and the game room)
             rooms = [r for r in self.house.parts if r != "fun" or self.at[0] > house.R]
+        worn, busy = self._worn(), self.at[0] > 3.0
         self.place.draw(self.cam, f, eye, self.time, rooms=rooms, near={} if arch is None else {arch.n: near},
                         mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
-                        **dict(more=self.desk.rows() + self.arcade.rows() + self.fun.rows(), glows=self._glows)
-                        if self.at[0] > 3.0 else {})
+                        **dict(more=self.desk.rows() + self.arcade.rows() + self.fun.rows() + worn, glows=self._glows)
+                        if busy else dict(more=worn) if worn else {})
 
     def _under(self, glow, back):
         """The fun hall's own portal, to the playrooms."""
@@ -621,6 +666,7 @@ class Hub:
             app.told(run.error or run.said, bool(run.error))
         land = run.landed
         run.close()
+        carried.bag().read()                             # (it's been in there with you)
         if land is not None:
             self._landed(land)
         elif self.seated:
@@ -695,6 +741,10 @@ class Hub:
         if self.dressing and self.stage is None and not self.choosing:
             return self._words(f, f"{'A' if self.keys.pads.active else 'E'}: choose who you are", 0.90, 1.0)
         if arch is None or near < 0.12 or self.seated:
+            if self._packed is not None and self.time - self._packed < 8.0:
+                self._words(f, "What you're carrying goes through the portals with you", 0.72, 1.1)
+                where = "Your bag's in the menu" if self.stage is not None else "F2: your bag"
+                self._words(f, "Only the armoury fills it again.  " + where, 0.80, 0.9, 0.8)
             return
         w = self.place.here if arch.n == -2 else self.shelf.worlds[arch.n] if arch.n < len(self.shelf.worlds) else None
         if w is not None:
@@ -730,9 +780,11 @@ class Hub:
         elif near > 0.35 and self.cam.target[2] > 0.3:
             self._words(f, "Back to the hub", 0.72, 1.2)
         elif self.stage is not None and self.store.time - self.store.since < 9.0:
-            self._words(f, "Grip to take one, trigger to shoot. A rifle's steadier in both hands", 0.80, 0.9, 0.8)
+            self._words(f, "Grip to take one, trigger to shoot. Let go at your hip or over a shoulder to keep it", 0.80,
+                        0.9, 0.8)
         elif self.stage is None and self.store.held(1) is not None:
-            self._words(f, f"{'RT' if pad else 'Click'}: use it   {'B' if pad else 'Q'}: let go of it", 0.93, 0.85, 0.7)
+            self._words(f, f"{'RT' if pad else 'Click'}: use it   {'B' if pad else 'Q'}: let go of it"
+                        + ("" if pad else "   R: the next you have"), 0.93, 0.85, 0.7)
         if self.stage is None and not self.menu_open:
             x, y, dl = f.width / 2, f.height / 2, imgui.get_background_draw_list()
             dl.add_circle_filled((x, y), 2.5 * self.pad.scale, imgui.color_u32(1, 1, 1, 0.8))
@@ -748,6 +800,8 @@ class Hub:
         em = self._window(f, "The hub", 34, 0.86)
         if imgui.button("Go on", (-1, em * 2.2)):
             self.menu_open = False
+        if imgui.button("Your bag", (-1, em * 1.9)):
+            self.menu_open, carried.showing = False, True
         imgui.text("The worlds: a touch, and you're in")
         go = None
         if imgui.begin_child("worlds", (0, -em * (7.4 if vr.stage(self.view) else 2.8)), True):
@@ -804,6 +858,8 @@ class Hub:
             pass
 
     def close(self):
+        if self.armed:
+            self._pack()
         self.tv.off()
         self.arcade.off()
         if self.run is not None:

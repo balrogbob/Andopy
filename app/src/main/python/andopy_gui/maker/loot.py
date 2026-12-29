@@ -21,6 +21,7 @@ import random
 
 import numpy as np
 
+from andopy_gui import carried
 from procibattle import gear
 
 BAG = 6
@@ -195,7 +196,7 @@ def reload(game):
 
 def _roll_damage(w):
     s = w["stats"]
-    d = random.uniform(*s["damage"])
+    d = random.uniform(*s["damage"]) * carried.strength()
     crit = random.random() < s["crit"]
     return (d * s["crit_mult"], True) if crit else (d, False)
 

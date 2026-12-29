@@ -14831,6 +14831,187 @@ def _prize_ready(call):
     return begin
 
 
+def test_carried():
+    """The hub's bag (andopy_gui.carried): what's kept of it, what a line hits, and what charms do."""
+    from andopy_gui import carried
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "new", "hub_bag.json")
+        a = carried.Bag(path)
+        check("carried: nothing at first", a.things == [] and a.out is None)
+        a.things = [carried.weapon("rifle", "cut", 5), carried.weapon("knife", "league"), carried.charm("strength")]
+        a.take_out(a.things[1])
+        check("carried: kept", a.keep() and carried.Bag(path).things == a.things)
+        b = carried.Bag(path)
+        check("carried: and what's in the hand", b.out is b.things[1])
+        check("carried: five shots, and no more", [b.spend(b.things[0]) for _ in range(6)] == [True] * 5 + [False]
+              and b.spend(b.things[1]))
+        with open(path) as f:
+            text = f.read()
+        for bad in (text.replace('"rifle"', '"cannon"'), text.replace("0.22", "NaN"), text.replace("75.0", "1e999")):
+            with open(path, "w") as f:
+                f.write(bad)
+            check("carried: what makes no sense is left out", len(carried.Bag(path).things) == 2, bad)
+        with open(path, "w") as f:
+            f.write('{"things": 3')
+        check("carried: a spoilt file is an empty bag", carried.Bag(path).things == [])
+        wall = lambda p: p[2] < -5.0  # noqa: E731
+        foes = [("near", (0.1, 0, -3), 0.5), ("far", (0, 0, -9), 0.5), ("behind", (0, 0, 4), 0.5)]
+        d, foe = carried.first((0, 0, 0), (0, 0, -1), 20.0, wall, foes)
+        check("carried: the first along the way", foe == "near" and 2.4 < d < 2.6, d)
+        d, foe = carried.first((0, 0, 0), (0, 0, -1), 20.0, wall, foes[1:])
+        check("carried: nobody through a wall", foe is None and 5.0 <= d < 5.2, d)
+        check("carried: nor what's behind", carried.first((0, 0, 0), (0, 0, -1), 2.0, wall, foes) == (None, None))
+        real, carried._bag, was = carried._bag, carried.Bag(os.path.join(folder, "b.json")), carried.here
+        carried.here = False
+        try:
+            os.environ.pop("ANDOPY_HUB", None)
+            check("carried: nothing without the hub", not carried.give(carried.charm("pace")) and carried.pace() == 1.0)
+            os.environ["ANDOPY_HUB"] = "1"
+            carried.earned("Good Dog")
+            check("carried: an achievement's a charm", len(carried.bag().charms) == 1)
+            check("carried: which does nothing in the bag", carried.strength() * carried.pace() * carried.soak() == 1.0)
+            carried.bag().things = [dict(carried.charm(k), on=True) for k in carried.CHARMS]
+            check("carried: worn, it does", carried.strength() > 1.2 and carried.pace() > 1.2 and carried.soak() < 0.8)
+        finally:
+            os.environ.pop("ANDOPY_HUB", None)
+            carried._bag, carried.here = real, was
+
+
+def _armed(example, begin, foes, before):
+    """A game of examples, opened from the hub with a rifle, a knife and grenades in the bag: each does its work, and
+    the game's own is in the hand again after it. foes(g): how much health its foes have, all of them; before(g): stands
+    one before the player, and looks at it."""
+    from andopy_gui import carried
+    seen, name = {}, example.split(".")[0]
+
+    class Pictures(dict):
+        """Says that there's one to be taken, of the frame that's next, when it's asked for."""
+        next = None
+
+        def __bool__(self):
+            return True
+
+        def __contains__(self, n):
+            return self.next is not None
+
+        def __getitem__(self, n):
+            took, self.next = self.next, None
+            return shot(f"{name}_carried_{took}.png")
+    pictures = Pictures()
+
+    def drive(view, g):
+        b, arms = carried.bag(), g["arms"]
+        b.things = [carried.weapon(*q) for q in (("rifle", "league"), ("knife", "cut"), ("grenade", "engine"))]
+        b.out = b.things[0]
+        yield from begin(g)
+        for kind, q in zip(("rifle", "knife", "grenade"), b.weapons):
+            before(g)
+            b.take_out(q)
+            for _ in range(8):
+                yield
+            before(g)
+            pictures.next = kind
+            was, full = foes(g), q["shots"]
+            arms.wait = 0.0
+            for _ in range(60):
+                before(g)                                # (it comes nearer, and is followed)
+                g["ctl"].buttons.add(1)
+                yield
+                if arms.bolts:
+                    pictures.next = kind
+                if foes(g) < was:
+                    break
+            g["ctl"].buttons.discard(1)
+            seen[kind] = foes(g) < was, full is None or q["shots"] < full, arms._at is not None
+            for _ in range(12):
+                yield
+        b.weapons[0]["shots"] = 0
+        b.take_out(b.weapons[0])
+        before(g)
+        yield
+        arms.wait, arms._was = 0.0, False
+        seen["empty"] = not arms.fire(b.out) and "Empty" in carried._note
+        carried.showing = True
+        yield
+        yield
+        pictures.next = "bag"
+        yield
+        yield
+        carried.showing = False
+        yield
+        arms.away()
+        yield
+        seen["away"] = arms.out is None and b.out is None
+        b.take_out(b.weapons[0])
+        for _ in range(6):
+            yield
+
+    random.seed(3)
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        harness.run(example, frames=4000, drive=drive, save=pictures)
+    finally:
+        os.environ.pop("ANDOPY_HUB", None)
+        carried.bag().things, carried.bag().out = [], None
+        carried.bag().keep()
+    check(f"{name}: the hub's weapons hurt its foes", all(seen[k][0] for k in ("rifle", "knife", "grenade")), seen)
+    check(f"{name}: by shots", all(seen[k][1] for k in ("rifle", "knife", "grenade")), seen)
+    check(f"{name}: they're seen", all(seen[k][2] for k in ("rifle", "knife", "grenade")) and seen["empty"]
+          and seen["away"], seen)
+
+
+def test_carried_crypts():
+    """The hub's weapons in Crypt Crawler and the Ashen Spiral."""
+    def crypt(g):
+        for old in ("loader", "ward"):
+            g["game"].pop(old, None)
+        g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, hard=1, gold=0)
+
+    def before(g):
+        s = g["game"]
+        foe = s["foes"][0]
+        s["foes"] = [foe]
+        foe.update(hp=60.0, state="chase")
+        for k in range(16):                              # (whichever way there's room)
+            a = k * math.pi / 8
+            to = s["pos"] + np.array((-math.sin(a), 0.0, -math.cos(a))) * 1.5
+            if g["line_of_sight"](s["pos"] + (0, 1, 0), to + (0, 1, 0)):
+                break
+        foe["pos"] = to
+        s["yaw"], s["pitch"], s["ward"] = math.degrees(a), 0.0, s.get("ward")
+        tall = (foe.get("rig") or g["foe_rig"](foe["kind"])).bounds[1][1] * foe.get("scale", 1.0)
+        s["pitch"] = -math.degrees(math.atan2(g["EYE"] - tall * 0.5, 1.5))
+        if "hp" in s:
+            s["hp"] = 100
+        else:
+            g["run"]["hp"] = g["max_hp"]()
+    total = lambda g: sum(q["hp"] for q in g["game"]["foes"])  # noqa: E731
+    _armed("fps_crypt.py", _prize_ready(crypt), total, before)
+    _armed("ashen_spiral.py", _prize_ready(lambda g: g["start_run"]()), total, before)
+
+
+def test_carried_blockhaven():
+    """The hub's weapons in Blockhaven."""
+    def before(g):
+        s, w = g["game"], g["game"]["world"]
+        s["hp"], s["clock"] = 20.0, 0.4
+        x, z = (int(math.floor(c)) for c in s["pos"][[0, 2]])
+        y = w.top(x, z)
+        for dx in range(-2, 3):                          # (a clearing, whatever grew there)
+            for dz in range(-4, 2):
+                for dy in range(1, 6):
+                    w.set(x + dx, y + dy, z + dz, 0)
+                w.set(x + dx, y, z + dz, "stone")
+        s["pos"], s["vel"] = np.array((x + 0.5, y + 1.01, z + 0.5), np.float32), np.zeros(3, np.float32)
+        s["mobs"] = []
+        g["spawn_mob"]("zombie", s["pos"] + (0, 0, -1.6))
+        s["mobs"][0]["hp"] = 60.0
+        s["yaw"], s["pitch"] = 0.0, -8.0
+    _armed("voxel_survival.py", _prize_ready(lambda g: g["game"].update(
+        state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))),
+        lambda g: sum(m["hp"] for m in g["game"]["mobs"]), before)
+
+
 def test_prizes_crypts():
     """The nickel and the cube in Crypt Crawler and the Ashen Spiral."""
     def crypt(g):

@@ -21,7 +21,7 @@ import math
 import os
 import time
 
-from andopy_gui import gamepad
+from andopy_gui import carried, gamepad
 
 __all__ = ["Shelf", "shelf", "death", "levels", "asking", "frozen", "CUBES", "LEFT", "ORDER"]
 
@@ -118,7 +118,10 @@ def asking():
     return _death is not None
 
 
-frozen = asking                                          # (and then a frame takes next to no time: gl._frame)
+def frozen():
+    """Whether the game stands still, for that or for the player's bag (andopy_gui.carried): then a frame takes next to
+    no time (gl._frame)."""
+    return _death is not None or carried.showing
 
 
 def death(die, live, not_now=False):

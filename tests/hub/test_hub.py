@@ -26,7 +26,7 @@ import andopy_pc  # noqa: E402
 andopy_pc.setup()
 
 import numpy as np  # noqa: E402
-from andopy_gui import gl, hub, scene, vr  # noqa: E402
+from andopy_gui import carried, gl, hub, scene, vr  # noqa: E402
 from andopy_gui.hub import arcade, assistant, desk, house, lights, tv, upright, worlds  # noqa: E402
 
 sys.path.insert(0, HERE)
@@ -1230,6 +1230,116 @@ def test_the_armoury():
     v.until(lambda: any(q.down for q in g.plates), 8, "and fells some")
     h.at, h.yaw, p.stick = (0.0, 2.5), 0.0, {0: (0.0, 1.0), 1: (0.0, 0.0)}
     v.until(lambda: not h.armed, 10, "back in the hall")
+    v.close()
+
+
+BAG = '''"""Bag: what's come along, for the hub's tests."""
+import time
+from andopy_gui import carried
+b = carried.bag()
+print(carried.active(), [(q["name"], q["shots"]) for q in b.weapons], b.out and b.out["name"])
+b.weapons[0]["shots"] = 7
+carried.give(carried.charm("pace", whence="Bag"))
+'''
+
+
+def test_the_bag():
+    """A rifle over the shoulder and a pistol in the hand go out of the armoury, into a world, and back with what's left
+    in them; and the armoury fills them again."""
+    v = Visit({"bag": BAG})
+    h, g, bag = v.hub, v.hub.store, carried.bag()
+    bag.things, bag.out = [], None
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    p = v.heads[-1]
+    h.at, h.yaw = (0.0, -4.9), 180.0
+    h._in()
+    v.until(lambda: all(g.up(i) >= 1.0 for i in range(6)) and h.shut == 0, 10, "the racks are up")
+
+    def put(side, at):
+        W = np.array(vr.stage(v.view).world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        p.grip[side] = p.aim[side] = vr.Pose((np.linalg.inv(W) @ (*at, 1.0))[:3])
+
+    def take(kind, rack):
+        slot = next(s for s in g.slots if s.kind == kind and s.rack == rack)
+        at = g.lies(slot)[:3, 3]
+        h.at, n = tuple(float(q) for q in at[[0, 2]] * 0.6), [0]
+        v.until(lambda: n[0] > 4, 5, step=lambda f: (put(1, at), n.__setitem__(0, n[0] + 1)))
+        p.squeeze[1] = 1.0
+        v.until(lambda: g.held(1) is not None, 5, f"a {kind}'s taken", lambda f: put(1, at))
+    take("rifle", 2)
+    h.at, n = (0.0, 0.0), [0]
+
+    def back(f):
+        n[0] += 1
+        put(1, g.places["shoulder_right"][:3, 3])
+        if n[0] > 12:                                    # (the hand's still by then)
+            p.squeeze[1] = 0.0
+    v.until(lambda: g.held(1) is None, 5, "it's let go of over the shoulder", back)
+    check("and stays there", g.tools[0].place == "shoulder_right", vars(g.tools[0]))
+    take("pistol", 2)
+    h._out()
+    check("both are in the bag, full", [(q["name"], q["shots"]) for q in bag.weapons]
+          == [("Grown rifle", 90), ("Grown pistol", 40)] and bag.out is bag.weapons[1], bag.things)
+    p.squeeze[1] = 0.0
+    p.grip[1] = p.aim[1] = vr.Pose((0.3, -0.3, -0.4))
+    v.until(lambda: len(h._worn()) == 2, 5, "they're worn in the hall")
+    p.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(tilt=-75.0))
+    v.until(lambda: h.shut == 0, 5, "the way's open")
+    v.shot("hub_worn")
+    p.head, carried.showing, n = vr.Pose(), True, [0]
+    v.until(lambda: n[0] > 6, 5, step=lambda f: n.__setitem__(0, n[0] + 1))
+    v.shot("hub_bag")
+    carried.showing = False
+    said = []
+
+    def see(f):
+        if h.run is not None and h.run.said:
+            said.append(h.run.said)
+    h.go(h.shelf.worlds[0], h.house.arches[0])
+    v.until(lambda: said and "Grown" in said[-1], 30, "in the world", see)
+    check("they came along", "True [('Grown rifle', 90), ('Grown pistol', 40)] Grown pistol" in said[-1], said[-1:])
+    v.until(lambda: h.run is None, 20, "it's over", lambda f: h.run is not None and h.run.over and h._arrive())
+    check("back with what's left", bag.weapons[0]["shots"] == 7 and len(bag.charms) == 1, bag.things)
+    h.report = None
+    h._in()
+    check("they're in their places there", {t.place for t in g.tools} == {"shoulder_right", "hip_right"},
+          [vars(t) for t in g.tools])
+    h._out()
+    check("and are filled", [q["shots"] for q in bag.weapons] == [90, 40] and len(bag.charms) == 1, bag.things)
+    bag.things, bag.out = [], None
+    bag.keep()
+    v.close()
+
+
+def test_the_bag_on_a_screen():
+    v = Visit({"talk": TALK}, vr_=False)
+    h, g, bag = v.hub, v.hub.store, carried.bag()
+    bag.things, bag.out = [], None
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    h.at, h.yaw = (0.0, -4.9), 180.0
+    h._in()
+    v.until(lambda: all(g.up(i) >= 1.0 for i in range(6)) and h.shut == 0, 10, "the racks are up")
+    eye, ahead = (0.0, 1.6, 0.0), (0.0, 0.0, -1.0)
+    for kind in ("rifle", "rifle", "rifle", "knife"):
+        g.sight = next(s for s in g.slots if s.kind == kind and s.full >= 1.0)
+        slot, near = g.sight, g.lies(g.sight)[:3, 3]
+        at = near * (0.6, 1.0, 0.6)
+        g.look(0.01, at, near - at, False, False, True, False)
+        check(f"a {kind}'s in the hand", g.held(1) is not None and g.held(1).kind == kind and slot.full < 1.0)
+    check("two are worn, and the third's let go of", sorted(t.place or "" for t in g.tools)
+          == ["", "", "shoulder_left", "shoulder_right"], [vars(t) for t in g.tools])
+    g.swap()
+    check("another in the hand", g.held(1).kind == "rifle", vars(g.held(1)))
+    g.look(0.01, eye, ahead, False, False, False, True)
+    check("dropped", g.held(1) is None)
+    h._out()
+    check("what's left goes along", [q["name"].split()[-1] for q in bag.weapons] == ["rifle", "knife"], bag.things)
+    v.until(lambda: h.shut == 0, 5, "back in the hall")
+    carried.showing = True
+    v.flat("hub_flat_bag")
+    carried.showing, bag.things = False, []
+    bag.keep()
     v.close()
 
 

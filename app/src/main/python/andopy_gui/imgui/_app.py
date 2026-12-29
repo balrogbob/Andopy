@@ -4,7 +4,7 @@ fonts) and the OpenGL ES renderer."""
 import os
 from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import awards, gl, prizes, scene, touch
+from andopy_gui import awards, carried, gl, prizes, scene, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -230,6 +230,7 @@ class Renderer:
             pads.draw()         # the pointer a gamepad moves
         awards.announce(self.io.delta_time)
         prizes.ask()                                     # (what was won in the hub's fun hall)
+        carried.show(self.io.delta_time, prizes.playing)
         stage = getattr(self.view, "_vr", None)
         if stage is not None and stage.asking:
             stage.ask()         # (the way out of a headset)

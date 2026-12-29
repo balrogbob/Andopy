@@ -30,7 +30,8 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, prizes, procgen, rumble, saves, scene
+from andopy_gui import afoot, awards, belt, carried, controls, gl, imgui, pausing, prizes, procgen, rumble
+from andopy_gui import saves, scene
 from andopy_gui import ears, posture, talk, touch, wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
@@ -336,6 +337,7 @@ def magazine(w):
 
 def equip(w):
     run["weapon"], run["ammo"], run["reload"] = w, magazine(w), 0.0
+    arms.away()
     gpu.pop("hands", None)
 
 
@@ -595,7 +597,7 @@ def aim_vectors():
 
 def roll_damage(w):
     s = w["stats"]
-    dmg = random.uniform(*s["damage"]) * mult("damage")
+    dmg = random.uniform(*s["damage"]) * mult("damage") * carried.strength()
     if random.random() < s["crit"] + 0.06 * perk("keen"):
         return dmg * s["crit_mult"], True
     return dmg, False
@@ -717,7 +719,7 @@ def killed(foe):
 
 
 def hurt(amount, text, source=None):
-    ward = run["ward"]
+    ward, amount = run["ward"], amount * carried.soak()
     if ward.up and source is not None:   # the ward takes the blow on the side it came from
         amount = bubbles.strike(ward, scene.translate(*game["pos"]), amount, source)
         rumble.play("block")
@@ -744,6 +746,53 @@ def drink():
         procgen.play("potion_drink", 0.8)
         say("A healing flask: +45")
         speak("You", "flask", rest=8.0)
+
+
+def standing():
+    """The foes there still are, as carried.first has them."""
+    for foe in game["foes"]:
+        if foe["state"] != "dead":
+            mid = foe["rig"].bounds[1][1] * 0.5 * foe["scale"]
+            yield foe, foe["pos"] + (0, mid, 0), 0.35 + mid * 0.45
+
+
+PLAIN = {"stats": {"element": None}, "effect": None}         # (what's from the hub has no magic of this place in it)
+
+
+def shot(at, way, far, harm):
+    """Something from the hub's bag flies: how far off it hits, or None."""
+    d, foe = carried.first(at, way, far, lambda p: solid(*cell_of(p)) or not 0 < p[1] < game["height"], standing())
+    if foe is not None:
+        strike(foe, harm, PLAIN)
+    return d
+
+
+def burst(at, reach, harm):
+    """And a grenade goes off."""
+    game["fx"].spawn("explosion", at, reach * 0.6)
+    rumble.play("explosion")
+    for foe, middle, _ in list(standing()):
+        if np.linalg.norm(middle - at) < reach and line_of_sight(at, middle):
+            strike(foe, harm * (1.0 - 0.6 * float(np.linalg.norm(middle - at)) / reach), PLAIN)
+
+
+arms = carried.Arms(view, shot, burst=burst)                 # what's brought along from the hub
+
+
+def to_bag():
+    """The weapon of a run that's over, for the hub's bag: it's good in other worlds too."""
+    w, st = run["weapon"], run["weapon"]["stats"]
+    melee, m = w["role"] == "melee", w["model"]
+    harm = sum(st["damage"]) / 2 * (1 if melee else st["pellets"]) / arms.foe
+    return carried.give({
+        "kind": "weapon", "name": w["name"], "from": "The Ashen Spiral", "look": {
+            "maker": "procgen", "asset": m["asset"], "variant": m.get("variant"), "seed": int(m.get("seed", 0)),
+            "params": m.get("params", {})},
+        "full": None if melee else max(12, 4 * int(st["magazine"] or 12)), "shots": 0 if melee else max(
+            12, 4 * int(st["magazine"] or 12)), "harm": max(0.05, min(3.0, harm)), "every": 1.0 / max(0.2, st["rate"]),
+        "speed": 0.0 if melee else max(8.0, float(st["speed"])), "blast": 0.0,
+        "reach": float(st.get("reach", 2.0)) if melee else float(st["range"]),
+        "long": w["role"] not in ("pistol", "smg", "melee")})
 
 
 def wear():
@@ -808,11 +857,13 @@ def step(dt):
                 s["seen"].add((x, y))
     # the weapon
     s["cool"] -= dt
+    arms.foe = 40.0 * (1 + 0.35 * (run["depth"] - 1))
     if run["reload"] > 0:
         run["reload"] -= dt
         if run["reload"] <= 0:
             run["ammo"] = magazine(run["weapon"])
-    if fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped):
+    fire = fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped)
+    if not arms.step(dt, s["pos"] + (0, EYE + feet.lift, 0) + posture.head(view), aim_vectors()[0], fire) and fire:
         attack()
     if "r" in tapped:
         reload()
@@ -1149,8 +1200,10 @@ def draw_world(f):
     s["fx"].draw(r)
     if (worn := belt.of(view)) is not None:
         worn.draw(r, lambda item: gpu["flask"] if item.key == "flask" else None)
-    hands().draw(r)
+    if arms.out is None:
+        hands().draw(r)
     r.end()
+    arms.draw(cam, f, L)                                   # (or what's brought along from the hub)
 
 
 def use_word():
@@ -1367,6 +1420,9 @@ def dead_window(f):
     imgui.text(f"You fell on floor {run['depth']} at level {run['level']}, after {run['kills']} kills.")
     imgui.text_colored((1.0, 0.6, 0.25, 1), f"+{run.get('banked', 0)} embers go to the Sanctum "
                                              f"({sanctum['embers']} in all).")
+    if carried.active() and not run.get("bagged") and imgui.button(f"Keep {run['weapon']['name']} for the hub",
+                                                                   (-1, 40)):
+        run["bagged"] = to_bag()
     if imgui.button("Return to the Sanctum", (-1, 48)):
         game.clear()
         game["state"] = "sanctum"

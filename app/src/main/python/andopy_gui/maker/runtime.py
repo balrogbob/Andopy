@@ -33,7 +33,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, ears, imgui, pausing, prizes, procgen, saves, scene, wayback
+from andopy_gui import awards, carried, controls, ears, imgui, pausing, prizes, procgen, saves, scene, wayback
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -152,6 +152,7 @@ class Player:
             if amount <= 0:
                 self.game.rumble("block")
                 return
+        amount *= carried.soak()
         self.game.rumble("hurt", min(1.0, 0.5 + 2.0 * amount / max(1.0, self.max_health)))
         self.health -= amount
         self.hurt_t = 0.35
@@ -1132,7 +1133,7 @@ class Game(awards.Host):
         if loot.attack(self):
             return
         a = self.project.player["attack"]
-        dmg = float(a.get("damage", 10)) + self.player.bonus
+        dmg = (float(a.get("damage", 10)) + self.player.bonus) * carried.strength()
         if a.get("kind") == "bolt":
             yaw, pitch = math.radians(self.player.yaw), math.radians(self.player.pitch)
             aim = _np((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)))
@@ -1297,6 +1298,9 @@ class Game(awards.Host):
             self.weather.draw(r)
         self.mode.draw_overlay(r)
         r.end()
+        arms = getattr(self.mode, "arms", None)              # (what's brought along from the hub)
+        if arms is not None:
+            arms.draw(self.cam, f, L)
 
     # ------------------------------------------------------------------ HUD and screens
     def _centred(self, f, title, width=380):

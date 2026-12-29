@@ -21,7 +21,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import afoot, belt, imgui, posture, procgen, scene
+from andopy_gui import afoot, belt, carried, imgui, physics, posture, procgen, scene
 
 
 def _np(v):
@@ -144,7 +144,7 @@ class Walker(Mode):
         if push >= 0.1:
             v = forward(heading) * -my + right_of(heading) * mx
             d = v / float(np.linalg.norm(v))
-            speed = float(g.project.player.get("speed", 4.5)) * push * drag
+            speed = float(g.project.player.get("speed", 4.5)) * push * drag * carried.pace()
             want = (d * speed * (1.3 if grip < 0.3 else 1.0)).astype(np.float32)   # ice: faster once going
         p.vel = (g.climate.slide(p.vel, want, grip, dt) if g.climate is not None else want).astype(np.float32)
         moved = float(np.linalg.norm(p.vel))
@@ -192,13 +192,18 @@ class Walker(Mode):
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)
         space = ("space", ) if not (self.jumps and k.mouse) else ()      # (with the mouse, it jumps)
-        if (self.fire.held or k.any(1, *space) or k.tap(1, *space)) and self.cool <= 0:
+        fire = self.fire.held or k.any(1, *space) or k.tap(1, *space)
+        if not self.brought(dt, fire) and fire and self.cool <= 0:
             self.cool = g.attack_cooldown(float(a.get("rate", 0.5)))
             self.swing = 0.5
             self.attacked()
             g.attack()
         if self.use_btn.pressed or k.tap("f", 3):
             g.use()
+
+    def brought(self, dt, fire):
+        """Whether something from the hub's bag is in the hand, and does what the trigger says."""
+        return False
 
     def attacked(self):
         pass
@@ -244,6 +249,7 @@ class FirstPerson(Walker):
         self.jump_btn = self.own(game.pad.button((0.62, 0.46, 0.8, 0.7), name="jump"))
         self.hop, self.climber, self.safe = afoot.Hop(), None, None
         self.belt, self.holsters, self.worn = None, belt.Holsters(), {}
+        self.arms = carried.Arms(game.view, self.shot, foe=40.0, burst=self.burst)
 
     def enter_level(self):
         if self.game.player.weapon is not None and self.hands is None:
@@ -256,7 +262,59 @@ class FirstPerson(Walker):
             except Exception:  # noqa: BLE001  no weapon in hand, then
                 self.hands = None
 
+    def _foes(self):
+        from andopy_gui.maker import loot
+        for e in loot.foes(self.game):
+            yield e, e.pos + _np((0, 0.9 * e.scale, 0)), 0.7 * e.scale
+
+    def _wall(self, p):
+        lv = self.game.level
+        y = lv.grid.height_at(float(p[0]), float(p[2]), float(p[1]))
+        return y is None or p[1] < y or not lv.can_stand(_np((p[0], y, p[2])))
+
+    def shot(self, at, way, far, harm):
+        """Something from the hub's bag flies: how far off it hits, or None."""
+        world = self.game.things.world
+        if world is None:
+            d, foe = carried.first(at, way, far, self._wall, self._foes(), 0.25)
+        else:                                            # (a hand may be nearer a wall than anybody could stand)
+            on = world.ray(at, way, far, physics.THINGS)
+            d, foe = carried.first(at, way, far if on is None else on[1], lambda p: False, self._foes(), 0.25)
+            d = on[1] if on is not None and foe is None else d
+        if foe is not None:
+            self.game.harm(foe, harm, self.game.player)
+            self.game.effect("sparks", at + way * d, 0.9, color=(1.0, 0.8, 0.5, 1.0))
+        return d
+
+    def burst(self, at, reach, harm):
+        """And a grenade goes off."""
+        self.game.effect("explosion", at, reach * 0.6)
+        self.game.rumble("explosion")
+        for foe, middle, _ in list(self._foes()):
+            d = float(np.linalg.norm(middle - at))
+            if d < reach and self._open(at, foe, middle):
+                self.game.harm(foe, harm * (1.0 - 0.6 * d / reach), self.game.player)
+
+    def _open(self, at, foe, middle):
+        """Whether there's no wall between something that goes off and a foe."""
+        lv, world = self.game.level, self.game.things.world
+        if world is not None:
+            v = middle - at
+            return world.ray(at, v, float(np.linalg.norm(v)), physics.THINGS) is None
+        y = lv.grid.height_at(float(at[0]), float(at[2]), float(at[1]))
+        return lv.clear_line(_np((at[0], foe.pos[1] if y is None else y, at[2])), foe.pos)
+
+    def brought(self, dt, fire):
+        g, p = self.game, self.game.player
+        if not carried.active():
+            return False
+        full = sorted(e.max_health for e in g.entities if e.kind == "enemy")
+        if full:                                             # (an ordinary foe's, here)
+            self.arms.foe = float(full[len(full) // 2])
+        return self.arms.step(dt, p.pos + _np((0, 1.6 + p.lift, 0)) + p.head, forward(p.yaw, p.pitch), fire)
+
     def weapon_changed(self):
+        self.arms.away()
         w = self.game.player.weapon
         try:
             self.hands = procgen.Viewmodel("fps/gear", w["role"], seed=w["seed"], **w["params"])
@@ -377,7 +435,7 @@ class FirstPerson(Walker):
     def draw_overlay(self, r):
         if self.belt is not None:
             self.belt.draw(r, self._worn)
-        if self.hands is not None:
+        if self.hands is not None and self.arms.out is None:
             self.hands.draw(r)
 
     def hud(self, f, dl):

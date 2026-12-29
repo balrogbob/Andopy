@@ -100,7 +100,8 @@ class Belt:
     """See the module's doc."""
 
     def __init__(self, stage):
-        self.stage, self.items, self.events = stage, {}, []
+        self.stage, self.own, self.events = stage, {}, []
+        self.lent, self.given, self._lending = {}, [], False     # what's worn that isn't the game's, and its events
         self.main = None                                 # the hand weapons go in, if it's always the same: 0 or 1
         self.held = [None, None]                         # what each hand has from it: (place, item)
         self.over = [None, None]                         # the place each hand could take from
@@ -113,7 +114,17 @@ class Belt:
         for name in items:
             if name not in PLACES:
                 raise ValueError(f"no place {name!r} on a belt: use some of {', '.join(PLACES)}")
-        self.items, self.worn = items, True
+        self.own, self.worn = items, True
+
+    def lend(self, **items):
+        """The same, for what's worn in any game (andopy_gui.carried): where the game's own has nothing. Its events are
+        in given, not in events, and shown() has it only when asked."""
+        self.lent, self._lending = items, True
+
+    items = property(lambda self: {**self.lent, **self.own}, doc="All that's worn: {place: Item or None}.")
+
+    def _lent(self, name):
+        return name in self.lent and name not in self.own
 
     # ------------------------------------------------------------------ where it is
     def waist(self):
@@ -134,15 +145,15 @@ class Belt:
         m[:3, 3] = m[:3, :3] @ np.array(PLACES[name][0]) + m[:3, 3]
         return m
 
-    def shown(self):
+    def shown(self, lent=False):
         """[(item, a 4x4 matrix in the game's world, the hand it's in or None)]: what there is of it to draw, for
-        models with +z ahead and +y up."""
+        models with +z ahead and +y up. lent: what lend() was given, and not the game's."""
         out, world, taken = [], self.stage.world.origin, {h[0]: i for i, h in enumerate(self.held) if h}
         for name, item in self.items.items():
-            if item is not None and name not in taken:
+            if item is not None and name not in taken and self._lent(name) == lent:
                 out.append((item, world @ self.place(name) @ MODEL @ LIES.get(name, np.eye(4)), None))
         for i, h in enumerate(self.held):
-            if h is not None:
+            if h is not None and self._lent(h[0]) == lent:
                 out.append((h[1], world @ self._hand(i) @ MODEL, i))
         return out
 
@@ -176,11 +187,20 @@ class Belt:
     # ------------------------------------------------------------------ each frame, before the game's
     def step(self, dt):
         """The stage calls it."""
+        self._step(dt)
+        self.given = [e for e in self.events if self._lent(e[2])]
+        self.events = [e for e in self.events if not self._lent(e[2])]
+
+    def _step(self, dt):
         self.events = []
-        s, on = self.stage, self.worn
-        self.worn = False
+        s, on = self.stage, self.worn or self._lending
+        if not self.worn:
+            self.own = {}
+        if not self._lending:
+            self.lent = {}
+        self.worn = self._lending = False
         if not on or s._menus:
-            self.held, self.over, self.items = [None, None], [None, None], {} if not on else self.items
+            self.held, self.over = [None, None], [None, None]
             return
         self._face(dt)
         spots = {n: self.place(n)[:3, 3] for n in self.items}
@@ -199,7 +219,8 @@ class Belt:
             armed = s.world.armed == i
             can = [(float(np.linalg.norm(spots[n] - h.grip.p)), n) for n, it in self.items.items()
                    if (armed and not n.startswith("pouch") if it is None else
-                       it.kind != "gun" or i == (s.world.armed if self.main is None else self.main))]
+                       it.kind != "gun" or i == (s.world.armed if self.main is None else self.main) or
+                       self._lent(n) and s.world.armed is None)]
             far, name = min(can, default=(9.0, None))
             if name is None or far > PLACES[name][1]:
                 continue

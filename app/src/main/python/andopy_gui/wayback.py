@@ -12,6 +12,7 @@ In a game whose props are something else than its floor, tell it: feet.way.at(po
 
 Metres, +Y up. Without the hub it does nothing at all, so a game needn't ask; nor does one that's never been drawn.
 """
+import contextlib
 import json
 import math
 import os
@@ -20,7 +21,7 @@ import numpy as np
 
 from andopy_gui import _platform, scene, vr
 
-__all__ = ["Way", "clear", "from_hub", "land", "leave"]
+__all__ = ["Way", "amid", "clear", "from_hub", "land", "leave"]
 
 HUB, PICTURE = "ANDOPY_HUB", "ANDOPY_HUB_PICTURE"        # set for its worlds: that it's there; and what it looks like
 LAND = "ANDOPY_HUB_LAND"                                 # (and the file that says where in it one comes back)
@@ -165,6 +166,33 @@ def clear(push_out, high=0.0, radius=0.35):
             return None
         return float(high(p) if callable(high) else high)
     return floor
+
+
+@contextlib.contextmanager
+def amid():
+    """with amid(): draws with one's own shaders, over what's there, amid another renderer's things: what was in use on
+    the GPU is again, after it."""
+    from andopy_gui.gl import gles as g
+    was = [int(g.glGetIntegerv(k)) for k in (g.GL_CURRENT_PROGRAM, g.GL_VERTEX_ARRAY_BINDING, g.GL_ACTIVE_TEXTURE)]
+    flags = [(k, bool(g.glIsEnabled(k))) for k in (g.GL_CULL_FACE, g.GL_BLEND, g.GL_DEPTH_TEST)]
+    mask = bool(g.glGetIntegerv(g.GL_DEPTH_WRITEMASK))
+    g.glEnable(g.GL_DEPTH_TEST)
+    g.glDisable(g.GL_CULL_FACE)
+    g.glDisable(g.GL_BLEND)
+    g.glDepthMask(True)
+    g.glActiveTexture(g.GL_TEXTURE0)
+    had = int(g.glGetIntegerv(g.GL_TEXTURE_BINDING_2D))
+    try:
+        yield
+    finally:
+        g.glActiveTexture(g.GL_TEXTURE0)
+        g.glBindTexture(g.GL_TEXTURE_2D, had)
+        g.glDepthMask(mask)
+        for k, on in flags:
+            (g.glEnable if on else g.glDisable)(k)
+        g.glUseProgram(was[0])
+        g.glBindVertexArray(was[1])
+        g.glActiveTexture(was[2])
 
 
 class Way:
@@ -319,7 +347,6 @@ class _Art:
                 pass
 
     def draw(self, view, proj, m, eye, near, lights, time, fog=(0.0, 0.0, 0.0, 0.0), colour=COLOUR, tint=TINT):
-        from andopy_gui.gl import gles as g
         sun, sunlight, sky = (0.3, 0.9, 0.3), 0.0, 0.8 if lights is None else lights
         if hasattr(lights, "ambient"):
             sun, sunlight, sky = -np.asarray(lights.sun_dir, float), lights.sun, np.asarray(lights.ambient) * 1.2
@@ -329,26 +356,11 @@ class _Art:
                    sky=tuple(map(float, np.broadcast_to(sky, 3))), near=float(near), time=float(time) % 3600.0,
                    sunlight=tuple(map(float, np.broadcast_to(sunlight, 3))), colour=colour, tint=tint, picture=0,
                    fog=fog)
-        was = [int(g.glGetIntegerv(k)) for k in (g.GL_CURRENT_PROGRAM, g.GL_VERTEX_ARRAY_BINDING, g.GL_ACTIVE_TEXTURE)]
-        flags = [(k, bool(g.glIsEnabled(k))) for k in (g.GL_CULL_FACE, g.GL_BLEND, g.GL_DEPTH_TEST)]
-        mask = bool(g.glGetIntegerv(g.GL_DEPTH_WRITEMASK))
-        g.glEnable(g.GL_DEPTH_TEST)
-        g.glDisable(g.GL_CULL_FACE)
-        g.glDisable(g.GL_BLEND)
-        g.glDepthMask(True)
-        g.glActiveTexture(g.GL_TEXTURE0)
-        had = int(g.glGetIntegerv(g.GL_TEXTURE_BINDING_2D))
-        self._part("stone", self.stone, m, say)
-        self._part("beyond", self.opening, m, say, self.picture)
-        c = 1.0 if eye[2] >= 0.0 else -1.0               # (it's read from either side)
-        self._part("sign", self.sign, m @ np.diag((c, 1.0, c, 1.0)), say, self.title)
-        g.glBindTexture(g.GL_TEXTURE_2D, had)
-        g.glDepthMask(mask)
-        for k, on in flags:
-            (g.glEnable if on else g.glDisable)(k)
-        g.glUseProgram(was[0])
-        g.glBindVertexArray(was[1])
-        g.glActiveTexture(was[2])
+        with amid():
+            self._part("stone", self.stone, m, say)
+            self._part("beyond", self.opening, m, say, self.picture)
+            c = 1.0 if eye[2] >= 0.0 else -1.0           # (it's read from either side)
+            self._part("sign", self.sign, m @ np.diag((c, 1.0, c, 1.0)), say, self.title)
 
     def _part(self, kind, mesh, m, say, texture=None):
         from andopy_gui.gl import gles as g

@@ -9687,6 +9687,59 @@ def test_prizes_on_foot():
     check("prizes: not while it's being made", seen["editor"] == ("dead", False, True, None), seen)
 
 
+def test_the_hubs_weapons():
+    """What's in the hub's bag (andopy_gui.carried) in a made first person level: shot, thrown, and put away."""
+    from andopy_gui import carried
+    text = PLAY.replace(", editor=True", "") % {"work": os.path.join(WORK, "carried"), "name": "crypt"}
+    seen, bag = {}, carried.bag()
+
+    def drive(view, g):
+        game = g["game"]
+        game.start_level(0)
+        for _ in range(3000):
+            if game.state == "play":
+                break
+            yield
+        bag.things = [carried.weapon("rifle", "cut"), carried.weapon("grenade", "cut")]
+        p, lv = game.player, game.level
+        foe = game._make(proj.new_entity("enemy", p.pos, health=60))
+        foe.update = lambda dt: None
+        for a in np.linspace(0, 2 * math.pi, 24, endpoint=False):        # (whichever way there's room)
+            to = p.pos + np.array((math.sin(a), 0.0, math.cos(a)), np.float32) * 2.5
+            if lv.can_stand(to) and lv.clear_line(p.pos, to):
+                break
+        foe.pos, p.yaw, p.pitch = to, math.degrees(a), -14.0
+        game.entities = [e for e in game.entities if e.kind != "enemy"] + [foe]
+        for kind, q in zip(("rifle", "grenade"), bag.weapons):
+            bag.take_out(q)
+            for _ in range(6):
+                yield
+            was = foe.health
+            for _ in range(40):
+                game.keys.buttons.add(1)
+                p.health = p.max_health
+                yield
+                if foe.health < was:
+                    break
+            game.keys.buttons.discard(1)
+            seen[kind] = foe.health < was, q["shots"] < q["full"], game.mode.arms._at is not None
+            for _ in range(20):
+                yield
+        game.mode.arms.away()
+        yield
+        seen["away"] = game.mode.arms.out is None and not game.scripts.errors
+
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        harness.run(program("carried_crypt.py", text), frames=4000, size=(640, 400), drive=drive)
+    finally:
+        os.environ.pop("ANDOPY_HUB", None)
+        bag.things, bag.out = [], None
+        bag.keep()
+    check("carried: they hurt a made game's foes", seen["rifle"] == seen["grenade"] == (True, True, True)
+          and seen["away"], seen)
+
+
 def test_prizes_in_stages():
     """The nickel and the cube in made games of stages: a platformer, a tower defence, a titan's war and a climb."""
     def made(name, mod, cls):

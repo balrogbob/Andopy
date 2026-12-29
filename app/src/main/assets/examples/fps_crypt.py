@@ -16,7 +16,8 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, prizes, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, carried, controls, ears, gl, imgui, pausing, prizes, procgen, rumble, saves
+from andopy_gui import scene, touch
 from andopy_gui import hud as hudkit
 from andopy_gui import posture, wayback
 import andopy_texel as tx
@@ -305,6 +306,58 @@ def floor(p):
 
 # --------------------------------------------------------------------------- one step of the game
 
+def struck(hit, dmg, crit=False):
+    """A blow or a bolt that lands on a foe."""
+    s = game
+    hit["hp"] -= dmg
+    s["numbers"].add(hit["pos"] + (0, 1.3, 0), round(dmg), "crit" if crit else "damage", target=id(hit))
+    s["hit_t"], s["kill"] = 0.25, hit["hp"] <= 0
+    hit["hit"] = 0.2
+    if hit["state"] == "idle":
+        voice(hit, "alert")
+    hit["state"] = "chase"
+    gpu["marks"].add(FOES[hit["kind"]][5], hit["pos"][0], hit["pos"][2], size=0.9)
+    if hit["hp"] <= 0:
+        hit["state"], hit["t"] = "dead", 0.0
+        s["gold"] += 5
+        CUPS.add("kills")
+        if len(s["foes"]) >= 4 and all(foe["state"] == "dead" for foe in s["foes"]):
+            CUPS.unlock("sweep")
+        voice(hit, "die")
+        s["fx"].spawn("smoke", hit["pos"] + (0, 0.6, 0), 1.6, color=(0.6, 0.6, 0.65, 0.8))
+        say(f"The {FOES[hit['kind']][1].replace('_', ' ')} falls. +5 gold")
+    else:
+        voice(hit, "hurt")
+
+
+def standing():
+    """The foes there still are, as carried.first has them."""
+    for foe in game["foes"]:
+        if foe["hp"] > 0:
+            middle = foe_rig(foe["kind"]).bounds[1][1] * 0.5
+            yield foe, foe["pos"] + (0, middle, 0), 0.35 + middle * 0.4
+
+
+def shot(at, way, far, harm):
+    """Something from the hub's bag flies: how far off it hits, or None."""
+    d, foe = carried.first(at, way, far, lambda p: solid(*cell_of(p)) or not 0 < p[1] < game["height"], standing())
+    if foe is not None:
+        struck(foe, harm)
+    return d
+
+
+def burst(at, reach, harm):
+    """And a grenade goes off."""
+    game["fx"].spawn("explosion", at, reach * 0.6)
+    rumble.play("explosion")
+    for foe, middle, _ in list(standing()):
+        if np.linalg.norm(middle - at) < reach and line_of_sight(at, middle):
+            struck(foe, harm * (1.0 - 0.6 * float(np.linalg.norm(middle - at)) / reach))
+
+
+arms = carried.Arms(view, shot, foe=40.0, burst=burst)       # what's brought along from the hub
+
+
 def step(dt):
     s = game
     s["time"] += dt
@@ -319,7 +372,7 @@ def step(dt):
     my += ("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
-    speed = 4.2 * min(1.0, math.hypot(mx, my))
+    speed = 4.2 * min(1.0, math.hypot(mx, my)) * carried.pace()
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
     if feet.jumped or feet.landed:
@@ -348,11 +401,12 @@ def step(dt):
     ward.step(dt)
     gpu["bubbles"].step(dt)
     gpu["bubbles"].react(ward, scene.translate(*s["pos"]), s["fx"])
-    if (fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped)) and s["cool"] <= 0:
-        pitch = math.radians(s["pitch"])
-        aim = np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
-        s["bolts"].append({"pos": s["pos"] + (0, EYE + feet.lift - 0.15, 0) + posture.head(view) + right * 0.15 +
-                           aim * 0.9,
+    pitch = math.radians(s["pitch"])
+    aim = np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
+    eye = s["pos"] + (0, EYE + feet.lift, 0) + posture.head(view)
+    fire = fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped)
+    if not arms.step(dt, eye, aim, fire) and fire and s["cool"] <= 0:
+        s["bolts"].append({"pos": eye + (0, -0.15, 0) + right * 0.15 + aim * 0.9,
                            "vel": aim * 18.0,
                            "life": 2.0})
         s["cool"] = 0.45
@@ -380,26 +434,7 @@ def step(dt):
                 procgen.play("arrow_hit", 0.5, 1.4, at=at, camera=cam)
             if hit:
                 crit = random.random() < 0.1
-                dmg = random.randint(8, 12) * (2 if crit else 1)
-                hit["hp"] -= dmg
-                s["numbers"].add(hit["pos"] + (0, 1.3, 0), dmg, "crit" if crit else "damage", target=id(hit))
-                s["hit_t"], s["kill"] = 0.25, hit["hp"] <= 0
-                hit["hit"] = 0.2
-                if hit["state"] == "idle":
-                    voice(hit, "alert")
-                hit["state"] = "chase"
-                gpu["marks"].add(FOES[hit["kind"]][5], hit["pos"][0], hit["pos"][2], size=0.9)
-                if hit["hp"] <= 0:
-                    hit["state"], hit["t"] = "dead", 0.0
-                    s["gold"] += 5
-                    CUPS.add("kills")
-                    if len(s["foes"]) >= 4 and all(foe["state"] == "dead" for foe in s["foes"]):
-                        CUPS.unlock("sweep")
-                    voice(hit, "die")
-                    s["fx"].spawn("smoke", hit["pos"] + (0, 0.6, 0), 1.6, color=(0.6, 0.6, 0.65, 0.8))
-                    say(f"The {FOES[hit['kind']][1].replace('_', ' ')} falls. +5 gold")
-                else:
-                    voice(hit, "hurt")
+                struck(hit, random.randint(8, 12) * (2 if crit else 1) * carried.strength(), crit)
     s["fx"].step(dt)
     gpu["staff"].update(dt, s["moving"])
     for fl in list(s["flashes"]):
@@ -548,7 +583,7 @@ prizes.levels(lambda: cube if game["state"] == "play" else None)
 
 
 def hurt(amount, text, source=None):
-    amount *= HARD[list(HARD)[game["hard"]]]
+    amount *= HARD[list(HARD)[game["hard"]]] * carried.soak()
     if game["ward"].up and source is not None:   # the ward takes the blow on the side it came from
         amount = gpu["bubbles"].strike(game["ward"], scene.translate(*game["pos"]), amount, source)
         rumble.play("block")
@@ -630,9 +665,10 @@ def draw_world(f):
                (0.45, 0.7, 1.0), glow=1.0)
     gpu["bubbles"].draw(r, s["ward"], scene.translate(*s["pos"]), visible=0.14)  # you stand inside it
     s["fx"].draw(r)
-    # the staff in your hands, in front of the camera and never inside a wall
-    gpu["staff"].draw(r)
+    if arms.out is None:       # the staff in your hands, in front of the camera and never inside a wall
+        gpu["staff"].draw(r)
     r.end()
+    arms.draw(cam, f, L)                                   # (or what's brought along from the hub)
 
 
 def draw_foes(r):

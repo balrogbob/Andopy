@@ -5,16 +5,18 @@ come up like a flower's petals. Take what you like, and try it on the plates tha
     store.enter()                             # the racks come up
     store.step(dt, eye, W, hands)             # each frame, with a headset: W from its axes to these, hands its two
     store.look(dt, eye, ahead, fire, take)    # or on a screen: what's looked at is taken in the right hand
+    store.carried()                           # what's in the hands and holsters: it goes out of here with you
     store.draw(place, camera, frame, eye, time)
 
 Its axes are its own: the floor's middle at 0, its door at +z, the plates off towards -z. What's thrown falls, bounces
-and knocks over what it hits (andopy_gui.physics); what lies about for a while is back in its rack.
+and knocks over what it hits (andopy_gui.physics); what lies about for a while is back in its rack. What's let go of
+at a hip or over a shoulder stays there (places says where those are): andopy_gui.carried takes it on, into the worlds.
 """
 import math
 
 import numpy as np
 
-from andopy_gui import physics, scene
+from andopy_gui import belt, carried, physics, scene
 from andopy_gui.gl import gles as g
 from andopy_gui.hub.house import Arch
 from andopy_gui.maker import hifi_view, planet_view
@@ -43,6 +45,7 @@ PLATES = ((-1.6, -6.5, 0.30, 0.0), (1.3, -7.5, 0.30, 0.0), (-3.6, -10.0, 0.30, 0
           (0.0, -12.5, 0.26, 2.2), (-2.4, -16.0, 0.34, 0.0), (2.6, -17.0, 0.34, 0.0), (0.4, -22.0, 0.40, 3.4))
 #         x, z, how big, and how far each goes from side to side
 HIGH = 1.45                                              # their middles
+HOLSTERS = {"rifle": carried.LONG, "pistol": carried.SMALL, "knife": carried.SMALL, "grenade": ("pouch_4", )}
 FUSE, BLAST = 1.8, 4.5                                   # a grenade's, once it's let go of
 
 
@@ -54,11 +57,12 @@ class Slot:
 
 
 class Tool:
-    """Something out of its rack: in a hand (0 left, 1 right), or loose (a body)."""
+    """Something out of its rack: in a hand (0 left, 1 right), in a holster (place), or loose (a body)."""
 
     def __init__(self, kind, style, m):
         self.kind, self.style, self.matrix = kind, style, np.array(m, float)
         self.hand, self.body, self.wait, self.lain, self.fuse = None, None, 0.0, 0.0, None
+        self.place = None
 
     @property
     def muzzle(self):
@@ -129,13 +133,15 @@ class Armoury:
         self.tools, self.bolts, self.flashes = [], [], []        # Tools, [place, way, speed, style, left] and
         #                                                          [place, colour, age, how big]
         self.plates = [Plate(*p) for p in PLATES]
-        self.world, self.models = None, None
+        self.world, self.models = None, {}
         self.began = self.best = self.took = None        # when the first plate went down, and how long all of them took
+        self.places = {}                                 # with a headset, where the holsters are: {name: 4x4 matrix}
         self.sight = None                                # the slot that's looked at, on a screen
         self._was = [[], []]
 
     # ------------------------------------------------------------------ coming and going
-    def enter(self):
+    def enter(self, things=(), hand=None):
+        """things: what you have on you already, [(kind, style)]; hand: which of them's in the right hand."""
         self.leave()
         self.since = self.time
         w = self.world = physics.World()
@@ -150,10 +156,27 @@ class Armoury:
             p.body.data = p
         for s in self.slots:
             s.full = 1.0
+        for n, (kind, style) in enumerate(things):
+            tool = Tool(kind, style, np.eye(4))
+            tool.place = self.free(kind)
+            if n == hand:
+                tool.hand, tool.place = 1, None
+            if tool.hand is not None or tool.place is not None:
+                self.tools.append(tool)
         self.sound("warp_in", 0.25)
 
+    def carried(self):
+        """([(kind, style)] of what's in the hands and holsters, which of them's in a hand or None)."""
+        some = [t for t in self.tools if t.hand is not None or t.place is not None]
+        return [(t.kind, t.style) for t in some], next((i for i, t in enumerate(some) if t.hand is not None), None)
+
+    def free(self, kind):
+        """A holster for one of that kind, with nothing in it; or None."""
+        full = {t.place for t in self.tools}
+        return next((p for p in HOLSTERS[kind] if p not in full), None)
+
     def leave(self):
-        """What was in the hands stays here."""
+        """What lies about stays here (carried() is what goes with you: ask before)."""
         self.tools, self.bolts, self.flashes, self.sight = [], [], [], None
         self.began = self.took = None
         if self.world is not None:
@@ -189,11 +212,18 @@ class Armoury:
     def held(self, hand):
         return next((t for t in self.tools if t.hand == hand), None)
 
+    def _at(self, p, place):
+        """Whether a hand at p is at that holster."""
+        return place in self.places and math.dist(self.places[place][:3, 3], p) < belt.PLACES[place][1]
+
     def near(self, p, reach=0.17):
         """What a hand at p could take: a Slot, a Tool that lies about, or None."""
         best = reach, None
         rows = [(s, self.lies(s)) for s in self.slots if s.full >= 1.0 and self.up(s.rack) >= 1.0]
-        for what, m in rows + [(t, t.matrix) for t in self.tools if t.hand is None]:
+        for t in self.tools:
+            if self._at(p, t.place):
+                return t
+        for what, m in rows + [(t, t.matrix) for t in self.tools if t.hand is None and t.place is None]:
             q = np.linalg.inv(m) @ (*p, 1.0)
             if what.kind == "rifle":
                 q[2] -= max(-0.30, min(0.50, q[2]))
@@ -212,9 +242,31 @@ class Armoury:
         elif what.body is not None:
             what.body.remove()
             what.body = None
+        what.place = None
         what.hand, what.wait, what.fuse, what.matrix = hand, 0.12, None, np.array(m, float)
         self.sound("ui_click", 0.4)
         return what
+
+    def stow(self, tool, place):
+        """It's in that holster."""
+        tool.hand, tool.place = None, place
+        self.sound("ui_click", 0.4, 0.8)
+
+    def swap(self):
+        """On a screen: the next thing you have on you is in the hand, and that one's in its place."""
+        was = self.held(1)
+        others = [t for t in self.tools if t.place is not None]
+        if not others:
+            return
+        others[0].place, others[0].hand, others[0].wait = None, 1, 0.12
+        self.tools.append(self.tools.pop(next(i for i, t in enumerate(self.tools) if t is others[0])))
+        if was is not None:
+            place = self.free(was.kind)
+            self.tools.append(self.tools.pop(next(i for i, t in enumerate(self.tools) if t is was)))
+            if place is not None:
+                return self.stow(was, place)
+            self.let(was)
+        self.sound("ui_click", 0.4, 0.8)
 
     def let(self, tool, speed=(0, 0, 0), turning=(0, 0, 0)):
         shapes, kilos = SHAPES[tool.kind]
@@ -262,7 +314,14 @@ class Armoury:
                     tool = self.take(what, i, at[i] @ FLIP)
                     h.buzz(0.4, 0.03)
             elif tool is not None and "grip" not in h.held:
-                self.let(tool, *self._thrown(was, tool))
+                speed, turning = self._thrown(was, tool)
+                full = {t.place for t in self.tools}
+                place = next((p for p in HOLSTERS[tool.kind] if p not in full and self._at(at[i][:3, 3], p)), None)
+                if place is not None and np.linalg.norm(speed) < belt.THROWN:
+                    self.stow(tool, place)
+                    h.buzz(0.4, 0.03)
+                else:
+                    self.let(tool, speed, turning)
                 tool = None
             if tool is None:
                 continue
@@ -320,10 +379,14 @@ class Armoury:
                 self.shoot(tool, pressed, held)
             elif pressed:
                 drop = True
-        if tool is not None and (drop or take and self.sight is not None):
+        place = self.free(tool.kind) if tool is not None else None
+        if tool is not None and (drop or take and self.sight is not None and place is None):
             fast = 13.0 if pressed and drop else 1.5
             self.let(tool, z * fast + (0, fast * 0.16, 0), m[:3, 0] * (9.0 if pressed else 1.0))
+            tool = None
         if take and self.sight is not None:
+            if tool is not None:
+                self.stow(tool, place)
             self.take(self.sight, 1, m)
         self._go(dt)
 
@@ -335,6 +398,8 @@ class Armoury:
                 s.full = min(1.0, s.full + dt / 2.5)
         for t in list(self.tools):
             t.wait = max(0.0, t.wait - dt)
+            if t.place in self.places:
+                t.matrix = self.places[t.place]
             if t.body is not None:
                 t.matrix = t.body.matrix
                 t.lain += dt
@@ -427,14 +492,20 @@ class Armoury:
         return None
 
     # ------------------------------------------------------------------ how it's seen
+    def thing(self, kind, style):
+        """The model of one."""
+        if (kind, style) not in self.models:
+            self.models[kind, style] = hifi_view.Thing(rooms.tool(kind, style).arrays())
+        return self.models[kind, style]
+
     def make(self):
         """Puts it on the GPU."""
         T = hifi_view.Thing
-        self.models = {"floor": T(_floor().arrays())}
+        self.models["floor"] = T(_floor().arrays())
         for i, (style, _) in enumerate(RACKS):
             self.models["rack", i] = T(_rack(style).arrays())
             for kind in SLOTS:
-                self.models[kind, style] = T(rooms.tool(kind, style).arrays())
+                self.thing(kind, style)
             s = Solid()
             s.ball(0.014, ("lit", GLOW[style], 5.0), squash=(1.0, 1.0, 16.0))
             self.models["bolt", style] = T(s.arrays())
@@ -448,7 +519,7 @@ class Armoury:
 
     def draw(self, house, camera, frame, eye, time, near=0.0, beat=1.0):
         """house: the hub's Place, whose View and Glow it's drawn with."""
-        if self.models is None:
+        if "floor" not in self.models:
             self.make()
         M, eye = self.models, np.asarray(eye, float)
         look = planet_view.Look(camera, frame, tuple(eye), sun=(0.25, 0.8, 0.55), colour=(1.0, 1.0, 1.2))
@@ -473,6 +544,8 @@ class Armoury:
             if self.up(s.rack) > 0.0 and s.full > 0.0:
                 rows.append((M[s.kind, s.style], self.lies(s) @ np.diag([s.full] * 3 + [1.0])))
         for t in self.tools:
+            if t.place is not None and t.place not in self.places:
+                continue
             k = min(1.0, max(0.02, (9.0 - t.lain) * 2.0)) if t.body is not None else 1.0
             rows.append((M[t.kind, t.style], t.matrix @ np.diag([k, k, k, 1.0])))
         rows += [(M["plate", p.r], p.matrix(self.time)) for p in self.plates]

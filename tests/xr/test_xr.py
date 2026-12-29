@@ -1702,6 +1702,117 @@ def test_belt_in_a_made_game():
         vr.stop(view)
 
 
+def test_the_hubs_weapons():
+    """What's in the hub's bag is in the holsters of a game that was gone into from there: drawn, shot, thrown, put
+    away."""
+    from andopy_gui import carried
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    d = proj.default_data("first_person", "Hub's")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-carried-")), view, imgui.Renderer(view),
+                        editor=True)
+    if os.environ.get("ANDOPY_SHOTS"):
+        head.sizes = [(900, 900)] * 2 + head.sizes[2:]
+    bag = carried.bag()
+    bag.things = [carried.weapon("rifle", "cut"), carried.weapon("pistol", "league"), carried.weapon("grenade", "cut")]
+    bag.out, was = None, os.environ.get("ANDOPY_HUB")
+    os.environ["ANDOPY_HUB"] = "1"
+
+    def rest(side, p=(0.2, -0.3, -0.4)):
+        head.grip[side] = head.aim[side] = vr.Pose((p[0] if side else -p[0], *p[1:]), np.eye(3))
+
+    def steps():
+        rest(0), rest(1)
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        for _ in range(4):
+            yield
+        b, arms, p = game.mode.belt, game.mode.arms, game.player
+        rifle, pistol, bombs = bag.weapons
+        check("hub's: in the holsters", b is not None and {k: v.key["name"] for k, v in b.lent.items() if v} == {
+              "shoulder_right": rifle["name"], "hip_right": pistol["name"], "pouch_4": bombs["name"]}, b and b.lent)
+
+        def grab(side, name):
+            head.squeeze[side] = 0.0
+            head.grip[side] = head.aim[side] = vr.Pose(b.place(name)[:3, 3], np.eye(3))
+            yield
+            yield
+            head.squeeze[side] = 1.0
+            yield
+            yield
+        yield from grab(1, "hip_right")
+        check("hub's: the pistol's in the hand", bag.out is pistol and arms.out is pistol, (bag.out, b.lent))
+        rest(1)
+        eye = p.pos + (0, 1.6, 0)
+        ahead = -np.array(s.world.origin)[:3, 2]
+        foe = game._make(proj.new_entity("enemy", p.pos + ahead * 1.4, health=60))
+        foe.update = lambda dt: None
+        game.entities.append(foe)
+        for _ in range(3):
+            yield
+        for _ in range(12):                              # (the hand's put where it points at the foe's middle)
+            at = (np.array(s.world.origin) @ np.array([*head.grip[1].p, 1.0]))[:3]
+            way = np.linalg.inv(np.array(s.world.origin)[:3, :3]) @ (foe.pos + (0, 0.9, 0) - at)
+            z = -way / np.linalg.norm(way)
+            x = np.cross((0, 1, 0), z)
+            x /= np.linalg.norm(x)
+            head.grip[1] = head.aim[1] = vr.Pose(head.grip[1].p, np.stack([x, np.cross(z, x), z], 1))
+            yield
+            head.trigger[1] = 1.0
+            yield
+            yield
+            head.trigger[1] = 0.0
+            for _ in range(6):
+                yield
+            if foe.health < 60:
+                break
+        check("hub's: it hurts, and it's a shot less", foe.health < 60 and pistol["shots"] < pistol["full"],
+              (foe.health, pistol["shots"], eye))
+        check("hub's: and it's seen in the hand", arms._at is not None and float(np.linalg.norm(
+            arms._at[:3, 3] - (np.array(s.world.origin) @ np.array([*head.grip[1].p, 1.0]))[:3])) < 0.3, arms._at)
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            pic = picture(head.textures[1].id, *head.sizes[1])
+            Image.fromarray(pic[..., :3].astype(np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], "carried.png"))
+        rest(0)
+        yield from grab(1, "hip_right")
+        head.squeeze[1] = 0.0
+        for _ in range(3):
+            yield
+        check("hub's: put back", bag.out is None and b.lent["hip_right"] is not None, (bag.out, b.lent))
+        rest(1)
+        yield
+        yield from grab(1, "pouch_4")
+        n, was_ = bombs["shots"], foe.health             # (it's right before the hand: it may go off at once)
+        for i in range(8):
+            head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.2 + 0.05 * i, -0.3 - 0.09 * i), np.eye(3))
+            if i == 6:
+                head.squeeze[1] = 0.0
+            yield
+        check("hub's: a grenade's thrown", bombs["shots"] == n - 1 and
+              (foe.health < was_ or any(q[3] is bombs for q in arms.bolts)), (bombs["shots"], arms.bolts))
+        t = s.time
+        while arms.bolts and s.time - t < 6.0:
+            yield
+        check("hub's: and goes off", not arms.bolts and not game.scripts.errors, game.scripts.errors)
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        os.environ.pop("ANDOPY_HUB")
+        if was is not None:
+            os.environ["ANDOPY_HUB"] = was
+        bag.things, bag.out = [], None
+        bag.keep()
+        vr.stop(view)
+
+
 def test_things_in_a_made_game():
     """A Game Maker level through a headset: its things have weight, hands take them by the grip, foes mind them."""
     from andopy_gui.maker import project as proj
