@@ -28,8 +28,8 @@ from procibattle import pngio
 
 from andopy_gui import belt, carried, controls, gl, imgui, pieces, presence, procgen, scene, touch, vr, wayback, wrist
 from andopy_gui import wristmenu
-from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, pane, place, playhall, tv, upright, workshop, \
-    worlds
+from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, tv, upright, \
+    workshop, worlds
 from andopy_gui.maker import hifi_view
 from andopy_gui.maker.modes import forward, right_of
 
@@ -42,6 +42,7 @@ LOOK = 1.5                                               # seconds between looks
 ARM = """The worlds:
     <- worlds
 Your bag -> bag
+Friends -> friends
 The hub's menu -> menu
 """                                                      # what's on your arm (andopy_gui.wristmenu)
 CARD, EDGE = (470, 640), 3                               # pixels of the panel by the mirror, and between it and the HUD
@@ -82,6 +83,8 @@ class Hub:
         self.shop = workshop.Workshop(pieces.Shelf(os.path.join(self.shelf.folder, "pieces")), self.sound, self.me)
         self.crafting = False                            # whether you're in the workshop
         self.me.shelf = self.shop.shelf
+        self.meet = meet.Meet(self.shelf, self.shop.shelf, self.sound)       # friends, and the window for that
+        self.friends = False                             # whether that's what the menu shows
         os.environ[pieces.FOLDER] = self.shop.shelf.where        # (for the worlds: what's in the bag is made of it)
         self.tools = vr.Panel(None, None, 0.52, near=True)       # what's on the workshop's tools
         self._mades = {}
@@ -92,6 +95,8 @@ class Hub:
         self._land, self._came = land, None              # (and when the slide let you out there)
         self.card = vr.Panel(None, None, 0.62, near=True)        # what they're chosen on, beside the mirror
 
+    worlds = property(lambda self: self.shelf.worlds if self.meet.doors is None else self.meet.doors,
+                      doc="What's behind the portals: your own, or in a friend's house theirs.")
     beyond = property(lambda self: self.armed or self.crafting, doc="Whether you're behind one of the doors of mist.")
 
     @property
@@ -111,6 +116,7 @@ class Hub:
             not (self.couch and self.stage is None) and not self.arcade.playing and not self.shop.working
         self.keys.update(playing=inside)
         self.stick.enabled = self.drag.enabled = inside
+        self.meet.step(dt, self._here())
         getattr(self, "_" + self.mode)(f, dt)
         self.keys.end_frame()
         return self.running
@@ -139,7 +145,7 @@ class Hub:
     def _build(self):
         """The house, with a portal for each world, and room for a few more."""
         yield 0.05
-        self.house = house.House(len(self.shelf.worlds) + 4)
+        self.house = house.House(len(self.worlds) + 4)
         yield 0.4
         self.place = place.Place(self.house)
         for k in self.place.make():
@@ -152,10 +158,10 @@ class Hub:
         yield 0.75
         for _ in self.arcade.ready(self.stage):
             yield 0.8
-        for w in self.shelf.worlds:                      # (one at a time: a picture takes a while)
+        for w in self.worlds:                      # (one at a time: a picture takes a while)
             self.place.signs([w])
             yield 0.8
-        self.place.signs(self.shelf.worlds)
+        self.place.signs(self.worlds)
         self.below = self.shelf.by("underhum", "The playrooms", {"ANDOPY_START": "funrooms"})
         if self.below is not None:
             self.place.sign_for(self.below)
@@ -169,7 +175,8 @@ class Hub:
         self.shut = max(0.0, self.shut - dt * 1.6)
         if self.time - self._looked > LOOK:
             self._looked = self.time
-            if self.shelf.look():
+            if self.shelf.look() or self.meet.changed:
+                self.meet.changed = False
                 self._changed()
                 if self.mode != "house":
                     return self._loading(f, 0.0)
@@ -244,13 +251,20 @@ class Hub:
             wide = em * 17
             if self.me.window((f.width - wide - em, em, wide, min(f.height - 2 * em, em * 26)), em, "That's me"):
                 self.choosing = False
+        self.friends = self.friends and self.menu_open and self.report is None
         if self.report is not None:
             self._report(f)
+        elif self.friends:
+            if self.meet.draw(f) == "back":
+                self.menu_open = self.friends = False
         elif self.menu_open:
             self._menu(f)
         elif self.mode == "house":
             self._hint(f)
             self.keys.hint(f, "Click to look about  -  Esc for the menu")
+        if not self.menu_open:
+            for i, (words, age) in enumerate(reversed(self.meet.notes)):
+                self._words(f, words, 0.64 - 0.07 * i, 0.95, min(0.9, (6.0 - age) * 1.5))
         self._on_arm()
         if self.shut > 0 and self.stage is None:
             imgui.get_foreground_draw_list().add_rect_filled((0, 0), (f.width, f.height),
@@ -379,7 +393,7 @@ class Hub:
         if here is not self.place.here:
             self.place.here = here
             if here is not None:
-                self.place.signs(self.shelf.worlds)
+                self.place.sign_for(here)
         wants, app.wants = app.wants, None
         if wants == "leave":
             self.stand()
@@ -388,11 +402,13 @@ class Hub:
 
     def _changed(self):
         """The folder has: so have the portals. More than there are arches for is another house."""
-        if len(self.shelf.worlds) > len(self.house.arches):
+        if len(self.worlds) > len(self.house.arches):
             self.mode = "loading"
         else:
-            self.place.signs(self.shelf.worlds)
-            self.sound("discovery", 0.35)
+            was = [w.name for w in self.place.worlds]
+            self.place.signs(self.worlds)
+            if was != [w.name for w in self.worlds]:     # (not for a friend's picture that's come)
+                self.sound("discovery", 0.35)
 
     def _walk(self, dt):
         k, s = self.keys, self.pad.scale
@@ -465,6 +481,26 @@ class Hub:
             p = p + (s.world.origin @ np.append(s.head.p, 1.0))[:3]
         return p
 
+    def _here(self):
+        """Where you are, for friends in the hub (meet.py)."""
+        if not self.meet.on:
+            return None
+        if self.mode in ("going", "away", "back"):
+            return meet.here(f"in {self.world.title}", (0, 0, 0), (0, EYE, 0))
+        floor = self.fun.p[1] if self.fun.on else 0.0
+        at, s, W = (self.at[0], floor, self.at[1]), self.stage, None
+        if s is not None and s.world.on:
+            W = np.array(s.world.origin, float)
+            W[:3, 3] += (self.at[0], self.high, self.at[1])
+        return meet.here(self._room, at, self.head(), s if W is not None else None, W, self.yaw, self.pitch,
+                         self.seated or self.couch)
+
+    _room = property(lambda self: "armoury" if self.armed else "workshop" if self.crafting else "hall",
+                     doc="Which place you're in, for friends.")
+
+    def _tags(self, glow, back):
+        self.meet.tags(self._room, glow, back, (self.at[0], self.high, self.at[1]))
+
     def _through(self):
         """Whether that step was through a portal."""
         p = self.head()
@@ -479,7 +515,7 @@ class Hub:
             return self._in()
         if self._crossed(self.house.shop, was, p):
             return self._craft()
-        ways = [(a, self.shelf.worlds[a.n]) for a in self.house.arches[:len(self.shelf.worlds)]]
+        ways = [(a, self.worlds[a.n]) for a in self.house.arches[:len(self.worlds)]]
         if self.place.here is not None:
             ways.append((self.house.here, self.place.here))
         for arch, world in ways:
@@ -588,14 +624,15 @@ class Hub:
         """What's on your arm: the time, your tickets, and the way to any world."""
         w = wrist.of(self.view)
         if w.menu is None:
-            w.menu = wristmenu.Menu(ARM, {"bag": self._open_bag, "menu": self._open_menu}, None, {
-                "worlds": lambda: [(x.title, lambda x=x: self._to(x)) for x in self.shelf.worlds]}, title="The hub")
+            w.menu = wristmenu.Menu(ARM, {"bag": self._open_bag, "menu": self._open_menu,
+                                             "friends": self._open_friends}, None, {
+                "worlds": lambda: [(x.title, lambda x=x: self._to(x)) for x in self.worlds]}, title="The hub")
         if self.mode != "house" or self.menu_open or self.report is not None or self.seated or self.couch or \
                 self.gaming or self.crafting:
             w.toggle(False)
             return
         near = self._nearest()[0]
-        to = [self.shelf.worlds[near.n].title] if near in self.house.arches[:len(self.shelf.worlds)] else []
+        to = [self.worlds[near.n].title] if near in self.house.arches[:len(self.worlds)] else []
         w.show((), [time.strftime("%H:%M"), f"{self.fun.games.purse.tickets} tickets"] + to)
 
     def _open_bag(self):
@@ -606,9 +643,13 @@ class Hub:
         wrist.of(self.view).toggle(False)
         self.menu_open = True
 
+    def _open_friends(self):
+        self._open_menu()
+        self.friends = True
+
     def _to(self, world):
         wrist.of(self.view).toggle(False)
-        k = self.shelf.worlds.index(world)
+        k = self.worlds.index(world) if world in self.worlds else len(self.house.arches)
         self.go(world, self.house.arches[k] if k < len(self.house.arches) else None)
 
     def _pack(self):
@@ -690,10 +731,10 @@ class Hub:
     def _draw(self, f):
         arch, near = self._nearest()
         eye = (self.at[0], self.high, self.at[1])
-        if self.armed:
-            return self.store.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
-        if self.crafting:
-            return self.shop.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
+        some = self.meet.rows(self._room)
+        if self.armed or self.crafting:
+            return (self.store if self.armed else self.shop).draw(
+                self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut), some, self._tags)
         if self.fun.on:
             rooms = ("fun", "games") if self.at[0] < playhall.WEST + 3.0 else ("fun", )
         else:
@@ -702,9 +743,9 @@ class Hub:
         fun = self.fun.rows() if busy and self._fun_seen() else []
         self.place.draw(self.cam, f, eye, self.time, rooms=rooms, near={} if arch is None else {arch.n: near},
                         mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
-                        **dict(more=self.desk.rows() + self.arcade.rows() + fun + worn,
+                        **dict(more=self.desk.rows() + self.arcade.rows() + fun + worn + some,
                                glows=self._glows)
-                        if busy else dict(more=worn) if worn else {})
+                        if busy else dict(more=worn + some, glows=self._tags) if worn or some else {})
 
     def _under(self, glow, back):
         """The fun hall's own portal, to the playrooms."""
@@ -724,6 +765,7 @@ class Hub:
         if self._fun_seen():
             self.fun.glows(glow, back, (self.at[0], self.high, self.at[1]), self.place.lamps,
                            1.0 - min(1.0, self.shut))
+        self._tags(glow, back)
 
     def _fun_seen(self):
         """Whether anything of the fun hall can be: there, or through its door."""
@@ -733,6 +775,11 @@ class Hub:
     # ------------------------------------------------------------------ into a world, and back
     def go(self, world, arch=None):
         """Off to a world, through an arch if that's how."""
+        if isinstance(world, meet.Door):
+            if world.mine is None:                       # (nothing of theirs is run here)
+                return self.meet.note(f"Only {self.meet.host} has {world.title}: you'd need it in your own folder")
+            world = world.mine
+            self.place.sign_for(world)
         self.world, self.arch, self._was_on = world, arch, self.tv.shown
         self.tv.off()
         self._step_back()
@@ -933,7 +980,7 @@ class Hub:
         if arch is self.house.shop:
             self._words(f, "The workshop", 0.72, 1.25)
             return self._words(f, "Make things by hand, of clay and cubes: they go with you", 0.80, 0.9, 0.8)
-        w = self.place.here if arch.n == -2 else self.shelf.worlds[arch.n] if arch.n < len(self.shelf.worlds) else None
+        w = self.place.here if arch.n == -2 else self.worlds[arch.n] if arch.n < len(self.worlds) else None
         if w is not None:
             self._words(f, w.title, 0.72, 1.25)
             self._words(f, w.about, 0.80, 0.9, 0.8)
@@ -1007,10 +1054,14 @@ class Hub:
             self.menu_open = False
         if imgui.button("Your bag", (-1, em * 1.9)):
             self.menu_open, carried.showing = False, True
+        n = len(self.meet.friends)
+        if imgui.button("Friends" if not self.meet.on else f"Friends: {n} here" if n else "Friends: nobody yet",
+                        (-1, em * 1.9)):
+            self.friends = True
         imgui.text("The worlds: a touch, and you're in")
         go = None
         if imgui.begin_child("worlds", (0, -em * (7.4 if vr.stage(self.view) else 2.8)), True):
-            for i, w in enumerate(self.shelf.worlds):
+            for i, w in enumerate(self.worlds):
                 if imgui.button(f"{w.title}##{i}", (-1, em * 1.9)):
                     go = i
         imgui.end_child()
@@ -1021,7 +1072,7 @@ class Hub:
         imgui.end()
         if go is not None:
             arch = self.house.arches[go] if go < len(self.house.arches) else None
-            self.go(self.shelf.worlds[go], arch)
+            self.go(self.worlds[go], arch)
 
     def _pane(self, f):
         """A program that talks, or has windows: on a page of its own, till it's put away."""
@@ -1085,6 +1136,7 @@ class Hub:
             pass
 
     def close(self):
+        self.meet.close()
         if self.armed:
             self._pack()
         self.shop.close()

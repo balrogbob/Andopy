@@ -1193,6 +1193,146 @@ def test_the_tv():
     v.close()
 
 
+def _another(folder, files=()):
+    """Somebody else's end: a Meet with a folder of its own, and no house round it."""
+    from andopy_gui.hub import meet
+    from andopy_gui import pieces
+    for name, text in dict(files).items():
+        with open(os.path.join(folder, name + ".py"), "w") as f:
+            f.write(text)
+    return meet.Meet(worlds.Shelf(folder, fill=False), pieces.Shelf(os.path.join(folder, "pieces")))
+
+
+def test_friends_in_the_hub():
+    """Somebody comes to your house: they're seen as they are, hands and all, they talk, and they give you something."""
+    from andopy_gui import net
+    from andopy_gui.hub import meet
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"talk": TALK})
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    m, o = h.meet, _another(theirs)
+    m.open(net.host(meet.GAME, "Wren", meet.SEATS))
+    v.until(lambda: m.on, 10, "the room's open")
+    port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
+    o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
+    at = [0.0, 1.0]
+    hand = [[250, 1900, 300, 0, 0, 0, 1000, 2], None]
+
+    def step(f, here=lambda: ["at", "hall", [int(at[0] * 1000), 0, int(at[1] * 1000)],
+                              [[0, 1650, 0, 0, 0, 0, 1000], *hand], False]):
+        o.step(min(f.dt, 0.05), here())
+    v.until(lambda: m.there("hall") and m.there("hall")[0].who.rows(), 60, "somebody's here, and made", step)
+    q = m.there("hall")[0]
+    check("by their name", q.name == "Ada" and any("Ada is here" == n[0] for n in m.notes), (q.name, m.notes))
+    h.at, h.yaw = (0.0, -1.6), 0.0
+    v.until(lambda: math.dist(q.at, (0, 0, 1.0)) < 0.02, 5, "where they are", step)
+    n = [0]
+    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 10, 5, step=step)
+    who = q.who
+    got = (who.matrix @ who.who.hand(who.pose, "l")[:, 3])[:3]
+    k = who.who.eye[1]
+    check("with their hand up", got[1] > 1.6 * k / 1.65 and got[0] > 0.05, got)
+    check("and their eyes where they say", np.linalg.norm((who.matrix @ (*who.who.eye, 1))[:3] - (0, 1.65, 1.0)) < 0.1)
+    check("they've been told where you are, too", o.there("hall") and math.dist(
+        o.there("hall")[0].head, h.head()) < 0.1, (o.friends, h.head()))
+    check("and what's behind your portals", o.doors and [d.title for d in o.doors] == [
+        w.title for w in h.shelf.worlds] and o.doors[0].mine is None, o.doors)
+    o.say("Look at \nthis")
+    v.until(lambda: q.words == "Look at this", 5, "they say something", step)
+    v.shot("hub_friend")
+    # what nobody's program ought to say
+    was = q.where, dict(q.who.now), len(m.gifts)
+    row = [[0, 1650, 0, 0, 0, 0, 1000], None, None]
+    for bad in (None, 7, [], ["at"], ["at", 5, [0, 0, 0], row, False], ["at", "hall", [10 ** 9, 0, 0], row, False],
+                ["at", "hall", [0, 0, 0], [[9999, 0, 0, 0, 0, 0, 1000], None, None], False],
+                ["at", "hall", [0, 0, 0], row, 3], ["who", {"people": "../x"}, {}], ["who", q.who.now, {"hat": "x"}],
+                ["say", 5], ["piece", "gift", "abcdef0123", 0, 1, "AAAA"],
+                ["piece", "gift", "abcdef0123", 0, 9 ** 9, ""],
+                ["doors", [["x", "y", "world", "abcdef0123"]]], ["picture", "abcdef0123", 9, 9, "AAAA"], ["_begin"],
+                {"a": 1}):
+        o.room.send(bad)
+    n[0] = 0
+    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 30, 10, step=step)
+    check("nonsense changes nothing", (q.where, q.who.now, len(m.gifts)) == was and m.on and m.doors is None and
+          q.words == "Look at this", (q.where, q.who.now, m.gifts, m.doors))
+    # a piece of theirs, to keep
+    p = clay.Piece("tin cup", {"tin": ("metal", (0.6, 0.6, 0.65))})
+    p.part("cup").box((0, 0, 0), (0.1, 0.1, 0.1), "tin")
+    o.made.keep(p, "Ada")
+    o.give(0, "tin cup")
+    v.until(lambda: m.gifts, 20, "they've something for you", step)
+    check("it isn't yours till you say so", m.gifts[0][:2] == ("Ada", "tin cup") and not h.shop.shelf.names, m.gifts)
+    h.menu_open = h.friends = True
+    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 40, 10, step=step)
+    v.shot("hub_friends_window")
+    h.menu_open = False
+    check("then it is", h.shop.shelf.take_in(m.gifts.pop()[2])[0] == "tin cup")
+    # into the armoury, where they aren't
+    h._in()
+    v.until(lambda: o.friends[0].where == "armoury", 10, "you've gone in there", step)
+    check("so nobody's to be seen", not m.rows("armoury") and m.rows("hall"))
+    h._out()
+    o.leave()
+    v.until(lambda: not m.friends, 40, "they've gone home", step)
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
+def test_in_a_friends_hub():
+    """You go to somebody's: it's their portals you see, with their pictures; those of worlds you have too are open."""
+    from andopy_gui import net
+    from andopy_gui.hub import meet
+    from procibattle import pngio
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"talk": TALK, "mine": TALK.replace("Talk", "Mine")}, vr_=False)
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    many = {f"w{i}": CUBE.replace("Cube:", f"World {i}:") % 5 for i in range(9)}
+    m, o = h.meet, _another(theirs, {"talk": TALK, **many})
+    pic = np.zeros((400, 640, 3), np.uint8)
+    pic[:, :320], pic[200:, :, 2] = (200, 60, 20), 240
+    pngio.write_png(next(w for w in o.shelf.worlds if w.name == "w0").picture, pic)
+    o.open(net.host(meet.GAME, "Ada", meet.SEATS))
+    until = time.time() + 10
+    while not o.on and time.time() < until:
+        o.step(0.01)
+        time.sleep(0.01)
+    port = o.room.addresses[0].rsplit(":", 1)[1] if ":" in o.room.addresses[0] else str(net.PORT)
+    m.open(net.join(meet.GAME, "Wren", "127.0.0.1:" + port))
+
+    def step(f):
+        o.step(min(f.dt, 0.05), ["at", "hall", [0, 0, 2500], [[0, 1650, 0, 0, 1000, 0, 0], None, None], False])
+    v.until(lambda: m.doors is not None and any(d.pixels is not None for d in m.doors), 60, "their portals", step)
+    v.until(lambda: h.mode == "house" and not m.changed and h.shut == 0 and len(h.place.worlds) == 10, 60,
+            "in a house that's big enough", step)
+    d = next(d for d in m.doors if d.title == "World 0")
+    a = d.pixels.astype(int)
+    check("with a picture of what's there", a.shape == (200, 320, 3) and abs(a[20, 20] - (200, 60, 20)).max() < 5
+          and abs(a[180, 300] - (0, 0, 240)).max() < 5 and h.place.pictures[d.name][1] is not None, a.shape)
+    n = [w.name for w in h.worlds].index(d.name)
+    h.go(d, h.house.arches[n])
+    check("one you haven't got stays shut", h.mode == "house" and "Only Ada" in m.notes[-1][0], m.notes)
+    v.until(lambda: m.there("hall") and m.there("hall")[0].who.rows(), 60, "and there they are", step)
+    h.at, h.yaw = (0.0, -0.5), 0.0
+    v.flat("hub_in_a_friends")
+    t = next(d for d in m.doors if d.mine is not None)
+    check("one you have is yours", t.mine.path == os.path.join(v.folder, "talk.py"))
+    h.go(t, h.house.arches[0])
+    v.until(lambda: o.friends[1].where == f"in {t.title}", 20, "it's open, and they know where you are", step)
+    v.until(lambda: h.mode == "house", 30, "you're back", step)
+    o.leave()
+    v.until(lambda: m.doors is None, 40, "they've shut the house", step)
+    v.until(lambda: [w.name for w in h.place.worlds] == [w.name for w in h.shelf.worlds], 10, "and yours are there")
+    check("you were told", any("Ada" in q[0] or "host" in q[0].lower() for q in m.notes), m.notes)
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
 class Toy:
     """What the vgamepad package has, without a gamepad."""
 

@@ -354,7 +354,7 @@ class Workshop:
         self.ground = scene.Mesh([(-60, 0, -60), (60, 0, -60), (60, 0, 60), (-60, 0, 60)], None,
                                  [(0, 0), (1, 0), (1, 1), (0, 1)], None, [0, 2, 1, 0, 3, 2])
 
-    def draw(self, house, camera, frame, eye, time, near=0.0, beat=1.0):
+    def draw(self, house, camera, frame, eye, time, near=0.0, beat=1.0, more=(), glows=None):
         """house: the hub's Place, whose View and Glow it's drawn with."""
         if "floor" not in self.models:
             self.make()
@@ -378,7 +378,7 @@ class Workshop:
             thing = self.shown.get(kept[i], (None, None))[1] if i < len(kept) else None
             if thing is not None:
                 rows.append((thing, place(p + (0, HIGH, 0), time * 14.0 + i * 40.0)))
-        rows += self.bench.rows() + self.bench.ghosts()
+        rows += self.bench.rows() + self.bench.ghosts() + list(more)
         lamps = [((0.9, 2.3, 1.1), (3.6, 3.2, 2.7), 5.0), ((-1.2, 2.0, 0.6), (1.6, 1.9, 2.3), 4.5),
                  ((0.0, 0.95, 0.0), np.array(WARM) * 0.5, 1.2)]
         v.lights = [(tuple(np.array(p) - eye), tuple(np.array(c) * beat), r) for p, c, r in lamps]
@@ -386,6 +386,8 @@ class Workshop:
         v.lights = []
         glow.draw("shroud", self.ground, back @ place((0, 0.02, 0)), clear=True, time=time, shade=beat)
         glow.draw("mist", house.mist, back @ DOOR.matrix, clear=True, time=time, colour=(1.0, 0.86, 0.66), near=near)
+        if glows is not None:
+            glows(glow, back)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
 
     def close(self):

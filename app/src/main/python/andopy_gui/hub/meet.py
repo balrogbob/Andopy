@@ -1,0 +1,591 @@
+"""Friends in the hub: one of you hosts a room, and the others are in their house: walking about as they've made
+themselves, with their own heads and hands if they're in headsets, before the host's portals.
+
+    m = meet.Meet(shelf, pieces_shelf, sound)
+    m.step(dt, me)                            # each frame, wherever the hub is. me: here(...), or None: nothing new
+    m.doors                                   # the host's portals, for a guest: [Door], or None: your own
+    m.rows("hall"), m.tags("hall", glow, back, eye)      # whoever's there too, to be drawn, and their names
+    m.draw(f)                                 # the window: "back" when that's been read
+
+All that comes from others is numbers, names and words, and each is checked: nobody's program is ever run, or even sent.
+A portal is a title and a picture: it opens if you have the very same world yourself. What somebody's made is steps
+and numbers (andopy_gui.pieces), and it's on your shelf only when you say so.
+"""
+import base64
+import collections
+import hashlib
+import math
+import os
+import queue
+import re
+import threading
+import zlib
+
+import numpy as np
+from procibattle import pngio
+from procibattle.hifi.geo import place as put
+
+from andopy_gui import net, pieces, presence, scene, vr
+from andopy_gui.hub import avatar
+from andopy_gui.hub import place as P
+
+GAME = "andopy-hub/1"
+SEATS = 8
+EVERY = 1.0 / 12                                         # seconds between words of where you are
+PACE = 400_000                                           # bytes a second for pictures and pieces, to all of them
+PART = 120_000                                           # bytes of a piece in one message
+PICTURE = 320, 200                                       # a portal's, at most
+MOST_DOORS = 200
+PHRASES = ("Hello!", "Over here", "Follow me", "Wait for me", "Look at this", "Yes", "No", "Back soon")
+SPOKEN = 7.0                                             # seconds that words hang over somebody's head
+USES = ("outfit", "avatar", "gift")
+MARK = re.compile(r"[0-9a-f]{8,64}")
+
+
+# --------------------------------------------------------------------------- what's sent, and what's believed of it
+
+def here(where, feet, eyes, stage=None, world=None, yaw=0.0, pitch=0.0, sits=False):
+    """Where you are, to send. where: which place; feet: (x, y, z), the floor under your eyes; eyes: (x, y, z); with a
+    headset its stage, and world, the matrix from its room to the house."""
+    feet = np.array((eyes[0], feet[1], eyes[2]), float)
+    row = presence.tell(stage, feet, world) if stage is not None else None
+    if row is None:
+        m = put(eyes, yaw) @ put(pitch=-pitch)
+        row = [presence._row(m, feet), None, None]
+    return ["at", where, [int(round(v * 1000)) for v in feet], row, bool(sits)]
+
+
+def looks(d):
+    """What somebody says they look like, or a ValueError."""
+    some = {"people": avatar.PEOPLES, "parts": avatar.PARTS, "role": avatar.CLOTHES}
+    if type(d) is not dict or any(d.get(k) not in [n for n, _ in v] for k, v in some.items()) or \
+            type(d.get("looks")) is not int or not 0 < d["looks"] < 1 << 31:
+        raise ValueError("nobody looks like that")
+    return {k: d[k] for k in avatar.FIRST}
+
+
+def packed(path):
+    """A picture file, as the end of a message: [wide, high, text]."""
+    a = np.asarray(pngio.read_png(path))[..., :3]
+    k = max(1, math.ceil(max(a.shape[1] / PICTURE[0], a.shape[0] / PICTURE[1])))
+    h, w = a.shape[0] // k, a.shape[1] // k
+    a = a[:h * k, :w * k].reshape(h, k, w, k, 3).astype(np.uint16).mean((1, 3)).astype(np.uint8) & 0xFC
+    a = np.diff(a, axis=1, prepend=np.zeros((h, 1, 3), np.uint8))        # (what's next to it is much the same)
+    return [w, h, base64.b64encode(zlib.compress(a.tobytes(), 9)).decode()]
+
+
+def unpacked(w, h, text):
+    """That as pixels again: (h, w, 3), or a ValueError."""
+    if type(w) is not int or type(h) is not int or not (8 <= w <= PICTURE[0] and 8 <= h <= PICTURE[1]) or \
+            type(text) is not str or len(text) > 250_000:
+        raise ValueError("no picture of a portal's")
+    z = zlib.decompressobj()
+    try:
+        raw = z.decompress(base64.b64decode(text, validate=True), w * h * 3 + 1)
+    except zlib.error as e:
+        raise ValueError(str(e)) from None
+    if len(raw) != w * h * 3:
+        raise ValueError("a picture of another size")
+    return np.cumsum(np.frombuffer(raw, np.uint8).reshape(h, w, 3), axis=1, dtype=np.uint8)
+
+
+class Door:
+    """A portal of the host's. mine: your own World, if you have the very same; pixels: its picture, once it's come."""
+    draws, own, env = True, False, {}
+
+    def __init__(self, title, about, kind, mark):
+        if kind not in ("world", "windows", "words") or type(mark) is not str or not MARK.fullmatch(mark) or \
+                type(title) is not str or type(about) is not str:
+            raise ValueError("no portal")
+        self.title, self.about, self.kind, self.mark = net.clean(title, 40), net.clean(about, 160), kind, mark
+        self.name, self.picture, self.path = "~" + mark, "", None
+        self.mine, self.pixels = None, None
+
+
+class Guest(avatar.Avatar):
+    """How a friend looks: what they've chosen, and what they've made to wear."""
+
+    def __init__(self):
+        super().__init__(mine=False)
+        self.parcels = {}                                # {"outfit" or "avatar": (its mark, the bytes)}
+
+    def _clothes(self):
+        return None, *(self.parcels[u][0] if u in self.parcels else "" for u in ("outfit", "avatar"))
+
+    def _piece(self, use, name):
+        return pieces.unpack(self.parcels[use][1])[0]
+
+
+class Friend:
+    """Somebody else in the room."""
+
+    def __init__(self, id, name):
+        self.id, self.name = id, name
+        self.who, self.seen = Guest(), presence.Seen()
+        self.where, self.sits, self.at, self.to = "", False, None, None
+        self.words, self.age = "", 99.0                  # what they've said, and how long ago
+        self.wants, self.parts = {}, {}                  # what they wear: {use: mark}; {use: [mark, n, the parts]}
+        self.going, self.head = 0.0, None
+
+    def heard_at(self, where, feet, row, sits):
+        if type(where) is not str or type(sits) is not bool or type(feet) is not list or len(feet) != 3 or \
+                any(type(v) is not int or abs(v) > 200_000 for v in feet) or row is None:
+            raise ValueError("nowhere in the hub")
+        self.seen.heard(row)
+        to = np.array(feet, float) / 1000
+        where = net.clean(where, 60)
+        if self.at is None or where != self.where or float(np.linalg.norm(to - self.at)) > 2.5:
+            self.at = to.copy()
+        self.to, self.where, self.sits = to, where, sits
+
+    def step(self, dt):
+        self.age += dt
+        self.seen.step(dt)
+        if self.at is None or self.seen.now[0] is None:
+            return
+        was = self.at
+        self.at = was + (self.to - was) * min(1.0, dt * 10.0)
+        fast = float(np.linalg.norm((self.at - was)[[0, 2]])) / max(dt, 1e-3)
+        self.going += (min(5.0, fast) - self.going) * min(1.0, dt * 6.0)
+        head = self.seen.head()
+        yaw, pitch = self.seen.looks()
+        shift = np.array((self.at[0], 0.0, self.at[2]))
+        hands = []
+        for i in range(2):
+            h = self.seen.hand(i)
+            if h is not None:
+                h[:3, 3] += shift
+            hands.append(None if h is None else (h, self.seen.shapes[i]))
+        self.head = head[:3, 3] + self.at
+        self.who.step(dt, (self.at[0], self.at[2]), head[:3, 3] + shift, yaw, pitch, self.going, hands,
+                      sits=self.sits)
+        if self.who.who is not None:                     # (they've been made)
+            self.who.matrix[1, 3] += self.at[1]
+
+    def part(self, use, mark, i, n, text):
+        """A part of a piece. All its bytes, once they're all here."""
+        if use not in USES or type(mark) is not str or not MARK.fullmatch(mark) or type(i) is not int or \
+                type(n) is not int or not 0 <= i < n <= 1 + pieces.SMALL // PART or type(text) is not str:
+            raise ValueError("no part of a piece")
+        got = self.parts.get(use)
+        if i == 0:
+            got = self.parts[use] = [mark, n, []]
+        if got is None or got[:2] != [mark, n] or len(got[2]) != i:
+            raise ValueError("a part of something else")
+        got[2].append(base64.b64decode(text, validate=True))
+        if len(got[2][-1]) > PART:
+            raise ValueError("too big a part")
+        if i + 1 < n:
+            return None
+        del self.parts[use]
+        whole = b"".join(got[2])
+        if _mark(whole) != mark:
+            raise ValueError("it isn't what it says")
+        return whole
+
+
+def _mark(data):
+    return hashlib.sha256(data).hexdigest()[:20]
+
+
+NONSENSE = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError, RecursionError)
+
+
+# --------------------------------------------------------------------------- the room
+
+class Meet(net.Lobby):
+    """See the module's doc."""
+
+    def __init__(self, shelf, made, sound=lambda *a: None):
+        super().__init__(GAME, "Friends in the hub", SEATS)
+        self.shelf, self.made, self.sound = shelf, made, sound       # the hub's worlds.Shelf, and its pieces.Shelf
+        self.friends, self.doors, self.changed = {}, None, False     # changed: the portals have (the hub clears it)
+        self.notes = collections.deque(maxlen=4)         # [words, how long they've been there]
+        self.gifts = []                                  # [(from whom, what it's called, its bytes)]
+        self.line, self.to, self.piece = "", None, 0
+        self._out, self._told, self._room = collections.deque(), set(), None
+        self._t, self._look_t, self._have = 0.0, 0.0, 0.0
+        self._mine, self._sent, self._last = None, {}, None    # what you look like; {a world's mark: when}
+        self._worn, self._pics, self._waving = {}, {}, None
+        self._jobs, self._done = queue.SimpleQueue(), queue.SimpleQueue()
+        self._worker = None
+        self._boards = {}
+
+    on = property(lambda self: self.room is not None and self.room.state in ("open", "away"),
+                  doc="Whether you're in a room.")
+    host = property(lambda self: self.friends[0].name if 0 in self.friends else "your host")
+
+    def note(self, words, sound="ui_click"):
+        """Says something to the player, for a while."""
+        if not any(n[0] == words for n in self.notes):
+            self.notes.append([words, 0.0])
+            self.sound(sound, 0.35)
+
+    # ------------------------------------------------------------------ work that would hold a frame up
+    def _do(self, what, then):
+        """what() on a thread of its own; then(what came of it) in a frame. Nothing comes of what goes wrong."""
+        if self._worker is None:
+            self._worker = threading.Thread(target=self._work, daemon=True)
+            self._worker.start()
+        self._jobs.put((self.room, what, then))
+
+    def _work(self):
+        while True:
+            room, what, then = self._jobs.get()
+            if what is None:
+                return
+            try:
+                self._done.put((room, then, what()))
+            except Exception:  # noqa: BLE001  (a picture that isn't one, a piece that's been thrown out)
+                pass
+
+    # ------------------------------------------------------------------ each frame
+    def step(self, dt, me=None):
+        for n in self.notes:
+            n[1] += dt
+        while self.notes and self.notes[0][1] > 6.0:
+            self.notes.popleft()
+        if self.room is not self._room:                  # another one, or none
+            self._begin()
+        if self.room is None:
+            return
+        for what, who, msg in self.room.events():
+            self._event(what, who, msg)
+        if self.room is None or self.room.state == "closed":
+            self.error = self.room.why if self.room is not None else ""
+            self.note(self.error or "You're on your own again")
+            self.room = None
+            return self._begin()
+        while not self._done.empty():
+            room, then, got = self._done.get()
+            if room is self.room:
+                then(got)
+        for q in self.friends.values():
+            q.step(dt)
+        if self.room.state != "open":
+            return
+        self._t += dt
+        if me is not None:
+            self._last = me
+        if self._t >= EVERY and self._last is not None:
+            self._t = 0.0
+            self.room.send(self._last, key="at")
+        self._look_t -= dt
+        if self._look_t <= 0:
+            self._look_t = 1.0
+            self._look()
+        for id, p in list(self.room.people.items()):
+            if id != self.room.me and id not in self._told and not p.away:
+                self._told.add(id)
+                self._tell(id)
+        self._have = min(PACE, self._have + PACE * dt)
+        while self._out and self._have > 0:
+            to, msg = self._out.popleft()
+            if to in self.room.people:
+                self.room.send(msg, to=to)
+                self._have -= len(msg[-1]) + 60
+
+    def _begin(self):
+        """A room's just been gone into, or left."""
+        self._room = self.room
+        for q in self.friends.values():
+            q.who.close()
+        self.friends, self.changed = {}, self.changed or self.doors is not None
+        self.doors, self._mine, self._sent, self._worn = None, None, {}, {}
+        self._out.clear()
+        self._told.clear()
+        self._t = self._look_t = 0.0
+
+    def _event(self, what, who, msg):
+        people = self.room.people
+        if what == "msg":
+            try:
+                self._heard(who, msg)
+            except NONSENSE:                             # (somebody else's program can say anything)
+                pass
+        elif what in ("came", "back"):
+            self._told.discard(who)
+            if who in people and who != self.room.me:
+                if who in self.friends and what == "came":
+                    self.friends.pop(who).who.close()
+                self._friend(who)
+                self.note(f"{people[who].name} is here" if what == "came" else f"{people[who].name} is back",
+                          "discovery")
+        elif what == "left":
+            self._told.discard(who)
+            q = self.friends.pop(who, None)
+            if q is not None:
+                q.who.close()
+                self.note(f"{q.name} has gone home")
+
+    def _friend(self, who):
+        if who not in self.friends:
+            self.friends[who] = Friend(who, self.room.people[who].name)
+        return self.friends[who]
+
+    # ------------------------------------------------------------------ telling
+    def _look(self):
+        """Whether anything's new that the others should know of."""
+        said = vr.settings()
+        now = said.get("avatar")
+        now = {k: now.get(k, v) for k, v in avatar.FIRST.items()} if isinstance(now, dict) else dict(avatar.FIRST)
+        names = said.get("worn") if isinstance(said.get("worn"), dict) else {}
+        names = {u: names[u] for u in USES[:2] if names.get(u)}
+        mine = now, names, said.get("worn_times")
+        if mine != self._mine:
+            self._mine, self._worn, name = mine, {}, net.settings()["name"]
+            self._introduce(None)
+            for use, piece in names.items():
+                def then(parcel, use=use, mine=mine):
+                    if self._mine is mine:
+                        self._worn[use] = parcel
+                        self._introduce(None)
+                        for id in self._told:
+                            self._give(id, use, parcel)
+                self._do(lambda piece=piece: pieces.pack(self.made.open(piece), name), then)
+        if self.room.hosting:
+            doors = [[w.title, w.about, w.kind, w.mark] for w in self.shelf.worlds[:MOST_DOORS]]
+            if doors != self._sent.get("doors"):
+                self._sent["doors"] = doors
+                self.room.send(["doors", doors])
+            for w in self.shelf.worlds[:MOST_DOORS]:
+                try:
+                    at = os.stat(w.picture).st_mtime_ns
+                except OSError:
+                    continue
+                if self._sent.get(w.mark) != at:
+                    self._sent[w.mark] = at
+
+                    def then(msg, mark=w.mark):
+                        self._pics[mark] = msg
+                        self._out.extend((id, msg) for id in self._told)
+                    self._do(lambda w=w: ["picture", w.mark, *packed(w.picture)], then)
+        elif self.doors is not None:                     # (what you've come by since then opens some)
+            self._match()
+
+    def _introduce(self, to):
+        self.room.send(["who", self._mine[0], {u: _mark(p) for u, p in self._worn.items()}], to=to)
+
+    def _tell(self, to):
+        """All there is to know, for somebody new."""
+        self._introduce(to)
+        for use, parcel in self._worn.items():
+            self._give(to, use, parcel)
+        if self.room.hosting:
+            self.room.send(["doors", self._sent.get("doors", [])], to=to)
+            now = {w.mark for w in self.shelf.worlds}
+            self._out.extend((to, msg) for mark, msg in self._pics.items() if mark in now)
+
+    def _give(self, to, use, parcel):
+        n = max(1, math.ceil(len(parcel) / PART))
+        for i in range(n):
+            self._out.append((to, ["piece", use, _mark(parcel), i, n,
+                                   base64.b64encode(parcel[i * PART:(i + 1) * PART]).decode()]))
+
+    def say(self, words):
+        """To everybody: it hangs over your head, and they've it to read."""
+        words = net.clean(words, 80)
+        if self.on:
+            self.room.send(["say", words])
+            self.notes.append([f"You: {words}", 0.0])
+
+    def give(self, to, name):
+        """One of your pieces for a friend, who's asked whether they want it."""
+        by = net.settings()["name"]
+
+        def then(parcel):
+            self._give(to, "gift", parcel)
+            if to in self.friends:
+                self.note(f"The {name} is on its way to {self.friends[to].name}")
+        self._do(lambda: pieces.pack(self.made.open(name), by), then)
+
+    # ------------------------------------------------------------------ hearing
+    def _heard(self, who, m):
+        q, what = self._friend(who), m[0]
+        if what == "at":
+            q.heard_at(*m[1:])
+        elif what == "who":
+            now, worn = looks(m[1]), m[2]
+            if type(worn) is not dict or any(u not in USES[:2] or not MARK.fullmatch(k) for u, k in worn.items()):
+                raise ValueError("nothing anybody wears")
+            q.who.choose(**now)
+            q.wants = worn
+            q.who.parcels = {u: p for u, p in q.who.parcels.items() if worn.get(u) == p[0]}
+        elif what == "say":
+            if type(m[1]) is not str:
+                raise ValueError("no words")
+            q.words, q.age = net.clean(m[1], 80), 0.0
+            self.note(f"{q.name}: {q.words}", "discovery")
+        elif what == "piece":
+            whole = q.part(*m[1:])
+            if whole is None:
+                return
+            if m[1] != "gift":
+                if q.wants.get(m[1]) == m[2]:
+                    q.who.parcels = {**q.who.parcels, m[1]: (m[2], whole)}
+            elif len(self.gifts) < 8:
+                def then(name, by=q.name):
+                    self.gifts.append((by, name, whole))
+                    self.note(f"{by} would like you to have a {name}: it's in Friends, in the menu", "discovery")
+                self._do(lambda: net.clean(pieces.unpack(whole)[0].name, 32), then)
+        elif who == 0 and what == "doors":
+            if type(m[1]) is not list or len(m[1]) > MOST_DOORS:
+                raise ValueError("no portals")
+            was = {d.mark: d for d in self.doors or ()}
+            doors = [Door(*d) for d in m[1]]
+            for d in doors:
+                d.pixels = was[d.mark].pixels if d.mark in was else None
+            self.doors, self.changed = doors, True
+            self._match()
+        elif who == 0 and what == "picture":
+            for d in self.doors or ():
+                if d.mark == m[1]:
+                    d.pixels, self.changed = unpacked(*m[2:]), True
+
+    def _match(self):
+        mine = {w.mark: w for w in self.shelf.worlds}
+        for d in self.doors:
+            d.mine = mine.get(d.mark)
+
+    # ------------------------------------------------------------------ seeing them
+    def there(self, where):
+        """The friends who are in a place, too."""
+        if not self.on:
+            return []
+        return [q for q in self.friends.values() if q.where == where and q.head is not None and
+                (p := self.room.people.get(q.id)) is not None and not p.away]
+
+    def rows(self, where):
+        return [r for q in self.there(where) for r in q.who.rows()]
+
+    def _board(self, words, wide, colour):
+        k = words, wide
+        if k not in self._boards:
+            while len(self._boards) > 40:                # (the oldest; it's hardly the one that's being shown)
+                self._boards.pop(next(iter(self._boards))).delete()
+            self._boards[k] = scene.Texture(plate(P.lettered(words, wide, 80, colour, "rounded")), repeat=False)
+        return self._boards[k]
+
+    def tags(self, where, glow, back, eye):
+        """Their names, over their heads, and what they've just said. (In a picture that shines: Place.draw's glows.)"""
+        eye = np.asarray(eye, float)
+        for q in self.there(where):
+            to = eye - q.head
+            far = float(np.linalg.norm(to))
+            if not 0.5 < far < 40.0:
+                continue
+            k = max(1.0, far / 5.0)                      # (one that's far off can be read, too)
+            turn = math.degrees(math.atan2(to[0], to[2]))
+            m = back @ put(q.head + (0, 0.27, 0), turn) @ np.diag([k, k, 1.0, 1.0])
+            if not hasattr(self, "_quads"):
+                self._quads = P.quad(0.72, 0.12), P.quad(1.44, 0.12, 0.13)
+            glow.draw("sign", self._quads[0], m, self._board(q.name, 480, _colour(q.id)), clear=True)
+            if q.age < SPOKEN:
+                glow.draw("sign", self._quads[1], m, self._board(q.words, 960, (240, 244, 250)), clear=True)
+
+    # ------------------------------------------------------------------ the window
+    def _wait(self, im, k):
+        """In a room: who's there, what to say and what to give."""
+        room, tall = self.room, (-1, 36 * k)
+        if room.state != "open":
+            im.text("Connecting..." if room.state == "opening" else "The connection dropped. Trying again...")
+        elif room.hosting:
+            if room.code:
+                im.text(f"Room code: {room.code}")
+            im.text_wrapped("They're in your house now: whoever comes sees your portals. On this Wi-Fi they find you "
+                            "in their list" + (", or type " if room.addresses else "") + " or ".join(
+                                room.addresses[:2]))
+        else:
+            im.text_wrapped(f"You're in {self.host}'s house: these are their portals.")
+        im.separator_text(f"Here: {len(room.people)} of {room.seats}")
+        for p in list(room.people.values()):
+            q = self.friends.get(p.id)
+            im.text(f"{p.name}{' (you)' if p.id == room.me else ''}")
+            im.same_line()
+            im.text_disabled("connection dropped" if p.away else "" if q is None else
+                             f"{WHERE.get(q.where, q.where)}   {p.ping} ms")
+            if room.hosting and p.id:
+                im.same_line()
+                if im.small_button(f"Send away##{p.id}"):
+                    room.kick(p.id)
+        self._gifts(im)
+        im.separator_text("Say")
+        enter, self.line = im.input_text("##say", self.line[:80], im.InputTextFlags_.enter_returns_true)
+        im.same_line()
+        if (im.button("Say it") or enter) and self.line.strip():
+            self.say(self.line)
+            self.line = ""
+        for i, words in enumerate(PHRASES):
+            if i % 4:
+                im.same_line()
+            if im.button(words):
+                self.say(words)
+        self._giving(im)
+        im.separator()
+        if im.button("Go on", tall):
+            return "back"
+        if im.button("Send them all home" if room.hosting else "Go home", tall):
+            self.leave()
+        return None
+
+    def _gifts(self, im):
+        for i, (by, name, parcel) in enumerate(list(self.gifts)):
+            im.text(f"{by} would like you to have: {name}")
+            im.same_line()
+            keep = im.small_button(f"Keep it##{i}")
+            im.same_line()
+            if im.small_button(f"No, thanks##{i}") or keep:
+                self.gifts.remove((by, name, parcel))
+                if keep:
+                    try:
+                        name, _ = self.made.take_in(parcel)
+                        self.note(f"The {name} is in your workshop", "discovery")
+                    except ValueError as e:              # (a ClayError)
+                        self.note(f"That won't do: {e}")
+
+    def _giving(self, im):
+        some, others = self.made.names, list(self.friends.values())
+        if not some or not others:
+            return
+        im.separator_text("Give something you've made")
+        self.piece = min(self.piece, len(some) - 1)
+        if im.button("<##piece"):
+            self.piece = (self.piece - 1) % len(some)
+        im.same_line()
+        im.text(some[self.piece])
+        im.same_line()
+        if im.button(">##piece"):
+            self.piece = (self.piece + 1) % len(some)
+        for q in others:
+            im.same_line()
+            if im.button(f"To {q.name}##give{q.id}"):
+                self.give(q.id, some[self.piece])
+
+    def close(self):
+        self.leave()
+        self._begin()
+        self._jobs.put((None, None, None))
+
+
+def plate(a):
+    """Words with something dark behind them, so that they can be read before anything."""
+    used = np.flatnonzero(a[..., 3].any(0))
+    if len(used):
+        x, y = np.arange(a.shape[1])[None], np.abs(np.arange(a.shape[0]) - a.shape[0] / 2 + 0.5)[:, None]
+        r = a.shape[0] / 2 - 1
+        over = np.maximum(0, np.maximum(used[0] - x, x - used[-1]))
+        behind = np.clip(r - np.hypot(over, y * (over > 0)) - np.maximum(0, y - r), 0, 1) * 0.62
+        t = a[..., 3] / 255.0
+        alpha = t + behind * (1 - t)
+        a[..., :3] = a[..., :3] * (t / np.maximum(alpha, 1e-6))[..., None]
+        a[..., 3] = alpha * 255
+    return a
+
+
+WHERE = {"hall": "in the house", "armoury": "in the armoury", "workshop": "in the workshop", "": ""}
+
+
+def _colour(id):
+    """A friend's own, 0 to 255."""
+    return ((255, 214, 130), (130, 210, 255), (255, 160, 140), (160, 240, 160), (225, 170, 255), (255, 240, 130),
+            (140, 240, 225), (255, 180, 215))[id % 8]

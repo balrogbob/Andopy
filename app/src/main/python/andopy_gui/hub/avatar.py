@@ -13,7 +13,7 @@ import threading
 
 import numpy as np
 
-from andopy_gui import imgui, vr
+from andopy_gui import imgui, pieces, vr
 from andopy_gui.maker import hifi_view
 from andopy_gui.presence import SHAPES, crouch
 from procibattle.hifi import people
@@ -32,8 +32,10 @@ METAL = ("metal", (0.42, 0.44, 0.47), (0.16, 0.17, 0.19))    # the hands of thos
 class Avatar:
     """See the module's doc."""
 
-    def __init__(self):
-        kept = vr.settings().get("avatar")
+    def __init__(self, mine=True):
+        """mine: the player's own, whose choice is kept. (Somebody else's is told what it is: meet.py's.)"""
+        self.mine = mine
+        kept = vr.settings().get("avatar") if mine else None
         self.now = {k: (kept or {}).get(k, v) for k, v in FIRST.items()} if isinstance(kept, dict) else dict(FIRST)
         self.who, self.things, self.why = None, {}, ""   # things: {"body", ("l", "open")...: a Thing}
         self._new, self._making, self._made = None, None, None
@@ -98,22 +100,34 @@ class Avatar:
                     t.delete()
                 self.who, self.why = who, ""
                 self.things = {k: hifi_view.Thing(a) for k, a in arrays.items() if len(a["idx"])}
-                palm = who.palms.get("r")
-                hands = [palm[0], palm[1], people.CLOTH[now["role"]][0]] if palm else METAL
-                if now != vr.settings().get("avatar") or "hands" not in vr.settings():
-                    vr.keep(avatar=dict(now), hands=[hands[0], list(hands[1]), list(hands[2])])
-                    self.fresh = True
+                if self.mine:
+                    self._keep(now, who)
         if self._making is None and self._made != self.now and self._still == 0:
             self._making = threading.Thread(target=self._make, args=(dict(self.now),), daemon=True)
             self._making.start()
 
-    def _wear(self):
-        """Has what they've made for themselves in the workshop cut for whoever they are: in a thread, too."""
-        if self.who is None or self.shelf is None:
-            return
+    def _keep(self, now, who):
+        palm = who.palms.get("r")
+        hands = [palm[0], palm[1], people.CLOTH[now["role"]][0]] if palm else METAL
+        if now != vr.settings().get("avatar") or "hands" not in vr.settings():
+            vr.keep(avatar=dict(now), hands=[hands[0], list(hands[1]), list(hands[2])])
+            self.fresh = True
+
+    def _clothes(self):
+        """(when they were last changed, the outfit's name, the avatar's), or "" for none."""
         said = vr.settings()
         names = said.get("worn") if isinstance(said.get("worn"), dict) else {}
-        want = id(self.who), said.get("worn_times"), str(names.get("outfit") or ""), str(names.get("avatar") or "")
+        return said.get("worn_times"), str(names.get("outfit") or ""), str(names.get("avatar") or "")
+
+    def _piece(self, use, name):
+        """One of them: a procibattle.clay.Piece."""
+        return pieces.Shelf(self.shelf.where).open(name)
+
+    def _wear(self):
+        """Has what they've made for themselves in the workshop cut for whoever they are: in a thread, too."""
+        if self.who is None or self.mine and self.shelf is None:
+            return
+        want = id(self.who), *self._clothes()
         if self._cutting is not None:
             if self._cutting[0].is_alive():
                 return
@@ -132,12 +146,11 @@ class Avatar:
             return
         got = {}
 
-        def make(who=self.who, where=self.shelf.where):
-            from andopy_gui import pieces
+        def make(who=self.who):
             for use, name in zip(("outfit", "avatar"), want[2:]):
                 if name:
                     try:
-                        got[use] = pieces.body(pieces.Shelf(where).open(name), who)
+                        got[use] = pieces.body(self._piece(use, name), who)
                     except Exception:  # noqa: BLE001  (it's been thrown out, or spoilt: they've their own, then)
                         pass
         t = threading.Thread(target=make, daemon=True)
@@ -145,9 +158,10 @@ class Avatar:
         t.start()
 
     # ------------------------------------------------------------------ moving
-    def step(self, dt, feet, head, yaw, pitch, going, hands=None, tall=1.65):
+    def step(self, dt, feet, head, yaw, pitch, going, hands=None, tall=1.65, sits=False):
         """feet: (x, z); head: their eyes, (x, y, z); yaw, pitch: which way those look (degrees); going: how fast they
-        walk; hands: [(a 4x4 matrix, shape)] or None for each side; tall: how high the eyes are, standing."""
+        walk; hands: [(a 4x4 matrix, shape)] or None for each side; tall: how high the eyes are, standing;
+        sits: on something."""
         self._ready(dt)
         self._wear()
         who = self.who
@@ -162,10 +176,13 @@ class Avatar:
         k = tall / who.eye[1]
         self.pace += (going - self.pace) * min(1.0, dt * 8.0)
         look = math.radians(turn), math.radians(max(-50.0, min(50.0, pitch)))
-        clip = "walk" if self.pace > 0.3 else "idle"
+        clip = "sit" if sits else "walk" if self.pace > 0.3 else "idle"
         pose = np.array(who.pose(clip, self.time, self.pace / k if clip == "walk" else None, look))
         down = (tall - head[1]) / k
-        if down > 0.03:
+        if sits:                                         # (whatever they're on: their eyes are where they are)
+            low = who.joint(who.pose("idle", 0.0), "head")[1] - who.joint(pose, "head")[1]
+            pose[:, 1, 3] += low - down
+        elif down > 0.03:
             pose = crouch(who, pose, down)
         way = np.array((math.sin(math.radians(self.yaw)), 0.0, math.cos(math.radians(self.yaw))))
         at = np.array((head[0], 0.0, head[2])) - way * who.eye[2] * k    # (they're under their eyes)

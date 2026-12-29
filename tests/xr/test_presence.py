@@ -1,6 +1,6 @@
 """Friends' heads and hands (andopy_gui.presence): what's sent, what's believed of it, and figures that do as they do.
 
-    xvfb-run -a python tests/xr/test_presence.py          # ANDOPY_SHOTS=folder: pictures too
+    python tests/xr/test_presence.py          # ANDOPY_SHOTS=folder: pictures too, on a display
 """
 import json
 import math
@@ -9,7 +9,11 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "app", "src", "main", "python"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "app", "src", "main", "python"))
+if not os.environ.get("ANDOPY_SHOTS"):                   # (nothing's drawn, then: it needs no display)
+    sys.path.insert(0, os.path.join(HERE, "..", "games"))
+    import harness  # noqa: E402,F401
 
 from andopy_gui import presence  # noqa: E402
 

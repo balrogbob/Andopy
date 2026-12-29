@@ -517,7 +517,7 @@ class Armoury:
         self.ground = scene.Mesh([(-60, 0, -60), (60, 0, -60), (60, 0, 60), (-60, 0, 60)], None,
                                  [(0, 0), (1, 0), (1, 1), (0, 1)], None, [0, 2, 1, 0, 3, 2])
 
-    def draw(self, house, camera, frame, eye, time, near=0.0, beat=1.0):
+    def draw(self, house, camera, frame, eye, time, near=0.0, beat=1.0, more=(), glows=None):
         """house: the hub's Place, whose View and Glow it's drawn with."""
         if "floor" not in self.models:
             self.make()
@@ -560,8 +560,10 @@ class Armoury:
             rows.append((M["flash"], place(at, size=k)))
         lamps.sort(key=lambda q: float(np.linalg.norm(q[0] - eye)) - q[2])
         v.lights = [(tuple(p - eye), tuple(c), r) for p, c, r in lamps[:hifi_view.LAMPS]]
-        v.draw([(t, back @ m) for t, m in rows], 0.05, 120.0)
+        v.draw([(q[0], back @ q[1], *q[2:]) for q in (*rows, *more)], 0.05, 120.0)
         v.lights = []
         glow.draw("shroud", self.ground, back @ place((0, 0.02, 0)), clear=True, time=time, shade=beat)
         glow.draw("mist", house.mist, back @ DOOR.matrix, clear=True, time=time, colour=(1.0, 0.86, 0.66), near=near)
+        if glows is not None:
+            glows(glow, back)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
