@@ -40,6 +40,7 @@ import random
 
 import numpy as np
 from andopy_gui import awards, companion, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import wayback
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -241,6 +242,7 @@ pause = pausing.Pause(
                  "Left thumb moves, right thumb looks. ATTACK, TALK and WARD are on the right; Bag and Journal are "
                  "at the top, II pauses.") + " The game is saved as you go.")
 gpu = {}
+way = wayback.Way(view)      # the portal by the square, if this was opened from the hub (andopy_gui.hub)
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
@@ -592,6 +594,7 @@ def new_game(cls):
                        for src, x, z in QUARRY + HERBS],
                 ward=shields.Shield.spell(50, duration=10.0, cooldown=14.0, radii=(0.9, 1.2, 0.9),
                                           centre=(0.0, 1.0, 0.0)))
+    way.at(game["pos"], (0.0, 0.0, -1.0), wayback.clear(push_out, lambda p: height(p[0], p[2])), aside=True)
     stock_crypt()
     rng = random.Random(5)
     for k in range(5):
@@ -2105,6 +2108,7 @@ def draw_world(f, hero):
     characters(lk, r, lambda r: (draw_people(r, s["npcs"]), draw_foes(r, s["bandits"] + s["wolves"]),
                                  draw_animals(r), draw_hero(r, hero)))
     if s["state"] != "menu":
+        way.draw(cam, f, L, first=False)
         bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
     gpu["fx"].draw(r)
     w.draw(r)
@@ -2239,6 +2243,8 @@ def draw(f):
     else:
         if not pause.step(free):
             step(dt)
+            if not s["inside"]:
+                way.step(s["pos"])
         if auto.due(dt):
             save_game()
         if s["attack"] is not None:

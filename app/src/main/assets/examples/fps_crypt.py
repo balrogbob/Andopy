@@ -18,6 +18,7 @@ import random
 import numpy as np
 from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui import hud as hudkit
+from andopy_gui import wayback
 import andopy_texel as tx
 from procibattle import adaptive, shields
 from procibattle import dungeon as layouts
@@ -225,6 +226,7 @@ def new_level(variant, seed, depth):
                 fx=procgen.Effects(), step_t=0.0, scratched=False,
                 numbers=hudkit.DamageNumbers(seed=seed), arcs=hudkit.DamageArcs(),
                 spread=hudkit.Spread(rest=6, most=26), hit_t=0.0, kill=False)
+    feet.way.at(game["pos"], (ax, 0.0, ay), wayback.clear(push_out))      # (back to the hub, if opened from there)
     game.setdefault("hp", 100)
     game.setdefault("ward", shields.Shield.spell(45, duration=8.0, cooldown=12.0, radii=(0.8, 1.1, 0.8),
                                                  centre=(0.0, 1.0, 0.0)))
@@ -577,6 +579,7 @@ def draw_world(f):
         r.begin(cam, f)
         gpu["level"].draw(r)
         gpu["marks"].draw(r)
+    feet.way.draw(cam, f, L)                               # (back to the hub, if this was opened from there)
     for door in s["doors"]:
         door["rig"].draw(r, door["m"], joints={"leaf": door["open"] * door["range"]})
     for ch in s["chests"]:

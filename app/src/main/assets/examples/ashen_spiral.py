@@ -31,6 +31,7 @@ import random
 
 import numpy as np
 from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -515,6 +516,7 @@ def new_floor(variant, seed, depth):
                 yaw=math.degrees(math.atan2(-ax, -ay)), pitch=0.0, bob=0.0, seen=set(), flow={}, flow_from=None,
                 hurt=0.0, cool=0.0, msg="", msg_t=0.0, time=0.0, fx=procgen.Effects(), step_t=0.0, near=None,
                 scratched=False)
+    feet.way.at(game["pos"], (ax, 0.0, ay), wayback.clear(push_out))      # (back to the hub, if opened from there)
     run["depth"] = depth
     say(f"Floor {depth}: {variant}." + (" Something huge waits by the stairs." if boss else " Find the stairs down."))
     speak("You", "floor")
@@ -1089,6 +1091,7 @@ def draw_world(f):
         r.begin(cam, f)
         gpu["level"].draw(r)
         gpu["marks"].draw(r)
+    feet.way.draw(cam, f, L)                               # (back to the hub, if this was opened from there)
     for door in s["doors"]:
         door["rig"].draw(r, door["m"], joints={"leaf": door["open"] * door["range"]})
     for ch in s["chests"]:

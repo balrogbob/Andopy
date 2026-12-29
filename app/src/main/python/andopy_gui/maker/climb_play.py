@@ -22,7 +22,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import afoot, imgui, physics, procgen, scene, vr
+from andopy_gui import afoot, imgui, physics, procgen, scene, vr, wayback
 from andopy_gui.maker import climb, crag_view, stages
 from andopy_gui.maker.modes import forward, right_of
 
@@ -117,6 +117,8 @@ class Climbs(stages.Stages):
         self.round = [0.35, min(4.0, y * 0.4), min(16.0, 7.0 + y * 0.35)]        # (a flat screen's look at it)
         self.wind = procgen.play("amb_wind", 0.12, loop=True)
         self.top_y = 0.0
+        self.way = wayback.Way(self.view)       # (the portal at its foot, if it was opened from the hub)
+        self.way.at(climb.Run(spec, made).at, (0.0, 0.0, -1.0))
         if state is None:
             self.opening(spec, climb.words(spec) + ". Squeeze the grips to hold on.")
             self.scripts.call("on_climb", self, spec)
@@ -209,6 +211,7 @@ class Climbs(stages.Stages):
             c.off = True                        # (the headset's hands aren't there yet: it's still this that moves you)
             return
         self._keep_in(c)
+        self.way.step(c.p, forward(self.yaw))
         for i in c.took:
             long = c.grips[i].long
             self.play("piece_tap" if math.isinf(long) else "footstep_gravel", 0.35, 0.8, pan=0.5 * (2 * i - 1))
@@ -345,6 +348,8 @@ class Climbs(stages.Stages):
         for k in range(len(self.crag.crystals)):
             if k not in self.run.got:
                 p.gem(self.run.gem(k), t)
+        if self.stage is not None:
+            self.way.draw(self.cam, f, p.lights)
         k = self.ringing / 2.6
         p.bell(self.bell, self.swing * k * math.cos((2.6 - self.ringing) * 7.0))
         procgen.renderer().end()

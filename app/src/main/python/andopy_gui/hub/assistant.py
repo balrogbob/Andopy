@@ -49,7 +49,8 @@ and sound are generated, most of them by procibattle through andopy_gui.procgen.
 the sign over its portal, and the rest is what's said to somebody standing before it.
 - It draws with andopy_gui.gl: view = gl.window("Title"), then gl.run(view, draw). A 3D game that looks through a \
 scene.Camera is all round the player in a headset with nothing more to do; camera.kind = "inside" is somebody's own \
-eyes. Use andopy_gui.controls for the controls, so that it can be played with VR hands, a gamepad, or keys and mouse.
+eyes. If the player walks about in it, give it a portal back to the hub: andopy_gui.wayback (its docstring says how). \
+Use andopy_gui.controls for the controls, so that it can be played with VR hands, a gamepad, or keys and mouse.
 - Lengths are metres and +Y is up. Real sizes matter in a headset. Never move or turn the camera by itself there, and \
 keep it at 72 frames a second: few draw calls, and no slow Python for each frame.
 

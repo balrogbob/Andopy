@@ -8994,6 +8994,194 @@ def test_voxel_beasts():
     check("voxel: a ceratopsian charges only when struck", seen.get("peaceful") and seen.get("charges"))
 
 
+def _through_it(view, g, name, way, pos, face, frames=2):
+    """Looks at a game's portal from where the player began, and walks through it. pos(): their feet; face(d): turns
+    them that way."""
+    m = way.matrix
+    seen = {"stands": m is not None}
+    if m is None:
+        return seen
+    to = m[:3, 3] - np.asarray(pos(), float)
+    seen["near"], seen["level"] = math.hypot(to[0], to[2]), abs(to[1])
+    for _ in range(frames):
+        face(m[:3, 3] - np.asarray(pos(), float))
+        yield
+    seen["frame"] = np.asarray(way.view._wayback is not None)
+    harness.key(view, "w", "down")
+    for k in range(120):
+        if way.gone:
+            break
+        face(m[:3, 3] + m[:3, 2] * -0.6 - np.asarray(pos(), float))
+        yield
+    seen["gone"], seen["after"] = way.gone, k
+    return seen
+
+
+def test_way_back():
+    """The portal back to the hub, in the games that are walked about in: it's by where you begin, if they were opened
+    from the hub and not otherwise, and through it the program's over."""
+    picture = shot("hub_view.png")
+    a = np.zeros((40, 64, 3), np.uint8)
+    a[..., 0], a[..., 1], a[8:30, 10:50, 2] = 200, 120, 250
+    pngio.write_png(picture, a)
+    seen = {}
+
+    def crypt(g):
+        g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, gold=0, hard=0)
+
+    def voxel(g):
+        g["game"]["state"], g["game"]["loader"] = "loading", g["procgen"].Loader(g["new_world"](5), "x")
+
+    def village(g):
+        g["new_game"]("knight" if "knight" in g["CLASSES"] else next(iter(g["CLASSES"])))
+
+    games = {
+        "fps_crypt": (crypt, -1), "ashen_spiral": (lambda g: g["start_run"](), -1),
+        "cinderhill_vigil": (lambda g: g["begin"](7), -1), "voxel_survival": (voxel, 0), "rpg_village": (village, 1)}
+    for name, (begin, kind) in games.items():
+        def play(view, g, name=name, begin=begin, kind=kind):
+            s = g["game"]
+            yield
+            begin(g)
+            while g["game"].get("state") != "play" or "pos" not in g["game"]:
+                yield
+            yield
+            way = g["way"] if "way" in g else g["feet"].way
+            seen[name] = {"on": way.on}
+            if not way.on:
+                seen[name]["stands"] = way.matrix is not None
+                return
+
+            def face(d):
+                s = g["game"]
+                if kind == -1:
+                    s["yaw"], s["pitch"] = math.degrees(math.atan2(-d[0], -d[2])), 0.0
+                elif kind == 1:
+                    s["cam_yaw"] = math.degrees(math.atan2(-d[0], -d[2]))
+                else:
+                    for q in range(0, 360, 3):           # (whichever way its yaw goes)
+                        s["yaw"], s["pitch"] = float(q), 0.0
+                        if np.dot(g["facing"]()[[0, 2]], d[[0, 2]]) > 0.998 * math.hypot(d[0], d[2]):
+                            break
+            for key in ("foes", "mobs", "wolves", "bandits"):
+                if key in s:
+                    s[key] = []
+            got = yield from _through_it(view, g, name, way, lambda: g["game"]["pos"], face)
+            seen[name].update(got)
+            check(f"way back: {name}: the window's closed for it", True)
+            for _ in range(8):
+                if not view.winfo_exists():
+                    seen[name]["closed"] = True
+                    break
+                yield
+        os.environ.update(ANDOPY_HUB="1", ANDOPY_HUB_PICTURE=picture)
+        try:
+            harness.run(name + ".py", frames=700, drive=play, save={})
+        finally:
+            del os.environ["ANDOPY_HUB"], os.environ["ANDOPY_HUB_PICTURE"]
+        q = seen.get(name, {})
+        check(f"way back: {name} has a portal by its start", q.get("stands") and 1.0 < q["near"] < 5.5
+              and q["level"] < 0.8, q)
+        check(f"way back: {name}: through it, and it's over", q.get("gone") and q.get("closed"), q)
+        if name == "fps_crypt":
+            harness.run(name + ".py", frames=300, drive=play)
+            check("way back: there's none without the hub", seen[name] == {"on": False, "stands": False}, seen[name])
+
+
+def test_way_back_by_hand():
+    """The same portal in a headset: walked through with the stick, and stepped through across the room."""
+    from andopy_gui import vr
+    for how in ("stick", "room"):
+        seen = {}
+
+        def play(view, g):
+            yield
+            g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, gold=0, hard=0)
+            while g["game"].get("state") != "play" or "pos" not in g["game"]:
+                yield
+            g["game"]["foes"] = []
+            head = vr.Pretend(size=(320, 320))
+            s, seen["quit"] = vr.start(view, head, samples=1), False
+            s.quit = lambda: seen.update(quit=True)      # (there'd be no more frames)
+            for _ in range(5):
+                yield
+            way, game = g["feet"].way, g["game"]
+            m = way.matrix
+            seen["stands"] = m is not None
+            to = m[:3, 3] - game["pos"]
+            if how == "room":                            # (right up to it first)
+                game["pos"] = m[:3, 3] + m[:3, 2] * 0.5
+                to = -m[:3, 2]
+            game["yaw"], game["pitch"] = math.degrees(math.atan2(-to[0], -to[2])), 0.0
+            for _ in range(4):
+                yield
+            seen["early"] = way.gone
+            was = np.array(game["pos"], float)
+            for k in range(150):
+                if way.gone:
+                    break
+                if how == "stick":
+                    head.stick[0] = (0.0, 1.0)
+                else:
+                    head.head = vr.Pose((0.0, 0.0, -0.02 * k), np.eye(3))
+                yield
+            seen["gone"], seen["moved"] = way.gone, float(np.linalg.norm(game["pos"] - was))
+            vr.stop(view)
+        os.environ["ANDOPY_HUB"] = "1"
+        try:
+            harness.run("fps_crypt.py", frames=500, drive=play)
+        finally:
+            del os.environ["ANDOPY_HUB"]
+        check(f"way back by hand: through it ({how})", seen.get("gone") and not seen["early"] and seen["quit"], seen)
+    check("way back by hand: it was your own steps", seen.get("moved", 9) < 0.7, seen)
+
+
+def test_voyage_way_back():
+    """The portal to the hub in a space game: in the hangar where you step out of your ship, clear of her."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        while game._out() is False:
+            yield
+        yield from _made(game)
+        way, d = game.way, game.deck
+        m = way.matrix
+        seen["stands"] = m is not None and game.way_deck is d
+        d.folk = []
+        seen["ship"] = game._in_ship((m[0, 3], m[2, 3]))
+        seen["near"] = math.hypot(m[0, 3] - d.at[0], m[2, 3] - d.at[1])
+
+        def face():
+            d.yaw, d.pitch = math.atan2(m[0, 3] - m[0, 2] - d.at[0], m[2, 3] - m[2, 2] - d.at[1]), 0.0
+        face()
+        for _ in range(3):
+            yield
+        yield "way_back"
+        harness.key(view, "w", "down")
+        for _ in range(200):
+            if way.gone:
+                break
+            face()
+            yield
+        seen["gone"] = way.gone
+        for _ in range(5):
+            if not view.winfo_exists():
+                break
+            yield
+        seen["closed"] = not view.winfo_exists()
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    finally:
+        del os.environ["ANDOPY_HUB"]
+    check("voyage: a portal in the hangar, clear of the ship", seen.get("stands") and not seen["ship"] and
+          seen["near"] < 6.5, seen)
+    check("voyage: through it, and it's over", seen.get("gone") and seen.get("closed"), seen)
+
+
 def test_cinderhill_vigil():
     """Cinderhill Vigil: texel splatting (andopy_texel) draws the hill; walking, beacons, wisps, flares, dawn."""
     seen = {}

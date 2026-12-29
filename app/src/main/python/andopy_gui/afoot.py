@@ -4,6 +4,7 @@
     at = feet.step(dt, pos, ahead, want, jump, floor)            # feet; the way you look; how fast you'd walk
     if at is not None: pos = at                   # it moves you now; None: walk on as the game always does
     eye = pos + (0, 1.6 + feet.lift, 0)
+    feet.way.draw(cam, f, lights)                 # the portal back to the hub, if it was opened from there (wayback)
 
 or, a piece at a time (as the Game Maker does it, whose rooms have a physics world already):
 
@@ -27,7 +28,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import physics
+from andopy_gui import physics, wayback
 
 __all__ = ["Feet", "Hop", "Climber", "Blocks", "JUMP"]
 
@@ -321,14 +322,15 @@ class Blocks:
 
 class Feet:
     """A first-person game's own player, jumping and climbing: see the module's doc. lift: how far off the floor a
-    jump has you; landed: how hard you've just come down (m/s), or 0; climbing: whether it's this that moves you."""
+    jump has you; landed: how hard you've just come down (m/s), or 0; climbing: whether it's this that moves you; way:
+    the portal to the hub (andopy_gui.wayback.Way), by where you first step after reset(), or where way.at() puts it."""
 
     def __init__(self, view, solid, tall=1.6, gravity=9.8, hops=True):
         """solid(): what's to be climbed: a list of models (procibattle's), or (corners, triangles), or a block world
         (andopy_voxel.World); it's asked for when there's a headset. hops: False for a game that has jumps already."""
         self.view, self.solid, self.tall, self.gravity, self.hops = view, solid, tall, gravity, hops
         self.hop, self.world, self.climber, self.blocks, self.landed = Hop(gravity), None, None, None, 0.0
-        self.jumped, self._safe = False, np.zeros(3)
+        self.jumped, self._safe, self.way = False, np.zeros(3), wayback.Way(view)
 
     lift = property(lambda self: self.hop.lift)
     climbing = property(lambda self: self.climber is not None and self.climber.off)
@@ -336,6 +338,10 @@ class Feet:
 
     def reset(self):
         """You're somewhere else: another level, say."""
+        self._close()
+        self.way.reset()
+
+    def _close(self):
         if self.world is not None:
             self.world.close()
         self.world = self.climber = self.blocks = None
@@ -361,12 +367,19 @@ class Feet:
         """dt seconds more. p: your feet, on the floor the game knows; ahead, want, free: as Climber.step has them;
         floor(p): how high the game's own floor is under p, or None. Your feet, if you're climbing or off the game's
         floor; or None: walk. jumped: whether you've just jumped."""
+        if self.way.on and self.way.matrix is None:
+            self.way.at(p, ahead, floor)
+        at = self._step(dt, p, ahead, want, jump, floor, free)
+        self.way.step(p if at is None else at, ahead)
+        return at
+
+    def _step(self, dt, p, ahead, want, jump, floor, free):
         from andopy_gui import vr
         stage = vr.stage(self.view)
         self.landed, self.jumped = 0.0, False
         if stage is None or not stage.world.want:
             if self.world is not None:
-                self.reset()
+                self._close()
         elif self.world is None:
             self._open()
         at = None

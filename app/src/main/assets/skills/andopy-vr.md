@@ -22,6 +22,7 @@ Every game that runs with `gl.run()` works in a headset without a change:
   nothing special to be one: its docstring's first line, `"""Title: what it is."""`, is its sign. `gl.run()` makes
   it a place to visit; one that only prints has its words shown. Way back: Menu held, *Warp back to the hub*. Save in
   `stage.leaving` (a function) what mustn't be lost then.
+- A world that's walked about in should have a portal back too, by where the player starts: `andopy_gui.wayback`, below.
 
 ## Helping a 3D game along
 ```python
@@ -139,6 +140,18 @@ eye = pos + (0, 1.6 + feet.lift, 0)
 `feet.jumped` and `feet.landed` (how hard) are for sounds, `feet.held` says the hands are busy holding on. `hops=False`
 leaves jumping to a game that has it. With a `physics.World` of your own that has the hands in it already, use
 `afoot.Climber(world, floor)` instead, before `world.step()`. Game Maker's first-person levels have all of it.
+
+`feet.way` is the portal back to the hub. It stands behind where the player first steps after `feet.reset()`, wherever
+`floor(p)` says there's room, and does nothing unless the hub opened the program. Only drawing it is left to the game:
+
+```python
+feet.way.draw(cam, f, lights)                    # with the world, BEFORE anything held in the hands; lights: procgen's,
+                                                 # or 0..1 for how light it is
+feet.way.at(pos, ahead, wayback.clear(push_out)) # after reset(), if floor() doesn't know of props that are in the way
+```
+Without `Feet` (third person, say): `way = wayback.Way(view, save=save_game)`; `way.at(pos, ahead, floor, aside=True)`
+when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, lights, first=False)`.
+
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
 
 ## Holsters and a belt: `andopy_gui.belt`

@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch, wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
@@ -178,6 +178,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.asset, self.seat, self.trip = None, None, None
         self._calm()
         self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
+        self.way, self.way_deck = wayback.Way(self.gl), None  # the portal to the hub, and the hangar it stands in
         self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
         self.grounds, self.lines, self.heard, self.bound = {}, [], 0, ""
 
@@ -594,6 +595,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                         break
             self.deck = O.Deck(m.interior, p.owner, p.seed + int(u.time // 900), at=at, yaw=math.pi)
             self.mode, self.house = "deck", None
+            if not self.arc_level:
+                self._way_back()
         else:
             kept = u.you.more.get("ship_way")
             way = tuple(kept[2:])
@@ -612,6 +615,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._pin()
         self.near = None
         return True
+
+    def _way_back(self):
+        """The portal to the hub, if this was opened from there: by where you step out into a station's hangar."""
+        d = self.way_deck = self.deck
+
+        def floor(p):
+            at = float(p[0]), float(p[2])
+            return None if self._in_ship(at) else d.inn.floor(*at, 0.3)
+
+        self.way.at((d.at[0], d.y, d.at[1]), (math.sin(d.yaw), 0.0, math.cos(d.yaw)), floor)
 
     def _hull_wall(self, p, r):
         """Whether your own parked ship is in the way, on foot."""
@@ -1605,6 +1618,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         busy = self._arc_hands()
         was = d.at
         self._stride((x, z), dt, run)
+        if d is self.way_deck and self.way.step((d.at[0], d.y, d.at[1]), (math.sin(d.yaw), 0.0, math.cos(d.yaw))):
+            return
         if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
             d.at = was
         if busy:

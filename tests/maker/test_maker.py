@@ -275,6 +275,60 @@ def test_crypt():
     check("crypt: draws", busy(shot("maker_crypt.png")) > 8, r.frames)
 
 
+def test_way_back():
+    """A made game that was opened from the hub has a portal back by where you begin, in first person and third; and one
+    played in the editor hasn't."""
+    for name, editor in (("crypt", False), ("village", False), ("crypt", True)):
+        seen = {}
+
+        def begin(view, g):
+            game = g["game"]
+            if game.state == "title":
+                game.start_level(0)
+
+        def turn(view, g):
+            game = g["game"]
+            way = game.way
+            seen["state"], seen["stands"] = game.state, way.matrix is not None
+            if way.matrix is None:
+                return
+            for e in game.entities:
+                if e.kind == "enemy":
+                    e.alive = False
+            m, p = way.matrix, game.player
+            seen["near"] = math.hypot(m[0, 3] - p.pos[0], m[2, 3] - p.pos[2])
+            seen["floor"] = abs(m[1, 3] - p.pos[1]) < 0.6
+
+        def walk(view, g):
+            game = g["game"]
+            m = game.way.matrix
+            if m is None or game.way.gone:
+                seen["gone"] = game.way.gone
+                return
+            to = m[:3, 3] - m[:3, 2] * 0.5 - game.player.pos
+            yaw = math.degrees(math.atan2(to[0], to[2]))
+            if game.project.mode == "first_person":
+                game.player.yaw, game.player.pitch = yaw, 0.0
+            to = np.array((to[0], 0.0, to[2])) / max(1e-6, math.hypot(to[0], to[2]))
+            game.player.yaw = yaw
+            game.player.pos = game.player.pos + np.asarray(to * 0.08, np.float32)
+
+        text = (PLAY if editor else PLAY.replace(", editor=True", "")) % {"work": WORK, "name": name}
+        os.environ["ANDOPY_HUB"] = "1"
+        try:
+            harness.run(program(f"way_{name}.py", text), frames=150, size=(800, 500),
+                        save={} if editor else {48: shot(f"maker_way_{name}.png")},
+                        script={20: [begin], 45: [turn], **{k: [walk] for k in range(46, 149)}})
+        finally:
+            del os.environ["ANDOPY_HUB"]
+        if editor:
+            check("way back: none in the editor", seen.get("stands") is False, seen)
+            continue
+        check(f"way back: {name} has a portal near its start", seen.get("stands") and 1.0 < seen["near"] < 9.0 and
+              seen["floor"], seen)
+        check(f"way back: {name}: through it", seen.get("gone"), seen)
+
+
 def test_ward():
     """The crypt preset's ward: G raises it, a foe's blow bursts on it and the player takes nothing."""
     seen = {}

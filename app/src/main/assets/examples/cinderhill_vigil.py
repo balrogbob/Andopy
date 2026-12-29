@@ -167,6 +167,7 @@ def build(seed):
                 flare=0.0, flash=0.0, hurt=0.0, time=0.0, spawn=4.0, dawn=0.0, msg="", msg_t=0.0,
                 seed=seed, splatter=new_splatter(s), fx=procgen.Effects(),
                 ward=shields.Shield.spell(WARD, duration=8.0, cooldown=14.0, radii=(0.9, 1.2, 0.9), centre=(0, 1, 0)))
+    feet.way.at(start, (0.0, 0.0, -1.0), open_ground)         # (back to the hub, if this was opened from there)
     say("Kindle the six beacons before the gloom comes up the hill")
     yield 1.0, "Ready"
 
@@ -255,6 +256,18 @@ def solid():
 def under(p):
     """How high the ground is there, or what's on it."""
     return game["scene"].bvh().ground(p[0], p[2], top=p[1] + 0.45, depth=6.0)
+
+
+def open_ground(p):
+    """How high the ground is there, or None if there's stone or a tree within reach."""
+    bvh, p = game["scene"].bvh(), np.array(p, np.float32)
+    for k in range(8):
+        d = np.array([math.cos(k * math.pi / 4), 0.0, math.sin(k * math.pi / 4)], np.float32)
+        for h in (0.7, 1.3):
+            t, n = bvh.ray(p + (0, h, 0), d, 0.45)
+            if t is not None and abs(n[1]) < 0.7:
+                return None
+    return bvh.ground(p[0], p[2], top=p[1] + 2.4, depth=8.0)
 
 
 def move_player(step_vec):
@@ -426,6 +439,7 @@ def draw_world(f):
             r.begin(cam, f)
             draw_wisps(r)
             r.end()
+    feet.way.draw(cam, f, 0.5)                             # (back to the hub, if this was opened from there)
     # the ward round you (you stand inside it), and the flares where wisps break on it
     r.begin(cam, f)
     bubbles.draw(r, s["ward"], scene.translate(*s["pos"]), visible=0.14)

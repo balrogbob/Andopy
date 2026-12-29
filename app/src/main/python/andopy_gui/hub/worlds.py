@@ -201,7 +201,7 @@ class Run:
         self._out = open(os.path.join(self.folder, "said.txt"), "wb")
         e = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", ANDOPY_HUB="1",
                  PYTHONPATH=os.pathsep.join(p for p in sys.path if p), **(env or {}))
-        for k in ("ANDOPY_VR_GATE", "ANDOPY_VR_PICTURE", "ANDOPY_FRAMES", "ANDOPY_SCREENSHOT"):
+        for k in ("ANDOPY_VR_GATE", "ANDOPY_VR_PICTURE", "ANDOPY_HUB_PICTURE", "ANDOPY_FRAMES", "ANDOPY_SCREENSHOT"):
             if k not in (env or {}):
                 e.pop(k, None)
         if vr:

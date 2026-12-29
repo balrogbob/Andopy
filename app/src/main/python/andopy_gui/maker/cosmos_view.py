@@ -421,7 +421,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if a >= 2000.0 or not inside:
                 self.glow.draw(look, a, b)
             else:
-                self._within(look, ins, a, b)
+                self._within(look, ins, a, b, game)
             self._take(look, a, b)
 
         if near is not None and near[1].leaves:
@@ -1650,7 +1650,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.outs = keep
         return B, out, inn
 
-    def _within(self, look, ins, a, b):
+    def _within(self, look, ins, a, b, game):
         self.glow.draw(look, a, b)
         if ins is None:
             return
@@ -1670,6 +1670,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         v.counted = n
         v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in lamps])
         v.draw(out, a, b)
+        if game.mode == "deck" and game.deck is game.way_deck and a < 100.0:  # (the portal to the hub)
+            game.way.draw((look.view, look.projection(a, b)), look, 0.5 * dim, turn=B, first=game.view == "eyes")
         self.sharp.draw(look, a, b)
 
     # ------------------------------------------------------------------ the weather

@@ -114,8 +114,8 @@ def _sconce(s, m):
     s.lathe([(0.03, -0.06), (0.075, 0.10), (0.068, 0.10), (0.0, 0.0)], WARM, 14, m @ place((0, 0, 0.15)))
 
 
-def portal_frame(look=STONE):
-    """An arch of stones round a portal: its sill's middle at 0, facing +z."""
+def portal_frame(look=STONE, lamps=True):
+    """An arch of stones round a portal: its sill's middle at 0, facing +z. lamps: one on the wall at each side."""
     s, (w, h) = Solid(), PORTAL
     r = w / 2
     for x in (-1, 1):
@@ -127,7 +127,7 @@ def portal_frame(look=STONE):
         m = place((math.cos(a) * (r + 0.13), h - r + math.sin(a) * (r + 0.13), 0), roll=math.degrees(a) - 90)
         s.box((0.33, 0.30, 0.42 if i == 4 else 0.34 + 0.03 * (i % 2)), look, 0.02, top=(1.12, 1.0), matrix=m)
     s.box((w + 0.9, 0.05, 0.62), look, 0.015, (0, 0.0, 0.10))
-    for x in (-1, 1):                                    # and a lamp at each side
+    for x in (-1, 1) if lamps else ():
         _sconce(s, place((x * (r + 0.52), 1.75, 0.0)))
     return s
 

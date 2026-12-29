@@ -33,7 +33,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, pausing, procgen, saves, scene
+from andopy_gui import awards, controls, imgui, pausing, procgen, saves, scene, wayback
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -272,6 +272,7 @@ class Game(awards.Host):
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
         self.map2d = map2d.Map2D(self)       # maker.map2d: the level from above, as sprites (M)
+        self.way = wayback.Way(view)          # the portal to the hub, by where you begin, if it was opened from there
         self.things = things.Things(self)     # maker.things: in a headset, things to pick up and throw
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
         self.digging = None                  # maker.digging: the player digs a block world's blocks
@@ -369,6 +370,7 @@ class Game(awards.Host):
         self.player.pos = lv.start[0].copy()
         self.player.yaw = lv.start[1]
         self.player.pitch = 0.0
+        self.way.reset()
         self.entities = [self._make(e) for e in spec["entities"]]
         self.objectives = []
         self.key_names = {}
@@ -419,9 +421,44 @@ class Game(awards.Host):
             self.started = True
             self.scripts.call("on_start", self)
         self.scripts.call("on_level", self, lv)
+        if self.project.mode in ("first_person", "third_person") and not self.editor:
+            a = math.radians(lv.start[1])
+            self.way.at(lv.start[0], (math.sin(a), 0.0, math.cos(a)), self._open_floor(lv.start[0]),
+                        self.project.mode == "third_person")
         self.state = "play"
         self.saved.entered()
         self.company.ready()
+
+    def _ahead(self):
+        a = math.radians(self.player.yaw)
+        return math.sin(a), 0.0, math.cos(a)
+
+    def _open_floor(self, near):
+        """floor(q), for the portal: how high the level's floor is at q, near a place; or None where there's none to
+        stand on, or where it's inside a thing."""
+        things = []
+        for e in self.entities:
+            if not e.solid or not e.visible or not e.model or np.linalg.norm(e.pos - near) > 14.0:
+                continue
+            lo, hi = getattr(self.models.get(e.model, e.team, e.animated), "bounds", (None, None))
+            if lo is not None and e.kind == "prop":      # (what it fills; and a man's width about it)
+                things.append((np.linalg.inv(np.asarray(e.matrix(), float)), lo, hi, 0.4 / max(0.05, e.scale)))
+            else:
+                things.append((np.linalg.inv(np.asarray(e.matrix(), float)), np.array((-1.0, 0.0, -1.0)),
+                               np.array((1.0, 2.0, 1.0)), 0.0))
+
+        def floor(q):
+            n = self.level.grid.node_at(float(q[0]), float(q[1]), float(q[2]))
+            if n is None:
+                return None
+            y = float(self.level.grid.node_y[n])
+            for m, lo, hi, wide in things:
+                a = m @ (q[0], y, q[2], 1.0)
+                if lo[1] < a[1] + 1.8 and a[1] + 0.2 < hi[1] and \
+                        all(lo[k] - wide < a[k] < hi[k] + wide for k in (0, 2)):
+                    return None
+            return y
+        return floor
 
     def _sounds(self, env):
         mood = env.get("music", "auto")
@@ -861,6 +898,7 @@ class Game(awards.Host):
                 self.map2d.step(dt)
             elif p.alive:
                 self.mode.step(dt)
+                self.way.step(p.pos, self._ahead())
         for e in list(self.entities):
             e._tick(dt)
             if (e.alive or e.kind in ("enemy", "unit")) and (not e.puppet or e.kind == "animal"):
@@ -1199,6 +1237,7 @@ class Game(awards.Host):
         for e in shown:
             self._safe(e.draw, r)
         self.things.draw(r)
+        self.way.draw(self.cam, f, L, first=self.project.mode == "first_person")
         self._safe(self.works.draw, r)
         self._safe(self.company.draw, r, self.cam.position, far)
         if not (tv is not None and blocky is not None and self.project.mode == "third_person"):

@@ -46,6 +46,38 @@ def draw(f):
 
 gl.run(view, draw)
 '''
+WALK = '''"""Walk: a field to walk about in, for the hub's tests: it turns round, and walks back through its portal."""
+import os
+import numpy as np
+from andopy_gui import afoot, gl, imgui, scene, vr
+view = gl.window("walk")
+ui, cam, mesh = imgui.Renderer(view), scene.Camera((0, 1.6, 0), (0, 1.6, 1)), scene.Mesh.cube(1.0)
+feet, here = afoot.Feet(view, lambda: []), {"p": np.zeros(3), "n": 0}
+print("a picture:", os.path.isfile(os.environ.get("ANDOPY_HUB_PICTURE", "")), "a headset:", bool(vr.wanted()))
+
+
+def draw(f):
+    here["n"] += 1
+    m, p = feet.way.matrix, here["p"]
+    d = np.array((0.0, 0.0, 1.0)) if m is None or here["n"] < 40 else (m[:3, 3] - m[:3, 2] - p) * (1, 0, 1)
+    d /= max(1e-6, np.linalg.norm(d))
+    at = feet.step(1 / 60, p, d, d * 3.0 * (here["n"] >= 40), False, lambda q: 0.0)
+    here["p"] = p + d * 0.05 * (here["n"] >= 40) if at is None else at
+    eye = here["p"] + (0, 1.6, 0)
+    cam.position, cam.target = tuple(eye), tuple(eye + d)
+    scene.clear((0.4, 0.6, 0.8, 1))
+    feet.way.draw(cam, f)
+    ui.new_frame(f)
+    ui.render()
+    if feet.way.gone and not here.get("told"):
+        here["told"] = print("through it", flush=True) or True
+    if here["n"] > 1500:
+        print("it never went", flush=True)
+    return here["n"] < 1500
+
+
+gl.run(view, draw)
+'''
 BAD = '"""Bad: it goes wrong."""\nfrom andopy_gui import gl\nview = gl.window("bad")\ngl.run(view, lambda f: 1 / 0)\n'
 TALK = '"""Talk: it only says something."""\nprint("hello from a world")\n'
 
@@ -194,6 +226,82 @@ def test_the_way_back():
     check("and it's over, saved", s.quitting and saved == [1] and n[0] < 900, (s.quitting, saved, n))
     vr.stop(view)
     view.master.destroy()
+
+
+def test_a_portal_back():
+    """A world to walk about in has a portal of its own, by where you begin: through it you're in the hub again, in a
+    headset and on a screen."""
+    for headset in (True, False):
+        v = Visit({"walk": WALK}, headset)
+        h, said = v.hub, []
+        v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+        h.go(h.shelf.worlds[0], h.house.arches[0])
+        v.until(lambda: h.mode != "house", 10, "it's gone to")
+
+        def heard(f):
+            if h.run is not None:
+                said[:] = [h.run.said]
+        v.until(lambda: h.mode == "house", 60, "back by its portal", heard)
+        text = said[0] if said else ""
+        check("it's by the portal that it ended", "through it" in text and "never" not in text, text)
+        check("it was given a picture of the hub", f"a picture: True a headset: {headset}" in text, text)
+        check("nothing went wrong", h.report is None, h.report)
+        v.close()
+
+
+def test_where_the_portal_goes():
+    """The portal back (andopy_gui.wayback): only in the hub's worlds; behind you, or where there's room; and what
+    counts as going through it."""
+    from andopy_gui import wayback
+    view, left, real = object(), [], wayback.leave
+    here, looking = np.zeros(3), (0.0, 0.0, 1.0)
+    w = wayback.Way(view)
+    w.at(here, looking)
+    check("none without the hub", not w.on and w.matrix is None and not w.step((0, 0, -5)))
+    os.environ["ANDOPY_HUB"] = "1"
+    wayback.leave = lambda *a: left.append(a)
+    try:
+        def walked(*spots, ahead=None, drawn=True, **kw):
+            """Whether these steps take you through it."""
+            q = wayback.Way(view, "save")
+            q.at(here, looking, **kw)
+            q.drawn = drawn
+            return any([q.step(s, ahead) for s in spots])
+        w = wayback.Way(view)
+        w.at(here, looking)
+        m = w.matrix
+        check("it's behind you, and faces you", m[2, 3] < -1.4 and abs(m[0, 3]) < 1e-6 and m[2, 2] > 0.99, m)
+        z = m[2, 3]
+        check("through it", walked((0, 0, z + 0.3), (0, 0, z - 0.1), ahead=(0, 0, -1)) and left[-1] == (view, "save"))
+        check("from behind it too", walked((0, 0, z - 0.3), (0, 0, z + 0.1), ahead=(0, 0, 1)))
+        check("not if it's never been seen", not walked((0, 0, z + 0.3), (0, 0, z - 0.1), drawn=False))
+        check("not backwards", not walked((0, 0, z + 0.3), (0, 0, z - 0.1), ahead=(0, 0, 1)))
+        check("not beside it", not walked((1.2, 0, z + 0.3), (1.2, 0, z - 0.1)))
+        check("not when you're carried off", not walked((0, 0, z + 3), (0, 0, z - 3)))
+        w.at(here, looking, lambda p: 0.0 if p[2] > -1.0 else None)
+        x, z = w.matrix[0, 3], w.matrix[2, 3]
+        check("somewhere else, with a wall behind you", w.matrix is not None and math.hypot(x, z) < 4 and z > -1.0,
+              w.matrix)
+        w.at(here, looking, lambda p: 0.0 if abs(p[0]) < 0.4 and abs(p[2]) < 0.9 else None)
+        m = w.matrix
+        inside = [m[:3, 3] + m[:3, 2] * k for k in (0.8, 0.5, 0.3)]
+        w.drawn = True
+        w.step(inside[0])
+        check("on a wall, in a cupboard, and still to be gone through", abs(m[2, 3]) < 1.0 and
+              any([w.step(p) for p in inside[1:]]), m)
+        w.at(here, looking, lambda p: None)
+        check("never on top of you", np.linalg.norm(w.matrix[:3, 3]) > 1.4, w.matrix)
+        w.at(here, looking, lambda p: None if np.linalg.norm(p) < 0.7 else 0.0)
+        check("nor put off by what's at your feet", w.matrix[2, 3] < -1.4 and w._before == 0.0, w.matrix)
+        w.at(here, looking, aside=True)
+        check("aside, for a camera behind you", abs(w.matrix[0, 3]) > 2.0, w.matrix)
+        w.reset()
+        check("and nowhere again", w.matrix is None and not w.gone)
+        solid = wayback.clear(lambda p, r: p + (0.2, 0, 0) if p[0] < 0 else p, lambda p: 3.0)
+        check("a game's own walls are walls", solid((-1.0, 0, 0)) is None and solid((1.0, 0, 0)) == 3.0)
+    finally:
+        wayback.leave = real
+        del os.environ["ANDOPY_HUB"]
 
 
 def test_worlds_that_only_talk_or_go_wrong():

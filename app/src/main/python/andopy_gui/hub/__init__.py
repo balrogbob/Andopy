@@ -3,8 +3,10 @@
     andopy hub [FOLDER]                       # or, from a program:   from andopy_gui import hub; hub.play(folder)
 
 A world is a program: any .py in the folder ("vrworlds" in your home, or your workspace) has a portal in the gallery,
-with a picture of it as you last saw it. Walk in, and you're there; Menu held down, and "Warp back to the hub", and
-you're back in front of it. One that's put in the folder while you're there has its portal within a second or two.
+with a picture of it as you last saw it. Walk in, and you're there; and you're back in front of it once you walk
+through the portal you began beside (wayback.py: worlds that are walked about in have one), or, from anywhere, with Menu
+held down and "Warp back to the hub". One that's put in the folder while you're there has its portal within a second
+or two.
 
 In the study, on the left, is a computer: sit down at it and it's Andopy, with an assistant, to write a world with. The
 portal beside it goes to whatever's open there. In the dressing room, on the right, is a mirror, and in it whoever you'd
@@ -19,8 +21,9 @@ import os
 import time
 
 import numpy as np
+from procibattle import pngio
 
-from andopy_gui import controls, gl, imgui, procgen, scene, touch, vr
+from andopy_gui import controls, gl, imgui, procgen, scene, touch, vr, wayback
 from andopy_gui.hub import armoury, avatar, desk, house, place, worlds
 from andopy_gui.maker.modes import forward, right_of
 
@@ -51,6 +54,7 @@ class Hub:
         self.at, self.yaw, self.pitch = (0.0, -1.6), 0.0, 0.0
         self.house = self.place = self._make = None
         self.mode, self.done, self.time = "loading", 0.0, 0.0
+        self.picture = None                              # the file with the hub's own, once it's been taken
         self.run = self.world = self.arch = None         # the world that's being gone to, and by which way
         self.menu_open, self.running, self.report = False, True, None
         self.shut, self._looked, self._stepped, self._was = 0.0, 0.0, 0.0, None
@@ -376,7 +380,25 @@ class Hub:
         self.sound("warp_in", 0.5)
         if self.fire:
             self.fire.volume = 0.0
-        self.run = worlds.Run(world, vr=vr.stage(self.view) is not None)
+        self.run = worlds.Run(world, vr.stage(self.view) is not None, {wayback.PICTURE: self._own_picture()})
+
+    def _own_picture(self):
+        """What a world's portal back here (andopy_gui.wayback) shows: the gallery, from the hall."""
+        if self.picture is None:
+            self.picture = os.path.join(self.shelf.folder, worlds.PICTURES, "the hub.png")
+            t, was = scene.RenderTarget(640, 400), scene.through
+            cam = scene.Camera((0, 0, 0), (0.0, -0.10, 1.0), fov=62.0, near=0.05, far=120.0)
+            scene.through = None                         # (it's for no headset's eyes)
+            try:
+                with t:
+                    self.place.draw(cam, t, (0.0, EYE, house.R - 0.5), self.time)
+                pngio.write_png(self.picture, np.ascontiguousarray(t.read_pixels()[..., :3]))
+            except OSError:                              # (nowhere to put it: clouds will do)
+                pass
+            finally:
+                scene.through = was
+                t.delete()
+        return self.picture
 
     def _going(self, f, dt):
         """It's loading: there's its portal, and the stars."""

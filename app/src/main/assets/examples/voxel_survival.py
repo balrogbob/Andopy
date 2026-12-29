@@ -333,6 +333,7 @@ def new_world(seed, saved=None):
         arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
         spawn_t=0.0, mine=None, swing=0.0, cool=0.0, skills=work.Skills())
     respawn(first=True)
+    feet.way.at(game["spawn"], facing(), floor)          # (back to the hub, if this was opened from there)
     if saved is not None:
         game.update({k: saved[k] for k in KEPT}, skills=work.Skills(saved["skills"]))
         say(f"Welcome back. Day {day()} in Blockhaven.")
@@ -1205,6 +1206,7 @@ def draw_world(f):
         d = scene.normalize(a_["vel"])
         yaw, pitch = math.degrees(math.atan2(d[0], d[2])), math.degrees(math.asin(max(-1, min(1, d[1]))))
         draw_item(r, "stick", scene.translate(*a_["pos"]) @ scene.rotate_y(yaw) @ scene.rotate_x(90 - pitch), 0.5)
+    feet.way.draw(cam, f, 0.25 + 0.65 * sky.daylight, fog=(sky.fog, 30, 70 * sky.visibility))
     hit = s.get("target")
     if hit and s["state"] == "play":
         mine = s["mine"]
