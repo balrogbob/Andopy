@@ -25,6 +25,7 @@ __all__ = ["tell", "Seen", "pose", "person", "crouch", "SHAPES", "EYE"]
 SHAPES = ("open", "fist", "point")
 FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # from a headset's axes to a model's
 EYE = 1.65                                               # how high a standing player's eyes are
+STRAIGHT = 0.7                                           # how much an elbow goes where the wrist's straight
 LOST = 1.5                                               # seconds without a word till a figure's on its own again
 FAR = 2.6                                                # metres: nobody's hand is further from their feet
 
@@ -298,5 +299,5 @@ def person(who, clip, t, them, speed=None):
         if h is not None:
             m = back @ h
             m[:3, 3] = (m[:3, 3] - head[:3, 3]) * k + (0.0, who.eye[1] - max(0.0, down), who.eye[2])
-            pose_ = who.grasp(pose_, side, m)
+            pose_ = who.grasp(pose_, side, m, STRAIGHT)
     return pose_

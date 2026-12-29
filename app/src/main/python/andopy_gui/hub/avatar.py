@@ -15,7 +15,7 @@ import numpy as np
 
 from andopy_gui import imgui, pieces, vr
 from andopy_gui.maker import hifi_view
-from andopy_gui.presence import SHAPES, crouch
+from andopy_gui.presence import SHAPES, STRAIGHT, crouch
 from procibattle.hifi import people
 from procibattle.hifi.geo import place
 
@@ -193,7 +193,7 @@ class Avatar:
             if h is not None:
                 m = back @ h[0]
                 m[:3, 3] /= k
-                pose = who.grasp(pose, side, m)
+                pose = who.grasp(pose, side, m, STRAIGHT)
                 self.shapes[i] = h[1] if h[1] in SHAPES else "fist"
         self.pose = pose
 

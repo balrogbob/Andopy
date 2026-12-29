@@ -1487,6 +1487,7 @@ class SeaView:
 
     def aim_camera(self, f, dt):
         sea, tall = self.sea, f.height > f.width
+        self.cam.kind = None if self.inside is None else "inside"
         if self.inside is not None:
             bx, by, bz = sea.bases[sea.at]
             x, y, z = self.me

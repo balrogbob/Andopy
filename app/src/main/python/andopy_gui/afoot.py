@@ -181,7 +181,7 @@ class Climber:
                 self._hang(dt, reach, eye)
                 for i, s in enumerate(hands.sides):
                     if self.holds[i] is not None:
-                        s.hand.shape, s.hand.keeps = "hold", True
+                        s.hand.shape, s.hand.keeps, s.hand.hangs = "hold", True, True
                 return self.at
         elif had:
             self._let_go(ahead, eye + turn @ hands.stage.head.p)

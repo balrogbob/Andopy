@@ -752,6 +752,8 @@ class Hub:
 
     def _eyes(self):
         self.cam.target = forward(self.yaw, self.pitch).astype(np.float32)
+        self.cam.at, self.cam.tall = (self.at[0], self.high, self.at[1]), EYE
+        self.cam.sits, self.cam.sunk = bool(self.seated or self.couch), self.fun.duck if self.fun.on else 0.0
         if self.fire and not self.beyond:
             self.fire.volume = 0.5
 

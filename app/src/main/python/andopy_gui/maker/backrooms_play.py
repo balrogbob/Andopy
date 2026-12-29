@@ -62,7 +62,7 @@ class Wanders(stages.Stages):
         self.clock = backrooms.hours
         self.run = self.place = self.hum = None
         self.cam = scene.Camera(near=0.045, far=130.0, fov=74.0)
-        self.cam.kind = "inside"
+        self.cam.kind, self.cam.tall = "inside", backrooms.TALL
         self.keys.lock_wanted = True
         self.walk = self.stick((0.0, 0.42, 0.38, 1.0), 70, "move")
         self.area = self._own(self.pad.drag((0.38, 0.10, 1.0, 1.0), name="look"))

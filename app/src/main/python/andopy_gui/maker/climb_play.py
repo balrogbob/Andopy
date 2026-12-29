@@ -70,7 +70,7 @@ class Climbs(stages.Stages):
     def setup(self):
         self.crag = self.place = self.world = self.hands = self.run = self.wind = None
         self.cam = scene.Camera(near=0.04, far=1500.0, fov=72.0)
-        self.cam.kind = "inside"
+        self.cam.kind, self.cam.tall = "inside", TALL
         self.walk = self.stick((0.0, 0.45, 0.4, 1.0), 70, "move")
         self.area = self._own(self.pad.drag((0.0, 0.0, 1.0, 1.0), name="look"))
         self.push = self.button((0.80, 0.72, 0.98, 0.96), "push")

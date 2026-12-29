@@ -123,7 +123,7 @@ class Wrist:
         low = min(HOLO[1], stage.size[1] - FACE[1])
         self.holo.area = (x0, 0, x0 + HOLO[0], max(120, min(low, int(self._tall))))     # (as high as what's in it)
         self.face.area = (x0, low, x0 + FACE[0], low + FACE[1])
-        self.face.at, self.face.arm = self.where(h), self.arm
+        self.face.at, self.face.arm = self.where(h, stage.body.forearm(h)), self.arm
         eyes = stage.head.p
         to = eyes - self.face.at[:3, 3]
         far = max(1e-6, float(np.linalg.norm(to)))
@@ -143,6 +143,7 @@ class Wrist:
         self.holo.arm = None if self.pinned else self.arm
         up = self.holo.high(stage.size) / 2 + 0.07
         at = h.grip.p * 0.8 + self.face.at[:3, 3] * 0.2  # (over the wrist, and a little beyond it)
+        at[1] = max(at[1], self.face.at[1, 3])
         out = at - stage.head.p
         out[1] = 0.0
         at = at + out / max(0.1, float(np.linalg.norm(out))) * 0.05 + (0.0, up, 0.0)
@@ -164,11 +165,24 @@ class Wrist:
         if not self.open:
             self._drawn = False
 
-    def where(self, h):
-        """Where the display is, on the back of that Hand's arm: a 4x4 matrix."""
+    def where(self, h, arm=None):
+        """Where the display is, on the back of that Hand's arm: a 4x4 matrix. arm: a body.Body's forearm() of it."""
         side = -1.0 if h.side == 0 else 1.0              # (which way the back of the hand is)
         R = h.aim.R
         m = np.eye(4)
+        if arm is not None:                              # (strapped to that)
+            wrist, d = arm
+            goes, d = d, d + R[:, 2] * 1.5               # (but no further round than reads well)
+            d = d / max(1e-6, float(np.linalg.norm(d)))
+            out = side * R[:, 0]
+            out = out - d * float(out @ d)
+            far = float(np.linalg.norm(out))
+            if far > 0.2:
+                out /= far
+                m[:3, 0], m[:3, 1], m[:3, 2] = side * d, np.cross(out, side * d), out
+                rises = max(0.0, float(goes @ out)) * (WIDE / 2 + 0.05)     # (clear of a forearm that's bent up)
+                m[:3, 3] = wrist + d * 0.075 + out * (0.046 + rises)
+                return m
         m[:3, 0], m[:3, 1], m[:3, 2] = side * R[:, 2], -R[:, 1], side * R[:, 0]
         m[:3, 3] = h.grip.p + R @ np.array([side * 0.066, 0.0, 0.135])
         return m

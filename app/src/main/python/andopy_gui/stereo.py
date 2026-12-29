@@ -19,9 +19,11 @@ is says how the head goes with it:
 A game may say so itself: camera.kind = "inside". camera.scale is how many of its metres are one of the player's, and
 camera.ground, for one on foot where up isn't always up (a deck of a ship that rolls): a 3x3 matrix, which way what they
 stand on is turned; without it, it's worked out from the camera's up as they go along.
-camera.hands = False leaves the player's hands out, for a game that draws arms of its own. Only somebody seen from the
-inside has hands to begin with: in a view from behind or above they come up when there's something for them to do (a
-menu, a panel to point at, a thing that's held), or with camera.hands = True, as in a cockpit with levers to take.
+camera.tall is how high the eyes are over the feet (1.6 unless it's said), for the player's own body (body.py), and
+camera.body = False leaves that out. camera.hands = False leaves the player's hands out, for a game that draws arms of
+its own. Only somebody seen from the inside has hands to begin with: in a view from behind or above they come up when
+there's something for them to do (a menu, a panel to point at, a thing that's held), or with camera.hands = True, as in
+a cockpit with levers to take.
 """
 
 import contextlib
@@ -151,6 +153,8 @@ class World:
         self.on = False                                  # whether it had a world to show, in the last frame
         self.scale, self.kind = 1.0, "outside"
         self.hands = True
+        self.body, self.tall, self.sunk, self.sits = True, 1.6, 0.0, False       # (see body.py)
+        self.at = np.zeros(3)                            # where the camera says it is
         self.ground = np.eye(3)                          # how what the player stands on is turned
         self.origin = np.eye(4)                          # from the player's seat to the game's world
         self.lens = None                                 # the last projection a Camera gave
@@ -282,6 +286,10 @@ class World:
             self.kind, self.scale = kind, float(scale)
             hands = getattr(camera, "hands", None)
             self.hands = kind == "inside" if hands is None else hands
+            self.body = getattr(camera, "body", None) is not False
+            self.tall = float(getattr(camera, "tall", None) or 1.6)
+            self.sunk, self.sits = float(getattr(camera, "sunk", 0.0)), bool(getattr(camera, "sits", False))
+            self.at = np.array(at if getattr(camera, "at", None) is None else camera.at, float)
             self._raws = _yaw_of(ahead), math.degrees(math.asin(max(-1.0, min(1.0, ahead[1]))))
         self._cams += 1
         if kind == "inside":

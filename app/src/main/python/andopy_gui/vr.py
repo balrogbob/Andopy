@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, ears, gamepad, posture, rumble, stereo
+from andopy_gui import _platform, body, ears, gamepad, posture, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -397,6 +397,7 @@ class Hand:
         self.stick = (0.0, 0.0)                          # right and up are positive
         self.held, self.pressed, self.released = set(), set(), set()
         self.busy = False
+        self.hangs = False                               # they hang by it (afoot.Climber says)
         self.keeps = False                               # it holds something in a game's world (physics.Hands says)
         self.on = None                                   # the Panel it's pointing at or touching: (panel, u, v, far)
         self.shape = "point"                             # how it's drawn: "point", "open", "fist"
@@ -658,6 +659,7 @@ class Stage:
         self.pad = True                                  # whether the hands are a gamepad too
         self.grips = True                                # and whether its bumpers are the grips
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
+        self.body = body.Body(self)                      # the player's own, under their eyes
         self.belt = None                                 # what the player wears: a belt.Belt, once a game has one
         self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
         self.models, self._wears = {}, _own_hands()      # {how dressed: {shape: Mesh}} for the right hand; see dress()
@@ -751,7 +753,7 @@ class Stage:
             self.eyes = [Eye(e, Pose.of(c.eye[e]), tuple(c.fov[e]), *sizes[e]) for e in (0, 1)]
         for h, was in zip(self.hands, c.hand):
             h._read(was, dt)
-            h.busy, h.keeps, h.shown, h.at = h.keeps, False, True, None
+            h.busy, h.keeps, h.shown, h.at, h.hangs = h.keeps, False, True, None, False
             h.shape = "fist" if "grip" in h.held else "point"
         if self.before is not None:
             self.before(self)
@@ -790,6 +792,7 @@ class Stage:
         if getattr(self.view, "_vr", None) is not self:  # (it was switched off in there)
             self.world._empty()
             return keep
+        self.body.step(dt)
         if inside and self.world.armed is not None and not self._menus:
             r = int(h * 0.022)                           # (its crosshairs are for the head: there's a dot instead)
             x, y = self.world.middle(w, h)
@@ -1363,13 +1366,17 @@ class Stage:
         self._wears = _own_hands() if wear is None else (wear, tuple(colour), tuple(sleeve))
 
     def _hand_models(self):
-        got = self.models.pop(self._wears, None)
+        bare = self.body.hands                           # (at the end of an arm they've no sleeve)
+        how = self._wears if bare is None else bare
+        got = self.models.pop(how, None)
         if got is None:
             try:
                 from procibattle.hifi import controls, hands
                 got = {}
                 for shape in controls.SHAPES:
-                    if self._wears is None:
+                    if bare is not None:
+                        a = hands.make(shape, *bare, step=body.STEP)
+                    elif self._wears is None:
                         a = controls.hand(shape)
                     else:
                         wear, colour, sleeve = self._wears
@@ -1378,7 +1385,7 @@ class Stage:
                     got[shape] = self._scene.Mesh(a["pos"] * about, a["nor"] * about, None, a["col"], a["idx"])
             except (ImportError, OSError):
                 got = {"point": self._scene.Mesh.cube(0.05)}
-        self.models[self._wears] = got
+        self.models[how] = got
         while len(self.models) > 4:                      # (those worn longest ago)
             for m in self.models.pop(next(iter(self.models))).values():
                 m.delete()
@@ -1394,6 +1401,7 @@ class Stage:
         g.glEnable(g.GL_DEPTH_TEST)
         g.glDisable(g.GL_BLEND)
         g.glDisable(g.GL_CULL_FACE)
+        self.body.draw(eye)
         models = self._hand_models()
         aim = self.world.aim() if self.world.on and not self._menus else None
         if aim is not None:                              # where a shot would go
@@ -1556,6 +1564,7 @@ def likes():
     from andopy_gui import imgui, wrist
     now = settings()
     posture.options()
+    body.option()
     steps = bool(now.get("steps"))
     imgui.text("The right stick turns you")
     for name, on in (("smoothly", False), ("by steps", True)):

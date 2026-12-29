@@ -33,6 +33,7 @@ Every game that runs with `gl.run()` works in a headset without a change:
 camera.kind = "inside"      # eyes of somebody on foot ("riding": a cockpit; "outside": looks on from afar)
 camera.scale = 1.0          # the game's units in a metre of the player's
 camera.hands = False        # the game draws arms of its own
+camera.tall = 1.7           # how high the eyes are over the feet (1.6 unsaid): for the player's own body
 ctl.update(playing=in_play)  # controls.Controls: False in menus, which come up on a screen of their own
 ```
 The player's hands are dark gloves (or those they chose in the hub's mirror), or like the arms on the `fps/` model that a `Viewmodel` draws. To choose them:
@@ -181,6 +182,20 @@ if roof_too_low:
 All of it is 0 (`quiet`: 1) without a headset, in a cockpit and seen from outside, so the same code does for a flat
 screen. A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches
 by pulling the right stick down: don't use that stick's up and down for something else in first person.
+
+## The player's own body: `andopy_gui.body`
+
+Nothing to do for it: seen from the inside, looking down shows the player's own chest, arms (to their hands, or to the
+weapon) and legs, which walk as `camera.position` moves. It's who they are in the hub, with a game's own hands and
+sleeves if it has any (`Viewmodel`, `Stage.dress()`). What a game may say, on its `scene.Camera`:
+
+```python
+camera.tall = 1.7           # eyes over feet, standing
+camera.sits = True          # on a chair
+camera.sunk = 0.5           # the game has lowered the eyes by itself (a crouch of its own)
+camera.at = x, y, z         # where they really are, if the world's drawn round a camera that stays at 0, 0, 0
+camera.body = False         # none here
+```
 
 ## Holsters and a belt: `andopy_gui.belt`
 

@@ -127,8 +127,9 @@ class Person:
         m[:3] = pose[i]
         return m @ self.grip[side]
 
-    def reach(self, pose, side, goal):
-        """Moves an arm so that hand() is a matrix (in its own axes), as near as the arm's length lets it."""
+    def reach(self, pose, side, goal, straight=0.0):
+        """Moves an arm so that hand() is a matrix (in its own axes), as near as the arm's length lets it. straight:
+        how much the elbow goes where the wrist needn't bend for it (0 to 1), rather than hanging down."""
         J, a, f, h = self.joints, AT["arm." + side], AT["fore." + side], AT["hand." + side]
         wide = J[a][0] / max(1e-6, abs(J[a][0]))
         H = np.asarray(goal, float) @ np.linalg.inv(self.grip[side])
@@ -145,6 +146,11 @@ class Person:
                 d = (one + two) * 0.99
         d = max(d, abs(one - two) + 0.01)
         out = np.array([0.55 * wide, -1.0, -0.25])  # where the elbow goes
+        if straight > 0:
+            fits = s + way * d - H[:3, :3] @ (J[h] - J[f]) - s
+            fits = fits - way * (fits @ way)
+            out = out - way * (out @ way)
+            out = out / max(1e-6, np.linalg.norm(out)) * (1.0 - straight) + fits / one * straight
         out = out - way * (out @ way)
         out /= max(1e-6, np.linalg.norm(out))
         k = (one**2 - two**2 + d * d) / (2 * d)
@@ -156,12 +162,12 @@ class Person:
         pose[h] = H[:3]
         return pose
 
-    def grasp(self, pose, side, goal):
+    def grasp(self, pose, side, goal, straight=0.0):
         """Moves an arm so that its hand closes on a bar (hifi.controls' grips): a 4x4 matrix in the middle of the bar,
         +Y along it to the thumb, +Z ahead over the knuckles."""
         k = self.height / 1.8
         out = place(((-0.012 if side == "r" else 0.012) * k, 0.0, -0.004 * k))
-        return self.reach(pose, side, np.asarray(goal, float) @ out)
+        return self.reach(pose, side, np.asarray(goal, float) @ out, straight)
 
     def handed(self, shape="open"):
         """Its hands in another shape (hands.SHAPES), which clips don't move: {"body": arrays() without them, "l", "r":

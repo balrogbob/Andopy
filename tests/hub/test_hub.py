@@ -1832,6 +1832,37 @@ def test_the_mirror():
     v.close()
 
 
+def test_your_own_body():
+    """Whoever's in the mirror is under your own eyes too: walking about, and in the chair at the desk."""
+    v = Visit({"talk": TALK})
+    h, s, p = v.hub, vr.stage(v.view), v.heads[-1]
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    b = s.body
+    p.grip = p.aim = [vr.Pose((-0.2, -0.4, -0.35)), vr.Pose((0.2, -0.4, -0.35))]
+    p.head = vr.Pose((0.0, -0.05, -0.08), vr.turned(tilt=-60))
+    v.until(lambda: b.shown, 30, "there you are")
+    check("as in the mirror", b._look[:3] == (h.me.now["people"], h.me.now["role"], h.me.now["looks"]), b._look)
+
+    def foot(side):
+        return (b.matrix @ (*b.who.joint(b.pose, "foot." + side), 1))[:3]
+    check("on the floor", all(abs(foot(q)[1] + 1.65) < 0.15 for q in "lr"), (foot("l"), foot("r")))
+    v.shot("hub_body")
+    fast = []
+    p.stick[0] = (0.0, 0.8)
+    v.until(lambda: fast.append(b.pace) or len(fast) > 25, 20, "a walk")
+    check("the legs go too", max(fast) > 0.8, max(fast))
+    v.shot("hub_body_walks")
+    p.stick[0] = (0.0, 0.0)
+    h.sit()
+    p.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(tilt=-50))
+    v.until(lambda: h.shut == 0, 10)
+    v.until(lambda: b.shown and s.world.sits, 10, "sat down")
+    knee, hip = ((b.matrix @ (*b.who.joint(b.pose, n), 1))[1] for n in ("shin.l", "hips"))
+    check("knees up", abs(knee - hip) < 0.2, (knee, hip))
+    v.shot("hub_body_sits")
+    v.close()
+
+
 def _hands(v):
     """put(side, place, way): a hand at a place in the house's axes, or in those of the room behind the mist."""
     def facing(way):

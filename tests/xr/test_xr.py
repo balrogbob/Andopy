@@ -744,6 +744,117 @@ def test_crouching():
     play(view, steps(), draw)
 
 
+def test_own_body():
+    """Look down, and there you are: a chest, arms to the hands, legs that walk and bend. Not from outside, though."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam, game = afoot_game(view, s)
+    down, kept, moves = vr.turned(tilt=-62), {}, [0.0, 0.0]
+    shots = os.environ.get("ANDOPY_TEST_SHOTS")
+
+    def look(_):
+        if head.textures:
+            kept["now"] = picture(head.textures[0].id, *head.sizes[0]).copy()
+    s.before = look
+
+    def draw(f):
+        cam.position = cam.position + (moves[0], 0.0, moves[1])
+        cam.target = cam.position + (0.0, 0.0, -1.0)
+        game.draw(f)
+
+    def frames(name, n=12):
+        for _ in range(n):
+            yield
+        if shots:
+            from PIL import Image
+            os.makedirs(shots, exist_ok=True)
+            Image.fromarray(kept["now"][:, :, :3].astype(np.uint8)).save(os.path.join(shots, f"body-{name}.png"))
+
+    def joint(name):
+        b = s.body
+        return (b.matrix @ (*b.who.joint(b.pose, name), 1.0))[:3]
+
+    def steps():
+        b = s.body
+        vr.settings()["body"] = True
+        ahead_of(head, 0, -0.18, -0.45, -0.35)
+        ahead_of(head, 1, 0.18, -0.45, -0.35)
+        for _ in range(2000):
+            yield
+            if b.shown:
+                break
+            time.sleep(0.01)
+        check("it's there", b.shown and b.who is not None, b._look)
+        yield from frames("ahead")
+        check("under the eyes", near(joint("neck")[[0, 2]], (0.0, 0.09), 0.05), joint("neck"))
+        check("on its feet", abs(joint("foot.l")[1] + 1.6) < 0.15 and abs(joint("foot.r")[1] + 1.6) < 0.15,
+              (joint("foot.l"), joint("foot.r")))
+        check("left is left", joint("foot.l")[0] < joint("foot.r")[0] and joint("arm.l")[0] < joint("arm.r")[0])
+        for i, side in enumerate("lr"):
+            check("an arm goes to its hand", np.linalg.norm(joint("hand." + side) - head.grip[i].p) < 0.13,
+                  (joint("hand." + side), head.grip[i].p))
+        plain = kept["now"]
+        head.head = vr.Pose((0.0, -0.05, -0.08), down)
+        yield from frames("down", 30)
+        check("and still under them", np.linalg.norm(joint("neck")[[0, 2]] - s.head.p[[0, 2]]) < 0.25, joint("neck"))
+        seen = kept["now"]
+        vr.settings()["body"] = False
+        yield from frames("off", 3)
+        check("only hands, if they'd rather", not b.shown)
+        much = (np.abs(seen - kept["now"])[:, :, :3].max(2) > 12).mean()
+        check("it's in the picture", much > 0.12, much)
+        vr.settings()["body"] = True
+        head.head = vr.Pose((0.0, -0.6, -0.1), vr.turned(tilt=-45))
+        yield from frames("crouched", 30)
+        check("knees bend", joint("shin.l")[2] < joint("foot.l")[2] - 0.15 and joint("hips")[1] < -1.05,
+              (joint("shin.l"), joint("foot.l"), joint("hips")))
+        check("feet stay on the floor", abs(joint("foot.l")[1] + 1.6) < 0.15, joint("foot.l"))
+        head.head = vr.Pose((0.0, -0.05, -0.08), down)
+        yield from frames("up", 30)
+        moves[1], feet = -0.02, []
+        for i in range(120):
+            yield
+            feet.append((joint("foot.l")[2], joint("foot.r")[2]))
+            if shots and i in (100, 110):
+                yield from frames(f"walk{i}", 1)
+        feet = np.array(feet[30:])
+        check("the legs walk", np.ptp(feet[:, 0]) > 0.15 and np.corrcoef(feet.T)[0, 1] < -0.5,
+              (np.ptp(feet, axis=0), np.corrcoef(feet.T)[0, 1], b.pace))
+        moves[1] = 0.0
+        head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=120))
+        yield from frames("turned", 60)
+        check("it turns after the head", 60 < math.degrees(b.yaw) < 115, math.degrees(b.yaw))
+        head.head = vr.Pose((0.22, -0.05, 0.0))
+        yield from frames("back", 80)
+        head.head = vr.Pose((0.0, 0.0, 0.0))
+        yield from frames("middle", 80)
+        here = joint("foot.l")
+        head.head = vr.Pose((0.2, -0.04, 0.0))
+        yield from frames("leant", 40)
+        check("leaning's no step", np.linalg.norm(joint("foot.l") - here) < 0.12, (joint("foot.l"), here))
+        check("but the neck goes along", abs(joint("neck")[0] - 0.2) < 0.07, joint("neck"))
+        s.dress("skin", (0.5, 0.3, 0.2), (0.7, 0.1, 0.1))
+        for _ in range(2000):
+            yield
+            if b._look[-1] is not None:
+                break
+            time.sleep(0.01)
+        head.head = vr.Pose((0.0, -0.05, -0.08), down)
+        yield from frames("dressed", 40)
+        check("the game's sleeves", b._look[-1] == (0.7, 0.1, 0.1) and b.shown, b._look)
+        cam.body = False
+        yield
+        yield
+        check("a game may have its own", not b.shown)
+        cam.body, cam.kind = None, "outside"
+        yield
+        yield
+        check("nor from outside", not b.shown)
+        check("a plain picture", plain is not None)
+
+    play(view, steps(), draw)
+
+
 def test_seated():
     """From a chair: the eyes are as high as a standing player's; the stick crouches, till it's pulled again."""
     view = window()
@@ -760,6 +871,8 @@ def test_seated():
             yield from wait(0.5)
 
         def steps():
+            for _ in range(3):                           # (the first may take seconds: the game's art's made)
+                yield
             yield from wait(1.0)
             hand = s.hands[1].grip.p[1]
             check("a standing player's height", near(s.head.p[1], 0.0, 1e-3), s.head.p)
