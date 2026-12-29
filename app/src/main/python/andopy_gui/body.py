@@ -10,6 +10,7 @@ game's. There's none seen from behind or above, in a seat, or where a game draws
     camera.sunk = 0.5                    # the game has them so much lower than that by itself (a crouch of its own)
     camera.sits = True                   # on a chair
     camera.at = x, y, z                  # where they really are, for a game that draws its world round the camera
+    camera.axes = m                      # and how that place's own axes lie (3x3), if it's one that turns (a ship)
     vr.keep(body=False)                  # the player would rather have only hands (vr.likes() has it too)
 
 The chest and hips are under the neck, wherever that leans, and turn after the head when it's gone far enough round;
@@ -275,7 +276,7 @@ class Body:
         was, self._was = self._was, at.copy()
         if was is None or self.stage.blink.on:           # (that way there's no walking to be seen)
             return np.zeros(3)
-        v = o[:3, :3].T @ (at - was) / dt
+        v = o[:3, :3].T @ self.stage.world.axes @ (at - was) / dt
         if float(np.linalg.norm(v)) > 14.0:              # (that's another place, not a step)
             return np.zeros(3)
         self._drop += (v[1] - self._drop) * min(1.0, dt * 12.0)

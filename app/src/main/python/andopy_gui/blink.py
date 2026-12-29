@@ -40,7 +40,8 @@ def option():
 
 class Blink:
     """A vr.Stage's. aims: the stick's ahead; arc: its points, from the seat; spot: where it ends, or None; goal: where
-    the eyes are being walked to, in the game's world; dark: 0 to 1, for a moment each time that they're elsewhere."""
+    the eyes are being walked to, in the axes the game's camera has its place in; dark: 0 to 1, for a moment each time
+    that they're elsewhere."""
 
     def __init__(self, stage):
         self.stage = stage
@@ -80,7 +81,7 @@ class Blink:
         """Off to so far from the seat."""
         o = self.stage.world.origin
         up, by = o[:3, 1] / np.linalg.norm(o[:3, 1]), o[:3, :3] @ by
-        self.goal = self.shown + by - up * float(up @ by)
+        self.goal = self.shown + self.stage.world.axes.T @ (by - up * float(up @ by))
         self._best, self._still, self._long = 1e9, 0.0, 0.0
         self.stage.hands[0].buzz(0.4, 0.03)
 
@@ -89,7 +90,7 @@ class Blink:
         w = self.stage.world
         if self.goal is None or self._really is None or w._raws is None:
             return 0.0, 0.0
-        d = w.ground.T @ (self.goal - self._really)
+        d = w.ground.T @ w.axes @ (self.goal - self._really)
         far, yaw = math.hypot(d[0], d[2]), math.radians(w._raws[0])
         k = min(1.0, max(0.35, far / 0.5)) / max(1e-6, far)
         ahead, right = (-math.sin(yaw), -math.cos(yaw)), (math.cos(yaw), -math.sin(yaw))
@@ -106,7 +107,8 @@ class Blink:
             self._aim()
         if self.goal is None or self._really is None:
             return
-        d = self.stage.world.ground.T @ (self.goal - self._really)
+        w = self.stage.world
+        d = w.ground.T @ w.axes @ (self.goal - self._really)
         far = math.hypot(d[0], d[2])
         self._long += dt
         self._still = 0.0 if far < self._best - 0.02 else self._still + dt
@@ -147,7 +149,7 @@ class Blink:
             if jumped:
                 self.goal = None
             return np.zeros(3)
-        return self._seen - self._really
+        return self.stage.world.axes @ (self._seen - self._really)
 
     # ------------------------------------------------------------------ what's seen of it
     def draw(self, eye):
@@ -162,7 +164,7 @@ class Blink:
             if self.spot is not None:
                 self._ring(eye, self.spot)
         if self.goal is not None:
-            p = s.world.origin[:3, :3].T @ (self.goal - self.shown)
+            p = s.world.origin[:3, :3].T @ s.world.axes @ (self.goal - self.shown)
             self._ring(eye, p - (0.0, s.world.tall, 0.0))
 
     def _ring(self, eye, p):

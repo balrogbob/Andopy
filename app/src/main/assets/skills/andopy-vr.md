@@ -171,7 +171,7 @@ Endless rooms with handles, wheels, ladders and water to swim in: its mode `"bac
 
 A player may choose to get about by pointing (`vr.keep(blink=True)`, or `vr.likes()`); it's nothing you have to do
 anything for (`andopy_gui.blink`): the game gets a left stick that walks to the spot, and the eyes are shown further on
-a few times a second. A game that draws its world round the camera has to say where that is (`camera.at`), and one
+a few times a second. A game that draws its world round the camera has to say where that is (`camera.at`, and `camera.axes` if it's a place that turns), and one
 where the stick isn't for walking for a while (afloat, say) says `camera.blinks = False`.
 
 ### Something to type

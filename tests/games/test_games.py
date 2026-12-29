@@ -12470,6 +12470,66 @@ def test_voyage_weightless():
     check("weightless: and down again", seen["down"][1] or not seen["down"][0], seen)
 
 
+def test_voyage_blinking():
+    """To where the left hand points, aboard your own ship and on a planet, where the world's drawn round your eyes."""
+    from andopy_gui import vr
+    seen = {}
+
+    def aboard(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._leave()
+        yield
+        for _ in range(600):
+            if game.mode == "aboard":
+                break
+            game._aboard()
+            yield
+        yield from _made(game)
+
+    def ground(g, game):
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+
+    def goes(head, s, where, name):
+        b = s.blink
+        vr.settings()["blink"] = True
+        head.grip[1] = head.aim[1] = vr.Pose((0.3, -0.6, -0.2), np.eye(3))
+        head.grip[0] = head.aim[0] = vr.Pose((-0.2, -0.3, -0.3), vr.turned(0, -55))
+        for yaw in range(0, 360, 45):                    # (whichever way there's nothing in it)
+            head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw))
+            head.grip[0] = head.aim[0] = vr.Pose(vr.turned(yaw) @ np.array([-0.2, -0.3, -0.3]), vr.turned(yaw, -55))
+            head.stick[0] = (0.0, 1.0)
+            for _ in range(4):
+                yield
+            was, far, spot = where(), math.hypot(b.spot[0], b.spot[2]) if b.spot is not None else 0.0, b.spot
+            want = s.world.at + s.world.axes.T @ s.world.origin[:3, :3] @ (np.asarray(spot) * (1, 0, 1))
+            yield name
+            head.stick[0] = (0.0, 0.0)
+            for _ in range(160):
+                yield
+                if b.goal is None and not b.aims:
+                    break
+            yield
+            off = s.world.at - want
+            seen[name] = b.on, round(far, 2), round(math.dist(where(), was), 2), round(float(np.linalg.norm(off)), 2)
+            if seen[name][3] < 0.4:
+                break
+        vr.settings()["blink"] = False
+
+    def ship(game, head, s):
+        yield from goes(head, s, lambda: (*game.deck.at, game.deck.y), "blink_ship")
+
+    def planet(game, head, s):
+        yield from goes(head, s, lambda: tuple(game.land.p), "blink_planet")
+
+    _pictures(VOYAGE, _by_hand(aboard, ship), "voyage", 9000, size=(640, 360))
+    _pictures(VOYAGE, _by_hand(ground, planet), "voyage", 9000, size=(640, 360))
+    for name in ("blink_ship", "blink_planet"):
+        got = seen.get(name, (False, 0, 0, 9))
+        check(name + ": there", got[0] and got[1] > 0.4 and got[2] > 0.3 and got[3] < 0.4, seen)
+
+
 def test_voyage_climbing_rocks():
     """By hand, on a planet: up a boulder, and a cliff."""
     from andopy_gui import vr

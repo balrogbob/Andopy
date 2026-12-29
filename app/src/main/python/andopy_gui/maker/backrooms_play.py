@@ -225,6 +225,7 @@ class Wanders(stages.Stages):
         s = self.stage
         eye = np.array((r.x, r.y + (backrooms.TALL if s is not None else self._tall), r.z), float)
         self.cam.position = eye.astype(np.float32)
+        self.cam.blinks = not r.swims
         a = r.ahead() if s is None else np.array((-math.sin(r.yaw), 0.0, -math.cos(r.yaw)))
         self.cam.target = (eye + a).astype(np.float32)
 

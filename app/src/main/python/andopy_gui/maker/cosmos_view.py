@@ -315,7 +315,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             f = f - u * (f @ u)
             f /= max(1e-9, np.linalg.norm(f))
             side, s, c = np.cross(u, f), math.sin(game.deck.yaw), math.cos(game.deck.yaw)
-            cam.ground = np.column_stack([f * s + side * c, u, f * c - side * s])
+            cam.ground = cam.axes = np.column_stack([f * s + side * c, u, f * c - side * s])
+            cam.at = game.deck.at[0], game.deck.y + 1.66, game.deck.at[1]
+        else:
+            b = game.sc.space.bodies[game.land.body + 1]
+            cam.axes, cam.at = np.column_stack([b.outside(e) for e in np.eye(3).tolist()]), game.land.eye()
 
     def _take(self, look, a, b):
         if self.texels is not None:

@@ -155,6 +155,7 @@ class World:
         self.hands = True
         self.body, self.tall, self.sunk, self.sits = True, 1.6, 0.0, False       # (see body.py)
         self.at = np.zeros(3)                            # where the camera says it is
+        self.axes = np.eye(3)                            # and which way those axes lie, in the picture
         self.ground = np.eye(3)                          # how what the player stands on is turned
         self.origin = np.eye(4)                          # from the player's seat to the game's world
         self.lens = None                                 # the last projection a Camera gave
@@ -289,6 +290,8 @@ class World:
         if not self._cams:                               # the first is the one that says
             self.stage.blink.walks = getattr(camera, "blinks", True)
             place = np.array(at if getattr(camera, "at", None) is None else camera.at, float)
+            axes = getattr(camera, "axes", None)
+            self.axes = np.eye(3) if axes is None else np.asarray(axes, float)
             self._apart = at, self.stage.blink.seen(place) if kind == "inside" else np.zeros(3)
             self.kind, self.scale = kind, float(scale)
             hands = getattr(camera, "hands", None)
@@ -296,7 +299,7 @@ class World:
             self.body = getattr(camera, "body", None) is not False
             self.tall = float(getattr(camera, "tall", None) or 1.6)
             self.sunk, self.sits = float(getattr(camera, "sunk", 0.0)), bool(getattr(camera, "sits", False))
-            self.at = place + self._apart[1]
+            self.at = place + self.axes.T @ self._apart[1]
             self._raws = _yaw_of(ahead), math.degrees(math.asin(max(-1.0, min(1.0, ahead[1]))))
         self._cams += 1
         if np.abs(at - self._apart[0]).max() < 0.01:     # (the player's eyes: not some other view)
