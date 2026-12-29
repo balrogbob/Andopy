@@ -78,10 +78,10 @@ static void ear_notch(ear* e) {
    loudspeakers. */
 static ear_set ear_place(float rate, float x, float y, float z, float gain, int two) {
     ear_set s;
-    float far = sqrtf(x * x + y * y + z * z);
-    float r = far > 1e-4f ? x / far : 0.0f, u = far > 1e-4f ? y / far : 0.0f, b = far > 1e-4f ? z / far : 0.0f;
-    float near = far < 0.15f ? far / 0.15f : 1.0f;                  /* (inside the head it's from nowhere) */
-    r *= near;
+    float away = sqrtf(x * x + y * y + z * z);     /* (not "far" or "near": Windows' headers have those) */
+    float r = away > 1e-4f ? x / away : 0.0f, u = away > 1e-4f ? y / away : 0.0f, b = away > 1e-4f ? z / away : 0.0f;
+    float close = away < 0.15f ? away / 0.15f : 1.0f;                  /* (inside the head it's from nowhere) */
+    r *= close;
     s.back = s.air = 1.0f;
     s.notch = 8000.0f;
     s.deep = 0.0f;
@@ -101,10 +101,10 @@ static ear_set ear_place(float rate, float x, float y, float z, float gain, int 
         s.alpha[i] = 1.05f + 0.95f * cosf(from * 1.2f);
         s.gain[i] = gain * (1.0f + 0.12f * (i ? r : -r));
     }
-    s.back = (1.0f - 0.62f * (b > 0.0f ? b : 0.0f)) * (1.0f + 0.22f * u) * near + (1.0f - near);
-    s.air = 1.0f / (1.0f + far / 60.0f);
+    s.back = (1.0f - 0.62f * (b > 0.0f ? b : 0.0f)) * (1.0f + 0.22f * u) * close + (1.0f - close);
+    s.air = 1.0f / (1.0f + away / 60.0f);
     s.notch = 8200.0f * powf(2.0f, 0.65f * u);
-    s.deep = 13.0f * near;
+    s.deep = 13.0f * close;
     return s;
 }
 

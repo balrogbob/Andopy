@@ -6,6 +6,7 @@ Run: python tests/audio/test_audio.py  (exits nonzero on failure)
 import array
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,13 @@ def test_places():
     ring = [(2 * math.sin(k / 8), 0.0, -2 * math.cos(k / 8)) for k in range(51)]
     y = np.frombuffer(audio.heard(tone, ring, rate), np.float32).reshape(-1, 2)
     check("round the head without a click", np.abs(np.diff(y, axis=0)).max() < 0.3 * 2 * np.pi * 300 / rate * 1.3)
+
+
+def test_names_windows_has():
+    """Windows' headers define these words away, so nothing in the source can be called by them."""
+    with open(os.path.join(ROOT, "app/src/main/cpp/andopy_audio.c"), encoding="utf-8") as f:
+        text = re.sub(r"/\*.*?\*/|//[^\n]*|\"[^\"\n]*\"", "", f.read(), flags=re.S)
+    check("no name Windows' headers have", not re.findall(r"\b(?:near|far|small|interface|hyper)\b", text))
 
 
 def test_stop_all_and_shutdown():
