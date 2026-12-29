@@ -434,7 +434,9 @@ class Panel:
     at: a 4x4 matrix (vr.place()), the middle, facing +z; with head=True, from the head instead of the seat.
     wide: metres. touch: it's pointed at and touched. over: drawn over whatever is nearer. move: taken hold of, with a
     grip, it goes where the hand takes it. back: a colour behind it. near: one of Stage.more, that an empty hand can
-    point at (its trigger's a press then) though the game's being played."""
+    point at (its trigger's a press then) though the game's being played, from no further off than reach."""
+
+    reach = 2.5
 
     def __init__(self, area=None, at=None, wide=1.0, head=False, touch=True, over=False, move=False, back=None,
                  alpha=1.0, shown=True, near=False):
@@ -682,6 +684,8 @@ class Stage:
         self.asking = False                              # whether the way out's up: Menu, held down (ask())
         self.leaving = None                              # called before the game's quit from there: to save it
         self.quitting = False
+        self.lend = False                                # the hands are a gamepad for something else (the hub's TV):
+                                                         # sticks turn and walk nobody. Menu + X or Y ends it
         self.took = 0.0                                  # seconds the last frame took
         self._picture = [os.environ.get("ANDOPY_VR_PICTURE") or None, 0.0, 12.0]    # (for the hub: see _snap)
         self._was_scale = view.__dict__.get("_scale")
@@ -900,7 +904,7 @@ class Stage:
                     best, h.touching = (p, *near), True
                     break
                 got = p.meets(h.aim.p, h.aim.ahead, size, self._at(p)) if not flat or p.near else None
-                if got is not None and p.near and got[2] > 2.5:
+                if got is not None and p.near and got[2] > p.reach:
                     got = None
                 if got is not None and (best is None or got[2] < best[3]):
                     best = (p, *got)
@@ -973,11 +977,15 @@ class Stage:
             max(gamepad.plugged(self.view), key=gamepad._busy, default=None)
         if not self.pad:
             return real
+        if self.lend:                                    # (what they work could be a gamepad to us: never itself)
+            real = None
         if self.asking:                                  # (the hands are for the way out)
             self._chord({}, set())
             return gamepad.State(name="VR hands", names=PAD_NAMES)
         axes, held = {}, set()
         flat, pointing = self._sole(), gamepad.layer(self.view).playing and self.panels is None
+        if self.lend:
+            flat = pointing = False
         going = 0.0
         for h, side, first, second in zip(self.hands, "lr", "xa", "yb"):
             if h.busy or not h.here:
@@ -1028,6 +1036,8 @@ class Stage:
                 self.step_in(not self.world.want)
             self._stepped = step
             used = used or bool(way) or step
+            if self.lend and held & {"x", "y"}:
+                self.lend, used = False, True
             if not used and now - was > LONG:            # held, and nothing with it: the way out
                 used, self.asking = True, not self.asking
                 for h in self.hands:

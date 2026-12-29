@@ -184,6 +184,19 @@ vec3 light() {
 }
 """
 _PARTS.update({
+    # another program's window, blue first and its top first. tint: how much of the screen it has, each way;
+    # colour: where a hand points at it, and how wide it is for its height
+    "tv": """
+void main() {
+    vec2 p = (vec2(v_uv.x, 1.0 - v_uv.y) - 0.5) / tint.xy + 0.5;
+    vec3 c = vec3(0.012, 0.013, 0.016);
+    if (has > 0.5 && p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0) c = texture(picture, p).bgr;
+    float d = length((p - colour.xy) * vec2(colour.z, 1.0));
+    c = mix(c, vec3(1.0), smoothstep(0.0110, 0.0090, d));
+    c = mix(c, vec3(0.45, 0.20, 0.75), smoothstep(0.0075, 0.0055, d));
+    frag = vec4(c, 1.0);
+}
+""",
     # (v_uv: how solid it is, and how bright)
     "lit": _LIGHT + """
 void main() {

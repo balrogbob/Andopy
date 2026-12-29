@@ -74,7 +74,7 @@ class Posture:
         elif seated and not self.down and abs(real - self.rest) < 0.2:
             self.rest += (real - self.rest) * min(1.0, dt / 30.0)        # (one sinks into a chair)
         on = self.afoot
-        self._toggle(c, on and seated)
+        self._toggle(c, on and seated and not self.stage.lend)
         want = CROUCH if self.down else 0.0
         if on and self._held:                            # there's a roof over them: down, whatever they do
             want = max(want, self._held - (0.0 if seated else max(0.0, self.rest - real)))

@@ -7,10 +7,12 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import traceback
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -25,7 +27,7 @@ andopy_pc.setup()
 
 import numpy as np  # noqa: E402
 from andopy_gui import gl, hub, scene, vr  # noqa: E402
-from andopy_gui.hub import assistant, desk, house, lights, worlds  # noqa: E402
+from andopy_gui.hub import assistant, desk, house, lights, tv, worlds  # noqa: E402
 
 failures = []
 
@@ -530,6 +532,173 @@ def test_the_computer():
     v.close()
 
 
+def test_the_tv():
+    """Another program's window on the TV: seen, played in each way, and the controllers back again."""
+    v = Visit({"cube": CUBE % 60})
+    h, head, T = v.hub, v.heads[-1], v.hub.tv
+    path = os.path.join(v.folder, "said.txt")
+    with open(path, "w") as f:
+        other = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "pc", "other.py"), "Four colours"],
+                                 stdout=f)
+
+    def said():
+        with open(path) as f:
+            return f.read().split("\n")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    for a, by in (((8.85, -2.0), -0.05), ((8.85, -4.6), 0.05)):
+        got = a
+        for _ in range(100):
+            got = h.house.walk(got, (0.0, by))
+        check("the study and the game room are side by side", got[1] < -5.0 if by < 0 else got[1] > -0.5, (a, got))
+    h.at, h.yaw = (8.85, -4.4), 180.0
+    v.until(lambda: h.gaming and T.list, 10, "in the game room, with a list")
+    v.shot("hub_tv_standing")
+    check("the computer's not here", not h.at_desk and vr.stage(v.view).more == [T.screen])
+    h.lounge()
+    v.until(lambda: h.shut == 0, 5, "sat down")
+
+    def aim(i, u, w):
+        """Points a hand at a place on the TV, 0 to 1 from the left and the top."""
+        p = np.array(tv.AT) + ((u - 0.5) * tv.WIDE, (0.5 - w) * tv.HIGH, 0)
+        s = vr.stage(v.view)
+        W = np.array(s.world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        to, at = (np.linalg.inv(W) @ (*p, 1.0))[:3], np.array((0.2, -0.3, -0.2))
+        d = to - at
+        R = vr.turned(math.degrees(math.atan2(-d[0], -d[2])), math.degrees(math.asin(d[1] / np.linalg.norm(d))))
+        head.aim[i], head.grip[i] = vr.Pose(at, R), vr.Pose(at, R)
+
+    def wait(n=4):
+        for _ in range(n):
+            yield
+
+    def play():
+        s = vr.stage(v.view)
+        yield from wait()
+        n = next(i for i, w in enumerate(T.list) if w.title == "Four colours")
+        check("not itself", all("hub" != w.title for w in T.list), T.list)
+        aim(1, 0.5, (23 * (2.05 + 1.95 * n) + 60) / 540)           # touches it in the list
+        yield from wait()
+        check("it's pointed at from the couch", s.hands[1].on is not None and s.hands[1].on[0] is T.screen)
+        head.trigger[1] = 1.0
+        yield from wait()
+        head.trigger[1] = 0.0
+        until = time.perf_counter() + 5
+        while T.texture is None and time.perf_counter() < until:
+            yield
+        check("it's on", T.shown is not None and T.size == (640, 360), (T.shown, T.said))
+        if T.shown is None:
+            return
+        T.open = False
+        yield from wait(20)
+        check("its light's in the room", T.light.min() > 0.05 and T.light[0] > T.light[2], T.light)
+        v.shot("hub_tv_on")
+        yield
+        # with keys
+        T.choose("retro")
+        T.play()
+        check("it's remembered", tv.TV(h.sound).modes == {"Four colours": "retro"}, tv.TV(h.sound).modes)
+        until = time.perf_counter() + 10
+        while (T._held or T.time - T._since < 0.6) and time.perf_counter() < until:
+            yield
+        check("the controllers are the program's", T.playing and s.lend and T.player.front, T.said)
+        at = h.at
+        head.stick[0], head.buttons[1] = (0.0, 1.0), {"first"}
+        yield from wait(6)
+        check("arrow and key held", T.player.held == {"up", "x"}, T.player.held)
+        head.stick[0], head.stick[1], head.buttons[1] = (0.0, 0.0), (1.0, 0.0), set()
+        yield from wait(6)
+        head.stick[1] = (0.0, 0.0)
+        check("nobody has stood up, or turned", h.at == at and h.couch and abs(h.yaw - 180.0) < 0.01, (h.at, h.yaw))
+        # with a hand
+        T.choose("hand")
+        aim(1, 0.75, 0.25)
+        yield from wait(6)
+        check("it's pointed at", T.at is not None and math.dist(T.at, (0.75, 0.25)) < 0.01, T.at)
+        v.shot("hub_tv_hand")
+        yield
+        head.trigger[1] = 1.0
+        yield from wait()
+        head.trigger[1] = 0.0
+        yield from wait()
+        # as a gamepad
+        T.pad = None
+        sys.modules["vgamepad"] = None
+        T.choose("pad")
+        check("no gamepad without its package, and it says so", T.mode == "hand" and "vgamepad" in T.said, T.said)
+        sys.modules["vgamepad"] = types.SimpleNamespace(VX360Gamepad=Toy, XUSB_BUTTON=Toy.Names())
+        T.choose("pad")
+        head.stick[0], head.buttons[0], head.trigger[0] = (0.5, 1.0), {"second"}, 1.0
+        yield from wait(6)
+        toy = T.pad.pad
+        check("its gamepad is what the hands are", toy.held == {"XUSB_GAMEPAD_Y"} and toy.left[1] > 0.95 and
+              toy.lt > 0.95, vars(toy))
+        head.stick[0], head.buttons[0], head.trigger[0] = (0.0, 0.0), {"menu", "first"}, 0.0     # Menu + X
+        yield from wait()
+        head.buttons[0] = set()
+        yield from wait(12)
+        check("the controllers are back", not T.playing and not s.lend and not toy.held and not h.menu_open)
+        check("and it's still on", T.texture is not None and s.more == [T.bar])
+        # it ends
+        told = said()
+        for w in (["down 265", "down 88"], ["up 265", "up 88"]):
+            check("it was told", set(w) <= set(told), told)
+        click = [q.split() for q in told if q.startswith("press 0")]
+        check("and clicked where it was pointed at", len(click) == 1 and
+              math.dist((int(click[0][2]), int(click[0][3])), (479, 89)) < 6, told)
+        other.terminate()
+        until = time.perf_counter() + 5
+        while T.shown is not None and time.perf_counter() < until:
+            yield
+        check("it's closed: the TV's off, and says why", T.shown is None and T.open and "closed" in T.said, T.said)
+        head.stick[0] = (0.0, 1.0)
+        yield from wait(3)
+        head.stick[0] = (0.0, 0.0)
+        check("up from the couch", not h.couch and h.house.inside(*h.at), h.at)
+
+    script, over = play(), []
+
+    def step(f):
+        if next(script, over) is over:
+            over.append(1)
+    v.until(lambda: bool(over), 90, "played with the TV", step)
+    other.kill()
+    sys.modules.pop("vgamepad", None)
+    v.close()
+
+
+class Toy:
+    """What the vgamepad package has, without a gamepad."""
+
+    class Names:
+        def __getattr__(self, name):
+            return name
+
+    def __init__(self):
+        self.held, self.left, self.right, self.lt, self.rt = set(), None, None, 0.0, 0.0
+
+    def press_button(self, button):
+        self.held.add(button)
+
+    def release_button(self, button):
+        self.held.discard(button)
+
+    def left_joystick_float(self, x_value_float, y_value_float):
+        self.left = x_value_float, y_value_float
+
+    def right_joystick_float(self, x_value_float, y_value_float):
+        self.right = x_value_float, y_value_float
+
+    def left_trigger_float(self, value_float):
+        self.lt = value_float
+
+    def right_trigger_float(self, value_float):
+        self.rt = value_float
+
+    def update(self):
+        pass
+
+
 def test_the_mirror():
     v = Visit({"talk": TALK})
     h = v.hub
@@ -618,6 +787,12 @@ def test_the_armoury():
     v.until(lambda: g.took is not None, 45, "all of them", shoot)
     check("the time's kept", g.best is not None and g.words()[0].startswith("All down"), g.words())
     p.trigger[1] = 0.0
+    # many in the air at once, and it isn't the oldest that ends first
+    way, was = np.array((0.0, 0.0, -1.0)), g.bolts
+    g.bolts = [[np.array((0.02 * i, 30.0, 0.0)), way, 55.0, 0, left] for i, left in enumerate((9.0, 0.1, 9.0, 0.1))]
+    g._fly(0.01)
+    check("a burst of shots", [q[4] > 8 for q in g.bolts] == [True, True], g.bolts)
+    g.bolts = was
     v.until(lambda: not any(q.down for q in g.plates), 10, "and they're up again")
     # let go of, it falls; a grenade thrown among the plates fells some
     p.squeeze[1] = 0.0

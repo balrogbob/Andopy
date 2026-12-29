@@ -2,13 +2,14 @@
 dressing room with a tall mirror, and a doorway of mist that the armoury is behind. Nothing is drawn or loaded here.
 
     h = house.House(24)                       # for so many portals
-    h.parts                                   # {"hall", "gallery", "study", "dressing"}: a procibattle.hifi Solid each
+    h.parts                                   # {"hall", "gallery", "study", "dressing", "games"}: a hifi Solid each
     h.lamps                                   # [(place, colour, reach)]
     h.arches                                  # [Arch]: where each portal is, and which way it faces
     h.walk((x, z), (dx, dz))                  # where feet get to: along walls and round furniture
 
 Metres, +Y up, the floor at 0, the hall's middle at 0. The gallery is ahead (+z), the study on the left of somebody who
-looks at it (+x), the dressing room on the right (-x), and the armoury behind them (-z).
+looks at it (+x), the dressing room on the right (-x), and the armoury behind them (-z). The game room, with its TV,
+is through the study.
 """
 import math
 
@@ -27,6 +28,10 @@ SIGN = (1.75, 0.30, 3.12)                                # the board over it: ho
 MIRROR = (2.6, 2.35)                                     # the mirror: how wide and high
 GLASS = -11.2                                            # and where (x)
 DESK = (10.45, 0.0)                                      # the desk's middle (x, z): its user looks towards +x
+GAME = (6.0, 11.7, -3.4, -9.9, 3.1)                      # the game room: x from and to, z from and to, how high
+PASS = (8.85, 1.5, 2.45)                                 # the way into it: its middle (x), how wide and high
+TV = (4.2, 1.72)                                         # its screen: how wide, and its middle's height
+COUCH = (8.85, -6.45)                                    # and the couch before it (x, z)
 SPARE = 0.28                                             # how near a wall you may come
 
 PLASTER, STONE = ("concrete", (0.72, 0.66, 0.57)), ("concrete", (0.46, 0.44, 0.43))
@@ -141,6 +146,7 @@ class House:
         self._hall()
         self._gallery()
         self._study()
+        self._games()
         self._dressing()
 
     # ------------------------------------------------------------------ the rooms
@@ -279,7 +285,7 @@ class House:
         s = self.parts["study"] = Solid()
         x0, x1, w, h = STUDY
         look = ("concrete", (0.24, 0.32, 0.30))
-        self._room(s, x0, x1, w, h, look, 3, portal=9.4)
+        self._room(s, x0, x1, w, h, look, 3, portal=9.4, pass_=PASS)
         self._stand(s, "rug", place((9.0, 0.004, 0), 90), (0.40, 0.09, 0.14))
         self._things.pop()                               # (a rug's no trouble)
         self.desk(s)
@@ -291,6 +297,51 @@ class House:
         _lantern(s, (8.4, h - 0.55, 0), 0.15)
         self.here = Arch((9.4, 0.0, w - 0.17), 180.0, -2)                   # the one the computer opens
         s.merge(portal_frame(), self.here.matrix)
+
+    def _games(self):
+        """The game room: a couch before a wide screen (hub.tv has what's on it)."""
+        s = self.parts["games"] = Solid()
+        x0, x1, z0, z1, h = GAME
+        mid, look, dark = (x0 + x1) / 2, ("concrete", (0.15, 0.15, 0.21)), ("composite", (0.05, 0.05, 0.06))
+        _boards(s, x0 - 0.1, x1 + 0.1, z1 - 0.1, z0 + 0.35, ("composite", (0.20, 0.13, 0.09)), "x", seed=6)
+        _wall(s, (x0 - 0.15, z0), (x0 - 0.15, z1), h, look)
+        _wall(s, (x1 + 0.15, z0), (x1 + 0.15, z1), h, look)
+        _wall(s, (x0 - 0.3, z1 - 0.15), (x1 + 0.3, z1 - 0.15), h, look)
+        _doorway(s, place((PASS[0], 0, z0 + 0.15)), PASS[1], PASS[2])
+        s.quads([[(x0 - 0.3, h, z1 - 0.3), (x1 + 0.3, h, z1 - 0.3), (x1 + 0.3, h, z0), (x0 - 0.3, h, z0)]],
+                ("composite", (0.16, 0.14, 0.17)))
+        for i in range(1, 5):
+            s.box((x1 - x0, 0.16, 0.14), OAK, 0.015, (mid, h - 0.08, z0 + (z1 - z0) * i / 5))
+        w, y = TV                                        # the screen's frame, and what stands under it
+        high = w * 9 / 16
+        s.box((w + 0.10, high + 0.10, 0.08), dark, 0.012, (mid, y, z1 + 0.05))
+        s.box((w * 0.9, 0.24, 0.42), OAK, 0.015, (mid, 0.12, z1 + 0.24))
+        for i in range(4):
+            s.box((w * 0.9 / 4 - 0.05, 0.16, 0.02), dark, 0.008, (mid + (i - 1.5) * w * 0.9 / 4, 0.12, z1 + 0.455))
+        for q in (-1, 1):                                # loudspeakers
+            m = place((mid + q * (w / 2 + 0.38), 0, z1 + 0.28), -q * 14)
+            s.box((0.30, 1.25, 0.32), dark, 0.02, (0, 0.625, 0), matrix=m)
+            for r, up in ((0.115, 0.42), (0.115, 0.72), (0.05, 1.02)):
+                s.lathe([(0.0, 0.004), (r * 0.35, 0.02), (r * 0.9, 0.004), (r, 0.014), (r, -0.01)],
+                        ("rubber", (0.10, 0.10, 0.11)), 20, m @ place((0, up, 0.165), pitch=90))
+        self._things.append((np.linalg.inv(place((mid, 0, z1 + 0.2))), x1 - mid, 0.30))
+        cx, cz = COUCH
+        s.merge(furnish.make("rug", (0.17, 0.12, 0.30)), place((cx, 0.004, cz - 0.95)))
+        self._stand(s, "sofa", place((cx, 0, cz), 180), (0.22, 0.17, 0.40))
+        self._stand(s, "low table", place((cx, 0, cz - 1.25)), (0.30, 0.18, 0.10))
+        for q in (-1, 1):
+            self._stand(s, "armchair", place((cx + q * 2.28, 0, cz - 0.35), 180 + q * 18), (0.12, 0.40, 0.42))
+        self._stand(s, "arcade", place((x0 + 0.45, 0, z0 - 1.6), 90), (0.40, 0.09, 0.14))
+        self._stand(s, "arcade", place((x0 + 0.45, 0, z0 - 2.5), 90), (0.12, 0.40, 0.42))
+        self._stand(s, "fridge", place((x1 - 0.38, 0, z0 - 1.4), -90), (0.40, 0.09, 0.14))
+        self._stand(s, "bookcase", place((x1 - 0.2, 0, z0 - 2.6), -90), (0.30, 0.18, 0.10))
+        for q in (-1, 1):
+            _sconce(s, place((x0 if q < 0 else x1, 1.9, cz + 0.2), -q * 90))
+            self.lamps.append(((x0 + 0.5 if q < 0 else x1 - 0.5, 2.0, cz + 0.2), (1.15, 0.78, 0.50), 5.5))
+        self.lit = len(self.lamps)                       # the TV's own light: which of the lamps it is
+        self.lamps.append(((mid, y, z1 + 1.1), (0.0, 0.0, 0.0), 8.0))
+        self._areas += [("box", PASS[0] - PASS[1] / 2 + 0.12, PASS[0] + PASS[1] / 2 - 0.12, z0 - 0.6, z0 + 0.9),
+                        ("box", x0 + SPARE, x1 - SPARE, z1 + SPARE, z0 - SPARE)]
 
     def desk(self, s):
         """The desk, without what's on it: hub.desk has that."""
@@ -304,14 +355,16 @@ class House:
         s.box((0.03, 0.5, 1.0), DARK, 0.0, (x + 0.33, 0.47, z))
         self._things.append((np.linalg.inv(place((x, 0, z))), 0.40, 0.95))
 
-    def _room(self, s, x0, x1, w, h, look, seed, portal=None):
+    def _room(self, s, x0, x1, w, h, look, seed, portal=None, pass_=None):
         """Four walls (the hall's is there already), a floor and a ceiling, off the hall along x. portal: the x of a way
-        through its +z wall for one."""
+        through its +z wall for one; pass_: (x, wide, high) of one through the other."""
         side = 1 if x0 > 0 else -1
         _boards(s, min(x0, x1) - 0.3, max(x0, x1), -w, w, OAK, "x", seed=seed)
         a = x0 - side * 0.15
         for q in (-1, 1):
             way = (abs(portal - a) / abs(x1 - a), PORTAL[0] + 0.04, PORTAL[1] + 0.02) if portal and q > 0 else None
+            if pass_ and q < 0:
+                way = abs(pass_[0] - a) / abs(x1 - a), *pass_[1:]
             _wall(s, (a, q * (w + 0.15)), (x1, q * (w + 0.15)), h, look, way)
             k = R * math.tan(math.radians(22.5))         # beside the way in: past where the hall's own wall ends
             s.box((0.12, h, w - DOOR[0] / 2), look, 0, (x0 - side * 0.02, h / 2, q * (w + DOOR[0] / 2) / 2))
