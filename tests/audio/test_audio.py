@@ -209,7 +209,7 @@ def test_stop_all_and_shutdown():
 
 
 for test in [test_tone_plays_and_ends, test_files, test_streamed_file_and_loop, test_stream, test_places,
-             test_stop_all_and_shutdown]:
+             test_names_windows_has, test_stop_all_and_shutdown]:
     try:
         test()
         print("ok  ", test.__name__)

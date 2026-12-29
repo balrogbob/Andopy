@@ -47,6 +47,7 @@ class Body:
         stage = types.SimpleNamespace(head=Pose())
         stage.world = types.SimpleNamespace(on=True, kind="inside", scale=1.0, origin=np.eye(4), armed=None)
         stage.hands = [Hand(k) for k in (0, 1)]
+        stage.posture = types.SimpleNamespace(low=0.0, walls=lambda *a: None)
         self.w, self.stage, self.p, self.ahead = w, stage, np.array(p, float), np.array(ahead, float)
         w.view = types.SimpleNamespace(_vr=stage)
         self.climber = afoot.Climber(w, floor, **more)
@@ -135,6 +136,19 @@ def test_ledge():
     check("and walk there", b.p[2] < -1.2 and abs(b.p[1] - 2.2) < 0.01, b.p)
     b.go(1.5, want=(0, 0, 2.0))
     check("down again, and the game's", abs(b.p[1]) < 1e-6 and not b.climber.off, b.p)
+
+
+def test_crouching():
+    """Under a beam there's only room for somebody who's down low."""
+    w = world(((3, 0.3, 3), (0, 1.35, -1.0)))            # from 1.2 to 1.5 m up
+    b, under = Body(w, (0, 0, 2.0)), np.array((0.0, 0.02, -1.0))
+    check("not standing", not b.climber._room(under))
+    b.stage.posture.low = 0.7
+    b.frame()
+    check("but crouched", b.climber.low == 0.7 and b.climber._room(under))
+    b.stage.posture.low = 9.0
+    b.frame()
+    check("nobody's flatter than that", abs(b.climber.low - (b.climber.tall - 0.6)) < 1e-9, b.climber.low)
 
 
 def test_ladder():

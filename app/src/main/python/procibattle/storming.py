@@ -298,7 +298,13 @@ class Melee(Deck):
 
     # ------------------------------------------------------------------ you
     def eye(self):
-        return self.at[0], self.y + 1.62, self.at[1]
+        return self.at[0] + self.lean[0], self.y + 1.62 - self.low, self.at[1] + self.lean[1]
+
+    def spied(self, a):
+        """What somebody at a sees of you: 2 if you're there to be seen, 1 for a head round a corner, or 0."""
+        if self.sees(a, self.at):
+            return 2
+        return int(math.hypot(*self.lean) > 0.15 and self.sees(a, (self.eye()[0], self.eye()[2])))
 
     def aim(self):
         c = math.cos(self.pitch)
@@ -544,7 +550,7 @@ class Melee(Deck):
             foes = self._foes(f)
             f.foe = -1
             for d, i, at in foes[:5]:
-                if d < SEE and self.sees(f.at, at):
+                if d < SEE and (self.sees(f.at, at) if i else self.spied(f.at)):
                     f.foe, f.goal, f.holds = i, at, False
                     break
             if f.foe < 0:
@@ -625,12 +631,20 @@ class Melee(Deck):
         r, you = self.rng, foe is self
         k = (boarding.HIT[0] + boarding.HIT[1] * (f.level - 1)) * max(0.25, min(1.0, 1.15 - d / 38.0))
         if you:
-            k *= 0.36 if self.speed > 3.5 else 0.52
+            k *= (0.36 if self.speed > 3.5 else 0.52) * (1.0 - 0.45 * min(1.0, self.low / 0.6))
+            head = self.spied(f.at) == 1
+            k *= 0.5 if head else 1.0
         else:
             k *= 0.30
         hit = r.random() < k
         a = f.at[0] + math.sin(f.yaw) * 0.6, f.y + 1.35, f.at[1] + math.cos(f.yaw) * 0.6
         b = foe.at[0], foe.y + 1.15, foe.at[1]
+        if you:
+            b = add(self.eye(), (0.0, -0.05, 0.0)) if head else (b[0], b[1] - 0.8 * min(1.0, self.low), b[2])
+            stop = self.cover(a, b) if self.cover is not None else None
+            if stop is not None:  # (into what you're behind)
+                self.events.append(("shot", a, tuple(stop), f.side, 0))
+                return
         if not hit:
             b = b[0] + r.choice((-1, 1)) * r.uniform(0.4, 0.9), b[1] + r.uniform(-0.3, 0.6), b[2] + r.uniform(-0.5, 0.5)
         self.events.append(("shot", a, b, f.side, 0))

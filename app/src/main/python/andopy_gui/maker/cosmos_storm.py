@@ -462,7 +462,7 @@ class Storm:
         text = f"{(g['gun'] if self.kit.armed else self.kit.hand).capitalize()}   {pack.get('cell', 0)} cells   " \
             f"{pack.get('medkit', 0)} medkits   {pack.get('grenade', 0)} grenades"
         tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
-        right, yy = w - 16 * k, h - 40 * k
+        right, yy = self.right(k), h - 40 * k
         if self.ctl.touch:
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)

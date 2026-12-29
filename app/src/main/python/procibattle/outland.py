@@ -903,6 +903,32 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         tall = EYE if self.mount is None else 0.55 + self.mount.size * 0.95
         return add(self.p, self.up, tall + (0.35 if self.riding and self.mount is None else 0.0))
 
+    # How you hold yourself, if the game can tell (in a headset): how far your eyes are below where they'd be if you
+    # stood up straight, how far to a side your head is (in the planet's axes), and what it knows to hide behind:
+    # cover(a, b) says where a shot from a to b would be stopped, or None.
+    low, lean, cover = 0.0, ZERO, None
+
+    def sights(self):
+        """Where your eyes really are."""
+        return add(add(self.eye(), self.lean), self.up, -self.low) if self.low or self.lean != ZERO else self.eye()
+
+    def meant(self, a):
+        """What somebody at a can shoot at of you: (a place, how easy that is, whether it's in the open), or None if
+        you're out of sight: your chest, or your head if that's all there is round a corner."""
+        b, easy = add(self.p, self.up, 1.1 - 0.8 * min(1.0, self.low)), 1.0 - 0.45 * min(1.0, self.low / 0.6)
+        if self.hidden(a, b):
+            if size(self.lean) < 0.15:
+                return None
+            b, easy = add(self.sights(), self.up, -0.05), 0.5 * easy
+            if self.hidden(a, b):
+                return None
+        stop = self.cover(a, b) if self.cover is not None else None
+        return (b, easy, True) if stop is None else (stop, 0.0, False)
+
+    def _hushed(self):
+        """How much nearer they must be to notice you: less than 1, down low."""
+        return 0.6 if self.low > 0.35 and self.mech is None and not self.riding else 1.0
+
     def aim(self):
         """Where you look."""
         return unit(add(mul(self.ahead, math.cos(self.pitch)), self.up, math.sin(self.pitch)))
@@ -1275,7 +1301,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         cut = (1 + 0.5 * gear.get("cutter", 0)) * b["hurt"]
         self.wait -= dt
         self.beam = None
-        eye, aim = self.eye(), self.aim()
+        eye, aim = self.sights(), self.aim()
         if self.mech is not None:
             self._act_mech(dt, fire, dig)
         if dig and not self.riding:
@@ -1423,7 +1449,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if self.riding or self.mech is not None or not spend(self.u, {"grenade": 1}):
             return False
         if at is None:
-            at = add(self.eye(), self.aim(), 0.6)
+            at = add(self.sights(), self.aim(), 0.6)
         if vel is None:
             vel = add(add(self.vel, self.aim(), 15.0), self.up, 3.0)
         self._shell(mechs.Shell(tuple(at), tuple(vel), "grenade", GRENADE[0], GRENADE[1], "you", 0, 6.0,
@@ -1923,10 +1949,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             m.t, m.mode, m.goal = r.uniform(1.0, 2.0), "roam", add(self.p, unit(sub(m.p, self.p), self.ahead), 1.6)
         if m.t <= 0:
             m.t = r.uniform(2.5, 8.0)
-            if m.mode != "fight" and s.bold > 0.55 and d < 26 + 10 * s.bold and not self.in_shelter():
+            if m.mode != "fight" and s.bold > 0.55 and not self.in_shelter() and \
+                    d < (26 + 10 * s.bold) * self._hushed():
                 m.mode, m.t = "fight", 12.0
                 self.events.append(("growl", m.id))
-            elif s.bold < 0.35 and d < 12 + 14 * (0.35 - s.bold) + (6 if self.speed > 4 else 0):
+            elif s.bold < 0.35 and d < (12 + 14 * (0.35 - s.bold) + (6 if self.speed > 4 else 0)) * self._hushed():
                 m.mode, m.t = "flee", r.uniform(3, 6)
             else:
                 m.mode = r.choice(["idle", "idle", "roam", "roam", "eat"])
@@ -1972,7 +1999,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         """Raiders and wardens: they keep a camp, and shoot."""
         r = self.rng
         if m.mode != "fight":
-            if d < 48 and not self.dead or m.health < m.most:
+            if d < 48 * self._hushed() and not self.dead or m.health < m.most:
                 for o in self.mobs.values():
                     if o.site == m.site and o.mode not in ("down", "fight"):
                         o.mode, o.t = "fight", 0.0
@@ -2005,12 +2032,15 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             self._face_you(m, dt)
         if m.wait <= 0 and d < far:
             m.wait = r.uniform(0.35, 0.9) if m.kind != "warden" else r.uniform(1.0, 1.7)
-            a, b = add(m.p, unit(m.p), 1.4), add(self.p, self.up, 1.1)
-            if self.hidden(a, b):
+            a = add(m.p, unit(m.p), 1.4)
+            seen = self.meant(a)
+            if seen is None:
                 return
-            odds = 0.62 * (1 - d / (far * 1.3)) * (0.55 if self.speed > 4 else 1.0) * (0.8 if not self.on else 1.0)
+            b, easy, clear = seen
+            odds = 0.62 * easy * (1 - d / (far * 1.3)) * (0.55 if self.speed > 4 else 1.0) * \
+                (0.8 if not self.on else 1.0)
             hit = r.random() < odds
-            miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.6)
+            miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.6) if clear else b
             self.events.append(("shot", a, b if hit else miss, m.kind, -1 if hit else 0))
             self._face_you(m, 1.0)
             made = m.look.get("make")
@@ -2496,6 +2526,7 @@ HOP = 3.6  # m/s, a jump indoors: about 0.66 m
 class Deck:
     """The people in an Interior, and you among them. style: a faction's; crowd: how full it is; crew: who they are
     (procibattle.crew.Hands), if it's a ship of yours: nobody else is aboard."""
+    low, lean, cover = 0.0, (0.0, 0.0), None  # how you hold yourself, as Outland's (lean: x, z)
 
     def __init__(self, inn, faction="league", seed=0, crowd=1.0, at=None, yaw=0.0, crew=None):
         self.inn, self.faction = inn, faction

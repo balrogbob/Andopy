@@ -714,7 +714,7 @@ class Drivers:
         for label, v, c in rows:
             self.bar(dl, x, y, 130 * k, v, c, label, k)
             y += 15 * k
-        right, yy = w - 16 * k, h - 38 * k
+        right, yy = self.right(k), h - 38 * k
         if self.ctl.touch:
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k + 16 * k * (len(q["arms"]) - 1)
 

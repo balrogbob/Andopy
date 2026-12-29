@@ -239,7 +239,7 @@ def attack(game):
                    dtype=np.float32)
     right = np.array((-math.cos(yaw), 0, math.sin(yaw)), dtype=np.float32)
     up = np.cross(right, aim)
-    start_at = p.pos + np.array((0, 1.45, 0), dtype=np.float32) + right * 0.15 + aim * 0.9
+    start_at = p.pos + np.array((0, 1.45, 0), dtype=np.float32) + p.head + right * 0.15 + aim * 0.9
     speed = max(8.0, s["speed"])
     pellets = s["pellets"] * (3 if w["effect"] == "split" else 1)
     el = s["element"]

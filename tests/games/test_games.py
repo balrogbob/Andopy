@@ -10770,7 +10770,7 @@ def test_voyage_in_a_headset():
 
 def test_voyage_headset_on_foot():
     """On a planet, where up is whichever way it is: what's carried is in the player's hand, and aimed by it."""
-    from andopy_gui import vr
+    from andopy_gui import imgui, vr
     from andopy_gui.maker import cosmos_game
     game_hud = cosmos_game.hud
     seen = {}
@@ -10786,12 +10786,20 @@ def test_voyage_headset_on_foot():
             yield from _made(game)
             L = game.land
             head.grip[0] = head.aim[0] = vr.Pose((-0.25, -0.35, -0.35), np.eye(3))
-            said = []                                    # (all that's written, and where: nothing far out on the left)
-            put, game_hud.text = game_hud.text, lambda dl, at, *a, **k: (said.append(at), put(dl, at, *a, **k))[1]
+            said, ends = [], []                          # (all that's written, and where: nothing far out)
+            put = game_hud.text
+
+            def text(dl, at, colour, words, size=14, **k):
+                said.append(at)
+                if not k.get("centre"):
+                    ends.append(at[0] + imgui.calc_text_size(words)[0] * size / max(1.0, imgui.get_font_size()))
+                return put(dl, at, colour, words, size, **k)
+            game_hud.text = text
             yield
             game_hud.text = put
             w, h = game.shape
             seen["words"] = min(x for x, y in said) / w, min(y for x, y in said if x < w * 0.4) / h
+            seen["ends"] = 1 - max(ends) / w
             for yaw, tilt in ((0, -5), (25, 10)):
                 head.grip[1] = head.aim[1] = vr.Pose((0.15, -0.25, -0.45), vr.turned(yaw, tilt))
                 for _ in range(16):
@@ -10814,6 +10822,18 @@ def test_voyage_headset_on_foot():
                     yield
                 seen["step" if steps else "smooth"] = (was - s.world.base + 180) % 360 - 180
                 seen["by"] = turned
+            hand = head.head
+            head.head = vr.Pose((0.25, -0.5, 0.0), hand.R)       # (down low and out to one side: the rules know)
+            for _ in range(4):
+                yield
+            seen["low"] = L.low, float(np.linalg.norm(L.lean)), abs(float(np.dot(L.lean, L.up))), L.cover is not None
+            rock = game.climb.world
+            seen["rock"] = rock is not None and L.cover(up_by(L, 0.6), up_by(L, 9.0)) is None and \
+                L.cover(up_by(L, 9.0), up_by(L, -3.0)) is not None
+            head.head = hand
+            yield
+            yield
+            seen["stood"] = L.low, L.cover
             at = L.p
             head.stick[0] = (0.0, 1.0)
             for _ in range(15):
@@ -10825,6 +10845,9 @@ def test_voyage_headset_on_foot():
             vr.settings().update(kept)
             vr.stop(view)
 
+    def up_by(L, much):
+        return tuple(p + much * u for p, u in zip(L.p, L.up))
+
     def L_up(game):
         return game.sc.space.bodies[game.land.body + 1].outside(game.land.up)
 
@@ -10832,9 +10855,13 @@ def test_voyage_headset_on_foot():
     check("headset, on foot: from the player's own eyes", seen.get("kind") == "inside", seen)
     check("headset, on foot: words are well in from the lens's edge",
           seen["words"][0] > 0.09 and seen["words"][1] > 0.1, seen["words"])
+    check("headset, on foot: on the right as far in as on the left", 0.09 < seen["ends"] < 0.13, seen["ends"])
     check("headset, on foot: up is the planet's", all(seen.get(k, (0, 0, 0))[2] > 0.9999 for k in (0, 25)), seen)
     check("headset, on foot: the gun's in the hand, and goes where it points",
           all(seen.get(k, (0, 0, 0))[0] == 1 and seen[k][1] > 0.998 for k in (0, 25)), seen)
+    check("headset, on foot: down low, and out to one side", abs(seen["low"][0] - 0.5) < 0.01 and
+          abs(seen["low"][1] - 0.25) < 0.02 and seen["low"][2] < 1e-3 and seen["low"][3] and seen["rock"] and
+          seen["stood"] == (0.0, None), seen)
     check("headset, on foot: with arms of their own", seen.get("hands") == [False, False], seen.get("hands"))
     check("headset, on foot: a push of the stick's a step round", abs(abs(seen.get("step", 0)) - 30) < 1, seen)
     check("headset, on foot: or smoothly, as long as it's held", seen["smooth"] > 5 and
@@ -11554,6 +11581,118 @@ def test_climbing_blocks():
     _climbs("voxel_survival.py", _played(start), _own_feet, "climb_blocks")
 
 
+def test_blocks_crawl():
+    """In a headset, whoever crouches low enough gets through a gap one block high, and stays down till they're out."""
+    from andopy_gui import posture, vr
+    seen = {}
+
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def play(view, g):
+        yield from _played(start)(view, g)
+        s = g["game"]
+        w = s["world"]
+        x, z = int(s["centre"][0]) + 14, int(s["centre"][2])
+        y = w.top(x, z)
+        w.fill((x - 5, y - 1, z - 9), (x + 5, y - 1, z + 5), "stone")
+        w.fill((x - 5, y, z - 9), (x + 5, y + 6, z + 5), "air")
+        w.fill((x - 5, y, z - 4), (x + 5, y + 4, z), "stone")
+        w.fill((x, y, z - 4), (x, y, z), "air")          # a tunnel, five blocks long
+        s.update(clock=0.25, pos=np.array([x + 0.5, y, z + 2.5], np.float32), yaw=0.0, pitch=0.0, mobs=[])
+        s["vel"][:] = 0.0
+        head = vr.Pretend(size=(480, 480))
+        head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        stage = vr.start(view, head, samples=1)
+        stage.world.want = True
+
+        def walk(till, n=400):
+            head.stick[0] = (0.0, 1.0)
+            for _ in range(n):
+                s["mobs"], s["hp"] = [], 20
+                yield
+                if s["pos"][2] < till:
+                    break
+            head.stick[0] = (0.0, 0.0)
+            yield
+        try:
+            for _ in range(4):
+                yield
+            yield from walk(z - 9, 90)
+            seen["tall"] = float(s["pos"][2]) - z, round(s["tall"], 2)
+            head.head = vr.Pose((0.0, -0.75, 0.0))
+            yield
+            yield from walk(z - 1.5)
+            seen["in"] = float(s["pos"][2]) - z, round(s["tall"], 2)
+            yield "crawl"
+            head.head = vr.Pose()                        # (stands up in there: the roof's in the way)
+            for _ in range(20):
+                yield
+            seen["held"] = round(s["tall"], 2), round(posture.low(view), 2), round(float(g["sights"]()[1]) - y, 2)
+            yield from walk(z - 5.5)
+            for _ in range(30):
+                yield
+            seen["out"] = float(s["pos"][2]) - z, round(s["tall"], 2), round(posture.low(view), 2)
+        finally:
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "blocks_crawl", 4000, size=(480, 300))
+    check("crawling: not standing up", seen.get("tall", (0,))[0] > 1.0 and seen["tall"][1] == 1.8, seen)
+    check("crawling: low enough, you're in", seen.get("in", (9,))[0] < -1.0 and seen["in"][1] == 0.95, seen)
+    check("crawling: no standing up in there", seen.get("held", (0,))[0] == 0.95 and 0.6 < seen["held"][2] < 0.95, seen)
+    check("crawling: up again on the far side", seen.get("out", (0,))[0] < -5 and seen["out"][1] == 1.8 and
+          seen["out"][2] < 0.1, seen)
+
+
+def test_sneaking_crypt():
+    """In a headset, what sleeps in the crypt notices a crouching player later, and one who leans out sooner."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        def start(g):
+            g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+        kept = []
+        for _ in range(3):
+            yield
+        start(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                break
+        s = g["game"]
+        kept = s["foes"][:1]
+        s["foes"] = kept
+        foe = kept[0]
+        head = vr.Pretend(size=(320, 320))
+        stage = vr.start(view, head, samples=1)
+        stage.world.want = True
+        sight, asked = g["line_of_sight"], []
+        g["line_of_sight"] = lambda a, b: (asked.append(np.array(b, float)), True)[1]
+        try:
+            for name, at in (("standing", (0.0, 0.0, 0.0)), ("crouched", (0.0, -0.6, 0.0)),
+                             ("leaning", (0.3, 0.0, 0.0))):
+                head.head = vr.Pose(at)
+                foe["state"] = "chase"
+                yield
+                yield
+                foe["pos"] = s["pos"] + np.array((0.0, 0.0, 8.0), s["pos"].dtype)
+                foe["state"] = "idle"
+                asked.clear()
+                yield
+                eyes = [a - s["pos"] for a in asked if abs(a[1] - s["pos"][1] - 1.5) < 0.01]   # (others look too)
+                off = float(np.linalg.norm(eyes[0][[0, 2]])) if eyes else None
+                seen[name] = foe["state"] != "idle", off
+        finally:
+            g["line_of_sight"] = sight
+            vr.stop(view)
+
+    _pictures("fps_crypt.py", play, "crypt_sneak", 4000, size=(480, 300))
+    check("sneaking: 8 m off, standing, it hears you", seen.get("standing", (0,))[0] is True, seen)
+    check("sneaking: crouched, it doesn't", seen.get("crouched", (1,))[0] is False, seen)
+    check("sneaking: it looks for your head", seen.get("leaning", (0, 0))[0] and 0.2 < seen["leaning"][1] < 0.4, seen)
+
+
 def test_blocks_burst():
     """What's dug up bursts into little cubes: they pile up, and in a headset a grip picks one up and throws it."""
     from andopy_gui import vr
@@ -11712,6 +11851,18 @@ def test_voyage_lockers():
                 head.squeeze[1] = 0.0
                 for _ in range(3):
                     yield
+            hand, walls = head.head, 0                   # behind things: a shot's stopped there, and not in the open
+            head.head = vr.Pose((0.2, -0.6, 0.0), hand.R)
+            for _ in range(3):
+                yield
+            eye = np.array([d.at[0], 0.7, d.at[1]])
+            for a in np.arange(0.0, 6.28, 0.3):
+                got = d.cover(eye + (0.0, 0.0, 0.0), eye + (math.sin(a) * 30, 0.0, math.cos(a) * 30))
+                walls += got is not None and 0.0 < math.hypot(got[0] - eye[0], got[2] - eye[2]) < 30
+            seen["cover"] = round(d.low, 2), round(math.hypot(*d.lean), 2), walls, d.cover(eye, eye + 0.4)
+            head.head = hand
+            yield
+            yield
             left = {i: t.leaf.share for i, t in enumerate(stuff.hung) if t.leaf.value}
             game.view = "chase"
             for _ in range(3):
@@ -11727,6 +11878,8 @@ def test_voyage_lockers():
             vr.stop(view)
 
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("lockers: the rules know you're down low behind something", seen.get("cover", (0,))[0] == 0.6 and
+          abs(seen["cover"][1] - 0.2) < 0.02 and 17 <= seen["cover"][2] and seen["cover"][3] is None, seen.get("cover"))
     check("lockers: there are all kinds", seen.get("kinds") == ["door", "drawer", "lever"], seen)
     for kind in seen.get("kinds", ()):
         got = seen.get(kind, (False, 0, False))

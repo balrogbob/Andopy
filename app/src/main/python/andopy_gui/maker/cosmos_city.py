@@ -644,7 +644,10 @@ class Citizen:
         if math.hypot(x, z) > w.c.reach + 150:
             return
         r = (62 if self.ctl.touch else 80) * k
-        cx, cy = f.width - r - 14 * k, r + (92 if self.ctl.touch else 48) * k
+        (end, down), n = self.over(k), len(self.mates.friends) if self.mates is not None else 0
+        if self.helm.stage is not None:                  # (in a headset: right under how one's friends are)
+            down += (10 + 21 * n - 48) * k
+        cx, cy = end + 2 * k - r, down + r + (92 if self.ctl.touch else 48) * k
         go = self._route()
         self._street_map(dl, (cx, cy), r, 230.0, k, go)
         yy = cy + r + 15 * k

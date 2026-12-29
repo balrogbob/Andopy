@@ -543,7 +543,7 @@ class Enemy(Fighter):
         dist = self.distance(target)
         if not self.awake:
             self.clip = "idle"
-            if dist < self.aggro and self.game.sees(self, target):
+            if dist < self.aggro * getattr(target, "quiet", 1.0) and self.game.sees(self, target):
                 self.wake()
             return
         self.cool -= dt

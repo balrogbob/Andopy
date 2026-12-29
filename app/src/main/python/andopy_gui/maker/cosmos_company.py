@@ -588,13 +588,14 @@ class Company:
                 self._tag(dl, f, k, (got[1] @ np.array([at[0], at[1] + 2.0, at[2], 1.0]))[:3], i)
         if helm.ctl.touch or helm.mode == "race":
             return
-        y = 14 * k
+        end, y = helm.over(k)
+        y += 14 * k
         for i, fr in self.friends.items():
             text = f"{self.name(i)}   {self.where(i)}"
             wide = imgui.calc_text_size(text)[0] * 12 * k / max(1.0, imgui.get_font_size())
-            x = f.width - 16 * k - wide
+            x = end - wide
             hud.text(dl, (x, y), self.colour(i), text, 12 * k)
-            hud.bar(dl, (f.width - 76 * k, y + 9 * k, f.width - 16 * k, y + 12 * k), max(0.0, min(1.0, fr.hull)),
+            hud.bar(dl, (end - 60 * k, y + 9 * k, end, y + 12 * k), max(0.0, min(1.0, fr.hull)),
                     colour=(120, 230, 190), rounding=1)
             y += 21 * k
 

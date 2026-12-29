@@ -25,7 +25,8 @@ SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "t
            "test_voyage_headset_picking_up": 55, "test_voyage_climbing": 60,
            "test_voyage_climbing_rocks": 50, "test_voyage_headset_mech": 127, "test_voyage_headset_driving": 153,
            "test_voyage_belt": 120, "test_voyage_way_back": 37, "test_way_back": 60,
-           "test_climbing_game": 60, "test_voyage_lockers": 100, "test_voyage_ears": 45}
+           "test_climbing_game": 60, "test_voyage_lockers": 100, "test_blocks_crawl": 30,
+           "test_sneaking_crypt": 20, "test_voyage_ears": 45}
 USUAL = 10
 
 

@@ -21,7 +21,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import afoot, belt, imgui, procgen, scene
+from andopy_gui import afoot, belt, imgui, posture, procgen, scene
 
 
 def _np(v):
@@ -165,7 +165,8 @@ class Walker(Mode):
             if spot is not None and spot.depth > 0.03:
                 g.play("footstep_gravel", 0.35, random.uniform(0.7, 0.8))      # a crunch in the snow
             else:
-                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3, random.uniform(0.9, 1.1))
+                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3 * p.quiet,
+                       random.uniform(0.9, 1.1))
         return d
 
     def actions(self, dt):
@@ -280,6 +281,7 @@ class FirstPerson(Walker):
         p.yaw -= dx / g.pad.scale * 0.3
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
+        p.head, p.quiet = posture.head(g.view).astype(np.float32), posture.quiet(g.view)
         jump = k.jump(self.jump_btn)
         self.wear()
         if not self.climb(dt, jump):

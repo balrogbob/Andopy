@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +32,7 @@ import hearing  # noqa: E402
 import parts  # noqa: E402
 import tkinter as tk  # noqa: E402
 import numpy as np  # noqa: E402
-from andopy_gui import ears, gamepad, gl, imgui, physics, procgen, scene, stereo, touch, vr  # noqa: E402
+from andopy_gui import ears, gamepad, gl, imgui, physics, posture, procgen, scene, stereo, touch, vr  # noqa: E402
 from andopy_gui.gl import gles as g  # noqa: E402
 
 failures = []
@@ -628,6 +629,211 @@ def test_sounds_stay_put():
 
     with hearing.listen() as heard:
         play(view, steps(heard), game.draw)
+
+
+def afoot_game(view, s):
+    """A game seen from the player's own eyes, 1.6 m over a floor: (the Camera, what it draws)."""
+    cam = scene.Camera((0.0, 1.6, 4.0), (0.0, 1.6, 3.0), near=0.1, far=50)
+    game = Table(view, cam)
+    gamepad.layer(view).playing = True
+    return cam, game
+
+
+def test_skies_in_a_cockpit():
+    """What's painted over the whole picture by the way each pixel looks (a sky, a planet) is where things that are
+    really there are, in both eyes, whichever way the head's turned in its seat."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam = scene.Camera((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), near=0.1, far=5000)
+    cam.kind, kit, way = "riding", [], np.array([-0.35, 0.12, -1.0])
+    way /= np.linalg.norm(way)
+
+    def draw(f):
+        if not kit:
+            kit.extend((scene.Mesh.sphere(1.0), scene.Mesh([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)]), scene.Shader(
+                "#version 300 es\nlayout(location = 0) in vec3 position; uniform mat4 back; out vec3 v_way;"
+                "void main() { vec4 p = back * vec4(position.xy, 1.0, 1.0); v_way = p.xyz / p.w;"
+                "gl_Position = vec4(position.xy, 1.0, 1.0); }",
+                "#version 300 es\nprecision highp float; in vec3 v_way; uniform vec3 way; out vec4 frag;"
+                "void main() { frag = vec4(0.0, 0.0, dot(normalize(v_way), way) > 0.9995 ? 1.0 : 0.0, 1.0); }")))
+        ball, whole, sky = kit
+        V, P = cam.view_matrix().astype(float), cam.projection_matrix(f.aspect).astype(float)
+        P[2, 2:] = -10.5 / 9.5, -10.0 / 9.5              # (from 0.5 to 10 m: not the camera's own)
+        scene.clear((0, 0, 0, 1))
+        sky.use()
+        sky.set("back", np.linalg.inv(P @ V).astype(np.float32))
+        sky.set("way", tuple(way))
+        gl.gles.glDisable(gl.gles.GL_DEPTH_TEST)
+        whole.draw()
+        gl.gles.glEnable(gl.gles.GL_DEPTH_TEST)
+        scene.draw(ball, cam, f, model=scene.translate(*(way * 2000)) @ scene.scale(30), color=(1, 0, 0), lit=False)
+
+    def steps():
+        for yaw, tilt in ((0, 0), (25, 0), (-20, 10), (35, -12)):
+            head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=yaw, tilt=tilt))
+            for _ in range(4):
+                yield
+            for e in (0, 1):
+                img = picture(head.textures[e].id, 320, 320)[:, :, :3].astype(int) if e else kept["left"]
+                blue, red = (np.argwhere(2 * img[:, :, k] - img.sum(2) > 128) for k in (2, 0))   # (no hands)
+                off = np.abs(blue.mean(0) - red.mean(0)).max() if len(blue) and len(red) else None
+                check(f"at {yaw}, {tilt} the sky's where it should be for eye {e}", off is not None and off < 1.5, off)
+
+    kept = {}
+
+    def before(_):                                       # (between frames: both eyes are done)
+        if head.textures:
+            kept["left"] = picture(head.textures[0].id, 320, 320)[:, :, :3].astype(int)
+    s.before = before
+    play(view, steps(), draw)
+
+
+def wait(seconds):
+    """Frames, for so long (by the clock: what glides does so by the time a frame took)."""
+    t = time.perf_counter()
+    while time.perf_counter() - t < seconds:
+        yield
+
+
+def test_crouching():
+    """Standing up: down is down, for the game's rules too; the stick has nothing to do with it."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam, game = afoot_game(view, s)
+    sees = {}
+
+    def draw(f):
+        game.draw(f)
+        sees["eye"] = np.linalg.inv(cam.view_matrix())[:3, 3]
+
+    def steps():
+        for _ in range(4):
+            yield
+        check("up", posture.low(view) == 0 and not posture.crouched(view) and posture.quiet(view) == 1.0)
+        floor = s.floor
+        head.head = vr.Pose((0.1, -0.5, -0.2))
+        head.stick[0] = (0.0, 1.0)
+        yield
+        yield
+        check("crouched", abs(posture.low(view) - 0.5) < 1e-3 and posture.crouched(view) and posture.quiet(view) < 1)
+        check("the head's there", near(posture.head(view), (0.1, -0.5, -0.2)), posture.head(view))
+        check("and the view", near(sees["eye"], (0.1, 1.1, 3.8), 1e-3), sees["eye"])
+        check("it walks slowly", abs(s._pad().axes["ly"] + 0.5) < 0.01, s._pad().axes)
+        head.stick[0] = (0.0, 0.0)
+        head.stick[1] = (0.0, -1.0)
+        for _ in range(12):
+            yield
+        check("the stick doesn't matter", abs(posture.low(view) - 0.5) < 1e-3 and s.floor == floor)
+        head.head = vr.Pose((0.0, -0.25, 0.0))
+        yield
+        check("not all the way up", posture.crouched(view))
+        head.head = vr.Pose((0.0, -0.1, 0.0))
+        yield
+        check("up again", not posture.crouched(view))
+        t = time.perf_counter()
+        while time.perf_counter() - t < 0.6:
+            posture.hold(view, 0.9)
+            yield
+        check("a low roof", near(s.head.p[1], -0.9, 0.01) and abs(posture.low(view) - 0.9) < 0.01, s.head.p)
+        yield from wait(0.6)
+        check("and out from under it", near(s.head.p[1], -0.1, 0.01), s.head.p)
+        s.posture.measure()
+        yield from wait(0.8)
+        check("that's how high I am", near(s.head.p[1], 0.0, 1e-3) and posture.low(view) == 0.0, s.head.p)
+
+    play(view, steps(), draw)
+
+
+def test_seated():
+    """From a chair: the eyes are as high as a standing player's; the stick crouches, till it's pulled again."""
+    view = window()
+    vr.settings()["seated"] = True
+    try:
+        s, head = pretend(view, samples=1)
+        head.head = vr.Pose((0.0, -0.4, 0.0))
+        cam, game = afoot_game(view, s)
+
+        def pull(y):
+            head.stick[1] = (0.0, y)
+            yield
+            head.stick[1] = (0.0, 0.0)
+            yield from wait(0.5)
+
+        def steps():
+            yield from wait(1.0)
+            hand = s.hands[1].grip.p[1]
+            check("a standing player's height", near(s.head.p[1], 0.0, 1e-3), s.head.p)
+            check("the floor and the hands with it", near(s.floor, -0.85, 1e-3) and near(hand, 0.05, 1e-3),
+                  (s.floor, hand))
+            check("a chair is no crouch", posture.low(view) == 0.0)
+            head.head = vr.Pose((0.2, -0.75, 0.0))
+            yield
+            yield
+            check("nor is leaning down", posture.low(view) == 0.0 and near(s.head.p[1], -0.35, 0.01), s.head.p)
+            head.head = vr.Pose((0.0, -0.4, 0.0))
+            yield
+            yield from pull(-1.0)
+            check("down", posture.crouched(view) and near(s.head.p[1], -posture.CROUCH, 0.01), s.head.p)
+            check("the hands too, and that's no blow", near(s.hands[1].grip.p[1], hand - posture.CROUCH, 0.01) and
+                  np.linalg.norm(s.hands[1].speed) < 0.2, s.hands[1].grip.p)
+            for _ in range(20):
+                yield
+            check("it stays", posture.crouched(view))
+            yield from pull(-1.0)
+            check("again, and up", not posture.crouched(view) and near(s.head.p[1], 0.0, 0.01), s.head.p)
+            yield from pull(-1.0)
+            yield from pull(1.0)
+            check("or push it up", not posture.crouched(view))
+            head.stick[1] = (0.9, -0.5)
+            for _ in range(4):
+                yield
+            check("turning isn't crouching", not s.posture.down)
+            head.stick[1] = (0.0, 0.0)
+            yield from pull(-1.0)
+            cam.rides = True                             # (into a cockpit)
+            yield from wait(0.6)
+            check("nobody crouches at the wheel", posture.low(view) == 0.0 and near(s.head.p[1], 0.0, 0.01), s.head.p)
+            vr.settings()["seated"] = False
+            head.head = vr.Pose()
+            yield from wait(0.5)
+            check("standing up again", near(s.head.p[1], 0.0, 1e-3) and near(s.floor, -1.25), (s.head.p, s.floor))
+
+        play(view, steps(), game.draw)
+    finally:
+        vr.settings().pop("seated", None)
+
+
+def test_head_in_a_wall():
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam, game = afoot_game(view, s)
+    world = physics.World(view=view)
+    world.fixed(physics.Box((0.5, 3.0, 2.0)), (0.8, 1.5, 4.0))
+
+    def lean(x):
+        head.head = vr.Pose((x, -0.1, 0.0))
+        t = time.perf_counter()
+        while time.perf_counter() - t < 0.7:
+            s.posture.walls(world, cam.position, s.world.origin[:3, :3], physics.THINGS)
+            yield
+
+    def steps():
+        for _ in range(3):
+            yield
+        yield from lean(0.3)
+        check("beside it", s.posture.dark < 0.01, s.posture.dark)
+        yield from lean(0.5)
+        check("close to it", 0.2 < s.posture.dark < 0.7, s.posture.dark)
+        light = picture(head.textures[1].id, 320, 320)[..., :3].max()
+        yield from lean(0.8)
+        dark = picture(head.textures[1].id, 320, 320)[40:-40, 40:-40, :3]
+        check("in it, it's dark", s.posture.dark > 0.98 and light > 60 and np.median(dark) < 6,
+              (s.posture.dark, light, np.median(dark)))
+        yield from wait(0.6)
+        check("and it's over when nobody says so", s.posture.dark < 0.02, s.posture.dark)
+
+    play(view, steps(), game.draw)
+    world.close()
 
 
 def test_kinds_of_camera():
@@ -2002,55 +2208,6 @@ def test_quads_turn_right():
     end = a["pos"][a["pos"][:, 2].argmax()]
     check("the finger's where a touch is", near(end[:2], controls.TIP[:2], 0.012) and
           math.isclose(end[2], controls.TIP[2], abs_tol=0.012), end)
-
-
-def test_skies_in_a_cockpit():
-    """What's painted over the whole picture by the way each pixel looks (a sky, a planet) is where things that are
-    really there are, in both eyes, whichever way the head's turned in its seat."""
-    view = window()
-    s, head = pretend(view, samples=1)
-    cam = scene.Camera((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), near=0.1, far=5000)
-    cam.kind, kit, way = "riding", [], np.array([-0.35, 0.12, -1.0])
-    way /= np.linalg.norm(way)
-
-    def draw(f):
-        if not kit:
-            kit.extend((scene.Mesh.sphere(1.0), scene.Mesh([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)]), scene.Shader(
-                "#version 300 es\nlayout(location = 0) in vec3 position; uniform mat4 back; out vec3 v_way;"
-                "void main() { vec4 p = back * vec4(position.xy, 1.0, 1.0); v_way = p.xyz / p.w;"
-                "gl_Position = vec4(position.xy, 1.0, 1.0); }",
-                "#version 300 es\nprecision highp float; in vec3 v_way; uniform vec3 way; out vec4 frag;"
-                "void main() { frag = vec4(0.0, 0.0, dot(normalize(v_way), way) > 0.9995 ? 1.0 : 0.0, 1.0); }")))
-        ball, whole, sky = kit
-        V, P = cam.view_matrix().astype(float), cam.projection_matrix(f.aspect).astype(float)
-        P[2, 2:] = -10.5 / 9.5, -10.0 / 9.5              # (from 0.5 to 10 m: not the camera's own)
-        scene.clear((0, 0, 0, 1))
-        sky.use()
-        sky.set("back", np.linalg.inv(P @ V).astype(np.float32))
-        sky.set("way", tuple(way))
-        gl.gles.glDisable(gl.gles.GL_DEPTH_TEST)
-        whole.draw()
-        gl.gles.glEnable(gl.gles.GL_DEPTH_TEST)
-        scene.draw(ball, cam, f, model=scene.translate(*(way * 2000)) @ scene.scale(30), color=(1, 0, 0), lit=False)
-
-    def steps():
-        for yaw, tilt in ((0, 0), (25, 0), (-20, 10), (35, -12)):
-            head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=yaw, tilt=tilt))
-            for _ in range(4):
-                yield
-            for e in (0, 1):
-                img = picture(head.textures[e].id, 320, 320)[:, :, :3].astype(int) if e else kept["left"]
-                blue, red = (np.argwhere(2 * img[:, :, k] - img.sum(2) > 128) for k in (2, 0))   # (no hands)
-                off = np.abs(blue.mean(0) - red.mean(0)).max() if len(blue) and len(red) else None
-                check(f"at {yaw}, {tilt} the sky's where it should be for eye {e}", off is not None and off < 1.5, off)
-
-    kept = {}
-
-    def before(_):                                       # (between frames: both eyes are done)
-        if head.textures:
-            kept["left"] = picture(head.textures[0].id, 320, 320)[:, :, :3].astype(int)
-    s.before = before
-    play(view, steps(), draw)
 
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]

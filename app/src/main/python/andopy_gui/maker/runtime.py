@@ -141,6 +141,7 @@ class Player:
         self.warmth, self.chill_t, self.chill_warned = 100.0, 0.0, False   # maker.climate's exposure
         self.vel = np.zeros(3, dtype=np.float32)                            # sliding on ice
         self.lift = 0.0                                                     # how far off the floor, in a jump
+        self.head, self.quiet = np.zeros(3, dtype=np.float32), 1.0          # in a headset: andopy_gui.posture
 
     def hurt(self, amount, by=None):
         if not self.alive or self.game.state != "play":
@@ -776,7 +777,11 @@ class Game(awards.Host):
         return best
 
     def sees(self, a, b):
-        return self.level.clear_line(a.pos, b.pos) or a.distance(b) < 3.0
+        if self.level.clear_line(a.pos, b.pos) or a.distance(b) < 3.0:
+            return True
+        lean = getattr(b, "head", None)                  # (somebody who looks round a corner can be seen there)
+        return lean is not None and math.hypot(lean[0], lean[2]) > 0.15 and \
+            self.level.clear_line(a.pos, b.pos + lean * _np((1, 0, 1)))
 
     def shoot(self, shooter, target):
         """Commander mode: a shot from shooter at target (hits after a moment)."""
@@ -1109,7 +1114,7 @@ class Game(awards.Host):
             yaw, pitch = math.radians(self.player.yaw), math.radians(self.player.pitch)
             aim = _np((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)))
             right = _np((-math.cos(yaw), 0, math.sin(yaw)))
-            self.bolts.append({"pos": self.player.pos + _np((0, 1.45, 0)) + right * 0.15 + aim * 0.9,
+            self.bolts.append({"pos": self.player.pos + _np((0, 1.45, 0)) + self.player.head + right * 0.15 + aim * 0.9,
                                "vel": aim * 18.0, "life": 2.0, "damage": dmg})
             self.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
             self.rumble("tap")

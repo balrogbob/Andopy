@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch, wayback
+from andopy_gui import awards, controls, hud, imgui, posture, procgen, rumble, scene, talk, touch, wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
@@ -48,7 +48,7 @@ BUTTONS = {
     "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81),
     "l": (0.74, 0.38, 0.87, 0.56), "m": (0.55, 0.0, 0.68, 0.23)
 }
-LOW, TOP = 0.09, (0.12, 0.10)                            # and how far in from the left what's in its corners is, of 1
+LOW, TOP = 0.09, (0.12, 0.10)                            # and how far in from the sides what's in corners is, of 1
                                                          # (a lens blurs what's far out): the low one; the top one, and
                                                          # how far down that is
 LINE = 0.68                                              # in a headset: how far down what a key would do is, of 1
@@ -990,6 +990,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.hear(dt, self.state == "play" and self.sc is not None)
         self.stuff.step(dt)
         self.climb.step(dt)
+        self.climb.hold_yourself()
         self.pic.step(self, dt)
 
     def bind(self):
@@ -1824,7 +1825,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.steps += dt * speed / (1.5 if speed < 4 else 2.3)
         if self.steps > 1.0:
             self.steps -= 1.0
-            self.sound(name, 0.16, random.uniform(0.9, 1.1))
+            self.sound(name, 0.16 * posture.quiet(self.gl), random.uniform(0.9, 1.1))
 
     def _near_ground(self):
         """The land under you is made as you come down to it."""
@@ -2404,6 +2405,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """Where what's in the picture's lower left corner begins."""
         return self.shape[0] * 0.38 if self.ctl.touch else 16 * k + (self.shape[0] * LOW if self.helm.stage else 0.0)
 
+    def right(self, k):
+        """The same in the lower right corner: where it ends."""
+        return self.shape[0] - 16 * k - (self.shape[0] * LOW if self.helm.stage is not None else 0.0)
+
+    def over(self, k):
+        """(from the left, from the top): where what's in the upper right corner ends, and where it begins."""
+        w, h = self.shape
+        return (w - 16 * k - w * TOP[0], h * TOP[1]) if self.helm.stage is not None else (w - 16 * k, 0.0)
+
     def top(self, k):
         """(from the left, from the top): what's in the upper left corner begins there."""
         w, h = self.shape
@@ -2478,7 +2488,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             hud.text(dl, (left, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
             y += 17 * k
         if self.msg_t > 0:
-            high = 0.27 if self.helm.stage is None else 0.15
+            high = 0.27 if self.helm.stage is None else 0.05  # (over what's in the corners)
             hud.text(dl, (w / 2, h * high), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
         if self.line and self.line[1]:
             who, text, t = self.line
@@ -2559,7 +2569,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             y += gap
         c = self.u.ship
         room = c.room
-        x1 = w - 16 * k
+        x1 = self.right(k)
         speed = s.stride or size(s.vel)
         lines = [(f"{far_words(speed)}/s", 22 * k, WHITE)]
         if sc.space.wall:
@@ -2793,7 +2803,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def _hud_body(self, dl, f, k):
         """How you are yourself, and what's in your hands."""
-        w, h, L = f.width, f.height, self.land
+        h, L = f.height, self.land
         g = L.f
         y = h - 92 * k if not self.ctl.touch else 6 * k
         x = self.low(k)
@@ -2811,7 +2821,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             f"{O.PIECES[self.building][0]}:  " + "  ".join(f"{self.u.you.pack.get(i, 0)}/{n} {O.ITEMS[i][0].lower()}"
                                                           for i, n in O.PIECES[self.building][1].items())
         tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
-        right, yy = w - 16 * k, h - 40 * k
+        right, yy = self.right(k), h - 40 * k
         if self.ctl.touch:  # (clear of the buttons)
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)
@@ -2820,10 +2830,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         w, h, L = f.width, f.height, self.land
         self._hud_support(dl, f, k)
         self._hud_city(dl, f, k)
-        right, yy = w - 16 * k, h - 40 * k
+        right, yy = self.right(k), h - 40 * k
         if L.mech is not None:
             self._hud_mech(dl, f, k)
-            right, yy = w - 16 * k, 14 * k
+            right, yy = self.over(k)
+            yy += 14 * k
         else:
             self._hud_body(dl, f, k)
         if self.ctl.touch:  # (clear of the buttons)
@@ -2891,7 +2902,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             d = self.deck
             r = next((r for r in d.inn.rooms if r.x0 <= d.at[0] <= r.x1 and r.z0 <= d.at[1] <= r.z1), None)
             if r is not None:
-                hud.text(dl, (w - 110 * k, h - 24 * k), DIM, r.name.capitalize(), 13 * k)
+                hud.text(dl, (self.right(k) - 94 * k, h - 24 * k), DIM, r.name.capitalize(), 13 * k)
             return
         jobs = {
             "goods": "goods", "missions": "work", "ships": "ships and fittings", "crafting": "the bench",

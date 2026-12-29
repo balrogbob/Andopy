@@ -36,7 +36,7 @@ __all__ = ["World", "wide"]
 
 FOV = 43.0                                               # the glasses': degrees from top to bottom, if the player
                                                          # hasn't said (vr.settings' "glasses"): lenses blur farther out
-LOW, AWAY = 0.22, 2.0                                    # how far below the middle they are, in their own heights; and
+LOW, AWAY = 0.16, 2.0                                    # how far below the middle they are, in their own heights; and
                                                          # how far off
 WIDE = 118.0                                             # what may be in view of either eye, if that isn't known
 SEES = 1.2, 1.0                                          # how much of the view marks may be in, each way from the

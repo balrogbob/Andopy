@@ -524,7 +524,7 @@ class Starter:
                 hud.text(dl, (left + 15 * k, y), GOLD if r is me else WHITE, words, 12.5 * k)
                 y += 17 * k
         # how fast, and what's left
-        right = w - 16 * k
+        right = self.right(k)
         if self.ctl.touch:
             right = self.btn["h"].rect()[0] - 10 * k
         yy = h - 60 * k if not self.ctl.touch else 100 * k
@@ -533,7 +533,8 @@ class Starter:
         hud.text(dl, (right - tw, yy), WHITE, text, 26 * k)
         if c.track is None:
             self.bar(dl, right - 190 * k, yy + 34 * k, 138 * k, me.energy, GOLD if me.boosting else BLUE, "Boost", k)
-        self._race_chart(dl, race, (w - 150 * k, 14 * k), 134 * k, k)
+        end, down = self.over(k)
+        self._race_chart(dl, race, (end - 134 * k, down + 14 * k), 134 * k, k)
         if heat.time < 0.8:
             for i in range(4):
                 on = i < heat.light and heat.time < 0

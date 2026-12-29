@@ -244,6 +244,34 @@ class Climbs:
             return
         L.hung = tuple(self._out(at)), tuple(F @ c.v), c.on
 
+    def hold_yourself(self):
+        """Tells the rules how low you are, how far you lean, and what's between you and a shot."""
+        g, s = self.game, self._stage
+        d, L = g.deck, g.land
+        on = s is not None and s.posture.afoot
+        lean, low = s.world.origin[:3, :3] @ s.head.p if on else None, s.posture.low if on else 0.0
+        if d is not None:
+            w = g.stuff.world if on and g.stuff.deck is d else None
+            by = s.world.ground.T @ lean if on else (0.0, 0.0, 0.0)
+            d.low, d.lean = low, (float(by[0]), float(by[2]))
+            d.cover = None if w is None else lambda a, b: _between(w, a, b)
+        if L is not None and g.mode == "foot":
+            on = on and L.mech is None and not L.riding and g.pic.on is not None
+            L.low, L.lean, L.cover = low if on else 0.0, (0.0, 0.0, 0.0), None
+            if on:
+                by = self.pic_turn().T @ lean
+                up = np.asarray(L.up, float)
+                L.lean = tuple(map(float, by - up * (by @ up)))
+                if self.land is not None and self.land[0] is L and s.posture.crouched:
+                    self._fill()                         # (boulders to be behind)
+                    L.cover = self._stopped
+
+    def _stopped(self, a, b):
+        if self.world is None or self.land is None:
+            return None
+        got = _between(self.world, self._in(a), self._in(b))
+        return None if got is None else tuple(map(float, self._out(got)))
+
     def step(self, dt):
         """Each frame, once you've moved: where the hands are, on a planet."""
         g = self.game
@@ -272,6 +300,16 @@ class Climbs:
             self.land[0].hung = None
         self.world = self.land = self.at = None
         self.mesh = [None, None]
+
+
+def _between(world, a, b):
+    """Where something that doesn't move is, on a shot's way from a to b (a World's own axes), or None."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    far = float(np.linalg.norm(b - a))
+    if far < 1.0:
+        return None
+    got = world.ray(a, (b - a) / far, far - 0.3, physics.THINGS)
+    return tuple(map(float, got[2])) if got is not None and got[0].kind != physics.FREE else None
 
 
 def _axes(up):

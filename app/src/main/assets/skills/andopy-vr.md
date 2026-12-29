@@ -158,6 +158,22 @@ when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, li
 
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
 
+## Crouching and leaning: `andopy_gui.posture`
+The view goes down and round corners by itself, and `afoot.Feet` is as low as the player. Leave the camera and the
+player's place where they are, for somebody standing up; what's left is your rules:
+```python
+from andopy_gui import posture
+eye = pos + (0, EYE, 0) + posture.head(view)     # where they really look from: for what sees them, and for their shots
+if dist < 12 * posture.quiet(view) and clear(foe, eye):  # half as far while they crouch
+    notice()
+tall = 1.8 - posture.low(view)                   # what can hit them, and what they fit under
+if roof_too_low:
+    posture.hold(view, 0.8)                      # each frame there's no room to stand: at least so far down (metres)
+```
+All of it is 0 (`quiet`: 1) without a headset, in a cockpit and seen from outside, so the same code does for a flat
+screen. A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches
+by pulling the right stick down: don't use that stick's up and down for something else in first person.
+
 ## Holsters and a belt: `andopy_gui.belt`
 
 ```python

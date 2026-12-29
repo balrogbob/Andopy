@@ -18,7 +18,7 @@ import random
 import numpy as np
 from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui import hud as hudkit
-from andopy_gui import wayback
+from andopy_gui import posture, wayback
 import andopy_texel as tx
 from procibattle import adaptive, shields
 from procibattle import dungeon as layouts
@@ -332,7 +332,7 @@ def step(dt):
         s["step_t"] += dt * speed
         if s["step_t"] > 2.2:  # a footstep every couple of metres
             s["step_t"] = 0.0
-            procgen.play("footstep_stone", 0.35, random.uniform(0.9, 1.1))
+            procgen.play("footstep_stone", 0.35 * posture.quiet(view), random.uniform(0.9, 1.1))
     s["moving"] = speed > 0
     here = cell_of(s["pos"])
     for x in range(here[0] - 3, here[0] + 4):
@@ -351,7 +351,8 @@ def step(dt):
     if (fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped)) and s["cool"] <= 0:
         pitch = math.radians(s["pitch"])
         aim = np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
-        s["bolts"].append({"pos": s["pos"] + (0, EYE + feet.lift - 0.15, 0) + right * 0.15 + aim * 0.9,
+        s["bolts"].append({"pos": s["pos"] + (0, EYE + feet.lift - 0.15, 0) + posture.head(view) + right * 0.15 +
+                           aim * 0.9,
                            "vel": aim * 18.0,
                            "life": 2.0})
         s["cool"] = 0.45
@@ -414,7 +415,8 @@ def step(dt):
             continue
         to = s["pos"] - foe["pos"]
         dist = float(np.hypot(to[0], to[2]))
-        if foe["state"] == "idle" and dist < 12 and line_of_sight(foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0)):
+        if foe["state"] == "idle" and dist < 12 * posture.quiet(view) and line_of_sight(
+                foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0) + posture.head(view)):
             foe["state"] = "chase"
             voice(foe, "alert")
         steps.step(id(foe), foe["pos"], "footstep_stone")

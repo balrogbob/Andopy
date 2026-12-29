@@ -31,7 +31,7 @@ import random
 
 import numpy as np
 from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
-from andopy_gui import ears, wayback
+from andopy_gui import ears, posture, wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -629,7 +629,7 @@ def attack():
     if not (w["effect"] == "endless" and random.random() < 1 / 3):
         run["ammo"] -= 1
     up = np.cross(right, aim)
-    start = s["pos"] + (0, EYE + feet.lift - 0.15, 0) + right * 0.15 + aim * 0.9
+    start = s["pos"] + (0, EYE + feet.lift - 0.15, 0) + posture.head(view) + right * 0.15 + aim * 0.9
     speed = max(8.0, st["speed"])
     colour = tuple(c / 255 for c in (w["element_colour"] or (255, 225, 150)))
     for k in range(st["pellets"] * (3 if w["effect"] == "split" else 1)):
@@ -799,7 +799,7 @@ def step(dt):
         s["step_t"] += dt * speed
         if s["step_t"] > 2.2:
             s["step_t"] = 0.0
-            procgen.play("footstep_stone", 0.35, random.uniform(0.9, 1.1))
+            procgen.play("footstep_stone", 0.35 * posture.quiet(view), random.uniform(0.9, 1.1))
     s["moving"] = speed > 0
     here = cell_of(s["pos"])
     for x in range(here[0] - 3, here[0] + 4):
@@ -919,7 +919,8 @@ def foes_step(dt):
         foe["slow"] = max(0.0, foe["slow"] - dt)
         to = s["pos"] - foe["pos"]
         dist = float(np.hypot(to[0], to[2]))
-        if foe["state"] == "idle" and dist < 12 and line_of_sight(foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0)):
+        if foe["state"] == "idle" and dist < 12 * posture.quiet(view) and line_of_sight(
+                foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0) + posture.head(view)):
             foe["state"] = "chase"
             voice(foe, "alert")
         steps.step(id(foe), foe["pos"], "footstep_stone", foe["scale"])

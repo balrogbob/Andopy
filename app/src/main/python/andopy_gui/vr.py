@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, ears, gamepad, rumble, stereo
+from andopy_gui import _platform, ears, gamepad, posture, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -557,11 +557,12 @@ void main() {
 _EDGES_FS = """#version 300 es
 precision highp float;
 uniform float wide;                                      // how far from straight ahead it's clear (a tangent)
+uniform float all;                                       // how dark it is everywhere
 in vec3 way;
 out vec4 frag;
 void main() {
     float t = way.z < 0.0 ? length(way.xy) / -way.z : 9.0;
-    frag = vec4(0.0, 0.0, 0.0, smoothstep(wide, wide * 1.45, t));
+    frag = vec4(0.0, 0.0, 0.0, max(all, smoothstep(wide, wide * 1.45, t)));
 }
 """
 _SOLID_VS = """#version 300 es
@@ -648,6 +649,7 @@ class Stage:
         self.glasses = Panel(at=place((0.0, 0.0, -2.0)), head=True, over=True)       # a game's HUD, in its world
         self.marks = Panel(head=True, over=True, touch=False)        # what's marked out there: all across the view
         self.world = stereo.World(self)
+        self.posture = posture._now[0] = posture.Posture(self)   # crouching and leaning, and playing from a chair
         self.world.want = settings()["inside"]
         self._menu, self._start, self._now = (None, False), -9.0, 0.0      # (see _chord)
         self.pad = True                                  # whether the hands are a gamepad too
@@ -731,8 +733,9 @@ class Stage:
         self._now, self.took = now, dt
         if self.strip != self._strip:
             self.resize(*self.size)
-        self._t, self.time, self.period, self.floor = now, c.time, c.period or 1 / 72, c.floor or self.floor
+        self._t, self.time, self.period, self._floor = now, c.time, c.period or 1 / 72, c.floor or self._floor
         self.frames += 1
+        self._lower(c, self.posture.step(c, dt))
         if c.draw:
             if self.sharpness is not None:
                 self.sharp = self.sharpness.frame(dt, self.period)
@@ -821,6 +824,19 @@ class Stage:
             return None
         self._picture[2] = played + 90.0
         return path
+
+    def _lower(self, c, by):
+        """Everything the headset says, so much further down: the game's eye is where the player's are to be."""
+        if by:
+            for seven in (c.head, *c.eye, *(p for h in c.hand for p in (h.grip, h.aim))):
+                seven[1] -= by
+        self.floor = self._floor - by
+        more, self._by = by - self._by, by
+        for h in self.hands:                             # (that's no blow)
+            h.grip.p[1] -= more
+            h.aim.p[1] -= more
+
+    _by, _floor = 0.0, -1.25
 
     def _place_big(self):
         """The screen for a game's menus while its world's all round: where the player looks when they come up."""
@@ -980,7 +996,7 @@ class Stage:
             self.world.stick(axes.get("rx", 0.0))        # (the head looks up and down)
             axes["rx"] = axes["ry"] = 0.0
             x, y = self.world.walk(axes.get("lx", 0.0), -axes.get("ly", 0.0))
-            axes["lx"], axes["ly"] = x, -y
+            axes["lx"], axes["ly"] = x * self.posture.pace, -y * self.posture.pace
             going = min(1.0, max(math.hypot(x, y) * 1.2 - 0.2, 1.3 * abs(self.world._sweep)))
         going = going if settings().get("edges") else 0.0
         self._going += (going - self._going) * min(1.0, (9.0 if going > self._going else 4.0) * self.period)
@@ -1244,12 +1260,15 @@ class Stage:
         self._whole.draw()
 
     def _edges(self, eye):
-        """Darkens what's far aside while a stick moves or turns the player, if they like it so (likes())."""
-        if self._going < 0.02:
+        """Darkens what's far aside while a stick moves or turns the player, if they like it so (likes()); and
+        everything, with the head in a wall."""
+        dark = self.posture.dark if self.world.on else 0.0
+        if self._going < 0.02 and dark < 0.02:
             return
         g, s = self._g, self._shaders["edges"].use()
         s.set("back", np.linalg.inv(eye.projection(0.1, 10.0)).astype(np.float32))
-        s.set("wide", 1.5 - 0.95 * self._going)
+        s.set("wide", 1.5 - 0.95 * self._going if self._going >= 0.02 else 1e3)
+        s.set("all", float(dark))
         g.glDisable(g.GL_DEPTH_TEST)
         g.glDisable(g.GL_CULL_FACE)
         g.glEnable(g.GL_BLEND)
@@ -1488,6 +1507,7 @@ def likes():
     """What the player likes, to choose, in an ImGui window: a game's options may have it too."""
     from andopy_gui import imgui
     now = settings()
+    posture.options()
     steps = bool(now.get("steps"))
     imgui.text("The right stick turns you")
     for name, on in (("smoothly", False), ("by steps", True)):

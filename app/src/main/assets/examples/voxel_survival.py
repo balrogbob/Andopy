@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, posture, procgen, rumble, saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -454,6 +454,27 @@ def eye():
     return game["pos"] + np.array([0, EYE, 0], np.float32)
 
 
+def sights():
+    """Where the player looks from: their eye, or in a headset their own head, down low or round a corner."""
+    return eye() + posture.head(view).astype(np.float32)
+
+
+def height():
+    """How tall the player stands: under a block, if they've crouched low enough, till there's room to get up."""
+    s, w = game, game["world"]
+    low = posture.low(view)
+    tall = 0.95 if low > 0.55 else HEIGHT - low
+    x, y, z = (float(c) for c in s["pos"])
+    if tall > s.get("tall", HEIGHT) and w.box_solid((x - HALF, y + 0.05, z - HALF), (x + HALF, y + tall, z + HALF)):
+        tall = s["tall"]
+    if tall < 1.0:
+        roof = w.box_solid((x - HALF, y + 0.05, z - HALF), (x + HALF, y + HEIGHT, z + HALF))
+        if roof:
+            posture.hold(view, EYE - 0.8)
+    s["tall"] = tall
+    return tall
+
+
 def facing():
     yaw, pitch = math.radians(game["yaw"]), math.radians(game["pitch"])
     return np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)], np.float32)
@@ -473,7 +494,7 @@ def ray_box(o, d, lo, hi):
 
 def aimed_mob():
     """The mob you're looking at within reach, and how far."""
-    o, d = eye(), facing()
+    o, d = sights(), facing()
     best = None
     for m in game["mobs"]:
         if m["state"] == "die":
@@ -580,7 +601,7 @@ def physics(dt):
         s["pos"], s["vel"], s["ground"], s["top"] = np.asarray(at, s["pos"].dtype), np.zeros(3), True, float(at[1])
         v = s["vel"]
     was_ground = s["ground"]
-    pos, hits = w.move(s["pos"], v * dt, HALF, HEIGHT)
+    pos, hits = w.move(s["pos"], v * dt, HALF, height())
     moved = float(np.hypot(pos[0] - s["pos"][0], pos[2] - s["pos"][2]))
     s["pos"] = pos
     s["ground"] = "ground" in hits
@@ -603,7 +624,7 @@ def physics(dt):
         s["step_t"] += moved
         if s["step_t"] > 2.0:
             s["step_t"] = 0
-            sound("footstep_stone", 0.25, 1.2)
+            sound("footstep_stone", 0.25 * posture.quiet(view), 1.2)
     # hunger, health, breath, burning
     s["tired"] += dt * 0.025 + moved * 0.012
     while s["tired"] >= 1.0:
@@ -619,7 +640,7 @@ def physics(dt):
         if s["starve_t"] > 4.0:
             s["starve_t"] = 0
             hurt(1, "You starved.")
-    head = w.block(*(int(math.floor(c)) for c in eye()))
+    head = w.block(*(int(math.floor(c)) for c in sights()))
     if head.fluid == "water":
         s["air"] -= dt
         if s["air"] < 0:
@@ -648,7 +669,7 @@ def act(dt):
             s["sel"] = k
     if ctl.wheel and not feet.held:                       # the wheel steps through the hotbar
         s["sel"] = (s["sel"] - int(math.copysign(1, ctl.wheel))) % HOTBAR
-    o, d = eye(), facing()
+    o, d = sights(), facing()
     hit = w.raycast(o, d, REACH)
     s["target"] = hit
     mob = aimed_mob()
@@ -759,7 +780,7 @@ def use(hit, mob):
         say(f"You eat the {ITEMS[name]['label']}.", 2)
         return
     if name == "pail":
-        wet = w.raycast(eye(), facing(), REACH, fluids=True)
+        wet = w.raycast(sights(), facing(), REACH, fluids=True)
         if wet and blocks[wet.id].fluid:
             if w.level(*wet.block) < 8:
                 say("Too shallow to fill a pail.", 2)
@@ -919,15 +940,17 @@ def mob_step(m, dt):
     want = np.zeros(3, np.float32)
     clip = "idle"
     alive = s["state"] == "play"
-    if dist < spec.get("shy", 0):
+    if dist < spec.get("shy", 0) * posture.quiet(view):
         m["flee"] = max(m["flee"], 1.5)
     if m["tame"]:
         want, clip = dog_wants(m, to, dist)
         dist = 1e9                                          # it may have just turned up beside you
-    elif (spec["kind"] == "hostile" or m["angry"] > 0) and alive and dist < 18:
+    elif (spec["kind"] == "hostile" or m["angry"] > 0) and alive and \
+            dist < 18 * (1.0 if m["state"] == "run" else posture.quiet(view)):
         if spec.get("ranged") and dist < 11:
-            if m["cool"] <= 0 and w.raycast(m["pos"] + (0, 1.5, 0), to + (0, 0.2, 0), dist) is None:
-                d = scene.normalize(to + np.array([0, EYE - 1.5 + dist * 0.06, 0], np.float32))
+            low = posture.low(view)
+            if m["cool"] <= 0 and w.raycast(m["pos"] + (0, 1.5, 0), to + (0, 0.2 - low, 0), dist) is None:
+                d = scene.normalize(to + np.array([0, EYE - 1.5 - low + dist * 0.06, 0], np.float32))
                 s["arrows"].append({"pos": m["pos"] + np.array([0, 1.5, 0], np.float32), "vel": d * 16, "t": 0.0})
                 m["cool"] = 2.0
                 sound("bow_shot", 0.5, at=m["pos"])
@@ -1020,7 +1043,8 @@ def arrows_step(dt):
         if a["t"] > 4 or w.block(*(int(math.floor(c)) for c in p)).solid:
             continue
         me = s["pos"]
-        if abs(p[0] - me[0]) < HALF + 0.1 and abs(p[2] - me[2]) < HALF + 0.1 and me[1] < p[1] < me[1] + HEIGHT:
+        if abs(p[0] - me[0]) < HALF + 0.1 and abs(p[2] - me[2]) < HALF + 0.1 and \
+                me[1] < p[1] < me[1] + HEIGHT - posture.low(view):
             hurt(2, "A skeleton shot you.")
             sound("arrow_hit", 0.6)
             continue
@@ -1262,7 +1286,7 @@ def hud(f):
     dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"] * 0.8))
-    if game["world"].block(*(int(math.floor(c)) for c in eye())).fluid == "water":
+    if game["world"].block(*(int(math.floor(c)) for c in sights())).fluid == "water":
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.1, 0.25, 0.6, 0.35))
     cx, cy = scene.middle(w, h)
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.8), 2)

@@ -78,6 +78,7 @@ class Climber:
         self.off, self.on, self.holds, self.took = False, True, [None, None], []
         self.p, self.v, self.slack, self.landed = np.zeros(3), np.zeros(3), np.zeros(3), 0.0
         self._past, self._since = [], 0.0
+        self.low = 0.0                                   # how far the player's crouching (andopy_gui.posture)
 
     at = property(lambda self: self.p + self.slack, doc="Where your feet would be, for your eyes to be where they are.")
     held = property(lambda self: any(h is not None for h in self.holds))
@@ -123,10 +124,11 @@ class Climber:
 
     def _room(self, p):
         """Whether somebody could stand there."""
-        for y, r in ((0.55, 0.12), (1.1, 0.16), (self.tall, 0.12)):
+        tall = self.tall - self.low
+        for y, r in ((min(0.55, tall), 0.12), (min(1.1, tall), 0.16), (tall, 0.12)):
             if any(b.kind != physics.FREE and far < r for b, far, _ in self.world.near(p + UP * y, r, physics.THINGS)):
                 return False
-        got = self.world.ray(p + UP * 0.35, UP, self.tall, physics.THINGS)
+        got = self.world.ray(p + UP * 0.35, UP, tall - min(0.2, self.low), physics.THINGS)
         return got is None or got[0].kind == physics.FREE
 
     def _clear(self, a, b, short=0.0):
@@ -156,6 +158,8 @@ class Climber:
             self.v = want
         turn = hands.stage.world.origin[:3, :3] if turn is None else np.asarray(turn, float)
         eye = self.at + UP * self.tall
+        self.low = min(hands.stage.posture.low, self.tall - 0.6)
+        hands.stage.posture.walls(self.world, eye, turn, physics.THINGS)
         reach = [turn @ s.hand.grip.p for s in hands.sides]
         had = self.held
         for i, s in enumerate(hands.sides):
@@ -257,12 +261,13 @@ class Climber:
             self.v += np.array([want[0] - self.v[0], 0.0, want[2] - self.v[2]]) * min(1.0, dt * 1.5) * \
                 (1.0 if want.any() else 0.0)
             self.v[1] = max(-40.0, self.v[1] - self.gravity * dt)
-        n = max(1, math.ceil(float(np.linalg.norm(self.v)) * dt / 0.1))
+        n, tall = max(1, math.ceil(float(np.linalg.norm(self.v)) * dt / 0.1)), self.tall - self.low
+        spots = tuple(min(y, tall - 0.1) for y in (0.62, 1.05, self.tall - 0.1))
         for _ in range(n):
             was, up = self.p.copy(), self.v[1] * dt / n
-            self.p = self._apart(self.p + self.v * (1, 0, 1) * dt / n, (0.62, 1.05, self.tall - 0.1), self.WIDE, True)
+            self.p = self._apart(self.p + self.v * (1, 0, 1) * dt / n, spots, self.WIDE, True)
             if up > 0:
-                got = self.world.ray(was + UP * self.tall, UP, up + 0.15, physics.THINGS)
+                got = self.world.ray(was + UP * tall, UP, up + 0.15, physics.THINGS)
                 if got is not None and got[0].kind != physics.FREE:
                     up, self.v[1] = max(0.0, got[1] - 0.15), 0.0
             low = self._ground(self.p)
