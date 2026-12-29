@@ -301,8 +301,9 @@ class TV:
     # ------------------------------------------------------------------ what's written on it
     def page(self, stage):
         """In a headset: the page on the screen, or the strip under it."""
-        if stage._strip < self.screen.area[2] - self.screen.area[0] or not stage.more:
-            return
+        if self.screen not in stage.more and self.bar not in stage.more or \
+                stage._strip < self.screen.area[2] - self.screen.area[0]:
+            return                                       # (just come in: there's no room for it till the next frame)
         if self.open and self.screen in stage.more:
             x, y, x1, y1 = self.screen.area
             self.window((x, y, x1 - x, y1 - y), 23.0 * self.scale)

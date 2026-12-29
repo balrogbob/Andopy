@@ -284,7 +284,7 @@ class Desk:
     def page(self, stage):
         """The app, on the part of the canvas that's the screen's."""
         w = stage.size[0]
-        if stage._strip < self.wide:
+        if self.screen not in stage.more or stage._strip < self.wide:
             return
         self.app.draw((w, 0, self.wide, self.high), 21.0 * self.high / TALL, "Stand up")
         if self.held is not None:                        # its arrow

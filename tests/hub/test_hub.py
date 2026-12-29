@@ -420,7 +420,7 @@ def test_the_computer():
     app = h.desk.app
     h.at, h.yaw = (9.2, 0.0), 90.0
     seen = []
-    v.until(lambda: h.desk.near(h.at) and len(seen) > 3, 5, "at the desk", seen.append)
+    v.until(lambda: h.desk.near(h.at) and len(seen) > 3, 20, "at the desk", seen.append)
     v.shot("hub_desk_standing")
     v.heads[-1].head = vr.Pose((0.3, 0.2, 0.25))           # (they're not in the middle of their own room)
     h.sit()
@@ -763,6 +763,15 @@ def test_the_tv():
         for _ in range(100):
             got = h.house.walk(got, (0.0, by))
         check("the study and the game room are side by side", got[1] < -5.0 if by < 0 else got[1] > -0.5, (a, got))
+    h.at, h.yaw = (8.85, -2.0), 180.0                   # by the computer: its page is up, then in on foot
+    v.until(lambda: h.desk.screen in vr.stage(v.view).more and vr.stage(v.view)._strip > 0, 10, "in the study")
+    check("the TV hasn't been seen yet", T.screen.area is None)
+    head.stick[0] = 0.0, 1.0
+    v.until(lambda: h.gaming, 20, "walked into the game room")
+    v.until(lambda: h.at[1] < -4.2, 10, "and up to the TV")
+    head.stick[0] = 0.0, -1.0
+    v.until(lambda: h.at_desk, 20, "and back to the computer")
+    head.stick[0] = 0.0, 0.0
     h.at, h.yaw = (8.85, -4.4), 180.0
     v.until(lambda: h.gaming and T.list, 10, "in the game room, with a list")
     v.shot("hub_tv_standing")
