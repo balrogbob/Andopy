@@ -240,6 +240,7 @@ class Renderer:
             stage.ask()         # (the way out of a headset)
         if stage is not None:
             stage.board.draw(stage)
+            stage.trial(self.io.delta_time)
         b.render()
         if scene.through is not None:                    # (in a headset: it's for the glasses, not the world)
             scene.through.flat(lib.aim_renderer_draw)

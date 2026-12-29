@@ -12,7 +12,7 @@
 #include "openxr/openxr_loader_negotiation.h"
 
 #define OUT __attribute__((visibility("default")))
-enum { CHAINS = 6, IMAGES = 3, PATHS = 200, ACTIONS = 16 };
+enum { CHAINS = 7, IMAGES = 3, PATHS = 200, ACTIONS = 16 };
 
 typedef struct { XrStructureType type; void* next; uint32_t image; } GlImage;
 static int g_no_pictures;
@@ -204,6 +204,10 @@ static XrResult XRAPI_CALL f_BeginFrame(XrSession s, const XrFrameBeginInfo* b) 
     g_begun = 1;
     return XR_SUCCESS;
 }
+static float g_panel[6];
+static int g_no_panel;
+OUT void fake_panel(float* out) { memcpy(out, g_panel, sizeof g_panel); }
+OUT void fake_no_panel(int on) { g_no_panel = on; }
 static int g_shown[2][2];
 OUT int fake_shown(int eye, int which) { return g_shown[eye][which]; }
 static XrResult XRAPI_CALL f_EndFrame(XrSession s, const XrFrameEndInfo* e) {
@@ -213,7 +217,22 @@ static XrResult XRAPI_CALL f_EndFrame(XrSession s, const XrFrameEndInfo* e) {
     g_begun = 0;
     NEED(e->displayTime == g_now, "a frame shown at another time than was said");
     g_layers = (int)e->layerCount;
+    memset(g_panel, 0, sizeof g_panel);
     for (uint32_t k = 0; k < e->layerCount; k++) {
+        const XrCompositionLayerQuad* flat = (const XrCompositionLayerQuad*)e->layers[k];
+        if (flat->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            if (g_no_panel) return XR_ERROR_LAYER_INVALID;
+            int c = (int)(uintptr_t)flat->subImage.swapchain - 100;
+            NEED(k == 0 && e->layerCount == 2, "a panel has to be behind the eyes' pictures");
+            NEED(e->layers[1]->layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT, "it can't be seen");
+            NEED(c >= 0 && c < g_chain_count && !g_chains[c].taken && g_chains[c].next, "a panel without a picture");
+            NEED(flat->subImage.imageRect.extent.width == g_chains[c].w && flat->space, "a panel's part, or space");
+            memcpy(g_panel, &flat->pose.position, 12);
+            g_panel[3] = flat->size.width;
+            g_panel[4] = flat->size.height;
+            g_panel[5] = (float)c;
+            continue;
+        }
         const XrCompositionLayerProjection* p = (const XrCompositionLayerProjection*)e->layers[k];
         TYPE(p, XR_TYPE_COMPOSITION_LAYER_PROJECTION);
         NEED(p->viewCount == 2 && p->space, "a layer needs both eyes and a space");

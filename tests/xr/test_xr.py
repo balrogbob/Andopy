@@ -181,6 +181,22 @@ def test_openxr():
         off = np.abs(whole[at] - part).max(-1) > 60
         check("the same view, in its lower left corner", off.mean() < 0.03, off.mean())
         s.sharp = 1.0
+        flat = (ctypes.c_float * 6)()
+        vr.settings()["layers"] = True
+        yield
+        yield
+        lib.fake_panel(flat)
+        check("the headset shows the big screen itself", lib.fake_layers() == 2 and near(flat[3:5], (3.2, 2.0)) and
+              near(flat[:3], s.big.at[:3, 3] + (0, s._by, 0)), list(flat))
+        img = picture(lib.fake_picture(int(flat[5])), *s.size)
+        check("with the game on it", near(img[400, 600], (230, 51, 26, 255), 2), img[400, 600])
+        img = picture(lib.fake_picture(1), 320, 352)
+        check("seen through the eyes'", (img[..., 3] == 0).sum() > 2000 and (img[..., 0] > 180).sum() == 0)
+        lib.fake_no_panel(1)
+        yield
+        yield
+        yield
+        check("a headset that won't is asked no more", lib.fake_layers() == 1 and not vr.settings()["layers"])
         lib.fake_render(0)
         yield
         yield
@@ -2057,6 +2073,88 @@ def test_blows_in_a_made_game():
         play(view, steps(), game.frame)
     finally:
         vr.stop(view)
+
+
+def test_a_panel_of_the_headsets():
+    """What the headset puts together from the panel it shows itself and the eyes' pictures is what was in those alone,
+    with the hands before it; and it's tried before it's kept."""
+    view = window()
+    vr.settings().update(inside=True, wrist="off", layers=False)
+    head = vr.Pretend(size=(800, 800))
+    s = vr.start(view, head, scale=1.6)
+    ui, pads, cam, cube = imgui.Renderer(view, ini=None), gamepad.layer(view), scene.Camera(), scene.Mesh.cube(1.0)
+    pads.playing = True
+    ground = vr.place((0, -1.5, -4)) @ np.diag([9.0, 0.2, 9.0, 1.0])
+
+    def draw(f):
+        cam.position, cam.target = np.zeros(3), np.array([0.0, 0.0, -1.0])
+        r = procgen.renderer()
+        r.begin(cam, f)
+        r.draw(cube, ground.astype(np.float32), None, (0.3, 0.5, 0.3, 1))
+        r.end()
+        ui.new_frame(f)
+        dl = imgui.get_foreground_draw_list()
+        dl.add_rect_filled((300, 500), (1000, 780), imgui.color_u32(0.8, 0.2, 0.1, 1))
+        dl.add_rect_filled((300, 100), (1000, 480), imgui.color_u32(0.0, 0.0, 0.0, 0.5))
+        dl.add_text((400, 200), imgui.color_u32(1, 1, 1, 1), "Words over the world")
+        ui.render()
+
+    def seen():
+        """What the player sees: the panel, behind the left eye's picture."""
+        eye = s.eyes[0]
+        mine = picture(head.textures[0].id, 800, 800)
+        if head.where is None:
+            return mine[..., :3], mine
+        at, wide, high = head.where
+        l, r, u, d = eye.tangents
+        x, y = np.meshgrid(l + (np.arange(800) + 0.5) / 800 * (r - l), u - (np.arange(800) + 0.5) / 800 * (u - d))
+        way = np.stack([x, y, -np.ones_like(x)], -1) @ eye.pose.R.T
+        o = at[:3, :3].T @ (eye.pose.p - at[:3, 3])
+        way = way @ at[:3, :3]
+        t = -o[2] / way[..., 2]
+        a, b = (o[0] + way[..., 0] * t) / wide + 0.5, 0.5 - (o[1] + way[..., 1] * t) / high
+        w, h = s.size
+        sheet = picture(head.sheet.id, w, h)
+        on = (a >= 0) & (a < 1) & (b >= 0) & (b < 1)
+        got = sheet[np.clip((b * h).astype(int), 0, h - 1), np.clip((a * w).astype(int), 0, w - 1), :3] * on[..., None]
+        return np.clip(mine[..., :3] + got * (1 - mine[..., 3:] / 255), 0, 255), mine
+
+    def steps():
+        head.grip[1] = head.aim[1] = vr.Pose((0.02, -0.28, -0.45), np.eye(3))
+        for _ in range(4):
+            yield
+        was, _ = seen()
+        vr._trial[0] = 9e9
+        s.trial = lambda dt: None
+        yield
+        yield
+        got, mine = seen()
+        off = np.abs(got - was).max(-1)
+        check("panel: it's the HUD", s.layer is s.glasses and head.where is not None)
+        check("panel: the same all told", np.mean(off > 24) < 0.012, (np.mean(off > 24), off.mean()))
+        hole = mine[..., 3] < 10
+        check("panel: only that shows through", hole.sum() > 40000 and mine[~hole][:, 3].min() >= 0 and
+              np.mean((mine[..., 3] > 10) & (mine[..., 3] < 250)) < 0.02, hole.sum())
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            Image.fromarray(np.concatenate([was, got, mine[..., :3], np.repeat(mine[..., 3:], 3, -1)], 1).astype(
+                np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], "panel.png"))
+        del s.trial
+        vr._trial[0] = 0.05
+        for _ in range(30):
+            yield
+        check("panel: given up if nobody says it's fine", s.layer is None and not vr.settings()["layers"])
+        head.panels = False
+        vr.settings()["layers"] = True
+        yield
+        yield
+        check("panel: a headset that can't", s.layer is None and not vr.settings()["layers"])
+
+    try:
+        play(view, steps(), draw)
+    finally:
+        vr._trial[0] = None
+        vr.settings().pop("layers", None)
 
 
 def test_the_keyboard():

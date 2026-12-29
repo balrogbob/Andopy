@@ -173,6 +173,12 @@ Nothing to do: while any Dear ImGui text field (`imgui.input_text`) is being wri
 the player (`andopy_gui.typist`, `stage.board`), and what's typed on it goes into the field. A world with a keyboard of
 its own calls `stage.board.rest()` each frame.
 
+### Sharp words
+
+If the player likes it so, the big panel (`stage.big`, `stage.menu` or `stage.glasses`, whichever is up) is shown by the
+headset itself: it goes behind the eyes' pictures, which have a hole there (alpha 0). So what you draw in an eye after
+the panels (`stage.after`) has to leave an alpha of 1 where it's solid.
+
 ### Swimming, and no weight at all
 
 Arms that pull through water carry the player, on top of what the stick does:

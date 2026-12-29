@@ -152,6 +152,7 @@ class _FrameC(ctypes.Structure):
                 ("hand", _HandC * 2)]
 
 
+PANEL = 6                                                # the pictures of the panel the headset shows itself
 BUTTON_BITS = {"first": 1, "second": 2, "stick": 4, "menu": 8}
 _lib = None
 
@@ -173,6 +174,8 @@ def _native():
                                 ("axr_part", None, [F]), ("axr_masks", ctypes.c_int, []),
                                 ("axr_mask", ctypes.c_int, [ctypes.c_int, ctypes.POINTER(F), ctypes.c_int]),
                                 ("axr_show", ctypes.c_int, [F, F]),
+                                ("axr_panel_start", ctypes.c_int, [ctypes.c_int, ctypes.c_int]),
+                                ("axr_panel", None, [ctypes.POINTER(F), F, F]),
                                 ("axr_buzz", None, [ctypes.c_int, F, F, F]),
                                 ("axr_controller", ctypes.c_char_p, [ctypes.c_int]), ("axr_close", None, [])):
             fn = getattr(lib, name)
@@ -290,6 +293,14 @@ class _OpenXR:
             n = 0
         return out[:n - n % 6].reshape(-1, 3, 2)
 
+    def panel_start(self, wide, high):
+        """Whether the headset shows a flat panel itself, of so many pixels: what's drawn into take(PANEL)."""
+        return not self.lib.axr_panel_start(wide, high)
+
+    def panel(self, at, wide, high):
+        """Where that is this frame, behind the eyes' pictures: a 4x4 matrix, and metres."""
+        self.lib.axr_panel((ctypes.c_float * 7)(*_seven(at[:3, 3], at[:3, :3])), wide, high)
+
     def show(self, near=0.1, far=100.0):
         self._fine(self.lib.axr_show(near, far))
 
@@ -318,6 +329,7 @@ class Pretend:
 
     pretend, runtime, name, srgb = True, "none", "Pretend headset", False
     script = None                                        # for every one: vr.Pretend.script = staticmethod(func)
+    panels, sheet, where = True, None, None              # whether it shows a panel itself; that, and where it is
     masks, hidden = 1, None                              # hidden: what the lenses hide, two of what mask() gives
 
     def __init__(self, size=(960, 960), **_):
@@ -352,7 +364,18 @@ class Pretend:
     def mask(self, which):
         return np.zeros((0, 3, 2), np.float32) if self.hidden is None else np.asarray(self.hidden[which], np.float32)
 
+    def panel_start(self, wide, high):
+        if self.sheet is None or (self.sheet.width, self.sheet.height) != (wide, high):
+            from andopy_gui import scene
+            self.sheet = scene.Texture(width=wide, height=high, repeat=False)
+        return self.panels
+
+    def panel(self, at, wide, high):
+        self.where = np.array(at), wide, high
+
     def take(self, which):
+        if which == PANEL:
+            return self.sheet.id
         if which > 1:
             return 0
         if self.textures is None:
@@ -524,11 +547,20 @@ _FS = """#version 300 es
 precision highp float;
 uniform sampler2D picture;
 uniform vec4 back;
-uniform float alpha;
+uniform float alpha, whole;
 in vec2 spot;
 out vec4 frag;
-void main() {
-    vec4 c = texture(picture, spot);                     // (its colours are already as strong as its alpha)
+void main() {                                            // (its colours are already as strong as its alpha)
+    vec4 c;
+    if (whole > 0.5) {
+        c = textureLod(picture, spot, 0.0);
+    } else {                                             // four finer ones, or words are a blur between two sizes
+        vec2 x = dFdx(spot), y = dFdy(spot), a = 0.125 * x + 0.375 * y, b = 0.375 * x - 0.125 * y;
+        x *= 0.5;
+        y *= 0.5;
+        c = 0.25 * (textureGrad(picture, spot + a, x, y) + textureGrad(picture, spot - a, x, y) +
+                    textureGrad(picture, spot + b, x, y) + textureGrad(picture, spot - b, x, y));
+    }
     frag = vec4(c.rgb + back.rgb * back.a * (1.0 - c.a), c.a + back.a * (1.0 - c.a)) * alpha;
 }
 """
@@ -823,6 +855,7 @@ class Stage:
         shot = shot or self._snap(dt)
         if inside and c.draw:
             self.works.look()
+        self.layer = self._layer() if c.draw else None
         shown = []
         for eye in self.eyes if c.draw else ():
             if inside and eye.index == 0:                # (its world's in there already)
@@ -841,6 +874,69 @@ class Stage:
             self._mirror(shown, shot)
         self.world._empty()
         return keep
+
+    layer = None                                         # the Panel that the headset shows itself, in this frame
+    _sheet = None
+
+    def _layer(self):
+        """Gives the headset the big panel (a menu, a HUD, a screen) to show by itself, if that's wanted: it's sharper
+        than one that's in the eyes' pictures, which are bent for the lenses once more. Those have a hole there instead
+        (_flat), so that hands are in front of it as ever. The Panel, or None."""
+        if not (_trial[0] is not None or settings().get("layers")):
+            return None
+        p = next((p for p in self._shown_panels() if p in (self.big, self.menu, self.glasses) and p.area is None), None)
+        if p is None or not hasattr(self.headset, "panel_start"):
+            return None
+        w, h = self.size
+        if not self.headset.panel_start(w, h):           # (it can't: then it's as it was)
+            _trial[0] = None
+            keep(layers=False)
+            return None
+        texture = self.headset.take(PANEL)
+        if not texture:
+            return None
+        g = self._g
+        if self._sheet is None:
+            self._sheet = g.glGenFramebuffers(1)
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, self._sheet)
+        g.glFramebufferTexture2D(g.GL_FRAMEBUFFER, g.GL_COLOR_ATTACHMENT0, g.GL_TEXTURE_2D, texture, 0)
+        g.glViewport(0, 0, w, h)
+        self._raw()
+        g.glDisable(g.GL_SCISSOR_TEST)
+        g.glDisable(g.GL_BLEND)
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glColorMask(True, True, True, True)
+        self._one(p, np.diag([2.0, 2.0, 1.0, 1.0]), True)
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
+        self.headset.give(PANEL)
+        at = self._at(p).copy()
+        at[1, 3] += self._by                             # (as the headset has it: _lower())
+        self.headset.panel(at, p.wide, p.high(self.size))
+        return p
+
+    def trial(self, dt):
+        """While that's being tried: it's kept only if the player can read it. (imgui.Renderer.render does this.)"""
+        if _trial[0] is None:
+            return
+        from andopy_gui import imgui
+        _trial[0] -= dt
+        if _trial[0] <= 0:
+            _trial[0] = None
+            return
+        w, h = self.size
+        em, F = imgui.get_font_size(), imgui.WindowFlags_
+        imgui.set_next_window_pos((w / 2, h / 2), imgui.Cond_.always, (0.5, 0.5))
+        imgui.set_next_window_size((min(w * 0.7, em * 22), 0))
+        imgui.set_next_window_focus()
+        imgui.begin("Sharper words###vrtrial", None, F.no_collapse | F.no_move | F.no_resize | F.no_saved_settings)
+        imgui.text_wrapped("Can you read this, with nothing black or missing round it?")
+        if imgui.button("Yes, keep it like this", (-1, em * 2.6)):
+            _trial[0] = None
+            keep(layers=True)
+        elif imgui.button(f"No (it goes back by itself in {math.ceil(_trial[0])})", (-1, em * 2.6)):
+            _trial[0] = None
+        imgui.end()
 
     def _snap(self, dt):
         """Where the hub wants a picture of this world for its portal, now and then while it's being played."""
@@ -1336,13 +1432,8 @@ class Stage:
     _going = 0.0                                         # how much a stick's moving the player, 0 to 1, not at once
 
     def _flat(self, eye, panels=None):
-        g, s = self._g, self._shaders["panel"].use()
+        g, size = self._g, self.size
         P = eye.projection(eye.near, eye.far) @ eye.view
-        w, h = self.canvas.width, self.canvas.height
-        size = self.size
-        g.glActiveTexture(g.GL_TEXTURE0)
-        g.glBindTexture(g.GL_TEXTURE_2D, self.canvas.texture.id)
-        s.set("picture", 0)
         g.glEnable(g.GL_BLEND)
         g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         g.glDisable(g.GL_CULL_FACE)
@@ -1350,17 +1441,19 @@ class Stage:
         if panels is None:                               # (what's on an arm is drawn after the arm)
             face = self.wrist.face if self.wrist is not None else None
             panels = [p for p in self._shown_panels() if p is not face]
+        if self.layer in panels:                         # (what's drawn is all there, but where that shows through)
+            g.glColorMask(False, False, False, True)
+            g.glClearColor(0.0, 0.0, 0.0, 1.0)
+            g.glClear(g.GL_COLOR_BUFFER_BIT)
+            g.glColorMask(True, True, True, True)
         for p in sorted(panels, key=lambda p: (p is not self.marks, p.over)):          # (screens hide marks)
             (g.glDisable if p.over else g.glEnable)(g.GL_DEPTH_TEST)
             pic = p.picture
-            g.glBindTexture(g.GL_TEXTURE_2D, (pic or self.canvas).texture.id)
             at = self._at(p) @ np.diag([p.wide, p.high((pic.width, pic.height) if pic else size), 1.0, 1.0])
-            x0, y0, x1, y1 = p.rect(size) if pic is None else (0, 0, w, h)
-            s.set("at", (P @ at).astype(np.float32))
-            s.set("part", (x0 / w, 1 - y1 / h, x1 / w, 1 - y0 / h))
-            s.set("back", tuple(p.back) if p.back else (0.0, 0.0, 0.0, 0.0))
-            s.set("alpha", float(p.alpha))
-            self._quad.draw()
+            if p is self.layer:                          # (it darkens what's behind it, and adds nothing)
+                g.glBlendFuncSeparate(g.GL_ZERO, g.GL_ONE_MINUS_SRC_ALPHA, g.GL_ZERO, g.GL_ZERO)
+            self._one(p, P @ at)
+            g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         g.glDepthMask(True)
         g.glEnable(g.GL_DEPTH_TEST)
         g.glBindTexture(g.GL_TEXTURE_2D, 0)
@@ -1414,6 +1507,21 @@ class Stage:
                 m.delete()
         return got
 
+    def _one(self, p, at, whole=False):
+        """A panel's part of the canvas, or its own picture, with a matrix. whole: pixel for pixel."""
+        g, s, pic = self._g, self._shaders["panel"].use(), p.picture
+        w, h = self.canvas.width, self.canvas.height
+        g.glActiveTexture(g.GL_TEXTURE0)
+        g.glBindTexture(g.GL_TEXTURE_2D, (pic or self.canvas).texture.id)
+        x0, y0, x1, y1 = p.rect(self.size) if pic is None else (0, 0, w, h)
+        s.set("picture", 0)
+        s.set("at", at.astype(np.float32))
+        s.set("part", (x0 / w, 1 - y1 / h, x1 / w, 1 - y0 / h))
+        s.set("back", tuple(p.back) if p.back else (0.0, 0.0, 0.0, 0.0))
+        s.set("alpha", float(p.alpha))
+        s.set("whole", float(whole))
+        self._quad.draw()
+
     def _useful(self, h):
         """Whether a hand has any business in the picture: not in a game that's seen from behind or from above, but for
         what it points at, touches or holds."""
@@ -1459,7 +1567,7 @@ class Stage:
             far = h.on[3]
             ray = h.aim.matrix @ place((0, 0, -far / 2 - 0.05)) @ np.diag([0.002, 0.002, max(0.01, far - 0.1), 1.0])
             g.glEnable(g.GL_BLEND)
-            g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+            g.glBlendFuncSeparate(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA, g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
             self.solid(eye, self._ray, ray, (0.5, 0.85, 1.0, 0.45), 0.0)
             g.glDisable(g.GL_BLEND)
             self._mark(eye, h, 0.007 * max(0.4, far))
@@ -1485,6 +1593,23 @@ class Stage:
         at = self._at(p) @ place(((u - 0.5) * p.wide, (0.5 - v) * high, 0.002)) @ np.diag([size, size, size, 1.0])
         down = self._down is not None and self._down[0] is h
         self.solid(eye, self._dot, at, (1.0, 0.75, 0.3, 1.0) if down else (0.6, 0.9, 1.0, 1.0), 0.0)
+
+    def _add(self, eye, box, corner, k):
+        """The panel that the headset shows itself, in the window: seen by an eye, k times its size."""
+        g, p = self._g, self.layer
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
+        g.glEnable(g.GL_SCISSOR_TEST)
+        g.glScissor(*box)
+        g.glViewport(int(corner[0]), int(corner[1]), int(eye.width * k), int(eye.height * k))
+        g.glDisable(g.GL_DEPTH_TEST)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE)
+        at = self._at(p) @ np.diag([p.wide, p.high(self.size), 1.0, 1.0])
+        self._one(p, eye.projection(eye.near, eye.far) @ eye.view @ at)
+        g.glDisable(g.GL_BLEND)
+        g.glDisable(g.GL_SCISSOR_TEST)
+        g.glEnable(g.GL_DEPTH_TEST)
 
     def _mirror(self, shown, shot):
         """What the eyes see, in the window on a PC: the left one's, or both with no headset."""
@@ -1512,6 +1637,8 @@ class Stage:
             u, v = (eye.width - a) / 2, (eye.height - b) / 2
             g.glBlitFramebuffer(int(u), int(v), int(u + a), int(v + b), int(x), int(y), int(x + a * k), int(y + b * k),
                                 g.GL_COLOR_BUFFER_BIT, g.GL_LINEAR)
+            if self.layer is not None:                   # (the window hasn't the headset to show that)
+                self._add(eye, (int(x), int(y), int(a * k), int(b * k)), (x - u * k, y - v * k), k)
         g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
         if shot:
             from andopy_gui.gl._desktop import _save_frame
@@ -1583,6 +1710,9 @@ def _own_hands():
     return None
 
 
+_trial = [None]                                          # seconds left to say that the headset's own panel's readable
+
+
 def likes():
     """What the player likes, to choose, in an ImGui window: a game's options may have it too."""
     from andopy_gui import imgui, typist, wrist
@@ -1603,6 +1733,11 @@ def likes():
     wide = float(now.get("glasses", stereo.FOV))
     wrist.options()
     typist.option()
+    sharp = _trial[0] is not None or bool(now.get("layers"))
+    changed, on = imgui.checkbox("Sharper words and menus (the headset shows them itself)", sharp)
+    if changed:                                          # (tried first: not every headset's program can do it)
+        _trial[0] = 15.0 if on else None
+        keep(layers=False)
     changed, wide = imgui.slider_float("How far out words go", wide, 32.0, 56.0, "%.0f")
     if changed:
         keep(glasses=round(wide))

@@ -7,10 +7,10 @@ static void* stand_in(const char* name);
 #define AXR_TEST_FUNCTION stand_in
 #include "../../app/src/main/cpp/andopy_xr.c"
 
-enum { IMAGES = 3, WIDE = 320, HIGH = 352 };
-static int g_way, g_wrong, g_next[EYES], g_last_image[EYES], g_chains_made, g_shown, g_states;
+enum { IMAGES = 3, WIDE = 320, HIGH = 352, FLAT = 200, TALL = 150 };  /* the eyes', and the panel's */
+static int g_way, g_wrong, g_next[EYES + 1], g_last_image[EYES + 1], g_chains_made, g_shown, g_states;
 static ID3D11Device* g_its_device;
-static ID3D11Texture2D* g_its[EYES][IMAGES];
+static ID3D11Texture2D* g_its[EYES + 1][IMAGES];
 static LUID g_card;
 
 #define NEED(is) do { if (!(is)) { printf("FAIL line %d: %s\n", __LINE__, #is); g_wrong++; } } while (0)
@@ -226,8 +226,8 @@ __declspec(dllexport) XrResult XRAPI_CALL agree(const XrNegotiateLoaderInfo* l, 
 
 /* ------------------------------------------------------------------ */
 
-static void pixel(ID3D11Texture2D* t, int x, int y, unsigned char* out) {
-    ID3D11Texture2D* seen = dx_texture(WIDE, HIGH, 1, D3D11_CPU_ACCESS_READ, 0);
+static void pixel(ID3D11Texture2D* t, int w, int h, int x, int y, unsigned char* out) {
+    ID3D11Texture2D* seen = dx_texture(w, h, 1, D3D11_CPU_ACCESS_READ, 0);
     D3D11_MAPPED_SUBRESOURCE m;
     memset(out, 0, 4);
     ID3D11DeviceContext_CopyResource(g_dx.context, (ID3D11Resource*)seen, (ID3D11Resource*)t);
@@ -259,6 +259,7 @@ int main(int argc, char** argv) {
     if (axr_open(self, "agree", "test") || axr_start(1, 0, 0)) return printf("FAIL %s\n", axr_error()), 1;
     int want = g_way ? g_way : DX_MEMORY;
     NEED(g_dx.way == want && g_srgb);
+    NEED(!axr_panel_start(FLAT, TALL) && !axr_panel_start(FLAT, TALL) && g_chains_made == EYES + 1);
     gl.Enable(0x0C11);
     gl.Scissor(1, 2, 3, 4);
     AxrFrame f;
@@ -266,12 +267,13 @@ int main(int argc, char** argv) {
         float part = n < 3 ? 1.0f : 0.5f;
         axr_part(part);
         NEED(!axr_frame(&f) && f.draw);
-        int wide = part_of(WIDE), high = part_of(HIGH);
-        for (int e = 0; e < EYES; e++) {
-            unsigned t = axr_take(e), b;
+        for (int e = 0; e <= EYES; e++) {
+            int panel = e == EYES, which = panel ? QUAD : e, w = panel ? FLAT : WIDE, h = panel ? TALL : HIGH;
+            int wide = panel ? FLAT : part_of(WIDE), high = panel ? TALL : part_of(HIGH);
+            unsigned t = axr_take(which), b;
             NEED(t);
             /* the colour goes in as it is: a grey that sRGB would change, another at the top, and each frame its own */
-            const float low[] = { 0.5f, 0.25f, (float)e, 1 }, top[] = { 0.0f, (float)n * 0.2f, 1, 1 };
+            const float low[] = { 0.5f, 0.25f, (float)(e == 1), 1 }, top[] = { 0.0f, (float)n * 0.2f, 1, 1 };
             gl.GenFramebuffers(1, &b);
             gl.BindFramebuffer(0x8D40, b);
             gl.FramebufferTexture2D(0x8D40, 0x8CE0, 0x0DE1, t, 0);
@@ -281,24 +283,26 @@ int main(int argc, char** argv) {
             gl.Scissor(0, high - 20, wide, 20);
             gl.ClearBufferfv(0x1800, 0, top);
             gl.Scissor(1, 2, 3, 4);
-            axr_give(e);
+            axr_give(which);
             int bound = 0, box[4];
             gl.GetIntegerv(0x8CA6, &bound);
             gl.GetIntegerv(0x0C10, box);
             NEED(bound == (int)b && box[0] == 1 && box[3] == 4 && gl.IsEnabled(0x0C11));
             gl.DeleteFramebuffers(1, &b);
             unsigned char up[4], down[4];
-            pixel(g_its[e][g_last_image[e]], wide / 2, 10, up);
-            pixel(g_its[e][g_last_image[e]], wide / 2, high - 10, down);
+            pixel(g_its[e][g_last_image[e]], w, h, wide / 2, 10, up);
+            pixel(g_its[e][g_last_image[e]], w, h, wide / 2, high - 10, down);
             int is = up[0] < 3 && abs(up[1] - n * 51) < 3 && up[2] == 255 && abs(down[0] - 127) < 3 &&
-                     abs(down[1] - 64) < 3 && down[2] == e * 255;
+                     abs(down[1] - 64) < 3 && down[2] == (e == 1) * 255;
             if (!is) printf("frame %d eye %d: top %d %d %d, bottom %d %d %d\n", n, e, up[0], up[1], up[2], down[0],
                             down[1], down[2]);
             NEED(is);
         }
+        const float at[7] = { 0, 0, -2, 0, 0, 0, 1 };
+        axr_panel(at, 2, 1.5f);
         NEED(!axr_show(0.1f, 100));
     }
-    NEED(g_shown == 5 && !gl.GetError());
+    NEED(g_shown == 10 && !gl.GetError());
     printf("%s, way %d\n", axr_by(), g_dx.way);
     axr_close();
     NEED(!g_dx.device && !g_links && !gl.GetError());

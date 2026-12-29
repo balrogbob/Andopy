@@ -69,8 +69,9 @@ static struct {
     ID3D11DeviceContext* context;
     HANDLE link;
     int way;
-    DxEye eye[EYES];
+    DxEye eye[EYES + 1];               /* (the last is the panel's) */
 } g_dx;
+#define DX_SLOT(chain) ((chain) == QUAD ? EYES : (chain))
 
 /* What OpenGL had bound, for putting it back. */
 typedef struct {
@@ -275,29 +276,47 @@ static int dx_proves(DxEye* e, int wide, int high) {
     return fine;
 }
 
+/* What the game draws into, wide by high. */
+static int dx_drawn(DxEye* e, int wide, int high) {
+    Bindings had;
+    remember(&had);
+    gl.GenTextures(1, &e->drawn);
+    gl.BindTexture(0x0DE1, e->drawn);
+    gl.TexStorage2D(0x0DE1, 1, g_srgb ? 0x8C43 : 0x8058, wide, high);
+    gl.TexParameteri(0x0DE1, 0x2801, 0x2601);                           /* GL_TEXTURE_MIN_FILTER, GL_LINEAR */
+    gl.GenTextures(1, &e->raw);
+    gl.TextureView(e->raw, 0x0DE1, e->drawn, 0x8058, 0, 1, 0, 1);
+    gl.GenFramebuffers(1, &e->from);
+    gl.BindFramebuffer(0x8CA8, e->from);
+    gl.FramebufferTexture2D(0x8CA8, 0x8CE0, 0x0DE1, e->raw, 0);
+    int fine = gl.CheckFramebufferStatus(0x8CA8) == 0x8CD5;
+    restore(&had);
+    return fine;
+}
+
+static void dx_undrawn(DxEye* e) {
+    if (e->from) gl.DeleteFramebuffers(1, &e->from);
+    if (e->raw) gl.DeleteTextures(1, &e->raw);
+    if (e->drawn) gl.DeleteTextures(1, &e->drawn);
+    e->from = e->raw = e->drawn = 0;
+}
+
+/* The same for the panel, by the way that the eyes' go. */
+static int dx_panel(int wide, int high) {
+    DxEye* e = &g_dx.eye[EYES];
+    dx_unlink(e);
+    dx_undrawn(e);
+    int fine = dx_drawn(e, wide, high) && dx_link(e, wide, high) && dx_proves(e, wide, high);
+    clear_errors();
+    return fine;
+}
+
 /* The game's textures, and the quickest way across that works. */
 static int dx_ready(void) {
     char only[8] = "";
     GetEnvironmentVariableA("ANDOPY_XR_ACROSS", only, sizeof only);     /* 1, 2 or 3: that way and no other */
-    Bindings had;
-    remember(&had);
-    for (int k = 0; k < EYES; k++) {
-        DxEye* e = &g_dx.eye[k];
-        gl.GenTextures(1, &e->drawn);
-        gl.BindTexture(0x0DE1, e->drawn);
-        gl.TexStorage2D(0x0DE1, 1, g_srgb ? 0x8C43 : 0x8058, g_wide[k], g_high[k]);
-        gl.TexParameteri(0x0DE1, 0x2801, 0x2601);                       /* GL_TEXTURE_MIN_FILTER, GL_LINEAR */
-        gl.GenTextures(1, &e->raw);
-        gl.TextureView(e->raw, 0x0DE1, e->drawn, 0x8058, 0, 1, 0, 1);
-        gl.GenFramebuffers(1, &e->from);
-        gl.BindFramebuffer(0x8CA8, e->from);
-        gl.FramebufferTexture2D(0x8CA8, 0x8CE0, 0x0DE1, e->raw, 0);
-        if (gl.CheckFramebufferStatus(0x8CA8) != 0x8CD5) {
-            restore(&had);
-            return 0;
-        }
-    }
-    restore(&had);
+    for (int k = 0; k < EYES; k++)
+        if (!dx_drawn(&g_dx.eye[k], g_wide[k], g_high[k])) return 0;
     if (wgl.open && wgl.add && wgl.take_off && wgl.lock && wgl.unlock && wgl.close) g_dx.link = wgl.open(g_dx.device);
     for (g_dx.way = DX_PLAIN; g_dx.way <= DX_MEMORY; g_dx.way++) {
         if (only[0] && atoi(only) != g_dx.way) continue;
@@ -321,12 +340,9 @@ static void dx_give(int eye, int w, int h) {
 }
 
 static void dx_end(void) {
-    for (int k = 0; k < EYES && gl.DeleteTextures; k++) {
-        DxEye* e = &g_dx.eye[k];
-        dx_unlink(e);
-        if (e->from) gl.DeleteFramebuffers(1, &e->from);
-        if (e->raw) gl.DeleteTextures(1, &e->raw);
-        if (e->drawn) gl.DeleteTextures(1, &e->drawn);
+    for (int k = 0; k <= EYES && gl.DeleteTextures; k++) {
+        dx_unlink(&g_dx.eye[k]);
+        dx_undrawn(&g_dx.eye[k]);
     }
     if (g_dx.link) wgl.close(g_dx.link);
     if (g_dx.context) ID3D11DeviceContext_Release(g_dx.context);
