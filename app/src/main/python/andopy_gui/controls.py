@@ -36,7 +36,7 @@ overrides it, for tests.
 import json
 import os
 
-from andopy_gui import _platform, gamepad, rumble, touch
+from andopy_gui import _platform, ears, gamepad, rumble, touch
 
 __all__ = ["Controls", "MODES", "LABELS", "preferred", "save", "option"]
 
@@ -295,4 +295,5 @@ def option(ctl, label="Controls"):
             if flipped or (slid and not imgui.is_any_mouse_down()) or imgui.is_item_deactivated_after_edit():
                 gamepad.save_settings()
     rumble.option()
+    ears.option()
     return changed

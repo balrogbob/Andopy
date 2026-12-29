@@ -226,7 +226,7 @@ class Storm:
         if self.mode == "foot" or far > 12000:
             return
         self.sound("blast_muffled" if blast else "blaster_muffled", (0.5 if blast else 0.34) / (1 + far / 2500),
-                   random.uniform(0.85, 1.15), 0.0 if within else self._pan(self.sc.rel(m.ship.at)))
+                   random.uniform(0.85, 1.15), at=None if within else self.afar(m))
         if blast:
             if m is not None:
                 self.pic.shudder(m)
@@ -397,7 +397,7 @@ class Storm:
         far = math.dist(at, self.deck.eye())
         self.shake = max(self.shake, 1.2 / (1 + far / 4))
         rumble.pulse(0.25, min(1.0, 3 / (1 + far)))
-        self.sound("small_explosion", 0.8 / (1 + far / 25), 0.9)
+        self.sound("small_explosion", 0.8 / (1 + far / 25), 0.9, at=self.aboard(at))
 
     def _shot(self, a, b, whose, _hit):
         """A shot in there: a streak, a spark and a noise."""
@@ -411,9 +411,8 @@ class Storm:
         self.tracers = self.tracers[-60:] + [[a, b, (1.0, 0.45, 0.2) if whose == "theirs" else (0.45, 0.8, 1.0), 0.14]]
         far = math.dist(a, d.eye())
         name = {"scatter": "gunshot", "lance": "plasma_bolt"}.get(gun, "laser") if mine else "laser"
-        side = ((a[0] - d.at[0]) * -math.cos(d.yaw) + (a[2] - d.at[1]) * math.sin(d.yaw)) / max(1.0, far)
         self.sound(name, 0.3 / (1 + far / 12), 1.2 if mine and gun == "pistol" else random.uniform(0.85, 1.0),
-                   0.0 if mine else 0.7 * side)
+                   at=None if mine else self.aboard(a))
 
     # ------------------------------------------------------------------ what's written on it
     def _hud_pod(self, dl, f, k):

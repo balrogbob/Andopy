@@ -55,6 +55,7 @@ class Voices:
                 who = (who, "calm")
             self.cast[name] = who
         self.playing = None  # the andopy_audio Voice of the line being said
+        self.where = None    # a function of the speaker: {"at", "camera", "reach"} for procgen.play_samples, or None
         self._lines = {}
         self._blips = {}
         self._count = 0
@@ -84,8 +85,11 @@ class Voices:
             return None
         sp = self.line(speaker, text)
         from andopy_gui import procgen
-        self.playing = procgen.play_samples(sp.audio, self.volume)
+        self.playing = procgen.play_samples(sp.audio, self.volume, **self._from(speaker))
         return sp
+
+    def _from(self, speaker):
+        return (self.where(speaker) if self.where is not None else None) or {}
 
     def typed(self, speaker, text, before, after):
         """In "blip" mode, chirps as letters before..after appear (call as text types out)."""
@@ -98,13 +102,15 @@ class Voices:
                     if speaker not in self._blips:
                         self._blips[speaker] = self._v.blips(self.of(speaker)[0], 6, self.lang)
                     bank = self._blips[speaker]
-                    procgen.play_samples(bank[(self._count // self.every) % len(bank)], self.volume * 0.7)
+                    procgen.play_samples(bank[(self._count // self.every) % len(bank)], self.volume * 0.7,
+                                         **self._from(speaker))
                 self._count += 1
 
     def emote(self, speaker, kind):
         """Plays a wordless sound in the speaker's voice: laugh, sigh, gasp, hmm, yes, no, huh..."""
         from andopy_gui import procgen
-        return procgen.play_samples(self._v.emote(kind, self.of(speaker)[0]), self.volume)
+        return procgen.play_samples(self._v.emote(kind, self.of(speaker)[0]), self.volume,
+                                    **self._from(speaker))
 
     def stop(self):
         if self.playing is not None:
@@ -321,9 +327,10 @@ class Radio:
         levels = [j["prio"] for j in (self.now, self._pending) if j is not None]
         return max(levels) if levels else None
 
-    def say(self, barks, event, speaker="", answer=False, priority=None, rest=None, **words):
+    def say(self, barks, event, speaker="", answer=False, priority=None, rest=None, spot=None, **words):
         """Says one of barks' lines for event (words fill its {names}). rest: seconds before this speaker says
-        this event again (default gap). Returns True if it was taken."""
+        this event again (default gap). spot: {"at", "camera", "reach"}, as procgen.play() has them, for somebody
+        who's there. Returns True if it was taken."""
         if self.mode == "off":
             return False
         self._ready()
@@ -339,7 +346,8 @@ class Radio:
             return False
         self._rest[key] = self.t + (self.gap if rest is None else rest)
         mood = barks.moods.get(event, "calm")
-        job = {"speaker": speaker, "text": text, "event": event, "prio": prio, "asked": self.t}
+        job = {"speaker": speaker, "text": text, "event": event, "prio": prio, "asked": self.t,
+               "place": spot or {}}
         self.asked = (self.asked + [(speaker, text)])[-12:]
         self._pending = None
         if self.mode == "text":
@@ -370,7 +378,7 @@ class Radio:
         self.stop()
         seconds = sp.seconds if sp is not None else 0.8 + 0.055 * len(job["text"])
         if sp is not None and self.mode == "speak":
-            self._voice = procgen.play_samples(sp.audio, self.volume)
+            self._voice = procgen.play_samples(sp.audio, self.volume, **job["place"])
         self.now = {"speaker": job["speaker"], "text": job["text"], "event": job["event"], "prio": job["prio"],
                     "speech": sp, "start": self.t, "until": self.t + seconds}
         self.said = (self.said + [(job["speaker"], job["text"])])[-12:]

@@ -514,8 +514,17 @@ raised again with a note naming the step.
 - Sprite sheets are GL textures: make them (and Effects, Decals, Weather draws) inside draw or a Loader step.
 
 ## Sound and music
-`procgen.play("sword_hit", volume, pitch, at=pos, camera=cam)` plays a generated sound, quieter and
-panned the further `at` is from the camera; `loop=True` returns a voice to `.fade(s)` or `.stop()`.
+`procgen.play("sword_hit", volume, pitch, at=pos, camera=cam)` plays a generated sound where `at` is: it
+fades with distance (silent past `reach=35` metres) and stays there while the player turns and walks. In a headset it's
+heard all round, behind and overhead too; on a screen from its side. `at` may be a point, or something that moves: a
+thing with a `.pos`, a dict with `"pos"`, or a function giving a point. `play_samples(data, at=, camera=)` too: a voice.
+`loop=True` returns a voice to `.fade(0.0, seconds)` or `.stop()`.
+
+`from andopy_gui import ears`: `steps = ears.Steps(cam)`, then `steps.step(id(foe), foe.pos, "footstep_stone")` for
+everybody each frame, for footsteps you can hear behind you. `hums = ears.Hums(cam, reach=120)`, then
+`hums.update([(key, "engine_race", car.pos, volume, pitch), ...], dt)` for engines: the nearest four are heard, their
+pitch falling as they go past; `hums.stop()` at the end. A `talk.Voices` with
+`.where = lambda speaker: {"at": place, "camera": cam}` speaks from where people stand.
 Names: footstep_grass/stone/wood/gravel/water, sword_swing, sword_hit, flesh_hit, hurt, death_cry,
 growl, howl, roar, magic_bolt, spell_cast, fireball, explosion, gunshot, coin, pickup, potion_drink,
 chest_open, door_creak, quest_complete, level_up, ui_click, ui_confirm, ui_error, thunder (close: a

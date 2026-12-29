@@ -410,6 +410,46 @@ def test_cockpits():
     check("a canoe has none, and says so", refused and cockpits.suits("boats/boat", "canoe") is None)
 
 
+def test_ears():
+    """Sounds with places, on a screen: what moves is followed, footsteps, and engines that go past."""
+    import hearing
+    from andopy_gui import ears
+    cam = scene.Camera((0.0, 0.0, 0.0), (0.0, 0.0, -1.0))
+
+    class Thing:
+        pos = np.array([5.0, 0.0, 0.0])
+    with hearing.listen() as heard:
+        v = procgen.play("growl", at=Thing, camera=cam, reach=20.0)
+        check("on the right", np.allclose(v.spot[:3], (5, 0, 0), atol=1e-5), v.spot)
+        Thing.pos = np.array([0.0, 0.0, -10.0])
+        ears.frame()
+        check("it's followed", np.allclose(v.spot[:3], (0, 0, -10), atol=1e-5) and 0.3 < v.spot[3] < 0.4, v.spot)
+        cam.target = np.array([-1.0, 0.0, 0.0])
+        ears.frame()
+        check("the camera turns", np.allclose(v.spot[:3], (10, 0, 0), atol=1e-5), v.spot)
+        check("too far off to hear", procgen.play("growl", at=(0, 0, 90), camera=cam) is None)
+        loop = procgen.play("amb_fire", loop=True, at={"pos": (0, 0, 90)}, camera=cam)
+        check("a loop waits till you're near", loop.spot[3] == 0.0)
+        said = procgen.play_samples(np.zeros(100, np.float32), at=(0, 2, 0), camera=cam)
+        check("a voice has a place too", np.allclose(said.spot[:3], (0, 2, 0), atol=1e-5), said.spot)
+        n, steps = len(heard), ears.Steps(cam)
+        for i in range(101):
+            steps.step("a", (i * 0.05, 0, 3), "footstep_stone")
+            steps.step("still", (1, 0, 1))
+            steps.step("far", (i, 0, 80))
+        check("footsteps", 3 <= len(heard) - n <= 5 and all(h.name == "footstep_stone" for h in heard[n:]),
+              len(heard) - n)
+        hums, pitch, n = ears.Hums(cam, reach=100.0, most=2), [], len(heard)
+        for i in range(120):
+            hums.update([("a", "engine_race", (i - 60, 0, 4), 0.5, 1.0), ("b", "engine_race", (90, 0, 0), 0.5, 1.0),
+                         ("c", "engine_race", (95, 0, 0), 0.5, 1.0)], 1 / 30)
+            pitch.append(hums.on["a"][0].pitch)
+        check("the nearest two", set(hums.on) == {"a", "b"} and len(heard) - n == 2, set(hums.on))
+        check("higher as it comes, lower as it goes", pitch[40] > 1.05 and pitch[100] < 0.95, (pitch[40], pitch[100]))
+        hums.stop()
+        check("and quiet", not hums.on and not heard[-1].on)
+
+
 def test_sound_without_audio():
     data = procgen.samples("coin", 1)
     check("sounds are generated as samples", data.ndim >= 1 and len(data) > 1000)
@@ -12683,6 +12723,72 @@ def _under_ground(game, land, held, seen):
     land.go_to(home)
     u.you.pack["ore"] = seen["ore"]
     yield
+
+
+def test_voyage_ears():
+    """A space game: voices come from who speaks, footsteps and engines from what makes them, and turn as you do."""
+    import hearing
+    from procibattle import deepspace as ds
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        with hearing.listen() as heard:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            sc, s = game.sc, game.sc.ship
+            game._leave()
+            for _ in range(4):
+                yield
+            s.at, s.vel = sc.space.move(s.at, ds.mul(s.n, 30000.0)), (0.0, 0.0, 0.0)
+            m = next(iter(sc.movers.values()), None)
+            game.view = "cockpit"
+            if m is None:
+                raise AssertionError("nobody about")
+            m.ship.at, m.ship.vel = sc.space.move(s.at, ds.mul(s.right, -90.0)), s.vel
+            for _ in range(3):
+                yield
+            seen["hum"] = [h[0].spot for k, h in game.hums.on.items() if k == m.id]
+            game.sound("explosion", 0.5, at=game.afar(ds.mul(s.ahead, 200.0)))
+            seen["boom"] = heard[-1].name, heard[-1].spot
+        yield
+        with hearing.listen() as heard:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            land = game.land
+            who = next((t for t in land.things.values() if t.kind == "folk"), None)
+            seen["folk"] = who is not None
+            if who is not None:
+                m = land.mobs[who.more["mob"]]
+                m.p = ds.add(land.p, land.right(), 3.0)
+                game.view = "eyes"
+                game.speak, game.radio.late = True, 60.0
+                game._use(who)
+                game.radio._pending["future"].result(60)         # (it's made on another thread)
+                for _ in range(40):
+                    m.p = ds.add(land.p, land.right(), 3.0)
+                    yield
+                    if any(h.name == "samples" and h.spot for h in heard):
+                        break
+                seen["voice"] = [h.spot for h in heard if h.name == "samples" and h.spot]      # (the rest: the radio)
+                n = len(heard)
+                for i in range(60):
+                    m.p, m.speed = ds.add(ds.add(land.p, land.right(), -3.0), land.aim(), i * 0.08), 2.0
+                    game.tread.camera = game.ear()
+                    game._treads()
+                seen["steps"] = [h.spot for h in heard[n:] if h.name.startswith("footstep")]
+            game.stop_sounds()
+        yield "ears"
+    _pictures(VOYAGE, play, "voyage", 4000, size=(480, 270))
+    at = seen["hum"][0] if seen["hum"] else (0, 0, 0)
+    check("a ship beside you is heard there", at[0] > 60 and abs(at[2]) < 40, seen["hum"])
+    check("what's ahead is ahead", seen["boom"][0] == "explosion" and seen["boom"][1][2] < -150, seen["boom"])
+    check("somebody was there to talk to", seen["folk"])
+    v = seen.get("voice") or [(0, 0, 0)]
+    check("they speak from where they stand", v[0] is not None and 1.5 < v[0][0] < 4.5, v)
+    n = seen.get("steps", ())
+    check("steps on the left", len(n) >= 2 and all(p[0] < -1.0 for p in n), n)
 
 
 def test_voyage_on_the_ground():

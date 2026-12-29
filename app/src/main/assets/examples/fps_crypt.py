@@ -16,7 +16,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui import hud as hudkit
 from andopy_gui import wayback
 import andopy_texel as tx
@@ -61,6 +61,7 @@ jump_btn = pad.button((0.62, 0.46, 0.8, 0.7), name="jump")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
+steps = ears.Steps(cam)                          # the footsteps of what comes for you, behind you too
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use"), "b": ("@ward", "Ward"),
                "start": ("@pause", "Pause")})  # a gamepad's buttons
@@ -416,6 +417,7 @@ def step(dt):
         if foe["state"] == "idle" and dist < 12 and line_of_sight(foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0)):
             foe["state"] = "chase"
             voice(foe, "alert")
+        steps.step(id(foe), foe["pos"], "footstep_stone")
         if foe["state"] in ("chase", "attack"):
             foe["yaw"] = math.degrees(math.atan2(to[0], to[2]))
             foe["cool"] -= dt

@@ -27,7 +27,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, scene, touch
 from procibattle import shields
 from andopy_gui import hud as hudkit
 
@@ -65,6 +65,7 @@ jump_btn = pad.button((0.8, 0.32, 1, 0.53), name="jump")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
+hums = ears.Hums(cam, reach=22.0, most=5)       # the wisps, and the beacons that burn
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("c", "Jump"), "b": ("@ward", "Ward"),
                "start": ("@pause", "Pause")})     # a gamepad's buttons
@@ -333,6 +334,8 @@ def step(dt):
     bubbles.step(dt)
     bubbles.react(ward, scene.translate(*s["pos"]), s["fx"])
     s["fx"].step(dt)
+    hums.update([(id(w), "amb_wind", w, 0.7, 1.9) for w in s["wisps"]] +
+                [(id(b), "amb_fire", b["pos"] + (0, 1.6, 0), 0.9, 1.0) for b in s["beacons"] if b["lit"]], dt)
     # kindling: stand by a cold beacon
     for b in s["beacons"]:
         if b["lit"]:
@@ -553,6 +556,8 @@ def draw(f):
         step(dt)
     elif state == "dawn":
         step_dawn(dt)
+    else:
+        hums.stop()
     if state in ("play", "dawn", "won", "lost"):
         draw_world(f)
     else:

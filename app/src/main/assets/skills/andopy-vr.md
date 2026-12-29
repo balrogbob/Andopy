@@ -43,6 +43,10 @@ It's worked out from the camera if you don't say. Turn with `camera` as ever: th
 once: the second eye is made from the same calls, so don't read pixels or make framebuffers per eye. Never tilt or
 shake an `inside` camera, or take it from the player: that makes people sick.
 
+**Sounds** played with `procgen.play(name, at=pos, camera=cam)` come from where they are, and stay there as the head
+turns. Give `at` to everything that happens somewhere, and footsteps and engines to what moves (`ears.Steps`,
+`ears.Hums`: see andopy-procgen): in a headset that's how you know what's behind you.
+
 ## Marks over things: reticles, name tags, target boxes
 The HUD is only the middle of what a player sees, and not in the middle of it. So never put a crosshair at `w / 2,
 h / 2`, nor cut marks off at the frame's edges. The same code does for a flat screen:

@@ -28,6 +28,10 @@ import andopy_audio as audio
   Read-only: `playing`, `length`.
 - Methods: `stop()` (stops and rewinds), `pause()`, `resume()`, `play()` (again from the start),
   `fade(volume, seconds)` (e.g. `v.fade(0, 1.5)` for a fade-out), `wait(timeout=None)`, `close()`.
+- `v.place(x, y, z, gain=1.0, ears=True)` puts it somewhere round the listener's head, in metres: right, up and behind
+  (`z=-2` is two metres ahead), heard with two ears in headphones. Call it as often as it or the listener moves; fading
+  with distance is `gain`, up to you. `snd.play(place=(2, 0, -1))` starts it there. In 3D games `procgen.play(name,
+  at=pos, camera=cam)` does all of it (andopy-procgen).
 - You don't have to keep a Voice: one you drop keeps playing until it ends.
 - `audio.stop_all()`, `audio.set_volume(0.8)` (master volume), `audio.sample_rate()`.
 

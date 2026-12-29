@@ -126,7 +126,8 @@ class Hub:
                 if self.mode != "house":
                     return self._loading(f, 0.0)
         if self.fire is None:
-            self.fire = procgen.play("amb_fire", 0.0, loop=True) or False
+            self.fire = procgen.play("amb_fire", 0.0, loop=True, at=self.house.fire, camera=self.cam,
+                                     reach=9.0) or False
         if self.keys.tap("escape"):
             if self.seated and self.stage is None:
                 if not self.ui.busy():
@@ -347,8 +348,7 @@ class Hub:
     def _eyes(self):
         self.cam.target = forward(self.yaw, self.pitch).astype(np.float32)
         if self.fire and not self.armed:
-            far = math.dist(self.at, (self.house.fire[0], self.house.fire[2]))
-            self.fire.volume = 0.35 * max(0.0, 1.0 - far / 9.0)
+            self.fire.volume = 0.5
 
     def _nearest(self):
         """(the arch that's nearest and in front of you, how near: 0 to 1), or (None, 0)."""

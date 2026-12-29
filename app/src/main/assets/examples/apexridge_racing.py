@@ -23,7 +23,7 @@ import random
 import time
 
 import numpy as np
-from andopy_gui import awards, controls, gamepad, gl, imgui, net, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, ears, gamepad, gl, imgui, net, procgen, rumble, scene, talk, touch
 from procibattle import cutscene
 from procibattle import racetrack as RT
 from procibattle import voices
@@ -325,7 +325,7 @@ class Game:
         self.cam = scene.Camera(fov=68, near=0.2, far=900)
         self.frame = None
         self.loader = None
-        self.voices = {}
+        self.voices, self.others = {}, None                     # (others: their engines, an ears.Hums)
         self.msg, self.msg_t = "", 0.0
         self.radio = talk.Radio(gap=5.0, priority=PIT_PRIORITY)
         self.radio_mode = 0
@@ -469,8 +469,8 @@ class Game:
         self.intro = procgen.Cutscene(cutscene.track_intro(self.track, self.seed, title), sounds=False)
         self.state = "intro"                                   # the flyover first, then the lights
         self.voices = {"engine": procgen.play("engine_race", 0.0, 0.6, loop=True),
-                       "squeal": procgen.play("tyre_squeal", 0.0, loop=True),
-                       "rival": procgen.play("engine_race", 0.0, 0.7, loop=True, seed=1)}
+                       "squeal": procgen.play("tyre_squeal", 0.0, loop=True)}
+        self.others = ears.Hums(self.cam, reach=80.0, most=3)
         if len(self.mine) > 1:
             self.voices.update(engine1=procgen.play("engine_race", 0.0, 0.6, loop=True, seed=2),
                                squeal1=procgen.play("tyre_squeal", 0.0, loop=True))
@@ -505,6 +505,8 @@ class Game:
             if v is not None:
                 v.stop()
         self.voices = {}
+        if self.others is not None:
+            self.others.stop()
         self.radio.stop()
 
     def pit(self, event, answer=False, rest=None, **words):
@@ -815,13 +817,9 @@ class Game:
         if v.get("squeal") is not None:
             on_road = me.on not in ("dirt", "gravel", "lawn", "sand")
             v["squeal"].volume = min(0.6, max(0.0, (me.slip - 3.0) / 8.0)) if on_road else 0.0
-        if v.get("rival") is not None:
-            near = min((r for r in self.racers if r is not me),
-                       key=lambda r: float(np.linalg.norm(r.pos - me.pos)), default=None)
-            if near is not None:
-                d = float(np.linalg.norm(near.pos - me.pos))
-                v["rival"].volume = 0.3 * max(0.0, 1.0 - d / 60.0) ** 1.5
-                v["rival"].pitch = 0.6 + 0.9 * min(1.0, near.speed / near.spec["vmax"])
+        if self.seat == 0:
+            self.others.update([(id(r), "engine_race", r, 0.4, 0.6 + 0.9 * min(1.0, r.speed / r.spec["vmax"]))
+                                for r in self.racers if r is not me], dt)
 
     # ----------------------------------------------------------------- drawing
     def car_matrix(self, r):

@@ -33,7 +33,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, pausing, procgen, saves, scene, wayback
+from andopy_gui import awards, controls, ears, imgui, pausing, procgen, saves, scene, wayback
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -247,6 +247,7 @@ class Game(awards.Host):
         self.pad = touch.layer(view)
         self.keys = keys_for(view)
         self.cam = scene.Camera(fov=70, near=0.05, far=300)
+        self.treads = ears.Steps(self.cam)              # everybody's footsteps
         self.models = Models()
         self.scripts = Scripts(project)
         self.flags = {}
@@ -906,6 +907,9 @@ class Game(awards.Host):
                     self._safe(e.update, dt)
             if self.company.guest:
                 self.company.follow(e, dt)
+            if e.alive and e.clip in ("walk", "run") and self.project.mode != "commander":
+                self.treads.step(id(e), e.pos, "footstep_grass" if self.level.outdoor else "footstep_stone",
+                                 max(0.4, getattr(e, "scale", 1.0)))
         self.things.step(dt)
         self._touches()
         if self.talking is None and self.shop is None and not busy:

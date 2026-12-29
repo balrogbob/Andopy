@@ -31,7 +31,7 @@ import random
 
 import numpy as np
 from andopy_gui import afoot, awards, belt, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
-from andopy_gui import wayback
+from andopy_gui import ears, wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
 from procibattle import gear, shields, voices
@@ -137,6 +137,7 @@ jump_btn = pad.button((0.62, 0.33, 0.8, 0.53), name="jump")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
+steps = ears.Steps(cam)                          # the footsteps of what comes for you, behind you too
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use"), "rs": ("r", "Reload"),
                "y": ("@flask", "Flask"), "b": ("@ward", "Ward"), "start": ("@pause", "Pause")})   # a gamepad
@@ -921,6 +922,7 @@ def foes_step(dt):
         if foe["state"] == "idle" and dist < 12 and line_of_sight(foe["pos"] + (0, 1.5, 0), s["pos"] + (0, 1.5, 0)):
             foe["state"] = "chase"
             voice(foe, "alert")
+        steps.step(id(foe), foe["pos"], "footstep_stone", foe["scale"])
         if foe["state"] not in ("chase", "attack"):
             continue
         if foe["boss"] and not foe.get("taunted"):            # a boss has words for you, and more when hurt

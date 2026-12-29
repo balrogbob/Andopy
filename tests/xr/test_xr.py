@@ -27,10 +27,11 @@ os.environ["ANDOPY_XR_LIB"] = XR
 sys.path[:0] = [os.path.join(ROOT, "tests", "games"), os.path.join(ROOT, "tests")]
 
 import harness  # noqa: E402
+import hearing  # noqa: E402
 import parts  # noqa: E402
 import tkinter as tk  # noqa: E402
 import numpy as np  # noqa: E402
-from andopy_gui import gamepad, gl, imgui, physics, procgen, scene, stereo, touch, vr  # noqa: E402
+from andopy_gui import ears, gamepad, gl, imgui, physics, procgen, scene, stereo, touch, vr  # noqa: E402
 from andopy_gui.gl import gles as g  # noqa: E402
 
 failures = []
@@ -592,6 +593,41 @@ def test_aim_follows_the_head():
             vr.settings()["steps"] = False
 
         play(view, steps(), draw)
+
+
+def test_sounds_stay_put():
+    """A sound with a place, while the head turns and moves: it's heard from where it is, with two ears."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam = scene.Camera((0.0, 1.0, 4.0), (0.0, 1.0, 3.0), near=0.1, far=50)
+    game = Table(view, cam)
+
+    def steps(heard):
+        for _ in range(4):
+            yield
+        v = procgen.play("coin", at=(0.0, 1.0, 1.0), camera=cam)
+        check("ahead", near(v.spot[:3], (0, 0, -3), 0.05) and v.spot[4], v.spot)
+        head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=90))         # (to the left)
+        yield
+        yield
+        check("turn left, and it's on the right", near(v.spot[:3], (3, 0, 0), 0.05), v.spot)
+        head.head = vr.Pose((0.0, 0.5, -1.0), vr.turned(yaw=180))
+        yield
+        yield
+        check("lean towards it and turn round", near(v.spot[:3], (0, -0.5, 2), 0.05), v.spot)
+        loud = v.spot[3]
+        s.step_in(False)
+        yield
+        yield
+        yield
+        check("on the big screen it's the game's camera", near(v.spot[:3], (0, 0, -3), 0.05) and v.spot[3] < loud and
+              not v.spot[4], v.spot)
+        v.on = False
+        yield
+        check("over with", not any(r() is v for r, _ in ears._placed))
+
+    with hearing.listen() as heard:
+        play(view, steps(heard), game.draw)
 
 
 def test_kinds_of_camera():

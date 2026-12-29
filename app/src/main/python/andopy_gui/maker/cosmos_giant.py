@@ -280,7 +280,7 @@ class Strider:
             pic.sparks.burst(p, 40, r * 5.0, (1.0, 0.75, 0.4), r * 0.10, 1.0)
             pic.flash.append([p, r * 2.5, (1.0, 0.8, 0.5), 0.25, 0.25])
             far = size(p)
-            self.sound("explosion", min(0.6, 900 / (400 + far)), 0.55, self._pan(p))
+            self.sound("explosion", min(0.6, 900 / (400 + far)), 0.55, at=self.afar(p))
             if not i or far < 60:
                 self.shake = max(self.shake, 1.0)
                 rumble.pulse(0.3, 1.0)

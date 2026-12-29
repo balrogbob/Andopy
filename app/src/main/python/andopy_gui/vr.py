@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, gamepad, rumble, stereo
+from andopy_gui import _platform, ears, gamepad, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -1423,6 +1423,7 @@ class Stage:
         """Back to the window."""
         view = self.view
         view._vr = None
+        ears.seat = None
         gamepad.set_source(self._pads)
         rumble.set_sink(None)
         view.__dict__.pop("_scale", None)

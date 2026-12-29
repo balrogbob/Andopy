@@ -40,7 +40,7 @@ import random
 
 import numpy as np
 from andopy_gui import awards, companion, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
-from andopy_gui import wayback
+from andopy_gui import ears, wayback
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -230,6 +230,7 @@ ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
+treads = ears.Steps(cam)                         # everybody's footsteps
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
 ctl.pads.bind({"rt": ("@attack", "Attack"), "x": ("@attack", ""), "a": ("@talk", "Talk"), "b": ("@ward", "Ward"),
                "y": ("i", "Bag"), "select": ("j", "Journal"), "start": ("@pause", "Pause")})     # a gamepad's buttons
@@ -629,6 +630,8 @@ def new_game(cls):
     st.journal.take_news()  # both quests opening is no news
     mode = VOICES[game["voices"]]
     tongue = talk.Voices(TONGUE, voice_cast(), mode) if mode != "off" else None
+    if tongue is not None:
+        tongue.where = mouth
     game.update(st=st, box=talk.Dialogue(speed=70, voices=tongue), talks={
         "Guard Hal": story.parse(GUARD_TALK, "guard", "Guard Hal"),
         "Father Olin": story.parse(PRIEST_TALK, "priest", "Father Olin"),
@@ -768,11 +771,24 @@ def sound(name, at=None, volume=0.8, pitch=1.0):
     return procgen.play(name, volume, pitch * random.uniform(0.94, 1.06), at=at, camera=cam, reach=30)
 
 
+def tread(who):
+    """The footsteps of anybody who's walking."""
+    treads.step(id(who), who["pos"], f"footstep_{ground_kind(who['pos'])}")
+
+
+def mouth(speaker):
+    """Where a speaker is, for their voice to come from (talk.Voices)."""
+    for npc in people():
+        if npc["name"] == speaker:
+            return {"at": npc["pos"] + (0, 1.5, 0), "camera": cam, "reach": 40.0}
+    return None
+
+
 def loop_sound(slot, name, volume=0.3):
     """Keeps one looping sound per slot (the air, the weather), fading the old one out."""
     old = sounds.pop(slot, None)
     if old is not None:
-        old.fade(1.5)
+        old.fade(0.0, 1.5)
     if name:
         sounds[slot] = procgen.play(name, volume, loop=True)
 
@@ -1122,6 +1138,7 @@ def step_foes(dt):
             continue
         to = s["pos"] - b["pos"]
         d = flat(to)
+        tread(b)
         if b["state"] == "idle" and not crypt and d < b["sight"]:
             b["state"] = "chase"
             if b["kind"] in BEASTS:
@@ -1493,6 +1510,7 @@ def step(dt):
     # villagers: Tam strolls and Wren skips about; everyone faces you when you're near
     for npc in people():
         npc["t"] += dt
+        tread(npc)
         v = s["pos"] - npc["pos"]
         if npc["kind"] in STROLL and flat(v) > 4:
             clip, turn, pace = STROLL[npc["kind"]]

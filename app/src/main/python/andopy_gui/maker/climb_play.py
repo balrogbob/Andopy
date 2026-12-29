@@ -214,7 +214,8 @@ class Climbs(stages.Stages):
         self.way.step(c.p, forward(self.yaw))
         for i in c.took:
             long = c.grips[i].long
-            self.play("piece_tap" if math.isinf(long) else "footstep_gravel", 0.35, 0.8, pan=0.5 * (2 * i - 1))
+            self.play("piece_tap" if math.isinf(long) else "footstep_gravel", 0.35, 0.8,
+                      at=c.holds[i], camera=self.cam)
             self.scripts.call("on_grip", self, i, long)
         self._tire(dt)
         self._hands(dt)

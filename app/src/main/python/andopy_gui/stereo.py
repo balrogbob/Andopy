@@ -30,7 +30,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import _platform, scene
+from andopy_gui import _platform, ears, scene
 
 __all__ = ["World", "wide"]
 
@@ -516,7 +516,7 @@ class World:
         self.fov = min(60.0, max(30.0, float(_settings().get("glasses", FOV))))
         self.low = min(0.4, max(0.0, float(_settings().get("low", LOW))))
         if not self.want or len(eyes) != 2:
-            self.on = False
+            self.on, ears.seat = False, None
             return
         self._ready_sheet()
         if self._wrapped is None:
@@ -537,6 +537,7 @@ class World:
         if self._where == "eye":
             self._home()
         self.on = self._live
+        ears.seat = self if self.on else None
         was, now = self.armed, self._arming if self._live and self.kind == "inside" else None
         self.armed, self._swings = now if now is not None else (None, False)
         self._fits = self._fitting if now is not None else (None, None)

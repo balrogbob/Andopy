@@ -28,7 +28,7 @@ from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_stor
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
                               cosmos_stuff)
-from andopy_gui.maker import cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_ears, cosmos_work, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -140,9 +140,10 @@ def far_words(m):
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
              cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_cyber.Chrome,
              cosmos_hollow.Worldly, cosmos_prometheus.Captain,
-             cosmos_race.Starter, cosmos_menu.Pages):
+             cosmos_race.Starter, cosmos_menu.Pages, cosmos_ears.Ears):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
+    facing = 0  # who you talk to on foot (an outland.Mob's id)
     mates = None  # a maker/cosmos_company.Company, while friends are in it too
 
     def __init__(self, view, ctl, tale=None, detail=1.0, own=None, picture=None):
@@ -281,6 +282,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def stop_sounds(self):
         self.radio.stop()
+        self.hush()
         rumble.stop()
         for s in (self.tune, *self.loops.values()):
             if s is not None:
@@ -294,9 +296,6 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def note(self, text, good=True):
         self.news = [q for q in self.news if q[0] != text][-5:] + [[text, 6.0, good]]
 
-    def sound(self, name, volume=0.5, pitch=1.0, pan=0.0):
-        procgen.play(name, volume, pitch, pan)
-
     def said(self, who, text, seconds=None):
         """Somebody says something: it's written, and spoken in a voice of theirs."""
         if not text:
@@ -307,13 +306,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.speak and who:
             v = self.tale.data.get("voices", {}).get(who)
             kind, seed = v or (("man", "woman", "elder")[sum(map(ord, who)) % 3], sum(map(ord, who)) % 40)
-            b = self.barks.get(who)
+            at = self.mouth(who) if self.ear() is not None else None
+            b = self.barks.get((who, at is None))
             if b is None:
-                b = self.barks[who] = voices.Barks(voices.voice(kind, seed), voices.Language(seed % 7), {}, True)
+                b = self.barks[who, at is None] = voices.Barks(voices.voice(kind, seed), voices.Language(seed % 7), {},
+                                                               at is None)
             b.lines["now"] = [text]
             b._last.pop("now", None)
             self.radio.mode = "speak"
-            self.radio.say(b, "now", who, answer=True)
+            self.radio.say(b, "now", who, answer=True,
+                           spot={"at": at, "camera": self.ear(), "reach": 40.0} if at is not None else None)
 
     def tale_said(self, who, text, stage):
         """A stage of the story begins."""
@@ -985,6 +987,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.tune is not None:
             self.tune.update()
         self._noises()
+        self.hear(dt, self.state == "play" and self.sc is not None)
         self.stuff.step(dt)
         self.climb.step(dt)
         self.pic.step(self, dt)
@@ -1483,7 +1486,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return
         if t.kind == "folk":
             self._suspect(t)
-            m = L.mobs.get(t.more.get("mob"))
+            self.facing = t.more.get("mob", 0)
+            m = L.mobs.get(self.facing)
             p = u.places.get(t.more.get("town"))
             owner = p.owner if p else t.site.owner if t.site else "league"
             if m is not None:
@@ -1906,10 +1910,6 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return f"near {s.body.name}" if s.body is not None and not s.body.star else u.system.name
 
     # ------------------------------------------------------------------ what's happened
-    def _pan(self, p):
-        v = unit(tuple(p))
-        return max(-0.8, min(0.8, -dot(v, self.sc.ship.right)))
-
     def _space_events(self):
         sc, u, pic = self.sc, self.u, self.pic
         for e in sc.take():
@@ -1922,29 +1922,29 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 far = size(e[1])
                 if far < 3000 and self.mode != "foot":
                     self.sound("plasma_bolt" if e[2] in ("L", "XL", "XXL") else "laser", 0.22 / (1 + far / 500),
-                               random.uniform(0.9, 1.1), self._pan(e[1]))
+                               random.uniform(0.9, 1.1), at=self.afar(e[1]))
             elif k == "zap":
                 pic.zap(e[1], e[2], e[3])
                 if size(e[1]) < 1500 and random.random() < 0.5:
-                    self.sound("laser", 0.12, random.uniform(1.6, 1.9), self._pan(e[1]))
+                    self.sound("laser", 0.12, random.uniform(1.6, 1.9), at=self.afar(e[1]))
             elif k == "beams":  # (a suit of Genome Corp's)
                 pic.ray(e[1], e[2], (1.6, 0.45, 0.85), 0.16, 0.10)
                 if e[3]:
                     pic.hit(e[2], 1.0)
                 if random.random() < 0.6:
-                    self.sound("laser", 0.12, random.uniform(0.62, 0.72), self._pan(e[1]))
+                    self.sound("laser", 0.12, random.uniform(0.62, 0.72), at=self.afar(e[1]))
             elif k == "clue":
                 self.note(f"In its log: {e[1][0].lower()}{e[1][1:]}")
                 self.did("clue")
             elif k == "launch":
-                self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, self._pan(e[1]))
+                self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, at=self.afar(e[1]))
             elif self._toil_event(e):
                 pass
             elif k == "landed-on":
                 self.note(f"The {e[1]} is aboard the {e[2]}")
             elif k == "pop":
                 pic.boom(e[1], e[2])
-                self.sound("explosion", min(0.3, 300 / (300 + size(e[1]))), 1.5, self._pan(e[1]))
+                self.sound("explosion", min(0.3, 300 / (300 + size(e[1]))), 1.5, at=self.afar(e[1]))
             elif k == "drone":
                 if e[1] == "lost":
                     self.note(f"A {e[2]} is lost", False)
@@ -1958,7 +1958,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 if e[1] == "sell" and e[4]:
                     self.did("sold", e[4])
             elif k == "mine":
-                self.sound("lever", 0.3, 0.6, self._pan(e[1]))
+                self.sound("lever", 0.3, 0.6, at=self.afar(e[1]))
             elif k == "missile":
                 self.sound("missile_launch", 0.4)
             elif k == "hit":
@@ -1968,7 +1968,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     pic.quiet[sc.target] = pic.time + 0.25
             elif k == "boom":
                 pic.boom(e[1], e[2])
-                self.sound("explosion", min(0.7, 900 / (300 + size(e[1]))), 1.0 if e[2] < 60 else 0.7, self._pan(e[1]))
+                self.sound("explosion", min(0.7, 900 / (300 + size(e[1]))), 1.0 if e[2] < 60 else 0.7,
+                           at=self.afar(e[1]))
                 self.shake = max(self.shake, min(1.0, 120 / (20 + size(e[1]))))
                 if type(e) is Told or len(e) > 3:  # (a friend's doing, or something in their program)
                     continue
@@ -1998,7 +1999,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     self.note(f"The {m.name}: {t.lower()}", m.side == "you")
                 self.sound({"veil": "ward_cast", "decoy": "ward_cast", "blink": "warp_in", "lance": "ray",
                             "salvo": "missile_launch", "bubble": "shield_up", "pulse": "thunder"}.get(e[2], "lever"),
-                           0.45 if e[1] == 0 else 0.2)
+                           0.45 if e[1] == 0 else 0.2, at=None if e[1] == 0 or m is None else self.afar(m))
             elif k == "veil":
                 pic.ring(e[1], e[2] * 1.3, (0.6, 0.4, 1.2), 0.8)
             elif k == "blink":
@@ -2014,7 +2015,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "arc":
                 pic.arc(e[1], e[2])
                 if size(e[1]) < 4000:
-                    self.sound("arc_weld", 0.2, random.uniform(0.9, 1.3), self._pan(e[1]))
+                    self.sound("arc_weld", 0.2, random.uniform(0.9, 1.3), at=self.afar(e[1]))
             elif k == "held":
                 self.note("Something's holding her: the drives won't start", False)
                 self.stride = False
@@ -2026,7 +2027,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 pic.ring(e[1], e[2] * 2.0, (0.4, 0.6, 1.3), 1.4)
                 pic.flash.append([e[1], e[2] * 3.0, (0.6, 0.8, 1.3), 0.8, 0.8])
                 self.note(f"The {e[3]} has jumped away", False)
-                self.sound("warp_in", 0.4, 0.7)
+                self.sound("warp_in", 0.4, 0.7, at=self.afar(e[1]))
             elif k == "rammed":
                 pic.hit(e[1], 3.0, True)
                 self.shake = 1.0
@@ -2246,8 +2247,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 pic.dirt.burst(b, 6, 3.0, (1.0, 0.8, 0.5), 0.05, 0.35)
                 far = math.dist(a, L.p)
                 self.sound({"scatter": "gunshot", "lance": "plasma_bolt", "marksman": "gunshot"}.get(what, "laser"),
-                           0.3 / (1 + far / 30),
-                           1.2 if what == "pistol" else 1.0)
+                           0.3 / (1 + far / 30), 1.2 if what == "pistol" else 1.0,
+                           at=None if mine else self.ashore(a))
                 if mine and e[4]:
                     pic.quiet["mob", e[4]] = pic.time + 0.12
             elif k == "hit":
@@ -2275,7 +2276,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     self.note("Your pack is full", False)
             elif k == "broke":
                 pic.dirt.burst(e[1].p, 18, 4.0, (0.4, 0.36, 0.3), 0.12, 0.7)
-                self.sound("rock_break", 0.4)
+                self.sound("rock_break", 0.4, at=self.ashore(e[1].p))
             elif k == "empty":
                 self.sound("ui_error", 0.25)
                 self.say("No cells left: make some at a bench, or buy them", 1.6)
@@ -2315,7 +2316,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.sound("quest_complete", 0.4)
             elif k == "dug":
                 pic.dirt.burst(e[1], 14, 3.5, (0.4, 0.36, 0.3), 0.10, 0.6)
-                self.sound("dig", 0.35, random.uniform(0.9, 1.1))
+                self.sound("dig", 0.35, random.uniform(0.9, 1.1), at=self.ashore(e[1]))
             elif k == "through":
                 self.say("It opens out below. There's a way down: diggings of your own", 4.0)
                 self.sound("rock_break", 0.5, 0.7)
@@ -2332,7 +2333,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "beaten":
                 self.note(f"{e[1]} has crept off to lick its wounds. It'll be back", False)
             elif k == "growl":
-                self.sound("growl", 0.35)
+                m = L.mobs.get(e[1])
+                self.sound("growl", 0.5, at=None if m is None else self.ashore(m))
             elif k == "alarm":
                 self.sound("alarm", 0.25, 1.5)
 

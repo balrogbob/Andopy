@@ -1146,29 +1146,35 @@ def sound(name, seed=0):
 
 def play(name, volume=1.0, pitch=1.0, pan=0.0, loop=False, seed=0, at=None, camera=None, reach=35.0):
     """Plays a procibattle sound (see samples() for names) and returns its Voice, or None without audio.
-    With at (a world point) and camera, it fades with distance (silent past reach metres) and pans to
-    the side it's on."""
+    With at (a world point) and camera it's there: it fades with distance (silent past reach metres), and is heard
+    from its side, or in a headset from all round, however the player moves and turns meanwhile (see
+    andopy_gui.ears). at may be something that moves: anything with a .pos, or a function giving a point."""
     snd = sound(name, seed)
     if snd is None:
         return None
     if at is not None and camera is not None:
-        d = np.asarray(at, dtype=np.float32) - np.asarray(camera.position, dtype=np.float32)
-        dist = float(np.linalg.norm(d))
-        if dist >= reach:
-            return None
-        volume *= (1.0 - dist / reach) ** 1.5
-        right = np.asarray(camera.view_matrix(), dtype=np.float32)[0, :3]
-        pan = float(np.clip(d @ right / max(dist, 1e-3), -1, 1)) * 0.8
+        return _placed(snd, volume, pitch, loop, at, camera, reach)
     return snd.play(volume=volume, pan=pan, pitch=pitch, loop=loop)
 
 
-def play_samples(data, volume=1.0, pan=0.0, pitch=1.0, rate=22050):
+def _placed(snd, volume, pitch, loop, at, camera, reach):
+    from andopy_gui import ears
+    place = ears.Place(at, camera, reach)
+    now = place.now()
+    if now[3] <= 0.0 and not loop:
+        return None
+    return ears.follow(snd.play(volume=volume, pitch=pitch, loop=loop, place=now), place)
+
+
+def play_samples(data, volume=1.0, pan=0.0, pitch=1.0, rate=22050, at=None, camera=None, reach=35.0):
     """Plays generated mono float32 samples once (a voices.speak() line, an emote, any procibattle sound
-    made by hand) and returns its Voice, or None without audio."""
+    made by hand) and returns its Voice, or None without audio. at, camera, reach: as play() has them."""
     a = audio()
     if a is None or data is None or not len(data):
         return None
     snd = a.Sound.from_samples(np.asarray(data, dtype=np.float32), rate=rate, channels=1)
+    if at is not None and camera is not None:
+        return _placed(snd, volume, pitch, False, at, camera, reach)
     return snd.play(volume=volume, pan=pan, pitch=pitch)
 
 

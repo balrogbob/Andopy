@@ -588,11 +588,11 @@ class Citizen:
                                                              " There's no bill."), None], "read"
         elif k == "crash":
             self.shake = max(self.shake, min(1.5, e[2] * 0.08))
-            self.sound("explosion" if e[2] > 16 else "blunt_hit", 0.4, 1.3)
+            self.sound("explosion" if e[2] > 16 else "blunt_hit", 0.4, 1.3, at=self.ashore(e[1]))
             rumble.pulse(0.2, min(1.0, e[2] * 0.05))
             pic.dirt.burst(e[1], 14, 7.0, (1.0, 0.75, 0.4), 0.06, 0.5)
         elif k == "honk":
-            self.sound("steam_whistle", 0.12, 0.7)
+            self.sound("steam_whistle", 0.12, 0.7, at=self.ashore(e[1]))
         elif k == "corner":
             self.note(f"That corner's quiet now. The {e[1]} will remember")
             self.sound("quest_complete", 0.3)

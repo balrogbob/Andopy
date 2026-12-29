@@ -403,7 +403,5 @@ class Stuff:
 
     def _heard(self, name, loud, pitch, p):
         d = self.game.deck
-        x, z = p[0] - d.at[0], p[2] - d.at[1]
-        far = math.hypot(x, z)
-        side = (-x * math.cos(d.yaw) + z * math.sin(d.yaw)) / max(1.0, far)
-        self.game.sound(name, loud / (1.0 + far / 6.0), pitch, 0.7 * side)
+        far = math.hypot(p[0] - d.at[0], p[2] - d.at[1])
+        self.game.sound(name, loud / (1.0 + far / 6.0), pitch, at=self.game.aboard(tuple(map(float, p))))

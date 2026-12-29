@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, procgen, rumble, saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -158,6 +158,7 @@ bag_btn = pad.button((0.90, 0.0, 1.0, 0.14), name="bag")
 move = pad.stick((0, 0.3, 0.3, 1), radius=70)
 look = pad.drag((0.3, 0.12, 0.86, 0.84))
 cam = scene.Camera(fov=70, near=0.05, far=90)
+treads = ears.Steps(cam)                         # everybody's footsteps
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump", "Jump"), "x": ("@use", "Use"),
                "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item"),
@@ -985,6 +986,8 @@ def mob_step(m, dt):
         v[1] = max(v[1] - GRAVITY * dt, -40)
     pos, hits = w.move(m["pos"], v * dt, vm.half, vm.height)
     m["ground"] = "ground" in hits
+    if m["ground"] and np.any(want):
+        treads.step(id(m), pos, "footstep_grass", vm.height / 1.8)
     if m["ground"]:
         v[1] = 0
         if hop and np.any(want) and random.random() < dt * 2:

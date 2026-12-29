@@ -64,6 +64,7 @@ import andopy_audio as audio
 boom = audio.Sound("boom.wav")          # WAV, MP3, FLAC or Ogg Vorbis
 boom.play(volume=0.8, pan=-0.3, pitch=1.2)   # plays can overlap; returns a Voice to adjust or stop
 music = audio.play("theme.ogg", loop=True)
+boom.play(place=(2.0, 0.0, -3.0))       # 2 m to the right and 3 m ahead, for headphones: move it with voice.place()
 audio.tone(440, 0.2, wave="square")     # beeps: sine, square, saw, triangle, noise
 
 stream = audio.Stream(rate=22050)       # generated audio: keep writing numpy/array samples
@@ -672,6 +673,7 @@ Any game that runs with `gl.run()` plays in a headset, unchanged:
 - In first person your hands are your own: the grip picks things up, turns wheels and pulls levers, and what you let go of flies. Bumping things pushes them, and presses buttons. Seen from behind or above, the hands stay away till there's something for them to do.
 - **Two hands on a weapon:** squeeze the other grip near the fore end of a long gun, a spear or a big sword, and it points from hand to hand, which is steadier. Let go to have that hand back.
 - **Climbing:** in games seen from your own eyes, squeeze a grip on anything that juts out (a ledge, a rung, a crate's edge, a beam, a block's corner, steep rock) and that hand stays there while you move. Go hand over hand, pull and let go to leap, or let go over a ledge to stand on it. The first button jumps. It's in Game Maker's first-person levels, block worlds too, in Crypt Crawler, Ashen Spiral, Cinderhill Vigil and Blockhaven, and in the space game, aboard and on planets.
+- **Sounds all round you:** footsteps behind you, a ship going over, a voice from whoever speaks. A sound stays where it is while you turn your head: it reaches one ear before the other, is duller from behind and changes with height (`andopy_gui.ears`; the ears are worked out in `andopy_audio.c`). On a screen, tick "I wear headphones" in a game's options for the same.
 - **A game that's all climbing:** `thrumble_bells.py` is seven cliffs with a bell at the top of each, and Game Maker's Climbing mode makes more. It's the first kind of game here that's for headsets only.
 - **What you wear:** weapons hang in holsters at your hips and over your shoulders, and small things sit in pouches along your belt. Squeeze a grip there to take one, without looking. Bring a medkit to your chest, throw a grenade, bring a fresh clip to the gun. The space game, Game Maker's first-person levels and Ashen Spiral have it. Everything else stays in your pack.
 - **Doors, cupboards, lids and drawers** go with the hand that has hold of them, or push them open. That's in Game Maker's levels, where desks, dressers, cabinets and wardrobes open, and in the space game's rooms, with lockers, drawers, and a lever by each door that turns the lights down.
