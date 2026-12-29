@@ -106,6 +106,44 @@ def draw(f):
 gl.run(view, draw)
 '''
 BAD = '"""Bad: it goes wrong."""\nfrom andopy_gui import gl\nview = gl.window("bad")\ngl.run(view, lambda f: 1 / 0)\n'
+LOBBY = '''"""Table: a game with a lobby, for the hub's tests: two who find each other, and what they say."""
+import sys
+import time
+from andopy_gui import friends, gl, imgui, net, scene
+view = gl.window("table")
+ui, lobby, here = imgui.Renderer(view), net.Lobby("andopy-hub-test-table", "Table", 4), {"state": "title", "t": 0.0}
+until = time.time() + 60
+
+
+def tell(*what):
+    with open(sys.argv[1] if len(sys.argv) > 1 else __file__ + ".went", "a") as f:
+        print(*what, file=f)
+
+
+def draw(f):
+    room = lobby.room
+    if here["state"] == "title" and friends.wanted(lobby):
+        here["state"] = "lobby"
+        tell("to the lobby, for", *friends.here())
+        friends.say("I am at the table")
+    scene.clear((0.2, 0.3, 0.4, 1))
+    ui.new_frame(f)
+    if here["state"] == "lobby":
+        lobby.draw(f)
+    ui.render()
+    if room is not None and room.state == "open" and len(room.people) == 2:
+        if not here["t"]:
+            tell("together", room.hosting, sorted(q.name for q in room.people.values()))
+        here["t"] += f.dt
+    for words, _ in friends.link().said:
+        if words not in here:
+            here[words] = tell("heard", words)
+    return here["t"] < 4.0 and time.time() < until
+
+
+gl.run(view, draw)
+lobby.leave()
+'''
 TALK = '"""Talk: it only says something."""\nprint("hello from a world")\n'
 
 
@@ -1502,6 +1540,60 @@ def test_in_a_friends_hub():
     v.until(lambda: m.doors is None, 40, "they've shut the house", step)
     v.until(lambda: [w.name for w in h.place.worlds] == [w.name for w in h.shelf.worlds], 10, "and yours are there")
     check("you were told", any("Ada" in q[0] or "host" in q[0].lower() for q in m.notes), m.notes)
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
+def test_through_a_portal_together():
+    """Each runs the world on their own device: the host's opens a room by itself, and the guest's goes into it."""
+    from andopy_gui import net
+    from andopy_gui.hub import meet
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"table": LOBBY, "talk": TALK}, vr_=False)
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    m, o = h.meet, _another(theirs, {"table": LOBBY})
+    o.open(net.host(meet.GAME, "Ada", meet.SEATS))
+    until = time.time() + 10
+    while not o.on and time.time() < until:
+        o.step(0.01)
+        time.sleep(0.01)
+    port = o.room.addresses[0].rsplit(":", 1)[1] if ":" in o.room.addresses[0] else str(net.PORT)
+    m.open(net.join(meet.GAME, "Wren", "127.0.0.1:" + port))
+    where = ["hall"]
+
+    def step(f):
+        o.step(min(f.dt, 0.05), ["at", where[0], [0, 0, 2500], [[0, 1650, 0, 0, 1000, 0, 0], None, None], False])
+    v.until(lambda: m.doors and h.shut == 0 and h.mode == "house" and not m.changed, 60, "their portals", step)
+    d = next(d for d in m.doors if d.title == "Table")
+    h._to(d)
+    v.until(lambda: m.world and o.friends[1].world == m.world, 20, "you're in there first", step)
+    check("nobody has a game for you yet", m.play is None and m.link is not None)
+    w, went = next(w for w in o.shelf.worlds if w.name == "table"), os.path.join(theirs, "went")
+    run = worlds.Run(w, False, friends=True, args=(went,))
+    o.gone(w, run.folder)
+    where[0] = "away"
+    v.until(lambda: m.play is not None, 40, "the host's game is open", step)
+    m.say("Hello from Wren")
+    for bad in (["in", 5], ["in", "../x"], ["game", w.mark, 7, "", ""], ["game", w.mark, 10 ** 6, "", "", True],
+                ["game", w.mark, 80, "a b", "", True], ["game", 5, 80, "", "", True]):
+        was = m.play, o.friends[1].world
+        o.room.send(bad)
+        m.room.send(bad)
+    v.until(lambda: h.mode == "house" and run.over, 60, "both have been played", step)
+    check("nonsense changes nothing", (was[0] is None or m.play in (None, was[0])) and m.on and o.on, m.play)
+    said = [open(q).read() for q in (went, os.path.join(v.folder, "table.py.went"))]
+    names = str(["Ada", "Wren"])
+    check("the host waited, and you came", "to the lobby, for Wren" in said[0] and f"together True {names}" in said[0],
+          said)
+    check("you were taken there", "to the lobby, for Ada" in said[1] and f"together False {names}" in said[1], said)
+    check("what's said is heard in the other's game", "heard Wren: Hello from Wren" in said[0] and
+          "heard Ada: I am at the table" in said[1], said)
+    o.home()
+    v.until(lambda: not o.friends[1].world and not m.friends[0].world and m.play is None, 10, "both are back", step)
+    run.close()
     o.close()
     v.close()
     shutil.rmtree(theirs, ignore_errors=True)

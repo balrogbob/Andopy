@@ -36,7 +36,7 @@ overrides it, for tests.
 import json
 import os
 
-from andopy_gui import _platform, carried, ears, gamepad, prizes, rumble, touch
+from andopy_gui import _platform, carried, ears, friends, gamepad, prizes, rumble, touch
 
 __all__ = ["Controls", "MODES", "LABELS", "preferred", "save", "option"]
 
@@ -139,7 +139,9 @@ class Controls:
         """Call at the start of a frame. playing: the game is being played (no menu or dialog open): in mouse
         mode with lock, the mouse is locked as play starts and freed when it stops."""
         carried.keys(self.tapped)
-        self.playing = self.pads.playing = prizes.playing = bool(playing) and not prizes.frozen()
+        friends.keys(self.tapped)
+        self.playing = self.pads.playing = prizes.playing = bool(playing) and not prizes.frozen() and \
+            not friends.showing
         if self.mouse and self.lock_wanted:
             if self.playing and not self._was_playing:
                 self.lock()

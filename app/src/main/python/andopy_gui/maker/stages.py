@@ -29,7 +29,7 @@ true while they do. Nothing is saved then, there's no pause, and the host choose
 import math
 import random
 
-from andopy_gui import awards, imgui, prizes, procgen, rumble, saves, scene, touch
+from andopy_gui import awards, friends, imgui, prizes, procgen, rumble, saves, scene, touch
 from andopy_gui.maker import runtime, saving, together
 
 
@@ -376,6 +376,12 @@ class Stages(awards.Host):
         self.loader, self.state = None, "lobby"
         self.menu_open = self.paused = self.started = False
 
+    def to_friends(self):
+        """Out of your own game, which is saved, and to the lobby."""
+        if self.state == "play":
+            self.save()
+        self.party_out("")
+
     def party_next(self, k):
         """The host goes on to stage k with everybody."""
         self.party.choice["stage"] = k
@@ -449,6 +455,9 @@ class Stages(awards.Host):
             else:
                 if imgui.button(f"Start this {self.KIND} again", tall):
                     self.go(self.index)
+                if self.party is not None and friends.here() and self.party_stages() and \
+                        imgui.button("Play with friends", tall):
+                    self.to_friends()
                 if imgui.button("Back to the editor" if self.editor else self._choose, tall):
                     self.leave()
             imgui.end()
@@ -550,6 +559,9 @@ class Stages(awards.Host):
         if self.party is not None:
             self.party.listen()
             self.paused = self.paused and not self.together
+            if not self.together and self.state in ("title", "stages", "play") and self.party_stages() and \
+                    friends.wanted(self.party.lobby, self.state == "play"):
+                self.to_friends()
         if self.state == "lobby":
             scene.clear(self.BACK)
             self.ui.new_frame(f)

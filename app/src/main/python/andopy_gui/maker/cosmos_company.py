@@ -9,7 +9,9 @@ and procibattle.caravan leave to a game. game.mates is a Company, or None while 
     on your feet     friends are drawn where they are: the ground is procibattle.caravan's to share, and decks and rooms
                      are here
     what's kept      the host's program keeps the galaxy, and each friend's part in it under their name; "go on" in the
-                     lobby takes it up again, with whoever's there
+                     lobby takes it up again, with whoever's there. It can begin as the host's own galaxy, too, and with
+                     what each has in theirs: ships, crews, money, what they've learnt (BRINGS). Everybody's own game
+                     stays as it was
 
 All that comes from the others is checked, and what's wrong is passed over.
 """
@@ -20,10 +22,10 @@ import zlib
 
 import numpy as np
 
-from andopy_gui import hud, imgui, presence, saves, vr
+from andopy_gui import friends, hud, imgui, presence, saves, vr
 from andopy_gui.maker import cosmos, cosmos_tale, together
 from andopy_gui.maker.together import number
-from procibattle import convoy
+from procibattle import convoy, cybernetics
 from procibattle import deepspace as ds
 from procibattle import universe as U
 from procibattle.hifi import hulls, people
@@ -115,6 +117,56 @@ def universe(got, seat, spec, peoples):
     if d["seed"] != int(spec["seed"]):
         raise ValueError("another galaxy")
     return U.Universe.from_dict(d), mine is None
+
+
+BRINGS = ("name", "money", "found", "tally", "pack", "looks", "designs", "lore", "tech")     # of a You
+SHIP = ("id", "kind", "style", "name", "hull", "cargo", "fit", "paint", "missiles", "drones", "crew", "wing", "aboard",
+        "home", "prize", "worn", "dock", "lent")                # of a Craft: what she is, not where she is
+
+
+def brings(you):
+    """What somebody has of their own (a You, as asdict() has it) that they can take to a friend's galaxy: not where
+    they are, what they own there or have agreed to."""
+    out = {k: you[k] for k in BRINGS}
+    ships = [c for c in you["ships"] if not c["hired"] and c["kind"] != "prometheus"]
+    ids = {c["id"] for c in ships}
+    if not ids:
+        return None
+    out["ships"] = [{k: c[k] for k in SHIP} for c in ships]
+    for c in out["ships"]:
+        c["aboard"], c["home"] = (c[k] if c[k] in ids else 0 for k in ("aboard", "home"))
+    out["ship"] = you["ship"] if you["ship"] in ids else ships[0]["id"]
+    if "cyber" in you["more"]:
+        out["cyber"] = {k: v for k, v in you["more"]["cyber"].items()
+                        if k not in cybernetics.SETTINGS and k not in ("sold", "heard")}
+    return out
+
+
+def brought(mine, fresh):
+    """A You (as asdict() has it) that begins as fresh does, with what somebody brings. Raises for nonsense."""
+    you = json.loads(json.dumps(fresh))
+    if type(mine) is not dict or not 0 < len(mine["ships"]) <= 60:
+        raise ValueError("no ships")
+    for k in BRINGS:
+        if type(mine[k]) is not type(you[k]) and k not in ("money", "lore"):
+            raise ValueError(f"no such {k}")
+        you[k] = mine[k]
+    you["name"], you["money"], you["lore"] = (words(you["name"], 40), float(number(you["money"], 0, 1e12)),
+                                              float(number(you["lore"], 0, 1e12)))
+    begun = you["ships"][0]
+    ids = [number(c["id"], 1, convoy.OWN - 1, True) for c in mine["ships"]]
+    if len(set(ids)) != len(ids) or mine["ship"] not in ids:
+        raise ValueError("ships that are each other")
+    ships = []
+    for c in mine["ships"]:
+        if set(c) != set(SHIP) or type(c["kind"]) is not str or c["kind"] not in U.SHIPS:
+            raise ValueError("no such ship")
+        ships.append(dict(begun, **c))
+    you["ships"], you["ship"] = ships, mine["ship"]
+    if type(mine.get("cyber")) is dict:
+        you["more"]["cyber"] = dict(you["more"].get("cyber") or {}, **{
+            k: v for k, v in mine["cyber"].items() if k not in cybernetics.SETTINGS})
+    return you
 
 
 class Followed(cosmos_tale.Tale):
@@ -747,11 +799,23 @@ def chosen(im, game, choice, hosting):
         got, k = im.combo("Play", list(WAYS).index(choice["way"]), list(WAYS.values()))
         if got:
             choice["way"] = list(WAYS)[k]
+    if choice["way"] == "together":
+        own = game.own_voyage()
+        can = own is not None and own["key"] == cosmos.key(spec)
+        if hosting:
+            choice.setdefault("bring", friends.active())
+            if can:
+                choice.setdefault("own", friends.active())
+            else:
+                choice.pop("own", None)
+        if can or "own" in choice:
+            _, choice["own"] = im.checkbox("Begin with the host's own galaxy, as it is now", bool(choice.get("own")))
+        _, choice["bring"] = im.checkbox("The others bring their own ships, crews and money", bool(choice.get("bring")))
     _, choice["duel"] = im.checkbox("Your shots hurt each other", bool(choice.get("duel")))
 
 
-def settle(game, choice, names):
-    """The host's part of a deal."""
+def settle(game, choice, names, brought_=()):
+    """The host's part of a deal. brought_: what those people have from their own games, or None, as pack() has it."""
     spec = game.list()[choice["stage"]]
     out = {"way": choice.get("way", "together") if spec["goal"] in RACES else "together",
            "duel": bool(choice.get("duel")), "session": 0}
@@ -760,6 +824,38 @@ def settle(game, choice, names):
         got = dealt(kept, names)
         if len(got["u"]) + sum(map(len, got["yous"].values())) < MOST:
             out.update(got, way=kept["way"])
+        return out
+    if out["way"] != "together":
+        return out
+    kept = game.own_voyage() if choice.get("own") else None
+    some = {i: v for i, v in enumerate(brought_) if v and i} if choice.get("bring") else {}
+    if kept is not None and kept["key"] != cosmos.key(spec):
+        kept = None
+    if kept is None and not some:
+        return out
+    peoples = game.st["peoples"]
+    fresh = cosmos.make(spec, peoples).to_dict()
+    if kept is None:
+        kept = {"u": numbered(json.loads(json.dumps(fresh)), {}), "roll": names[:1], "session": 0, "yous": {}}
+    kept = dict(kept, roll=names[:1], yous={names[0]: v for v in kept["yous"].values()})
+    got = dealt(kept, names)
+    got["yous"] = {k: v for k, v in got["yous"].items() if k == "0"}
+    if len(got["u"]) + sum(map(len, got["yous"].values())) >= MOST:
+        return out
+    first = unpack(got["u"])["you"]
+    for i, v in some.items():
+        try:
+            you = brought(unpack(v), fresh["you"])
+            you["likes"] = dict(first["likes"])
+            you["more"].update({k: first["more"][k] for k in convoy.MORE if k in first["more"]})
+            mine = dict(got["yous"], **{str(i): pack(you)})
+            if len(got["u"]) + sum(map(len, mine.values())) >= MOST:
+                break
+            universe(dict(got, yous=mine), i, spec, peoples)
+            got["yous"] = mine
+        except together.NONSENSE:                        # (they begin as anybody does)
+            pass
+    out.update(got)
     return out
 
 

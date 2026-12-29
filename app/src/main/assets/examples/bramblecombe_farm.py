@@ -21,7 +21,7 @@ farm. There's one purse, everybody drives something of their own, and it's night
 """
 import random
 
-from andopy_gui import awards, controls, gl, imgui, net, procgen, saves, scene
+from andopy_gui import awards, controls, friends, gl, imgui, net, procgen, saves, scene
 from andopy_gui.maker import farm_together, farm_view as V
 from procibattle import farmland as F
 
@@ -163,6 +163,11 @@ class Game(V.FarmView):
             self.save()
             if self.lobby.room is not None:
                 self.shared = farm_together.Shared(self, self.lobby.room)
+        if self.lobby.room is None and self.state in ("title", "play", "menu") and friends.wanted(
+                self.lobby, self.state != "title"):
+            if self.state != "title":
+                self.go_home()                                      # (which saves the farm)
+            self.state, self.sorry = "lobby", ""
         if self.shared is not None:
             said, self.said = self.said + self.shared.room.events(), []
             if not self.shared.listen(said):

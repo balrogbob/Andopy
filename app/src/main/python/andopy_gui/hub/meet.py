@@ -9,7 +9,9 @@ themselves, with their own heads and hands if they're in headsets, before the ho
 
 All that comes from others is numbers, names and words, and each is checked. A portal is a title and a picture: it opens
 if you have the very same world yourself. If you haven't, and the host lends theirs, you can ask for it; it's a program,
-so it's kept and run only once you've said yes (hub/lent.py). What somebody's made is steps and numbers
+so it's kept and run only once you've said yes (hub/lent.py). Everybody runs a world on their own device, and once the
+host's in the same one, theirs is the game that all of you are in (andopy_gui.friends: gone() and home() say where you
+are, and _games() passes it on). What somebody's made is steps and numbers
 (andopy_gui.pieces), and it's on your shelf only when you say so.
 """
 import base64
@@ -27,7 +29,7 @@ import numpy as np
 from procibattle import pngio
 from procibattle.hifi.geo import place as put
 
-from andopy_gui import net, pieces, presence, programs, scene, vr
+from andopy_gui import friends, net, pieces, presence, programs, scene, vr
 from andopy_gui.hub import avatar, house, lent, playhall, shown
 from andopy_gui.hub import place as P
 
@@ -128,6 +130,7 @@ class Friend:
         self.words, self.age = "", 99.0                  # what they've said, and how long ago
         self.wants, self.parts = {}, {}                  # what they wear: {use: mark}; {use: [mark, n, the parts]}
         self.going, self.head = 0.0, None
+        self.world = ""                                  # the mark of the one they're in, or ""
 
     def heard_at(self, where, feet, row, sits):
         if type(where) is not str or type(sits) is not bool or type(feet) is not list or len(feet) != 3 or \
@@ -213,8 +216,11 @@ class Meet(net.Lobby):
         self._worker = None
         self._boards = {}
         self.box, self.lends = lent.Box(shelf.folder), False     # worlds lent to you; whether the host lends any
-        self.offer, self.enter = None, None               # (the Door, its lent.Lent) to say yes or no to; a Door to go in
+        self.offer = None                                # (the Door, its lent.Lent) to say yes or no to
+        self.enter = None                                # a Door to go in
         self._asked, self._coming, self._read, self._ask_t = None, None, False, -9.0
+        self.world, self.link = "", None                 # the mark of the one you're in, and the friends.Pipe to it
+        self.play, self._game, self._said_in = None, None, ""     # the host's room, for the game; what was said of it
         self.screens = shown.Screens()
         self.asks, self.sharer = [], None                # who'd like the big screen, and who has it
         self.wish, self._list = None, None               # the window you'd like to show there, and those there are
@@ -228,6 +234,8 @@ class Meet(net.Lobby):
         if not any(n[0] == words for n in self.notes):
             self.notes.append([words, 0.0])
             self.sound(sound, 0.35)
+            if self.link is not None:
+                self.link.send(words)
 
     # ------------------------------------------------------------------ work that would hold a frame up
     def _do(self, what, then):
@@ -256,7 +264,7 @@ class Meet(net.Lobby):
         if self.room is not self._room:                  # another one, or none
             self._begin()
         if self.room is None:
-            return
+            return self._games()
         for what, who, msg in self.room.events():
             self._event(what, who, msg)
         if self.room is None or self.room.state == "closed":
@@ -270,6 +278,7 @@ class Meet(net.Lobby):
                 then(got)
         for q in self.friends.values():
             q.step(dt)
+        self._games()
         if self.room.state != "open":
             return
         self._screens()
@@ -306,6 +315,7 @@ class Meet(net.Lobby):
         self.screens.enter(self.room)
         self.asks, self.sharer, self.wish, self._list = [], None, None, None
         self.lends, self.offer, self.enter, self._asked, self._coming = False, None, None, None, None
+        self.play, self._game, self._said_in = None, None, ""
         if self.room is not None:
             self.room.raw = True
         self._t = self._look_t = 0.0
@@ -389,6 +399,9 @@ class Meet(net.Lobby):
     def _tell(self, to):
         """All there is to know, for somebody new."""
         self._introduce(to)
+        self.room.send(["in", self.world], to=to)
+        if self._game is not None:
+            self.room.send(["game", self.world, *self._game], to=to)
         for use, parcel in self._worn.items():
             self._give(to, use, parcel)
         if self.room.hosting:
@@ -411,11 +424,60 @@ class Meet(net.Lobby):
         words = net.clean(words, 80)
         if self.on:
             self.room.send(["say", words])
-            self.notes.append([f"You: {words}", 0.0])
+            self.notes.append([f"You: {words}", 0.0])      # (in a game, it says so there)
+
+    # ------------------------------------------------------------------ in the same world
+    def gone(self, world, folder):
+        """You're off to a world: its program finds what it's to know of friends in this folder."""
+        self.world, self.link = world.mark, friends.Pipe(folder, "hub.json", "game.json")
+        self._games()
+
+    def home(self):
+        """You're back."""
+        self.world, self.link = "", None
+
+    def _told_game(self, mark, port, code, id, room):
+        """The host has opened a room in the game they're in, and there's a place in it (room), or there isn't now."""
+        if type(mark) is not str or type(port) is not int or not 0 <= port < 65536 or type(code) is not str or \
+                not re.fullmatch(r"[A-Za-z0-9\-]{0,16}", code) or type(room) is not bool or \
+                type(id) is not str or len(id) > 40:
+            raise ValueError("no such game")
+        self.play = (mark, port, code, id) if room else None
+
+    def _games(self):
+        """Each frame: what your game and the others should know of each other."""
+        on, link = self.on, self.link
+        if on and self._said_in != self.world:
+            self._said_in = self.world
+            self.room.send(["in", self.world])
+        if on and self.room.hosting:                     # (where yours is)
+            d = link.its.get("room") if link is not None else None
+            now = (int(d["port"]), str(d["code"]), str(d["id"]), True) if d and d.get("open") else None
+            if now != self._game:
+                self._game = now
+                self.room.send(["game", self.world, *(now or (0, "", "", False))])
+        if link is None:
+            return
+        same = [q.name for q in self.friends.values() if q.world and q.world == self.world] if on else []
+        me = self.room.people.get(self.room.me) if on else None
+        d = {"host": on and self.room.hosting, "name": self.host, "me": me.name if me is not None else "",
+             "here": same, "room": None,
+             "relay": self.room.relay if on else "",
+             "all": [[q.name, WHERE.get(q.where, q.where)] for q in self.friends.values()] if on else []}
+        if on and self.play is not None and self.play[0] == self.world and 0 in self.friends and \
+                self.friends[0].world == self.world:
+            _, port, code, id = self.play
+            to = code if self.room.relay else f"{net._split(self.room.target, 0)[0]}:{port}"
+            d["room"] = {"no": id, "to": to, "relay": self.room.relay}
+        link.mine = d
+        link.step()
+        for what in link.heard():
+            if what[0] == "say" and len(what) > 1:
+                self.say(str(what[1]))
 
     # ------------------------------------------------------------------ worlds that are lent
-    lending = property(lambda self: vr.settings().get("lends") is True, doc="(the host's) Whether friends may have your "
-                       "worlds.")
+    lending = property(lambda self: vr.settings().get("lends") is True,
+                       doc="(the host's) Whether friends may have your worlds.")
 
     def lend(self, on):
         """(the host's) Friends may have your worlds, or not any more."""
@@ -508,9 +570,9 @@ class Meet(net.Lobby):
         by = net.clean(got.by)
         im.text_wrapped(f"{got.title}: {got.about}" if got.about else got.title)
         im.separator()
-        im.text_wrapped(f"This is a program from {self.host}'s computer, and it would run on yours. It can do whatever you "
-                        "can do there: open your files, or send them somewhere. Nothing checks that it's harmless, so "
-                        "say yes only if you trust whoever it's from.")
+        im.text_wrapped(f"This is a program from {self.host}'s computer, and it would run on yours. It can do whatever "
+                        "you can do there: open your files, or send them somewhere. Nothing checks that it's harmless, "
+                        "so say yes only if you trust whoever it's from.")
         if by != self.host:
             im.text_wrapped(f"It's signed as {by}'s.")
         if got.other:
@@ -580,6 +642,12 @@ class Meet(net.Lobby):
             self.asks = [a for a in self.asks if a != who]
             if who == self.sharer:
                 self.clear()
+        elif what == "in":
+            if type(m[1]) is not str or m[1] and not MARK.fullmatch(m[1]):
+                raise ValueError("no such world")
+            q.world = m[1]
+        elif who == 0 and what == "game":                # (where the host's copy of a world is)
+            self._told_game(*m[1:])
         elif what == "world?" and self.room.hosting:
             if type(m[1]) is str:
                 self._lend(who, m[1])

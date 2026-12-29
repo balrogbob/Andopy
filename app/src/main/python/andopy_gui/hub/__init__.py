@@ -830,7 +830,8 @@ class Hub:
         if self.fire:
             self.fire.volume = 0.0
         self.run = worlds.Run(world, vr.stage(self.view) is not None, {wayback.PICTURE: self._own_picture()},
-                              page=True)
+                              page=True, friends=self.meet.on)
+        self.meet.gone(world, self.run.folder)
         self.pane = pane.Pane(self.run) if self.run.term is not None else None
 
     def _own_picture(self):
@@ -919,6 +920,7 @@ class Hub:
 
     def _arrive(self):
         """In the house again, before the portal that was gone into."""
+        self.meet.home()
         run, self.run = self.run, None
         if self.pane is not None:
             self.pane.close()

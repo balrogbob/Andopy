@@ -215,16 +215,18 @@ class Run:
     """A world's program (see the module's doc). said: all it has printed so far. page: there's one for a program that
     only talks, or has windows of its own, to be shown on (hub/pane.py): then it has a terminal, term."""
 
-    def __init__(self, world, vr=True, env=None, args=(), page=False):
+    def __init__(self, world, vr=True, env=None, args=(), page=False, friends=False):
         self.world, self.vr = world, vr
         self.folder = tempfile.mkdtemp(prefix="andopy-world-")
         self.gate = os.path.join(self.folder, "gate")
         self.term, self._out, self.before = None, None, set()
+        if friends:                                      # (it's told of them: andopy_gui.friends)
+            env = {**(env or {}), "ANDOPY_FRIENDS": self.folder}
         env = {**world.env, "ANDOPY_HUB_LAND": os.path.join(self.folder, "land.json"), **(env or {})}
         e = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "ANDOPY_HUB": "1",
              "PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **env}
         for k in ("ANDOPY_VR_GATE", "ANDOPY_VR_PICTURE", "ANDOPY_HUB_PICTURE", "ANDOPY_FRAMES", "ANDOPY_SCREENSHOT",
-                  "ANDOPY_START"):
+                  "ANDOPY_START", "ANDOPY_FRIENDS"):
             if k not in env:
                 e.pop(k, None)
         if vr:

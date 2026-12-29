@@ -574,12 +574,68 @@ PLAYS = {"trouble": play_trouble, "cosmos": play_cosmos, "foot": play_cosmos_foo
          "tower": play_tower, "strategy": play_strategy}
 
 
+def play_bringing(game, seen, me):
+    """Village Quest, with what each had in a game of their own."""
+    p = game.player
+    seen["mine"] = p.gold, round(p.health), dict(game.flags)
+    seen["fresh"] = game.saved.slot is None and len([e for e in game.entities if e.name == "Wolf" and e.alive])
+    p.gold += 1000
+    yield from both(game, "seen")
+
+
+def own_quest(game, me):
+    game.start_level(0)
+    yield from until(lambda: game.state == "play", 90)
+    game.player.gold, game.player.health = 111 * (me + 1), 20.0
+    game.flags["well"] = me
+    for e in game.entities:
+        if e.name == "Wolf":
+            e.alive = False
+    game.saved.save()
+    game.again()
+
+
+def play_fleets(game, seen, me):
+    """A galaxy that begins as the host's own, with the ships and money of both."""
+    you = game.u.you
+    seen["mine"] = you.money, [game.u.craft(you.ship).kind, *sorted(c.kind for c in you.ships)]
+    seen["time"], seen["place"] = game.u.time > 5000, you.place
+    you.money += 1000.0
+    yield from both(game, "seen")
+
+
+def own_voyage(game, me):
+    from procibattle import universe as U
+    game.go(0, None)
+    yield from until(lambda: game.state == "play" and game.u is not None, 90)
+    u, i = game.u, game.u.next
+    u.next += 1
+    u.you.ships.append(U.Craft(i, ("freighter", "gunship")[me], "league", "Mine", 0, u.you.place))
+    u.you.money = 1111.0 * (me + 1)
+    u.time += (6000, 0)[me]
+    game.save()
+    game.stopped()
+    game.state = "title"
+
+
+PLAYS.update(bringing=play_bringing, fleets=play_fleets)
+OWN = {"bringing": own_quest, "fleets": own_voyage}     # what each does by themselves, before they meet
+
+
+def kept(game):
+    """What's in the game's own save, still."""
+    slot = game.saved.slot if hasattr(game, "saved") else game.slot
+    d = slot.read()
+    return d["player"]["gold"] if "player" in d else d["state"]["u"]["you"]["money"]
+
+
 def guest(k, name, how, address):
     """The other end, in a program of its own: joins, plays, and prints what it has seen."""
     net, seen = online(k), {}
 
     def play(view, g):
         game = g["game"]
+        yield from OWN.get(how, lambda *_: ())(game, 1)
         game.party.lobby.open(net.join(game.party.lobby.game, "Ada", address))
         game.state, game.watch = "lobby", True              # (the planner plays platformers)
         yield from ready(game)
@@ -588,6 +644,8 @@ def guest(k, name, how, address):
         except Exception:
             seen["error"] = traceback.format_exc()
         yield from until(lambda: not game.together, SLOWEST)    # (the host takes us back to the lobby)
+        if how in OWN:
+            seen["kept"] = kept(game)
         seen["lobby"] = game.state
         seen["script errors"] = list(game.scripts.errors)
 
@@ -601,6 +659,7 @@ def pair(k, name, how, choice, picture=None):
 
     def play(view, g):
         game = g["game"]
+        yield from OWN.get(how, lambda *_: ())(game, 0)
         game.state, game.watch = "lobby", True
         yield
         game.party.lobby.open(net.host(game.party.lobby.game, "Wren", seats=4))
@@ -629,6 +688,8 @@ def pair(k, name, how, choice, picture=None):
         yield from until(lambda: False, 1.0)
         game.party.to_lobby()
         yield
+        if how in OWN:
+            seen["kept"] = kept(game)
         seen["lobby"], seen["script errors"] = game.state, list(game.scripts.errors)
         yield from until(lambda: len(game.party.room.people) == 1, 40)
         game.party.leave()
@@ -823,6 +884,25 @@ def test_friends_quest():
           and a.get("again", [0, 0])[1] is True, (a, b))
     check("friends quest: the guest's own hand is seen", a.get("waves") == [True, "point", [0.25, 1.9, 0.3]], a)
     check("friends quest: it's drawn", busy(shot("friends_quest.png")) > 10)
+
+
+def test_friends_bringing():
+    a, b = pair(23, "village", "bringing", {"level": 0, "bring": True})
+    check("friends bringing: each has what they had, and what has happened is the host's", a.get("mine") == (
+        111, 100, {"well": 0}) and b.get("mine") == [222, 100, {"well": 0}], (a, b))
+    check("friends bringing: in a level that's new", a.get("fresh") and a["fresh"] == b.get("fresh"), (a, b))
+    check("friends bringing: their own games are as they were", (a.get("kept"), b.get("kept")) == (111, 222), (a, b))
+
+
+def test_friends_fleets():
+    a, b = pair(24, "tallow", "fleets", {"stage": 0, "way": "together", "duel": False, "own": True, "bring": True})
+    check("friends fleets: each has their own ships and money", a.get("mine", [0])[0] == 1111.0
+          and b.get("mine", [0])[0] == 2222.0 and "freighter" in a["mine"][1][1:] and "gunship" in b["mine"][1][1:],
+          (a, b))
+    check("friends fleets: in the host's galaxy, as it was", a.get("time") and b.get("time")
+          and a["place"] == b["place"], (a, b))
+    check("friends fleets: their own games are as they were", (a.get("kept"), b.get("kept")) == (1111.0, 2222.0),
+          (a, b))
 
 
 def test_friends_claim():

@@ -91,6 +91,20 @@ battle has gone another way is sent the host's.
 address and password, and find each other by a room's code. `--cert` and `--key` encrypt it (then `tls://` before the
 address); without them say so, and never send anything private.
 
+## Opened from the VR hub, with friends there
+
+`andopy_gui.friends` brings friends from the hub into one game by itself: the host's `Lobby` opens a room, and a
+guest's goes into it. All a game does is go to its lobby when it's asked to:
+
+```python
+if lobby.room is None and state != "lobby" and friends.wanted(lobby, playing=state == "play"):
+    save()                               # a guest's own game is left for the host's, a few seconds after they're told
+    state = "lobby"
+```
+
+It's False in a game that wasn't opened so. `friends.here()` has the names of those in this world, and
+`friends.say("Over here")` is heard by all of them, whatever they're playing; words are shown over your game by themselves.
+
 ## One device
 
 Turns need nothing special. For two at once, `gamepad.every(view)` gives a `State` for each gamepad

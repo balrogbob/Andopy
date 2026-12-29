@@ -4,7 +4,7 @@ fonts) and the OpenGL ES renderer."""
 import os
 from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import awards, carried, gl, prizes, scene, touch
+from andopy_gui import awards, carried, friends, gl, prizes, scene, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -231,6 +231,7 @@ class Renderer:
         awards.announce(self.io.delta_time)
         prizes.ask()                                     # (what was won in the hub's fun hall)
         carried.show(self.io.delta_time, prizes.playing)
+        friends.show(self.io.delta_time, prizes.playing, self.view)
         stage = getattr(self.view, "_vr", None)
         arm = getattr(self.view, "_wrist", None)
         if arm is not None:

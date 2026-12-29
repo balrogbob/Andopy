@@ -870,10 +870,12 @@ class Lobby:
 
     def draw(self, f):
         """The window. "start": the host starts it; "back": they've had enough; None otherwise."""
-        from andopy_gui import imgui, touch
+        from andopy_gui import friends, imgui, touch
         k = max(1.0, touch.layer(f.view).scale) if getattr(f, "view", None) is not None else 1.0
         if self.room is not None and self.room.state == "closed":
             self.error, self.room = self.room.why, None
+        elif self.room is None and friends.active():     # (from the hub, with friends: they needn't look for you)
+            friends.link().enter(self)
         imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
         imgui.set_next_window_size((min(f.width - 16, 470 * k), 0))
         imgui.set_next_window_size_constraints((0, 0), (f.width, f.height - 16))
@@ -885,6 +887,7 @@ class Lobby:
             imgui.end()
 
     def _choose(self, im, k):
+        from andopy_gui import friends
         s = settings()
         if self.finder is None:
             self.finder = Finder(self.game)
@@ -893,6 +896,8 @@ class Lobby:
             im.push_text_wrap_pos(0.0)
             im.text_colored((1.0, 0.55, 0.45, 1.0), self.error)
             im.pop_text_wrap_pos()
+        if friends.active():
+            friends.link().choose(im, self, tall)
         _, s["name"] = im.input_text("your name", s["name"][:40])
         im.separator_text("On this Wi-Fi")
         found = self.finder.look()

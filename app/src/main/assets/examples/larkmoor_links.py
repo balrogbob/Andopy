@@ -21,7 +21,7 @@ import random
 import time
 
 import numpy as np
-from andopy_gui import awards, controls, gl, hud, imgui, net, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import awards, controls, friends, gl, hud, imgui, net, procgen, rumble, saves, scene, talk, touch
 from procibattle import golf as G
 from procibattle import voices
 
@@ -1640,6 +1640,10 @@ class Game:
                 return
             self.arrive()
         self.company.listen()
+        if self.room is None and self.state != "lobby" and friends.wanted(
+                self.lobby, self.state not in ("title", "setup", "records", "end")):
+            self.leave_room()                                   # (a friend from the hub is waiting there)
+            self.state = "lobby"
         was, asked = self.state, self.asked
         playing = self.state in ("intro", "aim", "swing", "moving")
         if playing and self.room is not None and ("escape" in tapped or "p" in tapped or pause_btn.pressed) \

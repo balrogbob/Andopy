@@ -23,7 +23,7 @@ import random
 import time
 
 import numpy as np
-from andopy_gui import awards, controls, ears, gamepad, gl, imgui, net, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, ears, friends, gamepad, gl, imgui, net, procgen, rumble, scene, talk, touch
 from procibattle import cutscene
 from procibattle import racetrack as RT
 from procibattle import voices
@@ -1110,6 +1110,9 @@ class Game:
                 return
             self.begin(self.loader.result)
         self.paddock.listen()
+        if self.room is None and self.state != "lobby" and friends.wanted(self.lobby, self.state != "menu"):
+            self.leave()                                        # (a friend from the hub is waiting there)
+            self.state = "lobby"
         if self.state == "intro":
             self.watch_intro()
         if self.state in ("countdown", "race") or self.state == "results" and self.room is not None:

@@ -295,7 +295,8 @@ class Game(awards.Host):
         if not editor:                       # in the editor and aboard ships, Esc stops it instead
             self.pause = pausing.Pause(
                 self.keys, keys=("escape",), how=self._how, leave="Leave the game", awards=self.cups,
-                lost=lambda: "" if self.saved.slot is not None else "It isn't saved: you'd start from the beginning.")
+                lost=lambda: "" if self.saved.slot is not None else "It isn't saved: you'd start from the beginning.",
+                more=self.company.pausing)
 
     def _how(self):
         return self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help
@@ -1588,6 +1589,7 @@ class Game(awards.Host):
         if not self.running:
             return False
         self.company.listen()
+        self.company.called()
         self.keys.pads.bind(self.mode.pad, pointer=self.mode.pad_pointer)
         playing = self.state == "play" and self.player.alive
         if self.pause is not None and self.pause.on and not playing:

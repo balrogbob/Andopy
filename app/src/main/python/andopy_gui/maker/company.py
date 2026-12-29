@@ -26,7 +26,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import imgui, net, presence, procgen, vr
+from andopy_gui import friends, imgui, net, presence, procgen, vr
 from andopy_gui.maker import together
 from andopy_gui.maker.together import NONSENSE, number
 
@@ -172,8 +172,38 @@ class Company:
     def say(self, text, seconds=4.0):
         self.game.say(text, seconds)
 
+    def called(self):
+        """Each frame: to the lobby, if friends from the hub are waiting there."""
+        g = self.game
+        if self.party is not None and not self.on and g.state in ("title", "play") and \
+                friends.wanted(self.party.lobby, g.state == "play"):
+            self.to_lobby()
+
+    def to_lobby(self):
+        """Out of your own game, which is saved."""
+        self.game.saved.save()
+        self.party_out("")
+
+    def pausing(self):
+        """More for the window while it's paused."""
+        if self.party is not None and not self.on and friends.here() and imgui.button("Play with friends", (
+                -1, 38 * self.game.pad.scale)):
+            self.game.pause.close()
+            self.to_lobby()
+
+    def _own(self):
+        """What was saved of your own game, or None."""
+        d = self.game.saved.slot.read() if self.game.saved.slot is not None else None
+        return d if isinstance(d, dict) and type(d.get("index")) is int and "player" in d and \
+            0 <= d["index"] < len(self.game.project.levels) else None
+
     def party_options(self, im, choice, hosting):
         levels = self.game.project.levels
+        if hosting and "bring" not in choice:
+            own = self._own() if friends.active() else None
+            choice["bring"] = friends.active()
+            choice.setdefault("level", own["index"] if own is not None else 0)
+        _, choice["bring"] = im.checkbox("Everybody brings what they have in their own game", bool(choice.get("bring")))
         k = choice.get("level", 0)
         k = choice["level"] = k if type(k) is int and 0 <= k < len(levels) else 0
         if len(levels) > 1:
@@ -188,13 +218,28 @@ class Company:
         return None
 
     def party_deal(self, choice, who):
-        return {"level": choice.get("level", 0)}
+        deal = {"level": choice.get("level", 0)}
+        if choice.get("bring"):
+            own = self._own()
+            flags = own["flags"] if own is not None and len(json.dumps(own["flags"])) < 60000 else {}
+            deal["bring"] = flags                  # (what has happened so far is as it is in the host's)
+        return deal
 
     def party_take(self, deal):
         k = number(deal["level"], 0, len(self.game.project.levels) - 1, True)
+        flags = deal.get("bring")
+        if flags is not None and type(flags) is not dict:
+            raise ValueError("nothing that has happened")
+        own = self._own() if flags is not None else None
         self.friends = {}
         self.game.again()
         self.game.saved.slot = None                # (a game with friends isn't saved)
+        if own is not None:                        # (you, and what you have on you: the level's a fresh one)
+            own["player"]["health"] = own["player"].get("max_health", 100.0)
+            self.game.saved.pending = dict({k: v for k, v in own.items() if k not in ("level", "key", "scripts")},
+                                           flags=flags)
+        elif flags:
+            self.game.flags.update(flags)
         self.begin(k)
 
     def begin(self, k):
