@@ -475,6 +475,7 @@ LOOPING = {"engine_tank", "engine_truck", "engine_prop", "engine_jet", "engine_b
 # fantasy and adventure sounds, creature voices and ambient loops: foley builds on
 # the helpers above and adds its sounds to SOUNDS and LOOPING (whichever is imported first)
 importlib.import_module(".foley", __package__)
+importlib.import_module(".backrooms.sounds", __package__)
 
 
 def make(name, seed=0, pitch=1.0):
