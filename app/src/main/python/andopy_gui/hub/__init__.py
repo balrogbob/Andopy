@@ -26,7 +26,7 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import belt, carried, controls, gl, imgui, pieces, procgen, scene, touch, vr, wayback
+from andopy_gui import belt, carried, controls, gl, imgui, pieces, procgen, scene, touch, vr, wayback, wrist, wristmenu
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, pane, place, playhall, tv, upright, workshop, \
     worlds
 from andopy_gui.maker import hifi_view
@@ -38,6 +38,11 @@ EYE, WALK, RUN = 1.65, 2.1, 4.2                          # metres; metres a seco
 SEAT, SAT = (house.COUCH[0], house.COUCH[1] - 0.05), 1.14                # where you sit before the TV, and your eyes
 NEAR = 2.2                                               # how far off a portal wakes up
 LOOK = 1.5                                               # seconds between looks at the folder
+ARM = """The worlds:
+    <- worlds
+Your bag -> bag
+The hub's menu -> menu
+"""                                                      # what's on your arm (andopy_gui.wristmenu)
 CARD, EDGE = (470, 640), 3                               # pixels of the panel by the mirror, and between it and the HUD
 PAD = {"start": ("Escape", "Menu"), "a": ("e", "Use"), "lt": ("shift_l", "Run"),
        "b": ("q", "Put away"), "rt": ("f", "Shoot")}
@@ -245,6 +250,7 @@ class Hub:
         elif self.mode == "house":
             self._hint(f)
             self.keys.hint(f, "Click to look about  -  Esc for the menu")
+        self._on_arm()
         if self.shut > 0 and self.stage is None:
             imgui.get_foreground_draw_list().add_rect_filled((0, 0), (f.width, f.height),
                                                              imgui.color_u32(0, 0, 0, min(1.0, self.shut)))
@@ -576,6 +582,33 @@ class Hub:
         """Where the tools' window is on a screen: (left, top, wide, high)."""
         wide = min(em * 22, f.width * 0.45)
         return f.width - wide - em * 0.6, em * 0.6, wide, min(f.height - 1.2 * em, em * 40)
+
+    def _on_arm(self):
+        """What's on your arm: the time, your tickets, and the way to any world."""
+        w = wrist.of(self.view)
+        if w.menu is None:
+            w.menu = wristmenu.Menu(ARM, {"bag": self._open_bag, "menu": self._open_menu}, None, {
+                "worlds": lambda: [(x.title, lambda x=x: self._to(x)) for x in self.shelf.worlds]}, title="The hub")
+        if self.mode != "house" or self.menu_open or self.report is not None or self.seated or self.couch or \
+                self.gaming or self.crafting:
+            w.toggle(False)
+            return
+        near = self._nearest()[0]
+        to = [self.shelf.worlds[near.n].title] if near in self.house.arches[:len(self.shelf.worlds)] else []
+        w.show((), [time.strftime("%H:%M"), f"{self.fun.games.purse.tickets} tickets"] + to)
+
+    def _open_bag(self):
+        wrist.of(self.view).toggle(False)
+        carried.showing = True
+
+    def _open_menu(self):
+        wrist.of(self.view).toggle(False)
+        self.menu_open = True
+
+    def _to(self, world):
+        wrist.of(self.view).toggle(False)
+        k = self.shelf.worlds.index(world)
+        self.go(world, self.house.arches[k] if k < len(self.house.arches) else None)
 
     def _pack(self):
         """What's in your hands and holsters goes with you, into every world: all full, as this is where that's done."""

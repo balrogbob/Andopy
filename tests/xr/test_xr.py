@@ -1439,6 +1439,209 @@ def test_two_hands():
     play(view, steps(), draw)
 
 
+def test_wrist():
+    """The display on an arm: lit for a glance; its menu, touched open and worked by the other hand; and on a screen."""
+    from andopy_gui import wrist, wristmenu
+    view = window()
+    vr.settings().update(inside=True, wrist="left")
+    head = vr.Pretend(size=(900, 900))
+    s = vr.start(view, head, scale=1.6)
+    ui, pads, cam = imgui.Renderer(view, ini=None), gamepad.layer(view), scene.Camera(near=0.1, far=50)
+    did, values, look = [], {"torch": False, "volume": 3, "pace": "slow", "gold": 7}, [0]
+    w, cube = wrist.of(view), scene.Mesh.cube(1.0)
+    drag = touch.layer(view).drag((0.0, 0.0, 1.0, 1.0))
+    menu = wristmenu.Menu(
+        "Gold: {gold}\nTorch = torch\nMore:\n    Jump -> jump high\n    <- bag\n", {"jump": did.append}, values,
+        {"bag": lambda: [("A potion", lambda: did.append("potion")), ("An empty tin", None)]}, title="Things")
+
+    def draw(f):
+        pads.playing = True
+        drag.take()
+        cam.position, cam.target = np.zeros(3), np.array([0.0, 0.0, -1.0])
+        r = procgen.renderer()
+        r.begin(cam, f)
+        r.draw(cube, np.diag([4.0, 0.1, 4.0, 1.0]).astype(np.float32) + np.array(
+            [[0, 0, 0, 0], [0, 0, 0, -1.3], [0, 0, 0, -3], [0, 0, 0, 0]], np.float32), None, (0.3, 0.4, 0.3, 1))
+        r.end()
+        ui.new_frame(f)
+        if look[0] == 0:
+            w.show([("Health", 0.6, (210, 60, 50))], ["Find the lift"],
+                   lambda dl, box: dl.add_rect_filled(box[:2], box[2:], imgui.color_u32(0, 1, 0, 1)))
+        ui.render()
+
+    def wait(seconds):
+        t = s.time
+        while s.time - t < seconds:
+            yield
+
+    # the left arm across the chest: its hand to the right, its back up to the eyes
+    ahead, back = np.array([0.9, 0.1, -0.1]), np.array([0.0, 0.75, 0.66])
+    ahead = ahead / np.linalg.norm(ahead)
+    back = back - ahead * (back @ ahead)
+    back = back / np.linalg.norm(back)
+    R = np.stack([-back, np.cross(-ahead, -back), -ahead], axis=1)
+    arm = vr.Pose((0.06, -0.27, -0.36), R)
+
+    def press(u, v, panel):
+        """The other hand's finger, onto a spot of a panel and back."""
+        for far in (0.05, 0.03, -0.004, -0.004, 0.03, 0.06):
+            m, high = panel.at, panel.high(s.size)
+            tip = m[:3, :3] @ np.array([(u - 0.5) * panel.wide, (0.5 - v) * high, far]) + m[:3, 3]
+            pose = vr.Pose(tip - np.array([0.0, 0.012, -0.105]), np.eye(3))
+            head.grip[1] = head.aim[1] = pose
+            yield
+            yield
+
+    def lit(part):
+        """How bright a panel's part of the canvas is."""
+        x0, y0, x1, y1 = (int(v) for v in part)
+        return picture(s.canvas.texture.id, s.canvas.width, s.canvas.height)[y0:y1, x0:x1]
+
+    def shot(name):
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            eye = picture(head.textures[1].id, 900, 900)[..., :3].astype(np.uint8)
+            Image.fromarray(eye).save(os.path.join(os.environ["ANDOPY_SHOTS"], name + ".png"))
+
+    def steps():
+        head.head = vr.Pose((0, 0, 0), vr.turned(tilt=-35))
+        head.grip[1] = head.aim[1] = vr.Pose((0.3, -0.5, -0.2), np.eye(3))
+        yield from wait(0.3)
+        check("wrist: dark while the arm's down", w.lit < 0.05 and w.face not in s._shown_panels(), w.lit)
+        head.grip[0] = head.aim[0] = arm
+        yield from wait(0.7)
+        check("wrist: lit for a glance", w.lit > 0.9 and w.face in s._shown_panels(), (w.lit, w.face.at))
+        check("wrist: and it reads the right way up", w.face.at[0, 0] > 0.8 and w.face.at[1, 1] > 0.3, w.face.at)
+        x0, y0, x1, y1 = w.face.area
+        check("wrist: beside the game's own canvas", x0 >= s.size[0] and s.canvas.width == s.size[0] + wrist.CUFF)
+        green = lit((x1 - 150, y0 + 40, x1 - 40, y1 - 40))
+        check("wrist: with its map", green[..., 1].mean() > 200 > 60 > green[..., 0].mean(), green.mean((0, 1)))
+        shot("wrist_face")
+        yield from press(0.3, 0.5, w.face)
+        check("wrist: with no menu, a touch does nothing", not w.open)
+        w.menu = menu
+        yield
+        yield from press(0.3, 0.5, w.face)
+        yield from wait(0.5)
+        check("wrist: a touch opens the menu", w.open and w.holo in s._shown_panels())
+        check("wrist: over the arm, facing the player", w.holo.at[1, 3] > w.face.at[1, 3] + 0.1 and
+              (s.head.p - w.holo.at[:3, 3]) @ w.holo.at[:3, 2] > 0.98 * np.linalg.norm(w.holo.at[:3, 3]), w.holo.at)
+        shot("wrist_menu")
+        check("wrist: the arm's own hand can't press it", s.hands[0].on is None, s.hands[0].on)
+        yield from press(0.05, 120 / w.holo.area[3], w.holo)
+        check("wrist: a switch", values["torch"] is True, values)
+        yield from press(0.3, 166 / w.holo.area[3], w.holo)
+        check("wrist: a page in it", menu.at == ["More"], menu.at)
+        yield from press(0.3, 93 / w.holo.area[3], w.holo)
+        yield from press(0.3, 145 / w.holo.area[3], w.holo)
+        check("wrist: a button, and one of the program's", did == ["high", "potion"], did)
+        yield from press(0.05, 35 / w.holo.area[3], w.holo)
+        check("wrist: and back", menu.at == [] and w.open, menu.at)
+        at = w.holo.at[:3, 3].copy()                     # taken hold of from a little way off
+        head.grip[1] = head.aim[1] = vr.Pose(at + w.holo.at[:3, 2] * 0.3, w.holo.at[:3, :3])
+        yield
+        yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        head.grip[1] = head.aim[1] = vr.Pose(at + w.holo.at[:3, 2] * 0.3 + (0.1, 0, 0), w.holo.at[:3, :3])
+        yield
+        head.squeeze[1] = 0.0
+        yield
+        yield
+        check("wrist: taken hold of, it's put elsewhere", w.pinned and abs(w.holo.at[0, 3] - at[0] - 0.1) < 0.02,
+              (w.pinned, w.holo.at[:3, 3] - at))
+        head.grip[0] = head.aim[0] = vr.Pose((-0.2, -0.8, -0.2), np.eye(3))
+        yield from wait(1.8)
+        check("wrist: and stays, with the arm down", w.open)
+        w.toggle(False)
+        for _ in range(2):
+            head.buttons[0] = {"menu"}
+            yield
+            head.buttons[0] = {"menu", "second"}
+            yield
+            yield
+            head.buttons[0] = set()
+            yield
+            yield
+            check("wrist: Menu and Y", w.open == (_ == 0), (w.open, _))
+        w.toggle(True)
+        yield from wait(1.8)
+        check("wrist: put away with the arm down", not w.open)
+        w.menu, look[0] = None, 1
+        yield from wait(0.2)
+        check("wrist: gone, when the game has nothing for it", not w.panels())
+        w.menu = menu
+        w.toggle(True)
+        vr.stop(view)
+        yield
+        yield
+        check("wrist: on a screen, a window", w.open and imgui.get_io().display_size[0] == view.size_px[0])
+
+    play(view, steps(), draw)
+
+
+def test_wrist_in_a_made_game():
+    """The Game Maker's first person: health, what to do and a radar on the arm, and the project's own menu."""
+    from andopy_gui import wrist
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    folder = tempfile.mkdtemp(prefix="andopy-wrist-")
+    d = proj.default_data("first_person", "Wrist")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    d["scripts"] = ["scripts/mine.py"]
+    os.makedirs(os.path.join(folder, "scripts"))
+    with open(os.path.join(folder, "scripts", "mine.py"), "w") as f:
+        f.write("def drink(game, what):\n    game.player.gold += 5\n    game.say(what)\n\n\n"
+                "def shelf(game):\n    return [('A jug', None)]\n")
+    with open(os.path.join(folder, "wrist.menu"), "w") as f:
+        f.write("Gold: {gold}\nDrink -> drink ale\nLamp = lamp\nMore:\n    <- shelf\n    Nothing -> nothing\n")
+    view = window()
+    vr.settings().update(inside=True, wrist="left")
+    head = vr.Pretend(size=(320, 320))
+    s = vr.start(view, head, scale=1.6)
+    game = runtime.Game(proj.Project(d, folder), view, imgui.Renderer(view, ini=None), editor=True)
+
+    def steps():
+        head.grip[0] = head.grip[1] = vr.Pose((0.2, -0.3, -0.4), np.eye(3))
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        w = wrist.of(view)
+        game.spawn("enemy", tuple(np.asarray(game.player.pos, float) + (0.0, 0.0, -3.0)))
+        game.player.health = game.player.max_health / 2
+        game.say("The door's open")
+        for _ in range(4):
+            yield
+        check("made: what's wrong in its menu is said", [e for e in game.scripts.errors if "line 6" in e] and
+              len(game.scripts.errors) == 1, game.scripts.errors)
+        check("made: health on the arm", w.bars[0][0] == "Health" and abs(w.bars[0][1] - 0.5) < 0.05, w.bars)
+        check("made: and what's said", [t for t, _ in w.said] == ["The door's open"], w.said)
+        blips = game.arm._map_of(s)
+        check("made: the foe on the radar", any(c == (214, 62, 52) and 2.0 < math.hypot(a, b) < 4.0
+                                                for a, b, c, _ in blips), blips)
+        w.toggle(True)
+        yield
+        yield
+        m, gold = w.menu, game.player.gold
+        m.does.get("drink")("ale")
+        m.set("lamp", True)
+        check("made: the script's function, and a flag", game.player.gold == gold + 5 and game.msg == "ale" and
+              game.flags.get("lamp") is True and m.words("{gold}") == str(gold + 5), (game.msg, game.flags))
+        check("made: and what fills it", m.fills["shelf"]() == [("A jug", None)])
+        check("made: it's up", w.open and w.holo in s._shown_panels())
+        game.finish()
+        yield
+        check("made: gone with the game", w.menu is None and not w.open)
+
+    try:
+        play(view, steps(), lambda f: game.running and game.frame(f))
+    finally:
+        vr.stop(view)
+
+
 def test_belt():
     """Holsters and pouches: guns change places, a medkit's used at the chest, a grenade's thrown, a clip's loaded."""
     from andopy_gui import belt

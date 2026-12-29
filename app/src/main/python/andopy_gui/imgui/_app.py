@@ -207,7 +207,7 @@ class Renderer:
         io = self.io
         stage = getattr(self.view, "_vr", None)          # (in a headset there may be more beside it: vr.Stage.strip)
         self.shown = frame.width, frame.height
-        io.display_size = (frame.width + (stage._strip if stage is not None else 0), frame.height)
+        io.display_size = (frame.width + (stage._strip + stage._cuff if stage is not None else 0), frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
         io.delta_time = frame.dt if frame.dt > 1e-4 else 1 / 60
         lib.aim_renderer_new_frame()
@@ -232,6 +232,9 @@ class Renderer:
         prizes.ask()                                     # (what was won in the hub's fun hall)
         carried.show(self.io.delta_time, prizes.playing)
         stage = getattr(self.view, "_vr", None)
+        arm = getattr(self.view, "_wrist", None)
+        if arm is not None:
+            arm.draw()          # (what's on the player's arm, and its menu)
         if stage is not None and stage.asking:
             stage.ask()         # (the way out of a headset)
         b.render()

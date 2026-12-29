@@ -11161,6 +11161,66 @@ def _eyes(head):
     return out
 
 
+def test_voyage_wrist():
+    """On your arm in a headset: how you are, what there's to do and what's about; and a menu there, if the game's
+    author wrote one."""
+    from andopy_gui import vr, wrist
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        kept = dict(vr.settings())
+        try:
+            vr.settings().update(inside=True, wrist="left")
+            vr.start(view, vr.Pretend(size=(480, 480)), samples=1)
+            for _ in range(4):
+                yield
+            w = wrist.of(view)
+            seen["none"] = w.menu is None
+            seen["bars"] = game.mode, [b[0] for b in w.bars], [b[0] for b in game.body_bars()]
+            game.say("Hello there")
+            yield
+            seen["said"] = [t for t, _ in w.said]
+            seen["about"] = len(game.arm._around(vr.stage(view))[0]), len(game.land.markers())
+            drunk = []
+            game.wrist_does = {"drink": drunk.append}
+            game.wrist_menu = "{money} credits, {place}\nDrink -> drink water\nPack:\n    <- pack\nLog -> open Log\n"
+            yield
+            m = w.menu
+            seen["menu"] = m.missing(), m.words("{money}") == str(int(game.u.you.money)), len(m.fills["pack"]()) > 0
+            w.toggle(True)
+            yield
+            yield "wrist_foot"
+            m.does["drink"]("water")
+            m.does["open"]("Log")
+            seen["does"] = drunk, game.state, game.tab, w.open
+            yield
+            game.shut()
+            yield
+            ups = []
+            game.ctl.tapped.add("backspace")
+            for _ in range(3):
+                yield
+                ups.append((w.open, game.state))
+            seen["key"] = ups                            # (it goes again by itself, with the arm down)
+        finally:
+            vr.stop(view)
+            vr.settings().clear()
+            vr.settings().update(kept)
+
+    _pictures(VOYAGE, play, "voyage_wrist", 40000, size=(640, 360))
+    check("voyage wrist: no menu unless there's one written", seen.get("none"), seen)
+    mode, there, own = seen.get("bars", ("", 0, 1))
+    check("voyage wrist: how you are", mode == "foot" and there == own, seen)
+    check("voyage wrist: what's said", seen.get("said", [0])[-1] == "Hello there", seen)
+    check("voyage wrist: what's about", seen.get("about", (0, 1))[0] == min(12, seen["about"][1]) > 0, seen)
+    check("voyage wrist: the author's menu", seen.get("menu") == ([], True, True), seen)
+    check("voyage wrist: does what it says", seen.get("does") == (["water"], "menu", "Log", False), seen)
+    check("voyage wrist: and on a key", (True, "play") in seen.get("key", ()), seen)
+
+
 def test_voyage_ways():
     """What's steered to the right goes to the right of the picture, by mouse and keys and by the wheel in a headset;
     there, both eyes see planets, a menu leaves the world where it is, and in a dock you can get up and walk about."""

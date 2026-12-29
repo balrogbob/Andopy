@@ -29,7 +29,7 @@ from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_stor
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
                               cosmos_stuff)
-from andopy_gui.maker import cosmos_ears, cosmos_work, texel_screen
+from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
@@ -146,6 +146,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     goal = ""
     facing = 0  # who you talk to on foot (an outland.Mob's id)
     mates = None  # a maker/cosmos_company.Company, while friends are in it too
+    wrist_menu = ""  # a menu on the player's arm in a headset, and on Backspace (andopy_gui.wristmenu has how it's written)
+    wrist_does, wrist_fills = {}, {}  # (what its buttons do and what fills it, besides maker/onarm.py's own)
 
     def __init__(self, view, ctl, tale=None, detail=1.0, own=None, picture=None):
         self.gl, self.ctl, own = view, ctl, own or (lambda region: region)
@@ -165,6 +167,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
         self.kit = cosmos_belt.Kit(self)  # (and what you wear)
+        self.arm = onarm.SpaceArm(self)  # (and what's on your arm)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
 
@@ -2433,6 +2436,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.shape = f.width, f.height
         dl = imgui.get_background_draw_list()
         self.helm.page(dl)
+        self.arm.frame()
         w, h = f.width, f.height
         k = max(0.8, min(2.4, min(w, h) / 620)) * (1.12 if self.helm.stage is not None else 1.0)
         if self.black > 0 or self.fade > 0:

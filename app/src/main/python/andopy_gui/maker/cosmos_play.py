@@ -35,7 +35,7 @@ Up to four can be in the one galaxy (maker/cosmos_company.py has what's shared).
 did themselves, on their own device, and game.pay gives to them alone; game.company.friends says who else there is.
 """
 from andopy_gui import _platform, imgui, rumble
-from andopy_gui.maker import cosmos, cosmos_company, cosmos_game, cosmos_tale, stages
+from andopy_gui.maker import cosmos, cosmos_company, cosmos_game, cosmos_tale, onarm, stages
 from procibattle import universe as U
 
 HOOKS = {
@@ -66,6 +66,7 @@ class _Helm(cosmos_game.Voyage):
     def __init__(self, game):
         self.game = game
         super().__init__(game.view, game.keys, own=game._own)
+        self.wrist_menu = onarm.read(game.project) or ""
 
     def save(self):
         self.saved = 0.0
@@ -402,6 +403,8 @@ class Voyages(stages.Stages):
 
     def finish(self):
         super().finish()
+        w = self.helm.arm.wrist
+        w.menu, w.open = None, False
         self.helm.pic.close()
         self.helm.pic.store.close()
         if not self.editor:  # (it has them by the names they have in the game)

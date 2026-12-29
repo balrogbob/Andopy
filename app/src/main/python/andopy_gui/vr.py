@@ -444,6 +444,7 @@ class Panel:
         self.head, self.touch, self.over, self.move = head, touch, over, move
         self.back, self.alpha, self.shown = back, alpha, shown
         self.near, self.carried, self.picture = near, None, None     # (picture: a RenderTarget, not the canvas)
+        self.arm = None                                  # the hand (0 or 1) whose arm it's on: only the other works it
 
     def rect(self, canvas):
         return self.area or (0, 0, *canvas)
@@ -680,6 +681,7 @@ class Stage:
         self.sharpness = Sharpness() if _platform.on_android() else None   # (sets it: a PC's own settings do there)
         self.canvas, self.size = None, canvas            # size: what the game sees of it; the rest's to its right
         self.strip = self._strip = 0                     # so many pixels more, for panels of a world's own (more)
+        self.cuff = self._cuff = 0                       # and beside that, for what's on the player's arm
         self.more = []                                   # Panels in a game's world, with its glasses: it fills this
         self.asking = False                              # whether the way out's up: Menu, held down (ask())
         self.leaving = None                              # called before the game's quit from there: to save it
@@ -699,8 +701,8 @@ class Stage:
     # ------------------------------------------------------------------ the canvas
     def resize(self, width, height):
         """Makes the canvas another size."""
-        self.size, self._strip = (width, height), self.strip
-        width += self.strip
+        self.size, self._strip, self._cuff = (width, height), self.strip, self.cuff
+        width += self.strip + self.cuff
         if self.canvas is not None:
             if (self.canvas.width, self.canvas.height) == (width, height):
                 return
@@ -735,7 +737,7 @@ class Stage:
         g, now = self._g, time.perf_counter()
         dt = 0.0 if self._t is None else now - self._t
         self._now, self.took = now, dt
-        if self.strip != self._strip:
+        if (self.strip, self.cuff) != (self._strip, self._cuff):
             self.resize(*self.size)
         self._t, self.time, self.period, self._floor = now, c.time, c.period or 1 / 72, c.floor or self._floor
         self.frames += 1
@@ -762,6 +764,8 @@ class Stage:
                 h.holds = h.over = None
         if self.belt is not None:
             self.belt.step(dt)
+        if self.wrist is not None:
+            self.wrist.step(self, dt)
         self._point(dt)
         w, h = self.size
         self.view.size_px = (w, h)
@@ -842,6 +846,11 @@ class Stage:
 
     _by, _floor = 0.0, -1.25
 
+    @property
+    def wrist(self):
+        """What's on the player's arm: a wrist.Wrist, once a game has one."""
+        return getattr(self.view, "_wrist", None)
+
     def _place_big(self):
         """The screen for a game's menus while its world's all round: where the player looks when they come up."""
         pads = gamepad.layer(self.view)
@@ -876,7 +885,8 @@ class Stage:
         if self.world.marked is not None:
             (self.marks.at, self.marks.wide), self.marks.picture = self.world.marked, self.world._sheet
             marks = [self.marks]
-        return marks + [self.glasses] + [p for p in self.more if p.shown]
+        return marks + [self.glasses] + [p for p in self.more if p.shown] + \
+            (self.wrist.panels() if self.wrist is not None else [])
 
     def _at(self, p):
         return self.head.matrix @ p.at if p.head else p.at
@@ -899,6 +909,8 @@ class Stage:
                         p.carried = None
             best = None
             for p in panels:
+                if p.arm == h.side:
+                    continue
                 near = p.under(h.tip, size, self._at(p))
                 if near is not None and -0.06 < near[2] < 0.10:
                     best, h.touching = (p, *near), True
@@ -1036,8 +1048,16 @@ class Stage:
                 self.step_in(not self.world.want)
             self._stepped = step
             used = used or bool(way) or step
-            if self.lend and held & {"x", "y"}:
-                self.lend, used = False, True
+            if held & {"x", "y"}:
+                if self.lend:
+                    self.lend, used = False, True
+                elif self.wrist is not None and self.wrist.menu is not None:
+                    if not self._flicked:
+                        self.wrist.toggle()
+                    self._flicked = used = True
+                    held -= {"x", "y"}
+            else:
+                self._flicked = False
             if not used and now - was > LONG:            # held, and nothing with it: the way out
                 used, self.asking = True, not self.asking
                 for h in self.hands:
@@ -1286,9 +1306,10 @@ class Stage:
         self._whole.draw()
         g.glEnable(g.GL_DEPTH_TEST)
 
+    _flicked = False                                     # Menu + Y has done its work
     _going = 0.0                                         # how much a stick's moving the player, 0 to 1, not at once
 
-    def _flat(self, eye):
+    def _flat(self, eye, panels=None):
         g, s = self._g, self._shaders["panel"].use()
         P = eye.projection(eye.near, eye.far) @ eye.view
         w, h = self.canvas.width, self.canvas.height
@@ -1300,7 +1321,10 @@ class Stage:
         g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         g.glDisable(g.GL_CULL_FACE)
         g.glDepthMask(False)
-        for p in sorted(self._shown_panels(), key=lambda p: (p is not self.marks, p.over)):   # (screens hide marks)
+        if panels is None:                               # (what's on an arm is drawn after the arm)
+            face = self.wrist.face if self.wrist is not None else None
+            panels = [p for p in self._shown_panels() if p is not face]
+        for p in sorted(panels, key=lambda p: (p is not self.marks, p.over)):          # (screens hide marks)
             (g.glDisable if p.over else g.glEnable)(g.GL_DEPTH_TEST)
             pic = p.picture
             g.glBindTexture(g.GL_TEXTURE_2D, (pic or self.canvas).texture.id)
@@ -1376,7 +1400,7 @@ class Stage:
             g.glDisable(g.GL_DEPTH_TEST)
             self.solid(eye, self._dot, place(aim * 12.0) @ np.diag([0.08, 0.08, 0.08, 1.0]), (1.0, 0.45, 0.3, 1.0), 0.0)
             g.glEnable(g.GL_DEPTH_TEST)
-        for h in self.hands:
+        for h in self._arm(eye):
             if not h.here or not self._useful(h) or not h.shown and h.on is None:
                 continue
             held = None if h.keeps or self._menus else self.world.on_weapon(h.side)
@@ -1407,6 +1431,20 @@ class Stage:
             self.solid(eye, self._ray, ray, (0.5, 0.85, 1.0, 0.45), 0.0)
             g.glDisable(g.GL_BLEND)
             self._mark(eye, h, 0.007 * max(0.4, far))
+
+    def _arm(self, eye):
+        """The hands, to be drawn: the one with a display on its arm first, and then that, under the other's finger."""
+        w = self.wrist
+        if w is None or not w.face.shown or not self.hands[w.arm].here:
+            yield from self.hands
+            return
+        yield self.hands[w.arm]
+        for m, colour in w.solids():
+            self.solid(eye, self._ray, m, colour)
+        if w.lit > 0.02:
+            self._flat(eye, [w.face])
+            self._g.glDisable(self._g.GL_BLEND)
+        yield self.hands[1 - w.arm]
 
     def _mark(self, eye, h, size):
         """A dot where a hand's pointing."""
@@ -1515,7 +1553,7 @@ def _own_hands():
 
 def likes():
     """What the player likes, to choose, in an ImGui window: a game's options may have it too."""
-    from andopy_gui import imgui
+    from andopy_gui import imgui, wrist
     now = settings()
     posture.options()
     steps = bool(now.get("steps"))
@@ -1528,6 +1566,7 @@ def likes():
     if changed:
         keep(edges=on)
     wide = float(now.get("glasses", stereo.FOV))
+    wrist.options()
     changed, wide = imgui.slider_float("How far out words go", wide, 32.0, 56.0, "%.0f")
     if changed:
         keep(glasses=round(wide))

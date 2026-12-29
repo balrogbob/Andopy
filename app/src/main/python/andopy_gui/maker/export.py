@@ -52,6 +52,9 @@ def standalone(project, out):
         os.makedirs(os.path.dirname(dst) or out, exist_ok=True)
         if os.path.abspath(src) != os.path.abspath(dst):
             shutil.copyfile(src, dst)
+    menu = project.path("wrist.menu") if project.folder else ""      # (maker.onarm)
+    if os.path.exists(menu) and os.path.abspath(menu) != os.path.abspath(os.path.join(out, "wrist.menu")):
+        shutil.copyfile(menu, os.path.join(out, "wrist.menu"))
     models = project.path("models") if project.folder else ""
     for name in sorted(os.listdir(models)) if os.path.isdir(models) else ():
         src, dst = os.path.join(models, name), os.path.join(out, "models", name)

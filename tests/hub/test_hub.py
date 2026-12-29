@@ -2007,6 +2007,33 @@ def to_slide(head, s, went):
     head.stick[0] = (0.0, 0.0) if any(went) else (float(a[0]), float(a[1]))
 
 
+def test_on_your_arm():
+    """The hub's own wrist display: the time and your tickets, and a menu with the worlds, the bag and the way out."""
+    from andopy_gui import wrist
+    v = Visit({"bag": BAG})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    n = [0]
+    v.until(lambda: n[0] > 4, 5, step=lambda f: n.__setitem__(0, n[0] + 1))
+    w = wrist.of(v.view)
+    check("arm: the time and tickets", len(w.lines) >= 2 and ":" in w.lines[0] and "tickets" in w.lines[1], w.lines)
+    check("arm: its menu's sound", w.menu is not None and not w.menu.missing(), w.menu and w.menu.missing())
+    rows = w.menu.fills["worlds"]()
+    check("arm: with every world", [t for t, _ in rows] == [x.title for x in h.shelf.worlds] and rows, rows)
+    w.toggle(True)
+    n[0] = 0
+    v.until(lambda: n[0] > 4 and w.open, 5, "arm: it's up", lambda f: n.__setitem__(0, n[0] + 1))
+    v.shot("hub_arm")
+    w.menu.does["bag"]()
+    n[0] = 0
+    v.until(lambda: n[0] > 2, 5, step=lambda f: n.__setitem__(0, n[0] + 1))
+    check("arm: the bag from there", carried.showing and not w.open, (carried.showing, w.open))
+    carried.showing = False
+    rows[0][1]()
+    v.until(lambda: h.mode != "house", 20, "arm: and off to a world")
+    v.close()
+
+
 def test_on_a_screen():
     v = Visit({"cube": CUBE % 600}, vr_=False)
     h = v.hub

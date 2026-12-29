@@ -201,6 +201,44 @@ Places: `hip_right`, `hip_left`, `shoulder_right`, `shoulder_left`, `pouch_1` to
 what there is: an item with none left isn't worn. `belt.Holsters` keeps which weapon is where. In Game Maker's
 first-person levels the player's weapons are worn already, and a clip.
 
+## On the wrist: `andopy_gui.wrist`
+
+A display on the back of the player's arm (the left one, or as they've chosen in the headset's options, or none). It
+lights up as they look at it:
+```python
+from andopy_gui import hud, imgui, wrist, wristmenu
+w = wrist.of(view)                               # always there; without a headset the display isn't drawn
+w.show(bars=[("Health", 0.6, (210, 60, 50))], lines=["Find the lift"],
+       map=lambda dl, box: hud.radar(...))       # each frame there's something to show; box: (x0, y0, x1, y1)
+w.say("The door's open")                         # a message there for a while
+```
+Drawn by `imgui.Renderer.render()`, so nothing more's needed. A **menu** is up to the game. Touch the display (or point
+and pull the trigger, or hold Menu and press X or Y) and it opens over the arm, for the other hand to work; a grip takes
+hold of it and leaves it in the air, and lowering the arm puts it away. On a screen `w.toggle()` opens it as a window.
+```python
+w.menu = wristmenu.Menu(open("wrist.menu").read(), title="Things",
+                        does={"use": self.use, "save": self.save}, values=self.settings,
+                        fills={"bag": lambda: [(i.name, lambda i=i: self.use(i)) for i in self.bag]})
+```
+The text is one line for each thing, and what's further in is a page:
+```
+# A note
+Gold: {gold}
+Bag:
+    <- bag
+    Drink a potion -> use potion
+Options:
+    Torch = torch
+    Loudness = volume 0 to 10
+    Pace = pace slow / normal / fast
+Save the game -> save
+```
+`Words -> name more` calls `does["name"]("more")`; `= name` is a switch, `= name 0 to 10 by 2` a slider and
+`= name a / b` a choice, on `values` (a dictionary, or any object's attributes); `<- name` is filled by the program with
+`(words, function or None)` rows; `{name}` in words shows a value. `wristmenu.problems(text)` lists what can't be read,
+`menu.missing()` what the program hasn't got, and `python -m andopy_gui.wristmenu FILE` edits one with buttons instead
+of signs. Keep the menu something easy to reach, not the only way to a thing: hands and holsters come first.
+
 ## Doors, drawers and levers in a room: `andopy_gui.leaves`
 
 ```python

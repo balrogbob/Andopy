@@ -50,6 +50,27 @@ First person in a headset: the player's weapons hang in holsters, with a fresh c
 belt; doors, and the doors and drawers of furniture (desks, dressers, cabinets, wardrobes), go with the hand that has
 hold of them. A door that's locked stays shut to a hand too.
 
+On the arm there's a display with health, what's to be done and a radar (space simulations and the Backrooms have one
+too). A **menu on the wrist** is an option, for first and third person and space simulations: a text file `wrist.menu`
+beside `game.json`, made under *Menu on the wrist* in the Game tab or written by hand (its lines are in the andopy-vr
+skill). On a screen the same menu opens with Y (Backspace in a space simulation). Buttons do `save`, `bag`, `map`, `say WORDS`,
+or any function of the scripts; `<- weapons`, `<- goals`, `<- keys`, or a script's function, fill pages; the values are
+`gold`, `health`, `max_health`, `ammo`, `level` and `foes`, and any other name is one of `game.flags`:
+```
+Gold: {gold}
+Bag:
+    <- weapons
+    Drink some ale -> drink ale
+Lamp = lamp
+Save the game -> save
+```
+```python
+def drink(game, what): game.say(f"You drink the {what}.")      # in one of the scripts
+```
+A space simulation's: `save`, `open Pack` (or another page of its menu), `heal`, `say`; `goals` and `pack`; `money`,
+`place`, `ship` and `goal`. A `cosmos_game.Voyage` of your own has it in `wrist_menu` (the text), with `wrist_does` and
+`wrist_fills` for functions of its own. What's misspelt is among the script errors.
+
 A gamepad plays every maker game too (`andopy_gui.gamepad`, see the andopy-gl skill), with no choice to make: the
 left stick walks and the right one looks (first and third person), or the left stick moves a pointer
 (commander, builder's 2D map, tower defence). A play mode's `pad` is its table of buttons ({button: (target,

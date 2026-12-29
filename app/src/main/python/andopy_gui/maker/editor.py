@@ -58,8 +58,8 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, procgen, scene
-from andopy_gui.maker import export, guide, history, presets, runtime, together, world
+from andopy_gui import awards, controls, imgui, procgen, scene, wristmenu
+from andopy_gui.maker import export, guide, history, onarm, presets, runtime, together, world
 from andopy_gui.maker import project as proj
 from procibattle import icons
 
@@ -157,6 +157,7 @@ class Editor:
         self.bring = {"path": "", "height": 0.0, "z": False, "pictures": True, "report": ""}
         self._cube = None
         self._jump, self._shown_tab = True, None
+        self.wristed, self.wrist_dirty = None, False     # a wristmenu.Editor, once the game has such a menu
         self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self._designer = None            # rpg2d.Designer, for a 2D RPG
@@ -269,6 +270,10 @@ class Editor:
         self.script_file, self.script_text, self.script_dirty = rel, self._read(rel), False
 
     def save_script(self):
+        if self.wristed is not None and self.wrist_dirty and self.project.folder:
+            with open(self.project.path(onarm.FILE), "w", encoding="utf-8") as f:
+                f.write(self.wristed.text)
+            self.wrist_dirty = False
         if self.script_file and self.script_dirty:
             path = self.project.path(self.script_file)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -642,6 +647,8 @@ class Editor:
             _, d["friends"] = imgui.checkbox("Friends can play it together", bool(d.get("friends", True)))
         if self.map_side is not None:
             self.map_side.game_fields()
+            if d["mode"] == "cosmos":
+                self.wrist_fields()
             self.award_fields()
             self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
             return
@@ -701,6 +708,7 @@ class Editor:
                                     ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
         if d["mode"] in ("first_person", "third_person"):
             self.look_fields(d)
+            self.wrist_fields()
         self.award_fields()
         self.export_fields(("andopy",) + export.ENGINES,
                            ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
@@ -739,6 +747,40 @@ class Editor:
             imgui.progress_bar(self.exporting.fraction, (-1, 0), self.exporting.label)
         elif imgui.button("Export"):
             self.export()
+
+    def wrist_fields(self):
+        """The menu on the player's arm in a headset, and on a key: the project's wrist.menu."""
+        if self.wristed is None:
+            text = onarm.read(self.project)
+            if text is not None:
+                self._wrist_editor(text)
+        if not imgui.collapsing_header("Menu on the wrist" + (" *" if self.wrist_dirty else "") + "###wrist"):
+            return
+        if self.wristed is None:
+            key = onarm.SPACE_KEY if self.project.mode == "cosmos" else onarm.KEY
+            imgui.text_wrapped("In a headset, a menu that comes up over the arm; on a screen, on "
+                               f"{key.capitalize()}. Without one, there's "
+                               "the pause menu, as ever.")
+            if imgui.button("Make one"):
+                self._wrist_editor(FIRST_MENU if self.project.mode != "cosmos" else FIRST_SPACE_MENU)
+                self.wrist_dirty = True
+            return
+        if self.wristed.draw(300 * self.pad.scale):
+            self.wrist_dirty = True
+        imgui.text_disabled(f"Saved with the game, as {onarm.FILE}")
+        if imgui.button("Do without it"):
+            if os.path.exists(self.project.path(onarm.FILE)):
+                os.remove(self.project.path(onarm.FILE))
+            self.wristed, self.wrist_dirty = None, False
+
+    def _wrist_editor(self, text):
+        names, space = [], self.project.mode == "cosmos"
+        for rel in self.project.data.get("scripts", []):
+            names += re.findall(r"^def (\w+)\(game", self._read(rel), re.M)
+        names = [n for n in names if not n.startswith("on_")]
+        does, fills, values = (onarm.SPACE_DOES, onarm.SPACE_FILLS, onarm.SPACE_VALUES) if space else \
+            (onarm.DOES, onarm.FILLS, onarm.VALUES)
+        self.wristed = wristmenu.Editor(text, [*does, *names], values, [*fills, *names])
 
     def award_fields(self):
         """The game's achievements."""
@@ -1599,6 +1641,26 @@ class Greeter(maker.Npc):
 def on_start(game):
     game.say("Welcome!")
 '''
+
+
+FIRST_MENU = """# What's on the player's wrist: words, -> and what they do
+Gold: {gold}
+Weapons:
+    <- weapons
+To do:
+    <- goals
+Save the game -> save
+"""
+FIRST_SPACE_MENU = """# What's on the player's wrist: words, -> and what they do
+{money} credits, {place}
+Pack:
+    <- pack
+To do:
+    <- goals
+The map -> open Map
+Use a medkit -> heal
+Save the game -> save
+"""
 
 
 def games_dir():

@@ -31,7 +31,7 @@ import time
 
 import numpy as np
 
-from andopy_gui import _platform, ears, imgui, posture, prizes, procgen, scene, vr, wayback
+from andopy_gui import _platform, ears, imgui, posture, prizes, procgen, scene, vr, wayback, wrist
 from andopy_gui.maker import backrooms, backrooms_hands, backrooms_view, stages
 from procibattle import backrooms as B
 
@@ -661,6 +661,9 @@ class Wanders(stages.Stages):
             dl.add_text(((f.width - w2) / 2, y - 24 * s), imgui.color_u32(0.92, 0.86, 0.62, 0.85 * a), top)
             for k, c in ((2, (0, 0, 0, 0.6 * a)), (0, (1, 1, 1, a))):
                 stages.big_text(dl, ((f.width - w) / 2 + k, y + k), imgui.color_u32(*c), r.level.title, size)
+        if self.stage is not None and r.state == "in" and not self.menu_open:
+            wrist.of(self.view).show([("Nerves", r.nerves, (220, 214, 200) if r.nerves > 0.34 else (242, 90, 64)),
+                                      ("Torch", r.battery, (250, 220, 115))], self.todo())     # (on an arm)
         if not self.note_up:
             self.words(f, f.height * 0.76)
         for n, label in (("use", "Use"), ("torch", "Torch"), ("throw", "Throw"), ("crouch", "Crouch"), ("run", "Run")):

@@ -1003,6 +1003,56 @@ def test_editor():
     check("editor: draws it after play", busy_view(shot("maker_editor2.png"), 400) > 20)
 
 
+def test_editor_wrist():
+    """The Game tab's menu for the wrist: made, saved beside the game, played, exported and done without."""
+    from andopy_gui.maker import export, onarm
+    games = os.path.join(WORK, "games_wrist")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+
+    def make(view, g):
+        from andopy_gui.maker import editor
+        ed = g["app"].editor
+        seen["none"] = ed.wristed is None and onarm.read(ed.project) is None
+        ed.tab, ed._jump = "Game", True
+        ed._wrist_editor(editor.FIRST_MENU)
+        ed.wrist_dirty = True
+        seen["sound"] = ed.wristed.wrong() if callable(getattr(ed.wristed, "wrong", None)) else []
+
+    def play(view, g):
+        ed = g["app"].editor
+        ed.play(0)
+        seen["saved"] = onarm.read(ed.project) == ed.wristed.text and not ed.wrist_dirty
+
+    def look(view, g):
+        game = g["app"].editor.game
+        seen["menu"] = game.arm.wrist.menu is not None, list(game.scripts.errors)
+        game.arm.wrist.toggle(True)
+
+    def stop(view, g):
+        ed = g["app"].editor
+        seen["open"] = ed.game.arm.wrist.open
+        ed.game.finish()
+
+    def out(view, g):
+        ed = g["app"].editor
+        seen["gone"] = ed.game is None and getattr(view, "_wrist").menu is None
+        to = os.path.join(WORK, "wrist_out")
+        export.standalone(ed.project, to)
+        seen["out"] = os.path.exists(os.path.join(to, onarm.FILE))
+
+    harness.run(program("edit_wrist.py", EDIT % {"games": games}), frames=200, size=(1000, 620),
+                save={90: shot("maker_wrist_tab.png"), 170: shot("maker_wrist.png")},
+                script={5: [start], 70: [make], 100: [play], 150: [look], 180: [stop], 186: [out]})
+    check("editor wrist: none to begin with", seen.get("none"), seen)
+    check("editor wrist: saved with the game", seen.get("saved"), seen)
+    check("editor wrist: there in play, nothing missing", seen.get("menu") == (True, []), seen)
+    check("editor wrist: comes up, and goes with the game", seen.get("open") and seen.get("gone"), seen)
+    check("editor wrist: exported too", seen.get("out"), seen)
+
+
 def test_guide():
     """The first-run guide: from the first screen to a game that's been played, each step done and seen to be."""
     games, seen = os.path.join(WORK, "guided"), {"steps": [], "marks": {}, "tabs": {}}

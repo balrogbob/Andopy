@@ -235,7 +235,7 @@ class Game(awards.Host):
 
     def __init__(self, project, view, ui, level=0, editor=False, prepared=None):
         from andopy_gui import touch
-        from andopy_gui.maker import company, map2d, modes, saving
+        from andopy_gui.maker import company, map2d, modes, onarm, saving
         self.project, self.view, self.ui, self.editor = project, view, ui, editor
         if hasattr(self, "map2d"):           # played again: the last play's touches, sounds and splats go
             self.map2d.leave()
@@ -286,6 +286,7 @@ class Game(awards.Host):
         self._flow = {}
         self.started = False
         self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
+        self.arm = onarm.Arm(self)           # maker.onarm: what's on the player's arm in a headset, and its menu
         self.cups = saving.awards_for(project, editor)   # the achievements
         self.saved = saving.Keeper(self)     # maker.saving: autosaves, and Continue on the title screen
         if getattr(self, "pause", None) is not None:
@@ -1368,6 +1369,8 @@ class Game(awards.Host):
                 imgui.text(f"  frenzy x{p.frenzy}")
         if (w is not None or p.bag) and imgui.button(f"Bag {len(p.bag)}/{loot.BAG} (B)"):
             self.bag_open = not self.bag_open
+        if self.arm.wrist.menu is not None and imgui.button("Menu" + ("" if self.keys.touch else " (Y)")):
+            self.arm.wrist.toggle()
         work.hud_status(self)
         self.works.hud_status()
         self.map2d.hud_status()
@@ -1625,6 +1628,7 @@ class Game(awards.Host):
         if self.level is not None and self.state in ("play", "cleared", "dead", "won"):
             self.hud(f)
         self._screens(f)
+        self.arm.frame(playing and not self.busy and not self.halted and self.project.mode != "commander")
         self._pause_window(f)
         self.keys.hint(f)
         self.ui.render()
@@ -1644,6 +1648,7 @@ class Game(awards.Host):
         self.mode.leave()
         self.map2d.leave()
         self.things.close()
+        self.arm.wrist.menu, self.arm.wrist.open = None, False
         self.stop_sounds()
         if self.company.party is not None:
             self.company.party.leave()
