@@ -387,6 +387,22 @@ Games where everything moves (space simulations made in Game Maker) have the sam
 
 `tests/texel/test_texel.py` checks the native half against numpy (face table, posterizing, quads from synthetic probes, BVH rays); `cinderhill_vigil.py` is a whole game on it.
 
+### Models from other programs
+
+A `.glb`, `.gltf` or `.obj` model isn't loaded as it is: it's made into a short Python program that builds it, which you can read and change like the rest of your game.
+
+```sh
+andopy import robot.glb --height 1.8 --show     # writes robot.py, says how near it came, and shows it
+andopy run robot.py                             # looks at it again, after you've changed it
+```
+
+```python
+from andopy_gui import bringin
+robot = bringin.rig("robot.glb")                # makes robot.py the first time, then uses that
+```
+
+Boxes, cylinders, turned shapes, balls and prisms are recognised and written as such, with their sizes, places and colours to change; things there many times over are written as loops. Moulded shapes, such as a sculpted face, have no simple description and stay as packed points in the same file. Colours, pictures, joints, soft skins that bend with their bones, and clips come along. Left out: face morphs, clips that change a part's size, glow pictures and see-through blending. For `.fbx`, open the file in Blender and export it as `.glb`. Check that a model's licence lets you use it: turning it into code doesn't change whose it is.
+
 ### Game maker
 
 `game_maker.py` (on a PC, `andopy maker`) is a game maker built on the same layers, with Python as its scripting language. New to it? "Make your first game" on its first screen goes with you from an empty game to one you can play, a step at a time: it outlines what to press, notices when you've done it, and does it for you if you'd rather. ("Show me how", on the Game tab, does the same for any game.) A game is a folder holding `game.json` and its scripts. `game.json` sets how the game plays (first person, third person, or commander: top-down, giving orders to units), the player, and a list of levels. Each level comes from a generator: a dungeon, castle, tomb or pyramid, a medieval, modern or cyber building, a mall, school, hospital, tavern, church, office lobby, laboratory, museum, prison, warehouse, ship, spaceship, orbital habitat or a titan's decks, an RTS arena, a region, a planet landing site, or a voxel world of blocks. First- and third-person games can also take a texel splatting look (3D pixel art, with outlines and chunky or fine pixels, and optionally blocky creatures) from the Game tab. You pick its seed and settings, and choose whether foes, loot, keys and locked doors are placed for you. You can also place things by hand, keep them where you want them with an anchor (the start, the far end, a spot in the level), and give them behaviour in Python:
@@ -402,6 +418,8 @@ class Shrine(maker.Prop):              # a thing whose script is "crypt.py:Shrin
 def on_start(game):                    # also on_level(game, level), on_update(game, dt), on_won(game)
     game.say("Find the way down.")
 ```
+
+Models made in other programs can be used too: put a `.glb`, `.gltf` or `.obj` file in the game's `models` folder and choose "Bring in a model" in any list of models. It's turned into Python that builds it (see [Models from other programs](#models-from-other-programs)).
 
 Things you can place:
 
@@ -591,6 +609,7 @@ andopy info                      # what is available: OpenGL, Dear ImGui, sound,
 andopy maker                     # the game maker (andopy maker FOLDER --preset crypt|village|contact|skirmish|frontier|whiteout|homestead|delve|works|claim|bramble|hollowstar|farhaul|starling|larkspur|thistledown|lanternhook|stonewake|tamarisk|kettleford|lowlight|rookery|cuttlewick|pennywort|marlwick|lostproperty|wintergate|tallow|thrumble)
 andopy play FOLDER               # play a game made with it
 andopy hub                       # a house with a portal for every program you have (--vr: in a headset)
+andopy import MODEL.glb          # another program's model, made into Python that builds it
 andopy relay --password WORD     # a relay for playing together over the internet
 ```
 

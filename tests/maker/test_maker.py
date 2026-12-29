@@ -2150,6 +2150,170 @@ def test_editor_rpg2d():
     check("editor rpg2d: draws the map", busy_view(shot("maker_rpg2d.png"), 420) > 15)
     check("editor rpg2d: draws the game", busy(shot("maker_rpg2d_play.png")) > 10)
 
+ARM = """from procibattle.made import Made, pack, shape_lathe, show, cut
+import numpy as np
+
+
+def build():
+    m = Made("arm", {"tan": ("composite", (0.9, 0.4, 0.2))}, smooth=40)
+    m.part("low")
+    m.part("high", at=(0, 0.5, 0), parent="low")
+    p, faces = shape_lathe([(0.1, k / 8) for k in range(9)], 12)
+    w = np.clip((p[:, 1] - 0.3) / 0.4, 0, 1)
+    m.skin(pack(p, cut(p, faces), None, np.tile([0, 1], (len(p), 1)), w), ["low", "high"], "tan")
+    m.clip("bend", {"high": [(0, None, (0, 0, 90)), (10, None, (0, 0, 90))]}, length=10)
+    return m
+
+
+if __name__ == "__main__":
+    show(build)
+"""
+
+VIEW = """
+from andopy_gui import bringin, gl, imgui
+view = gl.window("Model")
+app = bringin.Viewer(bringin.load(%r), view, imgui.Renderer(view))
+app.spin, app.cam.yaw, app.cam.pitch = False, 0.0, 0.0
+gl.run(view, app.frame)
+"""
+
+
+def a_model(path, aid="creatures/humanoid"):
+    """One of our own, as another program's file."""
+    from procibattle import gltf, registry, texgen
+    a = registry.get(aid)
+    m = a.build(None, 1)
+    gltf.export(m, path, texture_png=pngio.encode_png(texgen.atlas_image(tile=32, layout=m.meta["atlas"])),
+                skinned=True, clips=a.clips(None, 1))
+    return path
+
+
+def test_brought_in_viewer():
+    path = os.path.join(WORK, "arm.py")
+    with open(path, "w") as f:
+        f.write(ARM)
+    seen = {}
+
+    def bend(view, g):
+        seen["clips"] = sorted(g["app"].rig.clips)
+        g["app"].clip = "bend"
+
+    harness.run(program("view_arm.py", VIEW % path), frames=14, size=(800, 600), script={8: [bend]},
+                save={6: shot("brought_straight.png"), 12: shot("brought_bent.png")})
+
+    def tan(name):
+        """Where the arm is in the picture, right of the panel: (rows it's in, columns it's in)."""
+        a = np.asarray(pngio.read_png(shot(name)), dtype=float)[..., :3]
+        on = (a[..., 0] > a[..., 2] * 1.6) & (a[..., 0] > 70)
+        on[:, :250] = on[:100] = False                # (the panel; what an earlier test's awards still say)
+        return on.any(1).sum(), on.any(0).sum()
+
+    straight, bent = tan("brought_straight.png"), tan("brought_bent.png")
+    check("brought in: the viewer has its clips", {"idle", "bend"} <= set(seen.get("clips", ())), seen)
+    check("brought in: a straight arm is tall", straight[0] > 3 * straight[1] > 30, straight)
+    check("brought in: a soft skin bends with its bones", bent[0] < 0.8 * straight[0] and bent[1] > 2 * straight[1],
+          (straight, bent))
+
+
+def test_brought_in():
+    games = os.path.join(WORK, "brought")
+    folder = os.path.join(games, "crypt")
+    p = proj.new(folder, preset="crypt")
+    os.makedirs(p.path("models"))
+    a_model(p.path("models", "Stranger.glb"))
+    with open(p.path("models", "arm.py"), "w") as f:
+        f.write(ARM)
+    with open(p.path("models", "broken.py"), "w") as f:
+        f.write("def build(:\n")
+    seen, spec = {}, {}
+
+    def start(view, g):
+        from andopy_gui import imgui
+        g["app"].open("crypt")
+        ed = g["app"].editor
+        seen["wrong"] = [n for n, _ in ed.project.model_errors]
+        panel = ed.panel
+
+        def both(f):
+            panel(f)
+            imgui.set_next_window_pos((400, 20))
+            imgui.begin("Bring", None, imgui.WindowFlags_.always_auto_resize)
+            imgui.set_next_item_open(True)
+            ed.bring_fields(spec)
+            imgui.end()
+        ed.panel = both
+
+    def bring(view, g):
+        ed = g["app"].editor
+        seen["files"] = ed.bring_files()
+        ed.bring.update(path="nothing.glb")
+        ed.bring_in(spec)
+        seen["missing"] = ed.bring["report"]
+        ed.bring.update(path="Stranger.glb", height=2.0)
+        ed.bring_in(spec)
+        seen["report"], seen["spec"] = ed.bring["report"], dict(spec)
+
+    def place(view, g):
+        ed = g["app"].editor
+        seen["built"] = ed.level is not None
+        e = ed.spec["entities"][0]
+        lv = ed.spec
+        foe = ed.project.add_entity(lv, "enemy", list(e["pos"]), anchor=e.get("anchor", ""))
+        foe["model"] = dict(spec)
+        arm = ed.project.add_entity(lv, "prop", list(e["pos"]), anchor=e.get("anchor", ""))
+        arm["model"] = {"asset": "mine/arm", "variant": None, "seed": 0}
+        seen["ids"] = foe["id"], arm["id"]
+
+    def playing(view, g):
+        g["app"].editor.play(0)
+
+    def look(view, g):
+        game = g["app"].editor.game
+        seen["state"] = game.state
+        got = {e.spec["id"]: e for e in game.entities if getattr(e, "spec", None)}
+        foe, arm = (got.get(k) for k in seen["ids"])
+        if foe is None or arm is None:
+            return
+        for e in game.entities:
+            if e.kind == "enemy":
+                e.aggro = 0.0
+        start = game.player.pos = next(e for e in game.entities if e.kind == "chest").pos + 0
+        for e, side in ((foe, 0.5), (arm, -0.5)):
+            e.pos = start + np.array([side, 0, -2.5], dtype=np.float32)
+        game.player.yaw, game.player.pitch = 180.0, 0.0
+        game.mode.hands = None
+        seen["rig"] = foe.rig if hasattr(foe, "rig") else game.models.get(foe.spec["model"], animated=True)
+
+    def after(view, g):
+        game = g["app"].editor.game
+        seen["errors"] = list(game.scripts.errors)
+        game.running = False
+
+    harness.run(program("edit_brought.py", EDIT % {"games": games}), frames=150, size=(1000, 620),
+                save={30: shot("maker_bring.png"), 130: shot("maker_brought.png")},
+                script={5: [start], 15: [bring], 80: [place], 84: [playing], 110: [look], 140: [after]})
+    check("brought in: a models/*.py that's wrong is told, and the rest work", seen.get("wrong") == ["broken.py"], seen)
+    check("brought in: files in models/ are offered", seen.get("files") == ["Stranger.glb"], seen)
+    check("brought in: a file that isn't there is said", "nothing.glb" in seen.get("missing", ""), seen)
+    check("brought in: a .glb becomes the project's own", seen.get("spec", {}).get("asset") == "mine/stranger"
+          and os.path.exists(p.path("models", "stranger.py")) and "nearness" in seen.get("report", ""), seen)
+    check("brought in: it plays", seen.get("state") == "play" and seen.get("errors") == [], seen)
+    check("brought in: with its clips", {"walk", "attack"} <= set(getattr(seen.get("rig"), "clips", ())), seen)
+    a = np.asarray(pngio.read_png(shot("maker_brought.png")), dtype=float)[250:, 250:640]
+    tan = int(((a[..., 0] > a[..., 2] * 2.5) & (a[..., 0] > a[..., 1] * 1.6) & (a[..., 0] > 40)).sum())
+    check("brought in: a soft one is seen in the game", tan > 300, tan)
+    out = os.path.join(WORK, "export_brought")
+    export.standalone(proj.load(folder), out)
+    check("brought in: an exported game takes them along",
+          {"arm.py", "stranger.py"} <= set(os.listdir(os.path.join(out, "models"))), os.listdir(out))
+    from procibattle import registry
+    q = proj.load(out)
+    check("brought in: and has them", procgen.build("mine/stranger").parts and [n for n, _ in q.model_errors]
+          == ["broken.py"])
+    proj.load(proj.new(os.path.join(WORK, "unbrought"), preset="crypt").folder)
+    check("brought in: another project hasn't", not [a for a in registry.assets() if a.kit == "mine"])
+
+
 def test_export():
     p = proj.new(os.path.join(WORK, "exported"), preset="crypt")
     out = os.path.join(WORK, "export_game")

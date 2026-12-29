@@ -337,6 +337,8 @@ def atlas_image(scheme="woodland", team="blue", tile=128, seed=0, skin=None, cam
     if style not in ("textured", "flat", "clay"):
         raise ValueError("style must be 'textured', 'flat' or 'clay'")
     lay = atlas.layout(layout)
+    if hasattr(lay, "paint"):                          # a model of one's own (made.py) paints its own
+        return lay.paint(tile, style)
     tiles = layout_tiles(lay, scheme, team, tile, seed, skin, camo_style)
     w, h = lay.image_size(tile)
     out = np.full((h, w, 4 if lay.cutout else 3), 128.0)

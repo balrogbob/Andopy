@@ -75,6 +75,8 @@ def clips(model, kinds=None):
     more); for anything with joints (doors, chests, turrets), the asset's own clips if it was built
     from the registry. {name: {"models": [frame models], "fps": n, "loop": bool}}."""
     pb = _pb()
+    if getattr(model, "made", None) is not None:  # one of procibattle.made's, from another program's file
+        return model.made.clips()
     if "hold" in model.meta:  # a figure (characters, humanoid and undead creatures)
         from procibattle import figure
         return figure.clips(model, kinds or figure.BASE_CLIPS)
@@ -172,7 +174,8 @@ def texture(layout="rts", tile=64, style="textured", team="blue", scheme="woodla
 
 
 def _arrays(tris, layout):
-    """Flat-shaded vertex arrays of procibattle triangles: positions, normals, atlas uvs (GL's v up)
+    """Vertex arrays of procibattle triangles, flat-shaded unless a made model asks for less: positions, normals,
+    atlas uvs (GL's v up)
     and a per-vertex light flag in the color's alpha (0 for glowing materials)."""
     from procibattle import atlas
     lay = atlas.layout(layout)
@@ -193,9 +196,13 @@ def _arrays(tris, layout):
     uvs = np.stack([u, 1.0 - v], axis=-1)  # atlas v runs down the image; GL's runs up
     nrm = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+    nrm = np.repeat(nrm, 3, axis=0)
+    if getattr(lay, "smooth", 0):             # a model of one's own (procibattle.made) can be round to look at
+        from procibattle.made import crease_normals
+        nrm = crease_normals(p, lay.smooth).reshape(-1, 3)
     colors = np.ones((n, 3, 4), dtype=np.float32)
     colors[:, :, 3] = np.where(glow[mat], 0.0, 1.0)[:, None]
-    return {"positions": p.reshape(-1, 3), "normals": np.repeat(nrm, 3, axis=0).astype(np.float32),
+    return {"positions": p.reshape(-1, 3), "normals": nrm.astype(np.float32),
             "uvs": uvs.reshape(-1, 2).astype(np.float32), "colors": colors.reshape(-1, 4)}
 
 
@@ -299,7 +306,10 @@ class Rig:
         self._index = {n: k for k, n in enumerate(self.names)}
         self._parts, self._hidden = None, {}
         self._whole = []                      # [(a mesh, the first of its parts, the end of them), ...]
-        for k in range(0, len(made), PLACES):
+        self._back = None                     # a skin's: what takes its bones back from where they're built
+        if model.meta.get("soft") and len(model.parts) <= PLACES:
+            self._skin(model)
+        for k in range(0, len(made) if self._back is None else 0, PLACES):
             some = [made[n] for n in self.names[k:k + PLACES]]
             mesh = _gpu({q: np.concatenate([a[q] for a in some]) for q in some[0]})
             mesh.attribute(4, np.repeat(np.arange(len(some), dtype=np.float32), [len(a["positions"]) for a in some]), 1)
@@ -311,11 +321,36 @@ class Rig:
         self._middle = np.array([*(self.bounds[0] + self.bounds[1]) / 2, 1.0], np.float32)    # a clip's stretches
         self._still = {}                      # {id of a clip's frame: (the frame, its parts' places)}
 
+    def _skin(self, model):
+        """One mesh in the model's space for a model with a skin that bends (procibattle.made): each corner follows one
+        part, or two."""
+        self.names = list(model.parts)
+        self._index = {n: k for k, n in enumerate(self.names)}
+        at = self.matrices()
+        tris, follow = [], []
+        for name, part in model.parts.items():
+            m = at[name].astype(float)
+            t = part.mesh.tris if part.mesh is not None else []
+            if not t:
+                continue
+            p = np.array([q[:3] for q in t], float) @ m[:3, :3].T + m[:3, 3]
+            tris += [(*map(tuple, c), *q[3:]) for c, q in zip(p.tolist(), t)]
+            for f in getattr(part.mesh, "soft", None) or [((name, name, 0.0),) * 3] * len(t):
+                follow += [(self._index[a], self._index[b] + 1 + 0.99 * w if w > 0 else 0.0) for a, b, w in f]
+        arrays = _arrays(tris, self.layout)
+        if arrays is None:
+            return
+        self._back = np.array([np.linalg.inv(at[n].astype(float)) for n in self.names])
+        mesh = _gpu(arrays)
+        mesh.attribute(4, np.array(follow, np.float32), 2)
+        self._whole.append((mesh, 0, len(self.names)))
+
     @property
     def parts(self):
         if self._parts is None:
             tris = self.model.parts
-            self._parts = {n: _gpu(_arrays(tris[n].mesh.tris, self.layout)) for n in self.names}
+            arrays = {n: _arrays(tris[n].mesh.tris, self.layout) for n in self.names if tris[n].mesh is not None}
+            self._parts = {n: _gpu(a) for n, a in arrays.items() if a is not None}
         return self._parts
 
     def delete(self):
@@ -402,12 +437,17 @@ class Rig:
                 places[gone] = 0.0
         tex = texture(self.layout, style=self.style, team=self.team)
         if getattr(r, "whole", False):
+            if self._back is not None:
+                whole = np.zeros((len(places), 4, 4))
+                whole[:, :3], whole[:, 3, 3] = places, 1.0
+                places = (whole @ self._back)[:, :3].astype(np.float32)
+                places[~whole[:, :3].any((1, 2))] = 0.0
             for mesh, a, b in self._whole:
                 r.draw_parts(mesh, places[a:b], base, tex, tint)
             return
         parts = self.parts                    # a renderer that draws its own way: a part at a time
         for k, name in enumerate(self.names):
-            if places[k].any():
+            if name in parts and places[k].any():
                 m = np.eye(4, dtype=np.float32)
                 m[:3] = places[k]
                 r.draw(parts[name], base @ m, tex, tint)
@@ -434,14 +474,21 @@ class Rig:
 PLACES = 60          # how many parts are drawn in one go: 180 of the 256 vectors every OpenGL ES 3 has
 
 #  For a Renderer's vertex shader: placed() is where to put a vertex, for model alone or for one part of a Rig.
-PLACED = f"""layout(location = 4) in float part;
+#  part: which of them, and for a skin 1 and the second it follows, and how much (0 to 0.99): 0 for none.
+PLACED = f"""layout(location = 4) in highp vec2 part;
 uniform mat4 model;
 uniform bool in_parts;
 uniform highp vec4 places[{3 * PLACES}];      // the top three rows of each part's matrix
 mat4 placed() {{
     if (!in_parts) return model;
-    int k = int(part + 0.5) * 3;
-    return model * transpose(mat4(places[k], places[k + 1], places[k + 2], vec4(0.0, 0.0, 0.0, 1.0)));
+    int k = int(part.x + 0.5) * 3;
+    vec4 a = places[k], b = places[k + 1], c = places[k + 2];
+    if (part.y > 0.5) {{
+        k = (int(part.y) - 1) * 3;
+        float w = fract(part.y) / 0.99;
+        a = mix(a, places[k], w), b = mix(b, places[k + 1], w), c = mix(c, places[k + 2], w);
+    }}
+    return model * transpose(mat4(a, b, c, vec4(0.0, 0.0, 0.0, 1.0)));
 }}
 """
 

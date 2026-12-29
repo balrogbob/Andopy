@@ -407,6 +407,35 @@ gl.run(view, draw)
   Buy waits for a ship that flies and credits to pay. `yard.extra = fn(f)` adds ImGui windows. See
   `ship_designer.py`; maker games use it for their Ships tab and shipyards (andopy-maker).
 
+## Models from other programs (.glb, .gltf, .obj)
+```python
+from andopy_gui import bringin
+robot = bringin.rig("robot.glb", height=1.8)       # inside draw: a procgen.Rig with its clips
+robot.draw(r, scene.translate(0, 0, -5), clip="walk", time=f.time)
+```
+The file isn't loaded each time: it's made into a program, `robot.py` beside it, that builds the model, and that is what
+the game uses from then on. Edit it freely, delete it to have it made again. Such a file is also how to write a model
+by hand (`procibattle.made`; its docstring has an example):
+```python
+from procibattle.made import Made, show
+COLOURS = {"iron": ("metal", (0.2, 0.2, 0.22)), "flame": ("lit", (1.0, 0.8, 0.3), 1.0)}    # material, colour, glow
+def build():
+    m = Made("lantern", COLOURS, smooth=40)        # edges under 40 degrees are shaded round
+    body = m.part("body")
+    for x, z in ((-0.08, -0.08), (0.08, -0.08), (0.08, 0.08), (-0.08, 0.08)):
+        body.box((0.01, 0.2, 0.01), "iron", at=(x, 0.13, z))        # also cylinder, lathe, ball, prism, flat, mesh
+    body.ball(0.03, "flame", at=(0, 0.12, 0))
+    return m
+if __name__ == "__main__":
+    show(build)                                    # a window to turn it about in
+```
+- `procibattle.made.register("lantern.py")` puts it among the assets as `mine/lantern`, for `procgen.build`.
+- On a PC: `andopy import robot.glb --height 1.8 --show` (`--up z` for one lying on its back, `--colours` for plain
+  colours instead of pictures, `--triangles N`). It says what it found and how near the result is.
+- Boxes, cylinders, lathes, balls and prisms in the model become calls with numbers to change; moulded shapes stay as
+  packed points. Joints, soft skins and clips come along; face morphs, clips that change a part's size, see-through
+  blending and glow pictures don't. .fbx files: open them in Blender and export as .glb first.
+
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
   `procgen.Static.merge([(model, matrix), ...])` bakes many placed models (a forest, a village) into one.

@@ -153,6 +153,7 @@ class Editor:
         self.exporting = None
         self.asset_filter = ""
         self.errors = []
+        self.bring = {"path": "", "height": 0.0, "z": False, "pictures": True, "report": ""}
         self._cube = None
         self._jump, self._shown_tab = True, None
         self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
@@ -171,6 +172,8 @@ class Editor:
                                       on_down=self._down, on_move=self._move, on_up=self._up)
         if project.data.get("scripts"):
             self.open_script(project.data["scripts"][0])
+        if project.model_errors:
+            self.say(f"models/{project.model_errors[0][0]}: {project.model_errors[0][1]}", 10.0)
 
     # ------------------------------------------------------------------ helpers
     def mark(self, name):
@@ -789,6 +792,7 @@ class Editor:
             imgui.same_line()
             imgui.text("Asset")
             if imgui.begin_popup("assets"):
+                self.bring_fields(m)
                 _, self.asset_filter = imgui.input_text("Search", self.asset_filter)
                 needle = self.asset_filter.lower()
                 if imgui.begin_child("list", (420 * self.pad.scale, 300 * self.pad.scale)):
@@ -808,6 +812,62 @@ class Editor:
                 _, m["variant"] = _combo("Variant", m.get("variant"), [None] + variants, ["(default)"] + variants)
             _, m["seed"] = imgui.input_int("Seed", int(m.get("seed", 0) or 0))
         imgui.pop_id()
+
+    def bring_fields(self, m):
+        """Another program's model, made into one of the project's own (models/*.py), for the model spec m."""
+        if not imgui.tree_node("Bring in a model (.glb, .gltf, .obj)"):
+            return
+        s = self.bring
+        imgui.push_text_wrap_pos(400 * self.pad.scale)
+        imgui.text("It's made into Python in the game's models folder, which you can change. Put the file in that "
+                   "folder, or give its whole path.")
+        for name in self.bring_files():
+            if imgui.selectable(name, name == s["path"]):
+                s["path"] = name
+        _, s["path"] = imgui.input_text("File", s["path"])
+        _, s["height"] = imgui.input_float("Height (m)", s["height"], 0.1, 1.0, "%.2f")
+        imgui.text_disabled("0: the size it has in the file")
+        _, s["z"] = imgui.checkbox("It lies on its back", s["z"])
+        _, s["pictures"] = imgui.checkbox("Keep its pictures (else plain colours)", s["pictures"])
+        if imgui.button("Bring it in") and s["path"].strip():
+            self.bring_in(m)
+        imgui.same_line()
+        if imgui.button("Read the models folder again"):
+            self.reload_models()
+        if s["report"]:
+            imgui.text(s["report"])
+        for name, what in self.project.model_errors:
+            imgui.text_colored((1.0, 0.55, 0.45, 1.0), f"{name}: {what}")
+        imgui.pop_text_wrap_pos()
+        imgui.tree_pop()
+
+    def bring_files(self):
+        """The files in the project's models folder that can be brought in."""
+        from andopy_gui import bringin
+        where = self.project.path("models")
+        if not self.project.folder or not os.path.isdir(where):
+            return []
+        return sorted(n for n in os.listdir(where) if n.lower().endswith(bringin.SOURCES))
+
+    def bring_in(self, m):
+        s = self.bring
+        path = os.path.expanduser(s["path"].strip().strip('"'))
+        if not os.path.isabs(path):
+            path = self.project.path("models", path)
+        try:
+            asset, report = proj.bring_model(self.project.folder, path, height=max(s["height"], 0.0) or None,
+                                             up="z" if s["z"] else "y", pictures=s["pictures"])
+        except (OSError, ValueError) as e:
+            s["report"] = str(e)
+            return
+        s["report"] = str(report)
+        m["asset"], m["variant"], m["seed"] = asset, None, 0
+        self.models = runtime.Models()                   # (it may be a new one of an old name)
+        self.say(f"{asset} is in models/{os.path.basename(report.path)}")
+
+    def reload_models(self):
+        self.project.model_errors = proj.load_models(self.project.folder)
+        self.models = runtime.Models()
 
     def level_tab(self):
         levels = self.project.levels

@@ -77,6 +77,8 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
         work_goal         {"gold", "have": {resource: n}, "skills": {skill: level}, "made": {item: n} (by
                           the level's machines), "text"}: for goal "work"
         entities          [entity, ...] placed by hand (see ENTITY_KINDS)
+    (models/)             the project's own models: every .py there with a build() (procibattle.made) is the asset
+                          "mine/<its name>". bring_model() makes them of .glb, .gltf and .obj files
     scripts               Python files (in the project folder) whose classes give entities behaviour
                           and whose on_start(game), on_level(game, level), on_update(game, dt) are called
 
@@ -90,6 +92,7 @@ import copy
 import json
 import os
 import re
+import sys
 
 from andopy_gui import awards
 
@@ -1072,6 +1075,7 @@ class Project:
     def __init__(self, data=None, folder=None):
         self.data = data if data is not None else default_data()
         self.folder = folder
+        self.model_errors = []                # [(a file in models/, what's wrong with it), ...]
         fill_defaults(self.data)
 
     # shortcuts
@@ -1128,6 +1132,32 @@ class Project:
 
     def script_paths(self):
         return [self.path(s) for s in self.data.get("scripts", [])]
+
+
+def load_models(folder):
+    """Puts a project's own models (models/*.py: other programs', brought in, or written by hand with procibattle.made)
+    among the assets, as "mine/<name>", in place of the last project's. Returns [(file, what's wrong with it), ...]."""
+    where = os.path.join(folder, "models")
+    files = sorted(n for n in os.listdir(where) if n.endswith(".py")) if os.path.isdir(where) else []
+    if not files and "procibattle.made" not in sys.modules:
+        return []
+    from procibattle import made
+    made.forget()
+    wrong = []
+    for n in files:
+        try:
+            made.register(os.path.join(where, n))
+        except Exception as e:  # noqa: BLE001  (it's a program: anything may be the matter)
+            wrong.append((n, f"{type(e).__name__}: {e}"))
+    return wrong
+
+
+def bring_model(folder, path, **options):
+    """Makes models/<name>.py in a project of another program's .glb, .gltf or .obj, for the asset "mine/<name>".
+    options: procibattle.convert.convert's (height, up, pictures...). Returns (the asset's id, a report)."""
+    from procibattle import convert, made
+    report = convert.convert(path, os.path.join(folder, "models", convert.file_name(path)), **options)
+    return made.register(report.path).id, report
 
 
 def fill_defaults(data):
@@ -1251,7 +1281,9 @@ def load(folder):
     problems = validate(fill_defaults(data))
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
-    return Project(data, os.path.dirname(os.path.abspath(path)))
+    p = Project(data, os.path.dirname(os.path.abspath(path)))
+    p.model_errors = load_models(p.folder)
+    return p
 
 
 def slug(text):

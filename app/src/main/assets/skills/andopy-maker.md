@@ -35,6 +35,12 @@ left button attacks, right button or F uses; Esc frees it); the commander select
 orders with the right and zooms with the wheel; in space the left button fires and the right uses.
 `game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
 
+Models from other programs: put a `.glb`, `.gltf` or `.obj` in the game's `models` folder, then, in any model's asset
+list ("..."), "Bring in a model". It becomes `models/<name>.py`, code that builds it and that you can edit, and the
+asset `mine/<name>`. In code: `project.bring_model(p.folder, "robot.glb", height=1.8)` returns (asset id, report). Every
+`models/*.py` with a `build()` is an asset when the game is loaded, ones written by hand too (see the andopy-procgen
+skill); an exported game takes them along. Clips called idle, walk, run, attack, hit and die are used by foes and people.
+
 First person jumps (`JUMP`, C, or space with the mouse; A on a gamepad, where X uses), block worlds too. In a headset
 the grips climb: whatever juts out of a level, its models, building or blocks, can be held on to. Nothing in a level
 has to be marked for it.

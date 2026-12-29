@@ -2,7 +2,7 @@
 
     from andopy_gui.maker import export, project
     p = project.load("games/crawler")
-    export.standalone(p, "dist/crawler")            # game.json, scripts, main.py: run with Andopy
+    export.standalone(p, "dist/crawler")            # game.json, scripts, models, main.py: run with Andopy
     for done, what in export.levels(p, "dist/crawler_godot", engine="godot"):
         print(f"{done:.0%} {what}")                  # one ready-made level folder per level
 
@@ -51,6 +51,12 @@ def standalone(project, out):
         dst = os.path.join(out, rel)
         os.makedirs(os.path.dirname(dst) or out, exist_ok=True)
         if os.path.abspath(src) != os.path.abspath(dst):
+            shutil.copyfile(src, dst)
+    models = project.path("models") if project.folder else ""
+    for name in sorted(os.listdir(models)) if os.path.isdir(models) else ():
+        src, dst = os.path.join(models, name), os.path.join(out, "models", name)
+        if name.endswith(".py") and os.path.abspath(src) != os.path.abspath(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(src, dst)
     with open(os.path.join(out, "main.py"), "w") as f:
         f.write(MAIN.format(title=project.title, folder=os.path.basename(os.path.abspath(out))))

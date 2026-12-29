@@ -356,6 +356,28 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def test_import(_out=None):
+    """andopy import makes a program of a model, which makes the model again; what's wrong with a file is said."""
+    with tempfile.TemporaryDirectory(prefix="andopy-import-") as d:
+        obj = os.path.join(d, "Crate.obj")
+        with open(obj, "w") as f:
+            f.write("".join(f"v {x} {y} {z}\n" for x in (0, 2) for y in (0, 1) for z in (0, 3))
+                    + "f 1 2 4 3\nf 5 7 8 6\nf 1 5 6 2\nf 3 4 8 7\nf 1 3 7 5\nf 2 6 8 4\n")
+        r = cli("import", obj, "--height", "0.5")
+        made = os.path.join(d, "crate.py")
+        check("import: a program", r.returncode == 0 and "box 1" in r.stdout and os.path.exists(made), r.stdout[-800:])
+        r = cli("run", made, os.path.join(d, "again.glb"))
+        check("import: which builds it", r.returncode == 0 and os.path.exists(os.path.join(d, "again.glb")),
+              r.stdout[-800:])
+        with open(os.path.join(d, "old.fbx"), "wb") as f:
+            f.write(b"Kaydara FBX Binary  \0")
+        r = cli("import", os.path.join(d, "old.fbx"))
+        check("import: .fbx is told what to do", r.returncode != 0 and "Blender" in r.stdout
+              and "Traceback" not in r.stdout, r.stdout[-800:])
+    r = cli("--help")
+    check("import: is in the help", "import" in r.stdout and r.returncode == 0, r.stdout[-800:])
+
+
 def test_info_without_a_display(_out=None):
     """andopy info says what isn't there, on a computer with no screen, and goes on."""
     if not sys.platform.startswith("linux"):
@@ -504,8 +526,8 @@ def main():
         failures.append("events/native")
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
-        for t in (test_info_without_a_display, test_shared_modules, test_games, test_headset, test_maker, test_compile,
-                  test_bare_build):
+        for t in (test_info_without_a_display, test_shared_modules, test_import, test_games, test_headset, test_maker,
+                  test_compile, test_bare_build):
             try:
                 t(out)
             except Exception:
