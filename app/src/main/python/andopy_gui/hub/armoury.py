@@ -371,7 +371,8 @@ class Armoury:
         self.tools.remove(t)
 
     def _fly(self, dt):
-        for q in list(self.bolts):
+        going = []                                       # (never bolts.remove(): that would compare their places)
+        for q in self.bolts:
             at, way, speed, style, left = q
             far = speed * dt
             hit = self.world.ray(at, way, far)
@@ -382,11 +383,11 @@ class Armoury:
                     self._fell(body.data)
                 elif isinstance(body.data, Tool):
                     body.knock(way * 1.6, on)
-                self.bolts.remove(q)
                 continue
             q[0], q[4] = at + way * far, left - far
-            if q[4] <= 0:
-                self.bolts.remove(q)
+            if q[4] > 0:
+                going.append(q)
+        self.bolts = going
 
     def _burst(self, t):
         p = t.matrix[:3, 3].copy()

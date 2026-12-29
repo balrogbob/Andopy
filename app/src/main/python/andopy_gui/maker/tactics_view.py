@@ -871,8 +871,7 @@ class Fight:
                 (0.35 if s["lobs"] else 0.10) * far if s.get("lobs") else 0.05 * far, kind]
         self.shots.append(shot)
         yield from self.wait(shot[3])
-        if shot in self.shots:
-            self.shots.remove(shot)
+        self.shots = [q for q in self.shots if q is not shot]    # (== would compare their places)
         if s["shape"] == "burst":
             self.fx.spawn("dust", there + np.array([0, 0.5, 0]), 3.0,
                           color=(0.75, 0.9, 1.0, 0.9) if kind == "cold" else (1, 1, 1, 0.8))
