@@ -465,9 +465,9 @@ class Place:
         v.draw([(self.dome, back)], 0.05, 200.0)
         for arch in (*self.house.arches, self.house.here, self.house.new):
             self._portal(arch, back, time, (near or {}).get(arch.n, 0.0))
-        mist = self.house.mist.matrix
-        self.glow.draw("mist", self.mist, back @ mist, clear=True, time=time, colour=(0.62, 0.72, 0.92),
-                       near=(near or {}).get(-3, 0.0))
+        for arch, colour in ((self.house.mist, (0.62, 0.72, 0.92)), (self.house.shop, (1.0, 0.74, 0.50))):
+            self.glow.draw("mist", self.mist, back @ arch.matrix, clear=True, time=time, colour=colour,
+                           near=(near or {}).get(arch.n, 0.0))
         fire = place(self.house.fire, self.house.fire_turn)
         self.glow.draw("fire", self.flame, back @ fire @ place((0, -0.22, 0.02)), clear=True, time=time)
         if glows is not None:

@@ -1,5 +1,6 @@
 """The house the hub is: a hall under a glass dome, a gallery with a portal for every world, a study with a computer, a
-dressing room with a tall mirror, and a doorway of mist that the armoury is behind. Nothing is drawn or loaded here.
+dressing room with a tall mirror, and two doorways of mist, that the armoury and the workshop are behind. Nothing is
+drawn or loaded here.
 
     h = house.House(24)                       # for so many portals
     h.parts                                   # {"hall", "gallery", "study", "dressing", "games"}: a hifi Solid each
@@ -428,7 +429,10 @@ class House:
                 s.ball(0.055, WARM, (GLASS + 0.10, 0.45 + 0.46 * i, q * (wide / 2 + 0.24)), 8, 12)
         self._stand(s, "wardrobe", place((x0 - 1.3, 0, -w + 0.34)), (0.30, 0.18, 0.10))
         self._stand(s, "chest", place((x0 - 3.2, 0, -w + 0.28)), (0.30, 0.18, 0.10))
-        self._stand(s, "bench", place((x0 - 1.6, 0, w - 0.4), 180), (0.40, 0.09, 0.14))
+        self.shop = Arch((x0 - 1.6, 0.0, w - 0.05), 180.0, -5)            # the way to the workshop: mist, too
+        _doorway(s, self.shop.matrix, *DOOR, thick=0.30)
+        s.box((DOOR[0], DOOR[1], 0.01), ("lit", (0.62, 0.40, 0.26), 0.5), 0, (0, DOOR[1] / 2, -0.012),
+              matrix=self.shop.matrix)                   # (that's what the mirror sees of it)
         self._stand(s, "fern", place((x0 - 3.4, 0, w - 0.5)), (0.36, 0.37, 0.40))
         s.merge(furnish.make("round rug", (0.12, 0.40, 0.42)), place((GLASS + 2.1, 0.004, 0)))
         for z in (-1.7, 1.7):

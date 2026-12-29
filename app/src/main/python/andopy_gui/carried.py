@@ -56,6 +56,7 @@ MINUTES = 10                                             # what a charm lasts, o
 MOST = 60                                                # as much as goes in
 LONG = ("shoulder_right", "shoulder_left")
 SMALL = ("hip_right", "hip_left", *LONG)
+OURS = ("hub", "craft")                                  # the makers whose things are drawn here, in every game
 FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # from the way a hand points (-z) to a model's (+z)
 
 
@@ -92,6 +93,11 @@ def _sound_item(d):
             look = d["look"]
             if look["maker"] == "hub":
                 if look["kind"] not in GUNS or look["style"] not in MAKERS:
+                    return None
+            elif look["maker"] == "craft":               # made in the hub's workshop (andopy_gui.pieces)
+                look = {"maker": "craft", "name": str(look["name"])[:32],
+                        "glow": [max(0.0, min(1.0, float(c))) for c in look["glow"]][:3]}
+                if len(look["glow"]) != 3:
                     return None
             elif look["maker"] != "procgen" or not isinstance(look["asset"], str):
                 return None
@@ -343,7 +349,7 @@ class Arms:
             return True
         self.bolts.append([np.array(at, float), way * it["speed"], it["reach"], it, self._beside(at, 0.62 if is_long(it)
                                                                                                   else 0.24)])
-        _play("laser" if it["look"]["maker"] == "hub" else "gunshot", 0.4, 1.0 if is_long(it) else 1.25)
+        _play("laser" if it["look"]["maker"] in OURS else "gunshot", 0.4, 1.0 if is_long(it) else 1.25)
         rumble.play("shot", 0.5)
         return True
 
@@ -470,7 +476,7 @@ def _along(z):
 
 
 def glow_of(it):
-    return GLOW.get(it["look"].get("style"), (1.0, 0.8, 0.5))
+    return GLOW.get(it["look"].get("style")) or tuple(it["look"].get("glow") or (1.0, 0.8, 0.5))
 
 
 def _play(name, volume=0.5, pitch=1.0):
@@ -539,7 +545,7 @@ class _Art:
         key = json.dumps(look, sort_keys=True)
         if key not in self.models:
             try:
-                self.models[key] = _mesh(look["kind"], look["style"]) if look["maker"] == "hub" else _static(look)
+                self.models[key] = _mesh(look) if look["maker"] in OURS else _static(look)
             except Exception:  # noqa: BLE001  what it's made with isn't there any more: there's nothing to see, then
                 self.models[key] = None
         return self.models[key]
@@ -596,7 +602,7 @@ class _Art:
         mesh = self.model(it)
         if mesh is None:
             return
-        if it["look"]["maker"] != "hub":
+        if it["look"]["maker"] not in OURS:
             others.append((mesh, m))
             return
         s.set("model", np.asarray(m, np.float32))
@@ -614,10 +620,16 @@ def _place(at):
     return m
 
 
-def _mesh(kind, style):
+def _mesh(look):
     from andopy_gui import scene
     from procibattle.hifi import rooms, surfaces
-    a = rooms.tool(kind, style).arrays()
+    if look["maker"] == "craft":
+        from andopy_gui import pieces
+        a = pieces.model(look["name"])
+        if a is None:                                    # (it's been thrown out)
+            return None
+    else:
+        a = rooms.tool(look["kind"], look["style"]).arrays()
     is_ = np.stack([a["mat"][:, 1], a["mat"][:, 0] == surfaces.INDEX["metal"]], 1).astype(np.float32)
     return scene.Mesh(a["pos"], a["nor"], is_, a["col"][:, :3], a["idx"].reshape(-1))
 

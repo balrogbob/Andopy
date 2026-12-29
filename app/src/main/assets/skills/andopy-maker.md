@@ -39,7 +39,8 @@ Models from other programs: put a `.glb`, `.gltf` or `.obj` in the game's `model
 list ("..."), "Bring in a model". It becomes `models/<name>.py`, code that builds it and that you can edit, and the
 asset `mine/<name>`. In code: `project.bring_model(p.folder, "robot.glb", height=1.8)` returns (asset id, report). Every
 `models/*.py` with a `build()` is an asset when the game is loaded, ones written by hand too (see the andopy-procgen
-skill); an exported game takes them along. Clips called idle, walk, run, attack, hit and die are used by foes and people.
+skill); an exported game takes them along. What the player has made in the hub's workshop is under *From
+the hub's workshop* there (`project.pieces()`, `project.bring_piece(p.folder, "blue mug")`). Clips called idle, walk, run, attack, hit and die are used by foes and people.
 
 First person jumps (`JUMP`, C, or space with the mouse; A on a gamepad, where X uses), block worlds too. In a headset
 the grips climb: whatever juts out of a level, its models, building or blocks, can be held on to. Nothing in a level

@@ -67,6 +67,8 @@ class Avatar:
         self._new, self._making, self._made = None, None, None
         self.yaw, self.time, self.pace = 0.0, 0.0, 0.0
         self.matrix, self.pose, self.shapes = np.eye(4), None, ["open", "open"]
+        self.worn, self._cut, self._cutting = {}, None, None     # {"outfit" or "avatar": a Thing}: pieces.py's
+        self.shelf = None                                # (a pieces.Shelf: the hub's)
         self._still, self.fresh = 0.0, False             # fresh: they've other hands now (Stage.dress())
 
     # ------------------------------------------------------------------ choosing
@@ -133,11 +135,49 @@ class Avatar:
             self._making = threading.Thread(target=self._make, args=(dict(self.now),), daemon=True)
             self._making.start()
 
+    def _wear(self):
+        """Has what they've made for themselves in the workshop cut for whoever they are: in a thread, too."""
+        if self.who is None or self.shelf is None:
+            return
+        said = vr.settings()
+        names = said.get("worn") if isinstance(said.get("worn"), dict) else {}
+        want = id(self.who), said.get("worn_times"), str(names.get("outfit") or ""), str(names.get("avatar") or "")
+        if self._cutting is not None:
+            if self._cutting[0].is_alive():
+                return
+            _, self._cut, got = self._cutting
+            self._cutting = None
+            for t in self.worn.values():
+                t.delete()
+            self.worn = {k: hifi_view.Thing(a) for k, a in got.items() if len(a["idx"])}
+        if want == self._cut:
+            return
+        if not any(want[2:]):
+            self._cut = want
+            for t in self.worn.values():
+                t.delete()
+            self.worn = {}
+            return
+        got = {}
+
+        def make(who=self.who, where=self.shelf.where):
+            from andopy_gui import pieces
+            for use, name in zip(("outfit", "avatar"), want[2:]):
+                if name:
+                    try:
+                        got[use] = pieces.body(pieces.Shelf(where).open(name), who)
+                    except Exception:  # noqa: BLE001  (it's been thrown out, or spoilt: they've their own, then)
+                        pass
+        t = threading.Thread(target=make, daemon=True)
+        self._cutting = t, want, got
+        t.start()
+
     # ------------------------------------------------------------------ moving
     def step(self, dt, feet, head, yaw, pitch, going, hands=None, tall=1.65):
         """feet: (x, z); head: their eyes, (x, y, z); yaw, pitch: which way those look (degrees); going: how fast they
         walk; hands: [(a 4x4 matrix, shape)] or None for each side; tall: how high the eyes are, standing."""
         self._ready(dt)
+        self._wear()
         who = self.who
         if who is None:
             return
@@ -171,8 +211,11 @@ class Avatar:
     def rows(self):
         if self.who is None or self.pose is None:
             return []
+        if "avatar" in self.worn:                        # (somebody of their own making)
+            return [(self.worn["avatar"], self.matrix, self.pose)]
         keys = ["body", *((s, shape) for s, shape in zip("lr", self.shapes))]
-        return [(self.things[k], self.matrix, self.pose) for k in keys if k in self.things]
+        return [(t, self.matrix, self.pose) for t in (*(self.things[k] for k in keys if k in self.things),
+                                                      *self.worn.values())]
 
     # ------------------------------------------------------------------ the choosing of it
     def window(self, at, size, done=None):
@@ -230,6 +273,6 @@ class Avatar:
                 self._middle(some[i][1], size)
 
     def close(self):
-        for t in self.things.values():
+        for t in (*self.things.values(), *self.worn.values()):
             t.delete()
-        self.things = {}
+        self.things, self.worn = {}, {}

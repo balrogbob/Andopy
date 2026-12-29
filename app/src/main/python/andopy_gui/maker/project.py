@@ -94,6 +94,7 @@ import copy
 import json
 import os
 import re
+import shutil
 import sys
 
 from andopy_gui import awards
@@ -1200,6 +1201,24 @@ def bring_model(folder, path, **options):
     from procibattle import convert, made
     report = convert.convert(path, os.path.join(folder, "models", convert.file_name(path)), **options)
     return made.register(report.path).id, report
+
+
+def pieces():
+    """The names of what's been made by hand in the hub's workshop (andopy_gui.pieces), the newest first."""
+    from andopy_gui import pieces as made_there
+    return made_there.Shelf().names
+
+
+def bring_piece(folder, name):
+    """Puts one of those in a project, as models/<name>.py. Returns the asset's id, "mine/<name>"."""
+    from andopy_gui import pieces as made_there
+    from procibattle import made
+    shelf = made_there.Shelf()
+    shelf.open(name)                                     # (which writes its program, if it's come from a friend)
+    where = os.path.join(folder, "models", os.path.basename(shelf.path(name)))
+    os.makedirs(os.path.dirname(where), exist_ok=True)
+    shutil.copyfile(shelf.path(name), where)
+    return made.register(where).id
 
 
 def fill_defaults(data):

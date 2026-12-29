@@ -430,6 +430,20 @@ if __name__ == "__main__":
     show(build)                                    # a window to turn it about in
 ```
 - `procibattle.made.register("lantern.py")` puts it among the assets as `mine/lantern`, for `procgen.build`.
+
+Round, melted or carved shapes are easier in clay (`procibattle.clay`), a step at a time, where later steps cut into
+earlier ones. It's also what the hub's workshop writes, one `.py` a piece in `vrworlds/pieces`:
+```python
+from procibattle.clay import Piece
+
+p = Piece("mug", {"glaze": ("paint", (0.2, 0.4, 0.7))}, grid=0.004, block=0.01)      # grid: how fine clay is, metres
+body = p.part("body")
+body.can((0, 0.05, 0), (0.035, 0.04, 0.10), "glaze")           # its middle; radius below, above, height
+body.can((0, 0.06, 0), (0.031, 0.036, 0.10), how="cut")        # also how="paint", or "hard" for sharp edges
+body.stroke([(0.038, 0.08, 0), (0.07, 0.05, 0), (0.038, 0.025, 0)], 0.006, "glaze", melt=0.004)
+# also ball, box, blocks (cubes), smooth, pull, mesh
+build = p.made                                                 # so the file's an asset like the others
+```
 - On a PC: `andopy import robot.glb --height 1.8 --show` (`--up z` for one lying on its back, `--colours` for plain
   colours instead of pictures, `--triangles N`). It says what it found and how near the result is.
 - Boxes, cylinders, lathes, balls and prisms in the model become calls with numbers to change; moulded shapes stay as

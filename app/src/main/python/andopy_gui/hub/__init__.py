@@ -10,13 +10,14 @@ or two.
 
 In the study, on the left, is a computer: sit down at it and it's Andopy, with an assistant, to write a world with. The
 portal beside it goes to whatever's open there. In the dressing room, on the right, is a mirror, and in it whoever you'd
-like to be: their hands are yours in the worlds, too. The doorway of mist goes to the armoury. Through the study is the
-game room, with a TV, and through that the fun hall: nets, tubes, slides, a pit of balls and a bouncy castle.
+like to be: their hands are yours in the worlds, too. The doorway of mist in the hall goes to the armoury; the one
+in the dressing room goes to the workshop, where things are made by hand, out of clay and cubes. Through the study is
+the game room, with a TV, and through that the fun hall: nets, tubes, slides, a pit of balls and a bouncy castle.
 
 What's in the house: house.py (its rooms), place.py (how it's drawn), worlds.py (the folder, and running a world),
 desk.py and app.py (the computer, and what's on it), assistant.py, avatar.py (who's in the mirror),
-armoury.py (what's behind the mist), tv.py and arcade.py (the game room's TV, and its cabinets), playhall.py (the fun
-hall) and fun.py (being in it).
+armoury.py and workshop.py (what's behind the mist; bench.py has the tools), tv.py and arcade.py (the game room's TV,
+and its cabinets), playhall.py (the fun hall) and fun.py (being in it).
 """
 import math
 import os
@@ -25,8 +26,9 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import belt, carried, controls, gl, imgui, procgen, scene, touch, vr, wayback
-from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, place, playhall, tv, upright, worlds
+from andopy_gui import belt, carried, controls, gl, imgui, pieces, procgen, scene, touch, vr, wayback
+from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, place, playhall, tv, upright, workshop, worlds
+from andopy_gui.maker import hifi_view
 from andopy_gui.maker.modes import forward, right_of
 
 __all__ = ["Hub", "play"]
@@ -35,7 +37,7 @@ EYE, WALK, RUN = 1.65, 2.1, 4.2                          # metres; metres a seco
 SEAT, SAT = (house.COUCH[0], house.COUCH[1] - 0.05), 1.14                # where you sit before the TV, and your eyes
 NEAR = 2.2                                               # how far off a portal wakes up
 LOOK = 1.5                                               # seconds between looks at the folder
-CARD = 470, 640                                          # pixels of the panel by the mirror
+CARD, EDGE = (470, 640), 3                               # pixels of the panel by the mirror, and between it and the HUD
 PAD = {"start": ("Escape", "Menu"), "a": ("e", "Use"), "lt": ("shift_l", "Run"),
        "b": ("q", "Put away"), "rt": ("f", "Shoot")}
 
@@ -68,12 +70,20 @@ class Hub:
         self.arcade, self._was_on = arcade.Arcade(self.shelf, self.sound), None
         self.me, self.choosing, self._feet = avatar.Avatar(), False, self.at
         self.store, self.armed = armoury.Armoury(self.sound), False      # the armoury, and whether you're in it
+        self.shop = workshop.Workshop(pieces.Shelf(os.path.join(self.shelf.folder, "pieces")), self.sound, self.me)
+        self.crafting = False                            # whether you're in the workshop
+        self.me.shelf = self.shop.shelf
+        os.environ[pieces.FOLDER] = self.shop.shelf.where        # (for the worlds: what's in the bag is made of it)
+        self.tools = vr.Panel(None, None, 0.52, near=True)       # what's on the workshop's tools
+        self._mades = {}
         self._packed = None                              # when you came out of it with something
         carried.here = True
         self.fun = fun.Fun(self.sound)                   # the fun hall, and you in it
         self.below, self._below = None, None             # what's behind the fun hall's own portal, and how it looks
         self._land, self._came = land, None              # (and when the slide let you out there)
         self.card = vr.Panel(None, None, 0.62, near=True)        # what they're chosen on, beside the mirror
+
+    beyond = property(lambda self: self.armed or self.crafting, doc="Whether you're behind one of the doors of mist.")
 
     @property
     def stage(self):
@@ -86,10 +96,10 @@ class Hub:
         dt = min(f.dt, 0.05)
         self.time += dt
         self.keys.pads.bind({} if self.tv.playing or self.arcade.playing else PAD)
-        self.keys.lock_wanted = not self.tv.playing and not self.arcade.playing
+        self.keys.lock_wanted = not self.tv.playing and not self.arcade.playing and not self.shop.working
         inside = self.mode == "house" and not self.menu_open and self.report is None and \
             not (self.seated and self.stage is None) and not self.choosing and \
-            not (self.couch and self.stage is None) and not self.arcade.playing
+            not (self.couch and self.stage is None) and not self.arcade.playing and not self.shop.working
         self.keys.update(playing=inside)
         self.stick.enabled = self.drag.enabled = inside
         getattr(self, "_" + self.mode)(f, dt)
@@ -163,6 +173,9 @@ class Hub:
                     self.stand()
             elif self.choosing:
                 self.choosing = False
+            elif self.shop.working:
+                if not self.ui.busy():
+                    self._stand_back()
             elif self.tv.playing:                        # (the computer's own Escape: the controllers' is the game's)
                 self.tv.stop()
             elif self.arcade.playing:
@@ -188,9 +201,12 @@ class Hub:
             return
         if not self.menu_open and self.report is None and not self.choosing and not self.tv.playing and \
                 not self.arcade.playing:
-            self._walk(dt)
+            if not self.shop.working:
+                self._walk(dt)
             if self.armed:
                 self._store(dt)
+            elif self.crafting:
+                self._shop(dt, f)
             if self.mode != "house":
                 return self._going(f, 0.0)
         self._eyes()
@@ -207,7 +223,13 @@ class Hub:
                 self.rise()
         if self.stage is not None and self.card in self.stage.more and \
                 self.stage._strip >= CARD[0]:
-            self.me.window((self.stage.size[0], 0, CARD[0], self.card.area[3]), 25.0)
+            self.me.window((self.stage.size[0] + EDGE, 0, CARD[0] - EDGE, self.card.area[3]), 25.0)
+        elif self.stage is not None and self.tools in self.stage.more and self.stage._strip >= CARD[0]:
+            self.shop.bench.window((self.stage.size[0] + EDGE, 0, CARD[0] - EDGE, self.tools.area[3]), 24.0)
+        elif self.shop.working and not self.menu_open and self.report is None:
+            em = max(14.0, min(f.height / 36, f.width / 60))
+            if self.shop.bench.window(self._beside(f, em), em, "Step back"):
+                self._stand_back()
         elif self.choosing:
             em = max(15.0, f.height / 34)
             wide = em * 17
@@ -226,16 +248,18 @@ class Hub:
         self.ui.render()
 
     # ------------------------------------------------------------------ the mirror
-    dressing = property(lambda self: self.at[0] < -house.R - 0.6 and not self.armed,
+    dressing = property(lambda self: self.at[0] < -house.R - 0.6 and not self.beyond,
                         doc="Whether you're in the dressing room.")
 
     def _mirror(self, dt):
         """Whoever's in it does what you do; and beside it is where they're chosen."""
         s, was = self.stage, self._feet
         self._feet = self.at
-        if s is not None and self.card in s.more and not self.dressing:
+        if s is not None and (self.card in s.more and not self.dressing or self.tools in s.more and not self.crafting):
             s.more = []
-        if self.at[0] > -3.5 or self.armed:
+        if self.at[0] > -3.5 or self.beyond:
+            if self.crafting:                            # (clothes are cut for them, there)
+                self.me._ready(dt)
             self.choosing = False
             return
         yaw, pitch, hands, head = self.yaw, self.pitch, None, self.head()
@@ -252,7 +276,7 @@ class Hub:
             if self.dressing:
                 p = (house.GLASS + 0.62, 1.42, -house.MIRROR[0] / 2 - 0.22)
                 tall = min(CARD[1], s.size[1])
-                self.card.area = s.size[0], 0, s.size[0] + CARD[0], tall
+                self.card.area = s.size[0] + EDGE, 0, s.size[0] + CARD[0], tall
                 self.card.at = np.linalg.inv(W) @ vr.place(p, 42.0)
                 s.strip, s.more = CARD[0], [self.card]
         going = math.dist(was, self.at) / max(dt, 1e-3)
@@ -264,9 +288,10 @@ class Hub:
 
     # ------------------------------------------------------------------ the computer
     at_desk = property(lambda self: self.at[0] > house.STUDY[0] + 0.4 and self.at[1] > -house.STUDY[2] and
-                       not self.armed,
+                       not self.beyond,
                        doc="Whether you're in the study.")
-    high = property(lambda self: self._sat if self.seated or self.couch or self._played else EYE + (
+    high = property(lambda self: float(self.shop.eye[1]) if self.shop.working else
+                    self._sat if self.seated or self.couch or self._played else EYE + (
                         self.fun.p[1] - self.fun.duck if self.fun.on else 0.0),
                     doc="How high your eyes are.")
 
@@ -292,7 +317,7 @@ class Hub:
 
     # ------------------------------------------------------------------ the game room
     gaming = property(lambda self: house.GAME[0] < self.at[0] < house.GAME[1] + 0.4 and
-                      self.at[1] < house.GAME[2] and not self.armed,
+                      self.at[1] < house.GAME[2] and not self.beyond,
                       doc="Whether you're in the game room.")
 
     def lounge(self):
@@ -374,23 +399,30 @@ class Hub:
             return
         if not typing and self._by_couch() and k.tap("e"):
             return self.lounge()
-        if not typing and not self.armed and self.desk.near(self.at) and k.tap("e"):
+        if not typing and not self.beyond and self.desk.near(self.at) and k.tap("e"):
             return self.sit()
         if not typing and self.dressing and self.stage is None and k.tap("e"):
             self.choosing = True
             self.keys.unlock()
-        if not typing and self.arcade.near is not None and k.tap("e"):
+        if not typing and self.crafting and self.stage is None and k.tap("e"):
+            if self.shop.by_bench(self.at):
+                self.shop.sit(self.at)
+                return self.keys.unlock()
+            if self.shop.sight:
+                self.shop.bench.open(self.shop.sight)
+        if not typing and not self.beyond and self.arcade.near is not None and k.tap("e"):
             return self._step_up(self.arcade.near)
         go = (forward(self.yaw) * -my + right_of(self.yaw) * mx) / max(1.0, math.hypot(mx, my))
         go = go * (RUN if k.down("shift_l", "shift") else WALK)
-        if not self.armed and playhall.Hall.through(*self.at):
+        if not self.beyond and playhall.Hall.through(*self.at):
             return self._play(dt, go, not typing)
         go = go * dt
-        was, self.at = self.at, (self.store if self.armed else self.house).walk(self.at, (float(go[0]), float(go[2])))
+        was, self.at = self.at, (self.store if self.armed else self.shop if self.crafting else self.house).walk(
+            self.at, (float(go[0]), float(go[2])))
         self._stepped += math.dist(was, self.at)
         if self._stepped > 0.75:
             self._stepped = 0.0
-            self.sound("footstep_stone" if self.armed else "footstep_wood", 0.16)
+            self.sound("footstep_stone" if self.beyond else "footstep_wood", 0.16)
         self._through()
 
     def _play(self, dt, go, keys):
@@ -431,8 +463,12 @@ class Hub:
             return
         if self.armed:
             return self._out() if self._crossed(armoury.DOOR, was, p) else None
+        if self.crafting:
+            return self._home() if self._crossed(workshop.DOOR, was, p) else None
         if self._crossed(self.house.mist, was, p):
             return self._in()
+        if self._crossed(self.house.shop, was, p):
+            return self._craft()
         ways = [(a, self.shelf.worlds[a.n]) for a in self.house.arches[:len(self.shelf.worlds)]]
         if self.place.here is not None:
             ways.append((self.house.here, self.place.here))
@@ -466,6 +502,78 @@ class Hub:
         self.store.leave()
         self.sound("warp_in", 0.2)
 
+    # ------------------------------------------------------------------ the workshop
+    def _craft(self):
+        """Through the other mist."""
+        self.crafting, self.at, self.yaw, self._was, self.shut = True, (0.0, 3.0), self.yaw + 180.0, None, 0.8
+        self.shop.enter()
+        if self.fire:
+            self.fire.volume = 0.0
+
+    def _home(self):
+        m = self.house.shop.matrix
+        p = m[:3, 3] + m[:3, 2] * 1.3
+        self.shop.leave()
+        self.crafting, self.at, self._was, self.shut = False, (float(p[0]), float(p[2])), None, 0.8
+        self.yaw += 180.0                                # (the two doors face opposite ways: whoever goes on, goes on)
+        self.sound("warp_in", 0.2)
+
+    def _shop(self, dt, f):
+        s, it = self.stage, self.shop
+        if s is not None:
+            it.working = False
+            W = np.array(s.world.origin, float)
+            W[:3, 3] += (self.at[0], self.high, self.at[1])
+            it.step(dt, W, s.hands)
+            tall = min(CARD[1], s.size[1])
+            self.tools.area = s.size[0] + EDGE, 0, s.size[0] + CARD[0], tall
+            head = self.head()
+            a = math.atan2(head[0], head[2]) if math.hypot(head[0], head[2]) > 0.2 else self._stood
+            a = self._stood = a if abs((a - self._stood + math.pi) % (2 * math.pi) - math.pi) > 0.6 else self._stood
+            p = np.array((math.sin(a - 0.95), 0.0, math.cos(a - 0.95))) * 0.62       # on the left, from where you stand
+            self.tools.at = np.linalg.inv(W) @ vr.place((p[0], 1.22, p[2]), math.degrees(a) + 22.0)
+            s.strip, s.more = CARD[0], [self.tools]
+            by = [it.at_stand((W @ (*h.grip.p, 1.0))[:3]) for h in s.hands if h.here]
+            it.sight = next((n for n in by if n), None)
+            return
+        if not it.working:
+            eye, to = np.array((self.at[0], self.high, self.at[1])), forward(self.yaw, self.pitch)
+            rows = [(p + (0, workshop.HIGH, 0) - eye, n) for p, n in zip(it._stands(), it.kept())]
+            rows = [(q @ to / np.linalg.norm(q), n) for q, n in rows if np.linalg.norm(q) < 2.8]
+            it.sight = max(rows)[1] if rows and max(rows)[0] > 0.95 else None
+            return
+        x0 = self._beside(f, max(14.0, min(f.height / 36, f.width / 60)))[0]
+
+        def ray(x, y):
+            t = math.tan(math.radians(self.cam.fov) / 2)
+            u, v = (2 * x / f.width - 1) * t * f.width / f.height, (1 - 2 * y / f.height) * t
+            z = np.asarray(forward(self.yaw, self.pitch), float)
+            right = np.cross(z, (0.0, 1.0, 0.0))
+            right /= np.linalg.norm(right)
+            way = z + right * u + np.cross(right, z) * v
+            return it.eye, way / np.linalg.norm(way)
+        it.look(dt, self.keys, ray, self.keys.pointer[0] < x0 and not self.ui.busy())
+        e, to = it.eye, it.over - it.eye
+        self.at, self._was = (float(e[0]), float(e[2])), None
+        self.yaw = math.degrees(math.atan2(to[0], to[2]))
+        self.pitch = math.degrees(math.asin(max(-1.0, min(1.0, to[1] / np.linalg.norm(to)))))
+
+    _stood = 0.0                                         # (round the bench: where the tools' panel is for)
+
+    def _stand_back(self):
+        """From the bench, on a screen."""
+        a = math.radians(self.shop.turn)
+        self.shop.working = False
+        self.shop.bench.let_go()
+        self.shop.bench.save()
+        self.at, self.pitch, self._was = (1.3 * math.sin(a), 1.3 * math.cos(a)), -12.0, None
+
+    @staticmethod
+    def _beside(f, em):
+        """Where the tools' window is on a screen: (left, top, wide, high)."""
+        wide = min(em * 22, f.width * 0.45)
+        return f.width - wide - em * 0.6, em * 0.6, wide, min(f.height - 1.2 * em, em * 40)
+
     def _pack(self):
         """What's in your hands and holsters goes with you, into every world: all full, as this is where that's done."""
         bag, (some, out) = carried.bag(), self.store.carried()
@@ -493,6 +601,12 @@ class Hub:
             return []
         rows, places = [], self._holsters()
         for q in carried.bag().weapons:
+            if q["look"]["maker"] == "craft":
+                thing = self._made(q["look"]["name"])
+                at = next((p for p in (carried.LONG if carried.is_long(q) else carried.SMALL) if p in places), None)
+                if at is not None and thing is not None:
+                    rows.append((thing, places.pop(at)))
+                continue
             if q["look"]["maker"] != "hub":
                 continue
             kind, style = q["look"]["kind"], q["look"]["style"]
@@ -500,6 +614,13 @@ class Hub:
             if at is not None:
                 rows.append((self.store.thing(kind, style), places.pop(at)))
         return rows
+
+    def _made(self, name):
+        """The Thing of a piece that you have on you."""
+        if name not in self._mades:
+            a = pieces.model(name)
+            self._mades[name] = hifi_view.Thing(a) if a is not None and len(a["idx"]) else None
+        return self._mades[name]
 
     def _store(self, dt):
         s, k = self.stage, self.keys
@@ -515,13 +636,14 @@ class Hub:
 
     def _eyes(self):
         self.cam.target = forward(self.yaw, self.pitch).astype(np.float32)
-        if self.fire and not self.armed:
+        if self.fire and not self.beyond:
             self.fire.volume = 0.5
 
     def _nearest(self):
         """(the arch that's nearest and in front of you, how near: 0 to 1), or (None, 0)."""
         p, best = self.head(), (None, 0.0)
-        for arch in (armoury.DOOR,) if self.armed else (*self.house.arches, self.house.here):
+        for arch in (armoury.DOOR,) if self.armed else (workshop.DOOR,) if self.crafting else (
+                *self.house.arches, self.house.here, self.house.shop):
             q = np.linalg.inv(arch.matrix) @ (*p, 1.0)
             d = math.hypot(q[0], q[2])
             if q[2] > -0.1 and d < NEAR and 1.0 - d / NEAR > best[1]:
@@ -533,6 +655,8 @@ class Hub:
         eye = (self.at[0], self.high, self.at[1])
         if self.armed:
             return self.store.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
+        if self.crafting:
+            return self.shop.draw(self.place, self.cam, f, eye, self.time, near, 1.0 - min(1.0, self.shut))
         if self.fun.on:
             rooms = ("fun", "games") if self.at[0] < playhall.WEST + 3.0 else ("fun", )
         else:                                            # (it can't be seen but from the study, and the game room)
@@ -571,6 +695,8 @@ class Hub:
         self.menu_open, self.mode, self._since = False, "going", self.time
         if self.armed:                                   # (from the menu)
             self._out()
+        if self.crafting:
+            self._home()
         self.sound("warp_in", 0.5)
         if self.fire:
             self.fire.volume = 0.0
@@ -698,15 +824,16 @@ class Hub:
         self.fun.enter((self.at[0], 0.0, self.at[1]), self.view)
         self._came = self.time
 
-    def _words(self, f, text, y, size=1.0, alpha=0.95):
-        """A line in the middle, y of the way down."""
+    def _words(self, f, text, y, size=1.0, alpha=0.95, wide=None):
+        """A line in the middle, y of the way down; wide: of the left part that's so wide."""
         if not text:
             return
         size *= 1.3 if vr.stage(self.view) is not None else 1.0
         font, px = imgui.get_font(), imgui.get_font_size() * size
         w = imgui.calc_text_size(text)[0] * size
-        k = min(1.0, f.width * 0.94 / max(1.0, w))
-        dl, x, y = imgui.get_background_draw_list(), (f.width - w * k) / 2, f.height * y
+        wide = wide or f.width
+        k = min(1.0, wide * 0.94 / max(1.0, w))
+        dl, x, y = imgui.get_background_draw_list(), (wide - w * k) / 2, f.height * y
         p = 7 * self.pad.scale
         if self.mode == "house":
             dl.add_rect_filled((x - p * 1.6, y - p * 0.7), (x + w * k + p * 1.6, y + px * k + p * 0.7),
@@ -718,6 +845,8 @@ class Hub:
         arch, near = self._nearest()
         if self.armed:
             return self._try_out(f, near)
+        if self.crafting:
+            return self._make_hint(f, near)
         if self.desk.near(self.at) and not self.seated:
             pad = self.stage is not None or self.keys.pads.active
             return self._words(f, f"{'A' if pad else 'E'}: sit down at the computer", 0.90, 1.0)
@@ -746,6 +875,9 @@ class Hub:
                 where = "Your bag's in the menu" if self.stage is not None else "F2: your bag"
                 self._words(f, "Only the armoury fills it again.  " + where, 0.80, 0.9, 0.8)
             return
+        if arch is self.house.shop:
+            self._words(f, "The workshop", 0.72, 1.25)
+            return self._words(f, "Make things by hand, of clay and cubes: they go with you", 0.80, 0.9, 0.8)
         w = self.place.here if arch.n == -2 else self.shelf.worlds[arch.n] if arch.n < len(self.shelf.worlds) else None
         if w is not None:
             self._words(f, w.title, 0.72, 1.25)
@@ -788,6 +920,24 @@ class Hub:
         if self.stage is None and not self.menu_open:
             x, y, dl = f.width / 2, f.height / 2, imgui.get_background_draw_list()
             dl.add_circle_filled((x, y), 2.5 * self.pad.scale, imgui.color_u32(1, 1, 1, 0.8))
+
+    def _make_hint(self, f, near):
+        it, pad = self.shop, self.keys.pads.active
+        if it.working:
+            return self._words(f, "Left button: the tool.  Right: round it.  Wheel: nearer.  Shift + wheel: its size",
+                               0.95, 0.75, 0.6, self._beside(f, max(14.0, min(f.height / 36, f.width / 60)))[0])
+        if near > 0.35 and (self.cam.target[2] > 0.3 or self.stage is not None) and it.bench.tip is None:
+            return self._words(f, "Back to the dressing room", 0.72, 1.2)
+        if it.sight:
+            self._words(f, it.sight.capitalize(), 0.72, 1.2)
+            return self._words(f, "Grip it, to work on it again" if self.stage is not None else
+                               f"{'A' if pad else 'E'}: work on it again", 0.80, 0.9, 0.8)
+        if self.stage is None:
+            if it.by_bench(self.at):
+                self._words(f, f"{'A' if pad else 'E'}: to work at the bench", 0.90, 1.0)
+        elif it.bench.tip is None and not it.bench.log:
+            self._words(f, "Trigger: the tool.  Grip: take hold of the piece, with both hands to make it bigger", 0.80,
+                        0.9, 0.8)
 
     def _window(self, f, title, wide=30, high=0.0):
         em, F = imgui.get_font_size(), imgui.WindowFlags_
@@ -860,6 +1010,7 @@ class Hub:
     def close(self):
         if self.armed:
             self._pack()
+        self.shop.close()
         self.tv.off()
         self.arcade.off()
         if self.run is not None:

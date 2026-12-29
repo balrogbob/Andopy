@@ -27,10 +27,12 @@ andopy_pc.setup()
 
 import numpy as np  # noqa: E402
 from andopy_gui import carried, gl, hub, scene, vr  # noqa: E402
-from andopy_gui.hub import arcade, assistant, desk, house, lights, tv, upright, worlds  # noqa: E402
+from andopy_gui.hub import arcade, assistant, bench, desk, house, lights, tv, upright, worlds  # noqa: E402
 
 sys.path.insert(0, HERE)
 import holes  # noqa: E402
+from procibattle import clay  # noqa: E402
+from procibattle.hifi import people  # noqa: E402
 
 failures = []
 
@@ -1140,6 +1142,206 @@ def test_the_mirror():
     h.at = (0.0, 0.0)
     v.until(lambda: True, 5)
     check("away from there it's gone", h.card not in s.more)
+    v.close()
+
+
+def _hands(v):
+    """put(side, place, way): a hand at a place in the house's axes, or in those of the room behind the mist."""
+    def facing(way):
+        z = -np.asarray(way, float) / np.linalg.norm(way)
+        x = np.cross((0.0, 1.0, 0.0), z)
+        x /= np.linalg.norm(x)
+        return np.stack([x, np.cross(z, x), z], 1)
+
+    def put(side, at, way=(0.0, 0.0, -1.0)):
+        h, p = v.hub, v.heads[-1]
+        W = np.array(vr.stage(v.view).world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        back = np.linalg.inv(W)
+        p.grip[side] = p.aim[side] = vr.Pose((back @ (*at, 1.0))[:3], back[:3, :3] @ facing(way))
+    return put
+
+
+def test_the_workshop():
+    """With hands: a stroke of clay, one of cubes, undone and done again; held, made bigger, and kept."""
+    v = Visit({"talk": TALK})
+    h, it, b = v.hub, v.hub.shop, v.hub.shop.bench
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    p, put = v.heads[-1], _hands(v)
+    m = h.house.shop.matrix
+    at = m[:3, 3] + m[:3, 2] * 1.4
+    h.at, h.yaw, h._was = (float(at[0]), float(at[2])), 0.0, None
+    v.until(lambda: h.me.who is not None, 60, "somebody's in the mirror")
+    v.shot("hub_workshop_door")
+    p.stick = {0: (0.0, 1.0), 1: (0.0, 0.0)}
+    v.until(lambda: h.crafting, 10, "through the other mist")
+    p.stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+    h.at = (0.0, 0.55)
+    v.until(lambda: h.shut == 0, 5)
+    middle, n = np.array(bench.AT), [0]
+
+    def draw(side, way):
+        """A hand's tool along a way through places, with the trigger held."""
+        n[0] = 0
+
+        def step(f):
+            i = n[0]
+            q = way[min(max(0, i - 3), len(way) - 1)]
+            put(side, np.asarray(q) + (0.0, -0.012, 0.125 + min(0.05, b.size)))
+            p.trigger[side] = 1.0 if 3 <= i < len(way) + 4 else 0.0
+            n[0] += 1
+        v.until(lambda: n[0] > len(way) + 8, 20, step=step)
+    put(0, (-0.5, 0.6, 0.6))
+    ring = [middle + 0.10 * np.array((math.sin(a), math.cos(a), 0)) for a in np.linspace(0, 5.5, 26)]
+    draw(1, ring)
+    check("a stroke's one step", [s.name for s in b.part.steps] == ["stroke"], [s.name for s in b.part.steps])
+    check("where the hand went", b.part.ray(b._in(_at(middle + (0.1, 0, 0.3)))[0], (0, 0, -1)) is not None)
+    check("and not in its middle", b.part.ray(b._in(_at(middle + (0, 0, 0.3)))[0], (0, 0, -1)) is None)
+    v.until(lambda: not b.part.dirty, 10, "it's all on the GPU")
+    check("in a few pieces", 0 < len(b.things) < 30, len(b.things))
+    b.pick("cubes")
+    b.colour = "gold"
+    draw(1, [middle + (0.02 * i - 0.1, 0, 0) for i in range(11)])
+    check("cubes", b.part.steps[-1].name == "blocks" and len(b.part.cubes.chunks) > 0)
+    v.shot("hub_workshop")
+    n[0], many = 0, len(b.part.steps)
+    b.undo()
+    check("undone", len(b.part.steps) < many and not b.part.cubes.chunks)
+    b.redo()
+    check("and done again", len(b.part.steps) == many and b.part.cubes.chunks)
+    # B undoes, and A cuts
+    p.buttons[1] = {"second"}
+    v.until(lambda: len(b.part.steps) < many, 5, "B undoes", lambda f: put(1, middle + (0, 0, 0.15)))
+    p.buttons[1] = {"first"}
+    v.until(lambda: b.how == "cut", 5, "A goes on to cutting", lambda f: put(1, middle + (0, 0, 0.15)))
+    p.buttons[1] = set()
+    b.how = "add"
+    # one hand takes it along, two make it bigger
+    was = b.hold.copy()
+    n[0] = 0
+
+    def carry(f):
+        k = min(1.0, max(0, n[0] - 6) / 10)
+        for i, x in ((0, -0.12), (1, 0.12)):
+            p.squeeze[i] = 1.0 if n[0] > 3 and n[0] < 24 else 0.0
+            put(i, middle + (x * (1 + k), 0.05 * k, 0.05))
+        n[0] += 1
+    v.until(lambda: n[0] > 28, 10, step=carry)
+    k = b.scale / np.linalg.norm(was[:3, 0])
+    check("two hands make it bigger", 1.8 < k < 2.2, k)
+    panel = h.tools
+    v.until(lambda: panel in vr.stage(v.view).more, 5)
+    W = np.array(vr.stage(v.view).world.origin, float)
+    W[:3, 3] += (h.at[0], h.high, h.at[1])
+    check("the tools are within reach", math.dist((W @ panel.at)[:3, 3], h.head()) < 1.1)
+    # a pistol of it, for the bag; and it's a program
+    b.piece.use, name = "weapon", b.piece.name
+    bag = carried.bag()
+    b.to_bag("pistol")
+    mine = [q for q in bag.weapons if q["look"]["maker"] == "craft"]
+    check("it's in the bag", len(mine) == 1 and mine[0]["look"]["name"] == name, bag.things)
+    text = open(it.shelf.path(name)).read()
+    check("and a program", "def build" in text and "stroke" in text, text[:300])
+    b.new("part")
+    v.until(lambda: it.shown.get(name, (0, None))[1] is not None, 30, "it's on a stand")
+    v.shot("hub_workshop_stands")
+    at = it._stands()[0]
+    h.at = tuple(float(q) for q in at[[0, 2]] * 0.75)
+    n[0] = 0
+    v.until(lambda: n[0] > 3, 5, step=lambda f: (put(1, at + (0, 0.98, 0.1)), n.__setitem__(0, n[0] + 1)))
+    p.squeeze[1] = 1.0
+    v.until(lambda: b.piece.name == name, 5, "a grip opens it", lambda f: put(1, at + (0, 0.98, 0.1)))
+    p.squeeze[1] = 0.0
+    check("just as it was", [s.name for s in b.part.steps][:1] == ["stroke"])
+    h.at, h._was = (0.0, 3.0), None
+    h.yaw, p.stick = 0.0, {0: (0.0, 1.0), 1: (0.0, 0.0)}
+    v.until(lambda: not h.crafting, 10, "and out again")
+    p.stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+    v.until(lambda: h.shut == 0, 10)
+    check("in the dressing room", h.dressing, h.at)
+    check("it's on your hip", any(r[0] is h._made(name) for r in h._worn()))
+    v.shot("hub_workshop_out")
+    bag.things = [q for q in bag.things if q not in mine]
+    bag.keep()
+    v.close()
+
+
+def _at(p):
+    m = np.eye(4)
+    m[:3, 3] = p
+    return m
+
+
+def test_the_workshop_on_a_screen():
+    """With a mouse: what's drawn is under it; and a hat, that whoever's in the mirror wears."""
+    v = Visit({"talk": TALK}, vr_=False)
+    h, it, b, k = v.hub, v.hub.shop, v.hub.shop.bench, v.hub.keys
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    h._craft()
+    v.until(lambda: h.me.who is not None, 40, "whom clothes are for")
+    h.at = (0.0, 1.2)
+    v.until(lambda: h.shut == 0, 5)
+    it.sit(h.at)
+    size, n, way = [0, 0], [0], []
+
+    def step(f):
+        size[:] = f.width, f.height
+        i = n[0]
+        if way:
+            k.pointer = way[min(i, len(way) - 1)]
+            if i == 2:
+                k.clicked.add(1)
+            k.buttons = {1} if 2 <= i < len(way) else set()
+        n[0] += 1
+    v.until(lambda: n[0] > 3, 5, step=step)
+    w, high = size
+    b.pick("ball")
+    b.resize(0.06 / b.size)
+    way += [(w * 0.42, high * 0.5)] * 5
+    n[0] = 0
+    v.until(lambda: n[0] > 9, 5, step=step)
+    check("a ball", [s.name for s in b.part.steps] == ["ball"], b.said)
+    b.pick("clay")
+    b.colour = "red"
+    b.resize(0.012 / b.size)
+    way[:] = [(w * (0.36 + 0.01 * i), high * 0.5) for i in range(14)]
+    n[0] = 0
+    v.until(lambda: n[0] > 18, 5, step=step)
+    s = b.part.steps[-1]
+    pts = np.array(s.get("points")).reshape(-1, 3) if s.name == "stroke" else np.zeros((0, 3))
+    check("a stroke along its front", len(pts) > 2 and pts[:, 2].max() > 0.02, (s, b.said))
+    n[0] = 0
+    way.clear()
+    v.until(lambda: n[0] > 6 and not b.part.dirty, 10, step=step)
+    for page in ("Tools", "Colours", "Parts", "Models", "Piece"):
+        b._page = page
+        n[0] = 0
+        v.until(lambda: n[0] > 5, 5, step=step)
+        v.flat("hub_workshop_" + page.lower())
+    # clay into cubes, and a part of a kit
+    b.whole(b.part, b.part.to_blocks)
+    check("into cubes", b.part.cubes.chunks and not b.part.clay.chunks)
+    b.undo()
+    check("and back", b.part.clay.chunks and not b.part.cubes.chunks)
+    # a hat
+    b.new("outfit")
+    b.part.name = "head"
+    head = np.array(h.me.who.joints[people.AT["head"]])
+    red = b.piece.number("red")
+    b.do([clay.step("can", red, at=head + (0, 0.24, 0), size=(0.12, 0.12, 0.16)),
+          clay.step("can", red, at=head + (0, 0.17, 0), size=(0.20, 0.20, 0.02))])
+    n[0] = 0
+    v.until(lambda: n[0] > 6 and not b.part.dirty, 10, step=step)
+    v.flat("hub_workshop_hat")
+    b.wear()
+    h._stand_back()
+    h._home()
+    h.at, h.yaw, h.pitch = (-9.4, 0.0), -90.0, 0.0
+    v.until(lambda: "outfit" in h.me.worn, 60, "it's cut for them")
+    v.until(lambda: h.shut == 0 and len(h.me.rows()) == 4, 10, "and they wear it")
+    v.flat("hub_workshop_worn")
+    b.wear(False)
+    v.until(lambda: not h.me.worn, 20, "and it's off again")
     v.close()
 
 

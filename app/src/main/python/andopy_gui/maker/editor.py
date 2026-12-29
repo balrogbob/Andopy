@@ -835,6 +835,12 @@ class Editor:
         imgui.same_line()
         if imgui.button("Read the models folder again"):
             self.reload_models()
+        for name in s.get("pieces") or ():
+            if imgui.button(f"{name}##piece"):
+                self.bring_piece(name, m)
+        if s.get("pieces") is None and imgui.button("From the hub's workshop..."):
+            s["pieces"] = proj.pieces()
+            s["report"] = "" if s["pieces"] else "Nothing's been made there yet"
         if s["report"]:
             imgui.text(s["report"])
         for name, what in self.project.model_errors:
@@ -865,6 +871,19 @@ class Editor:
         m["asset"], m["variant"], m["seed"] = asset, None, 0
         self.models = runtime.Models()                   # (it may be a new one of an old name)
         self.say(f"{asset} is in models/{os.path.basename(report.path)}")
+
+    def bring_piece(self, name, m):
+        """Something of the player's own making, from the hub (andopy_gui.pieces)."""
+        s = self.bring
+        try:
+            asset = proj.bring_piece(self.project.folder, name)
+        except Exception as e:  # noqa: BLE001  (it's a program: anything may be the matter)
+            s["report"] = f"{name}: {e}"
+            return
+        m["asset"], m["variant"], m["seed"] = asset, None, 0
+        self.models = runtime.Models()
+        s["report"] = f"{name} is one of the game's models"
+        self.say(f"{asset} is in models")
 
     def reload_models(self):
         self.project.model_errors = proj.load_models(self.project.folder)

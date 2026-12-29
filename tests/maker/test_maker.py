@@ -2263,6 +2263,7 @@ def test_brought_in_viewer():
         return on.any(1).sum(), on.any(0).sum()
 
     straight, bent = tan("brought_straight.png"), tan("brought_bent.png")
+    check("brought in: what the player's made by hand", seen.get("own") == (["blue mug"], "mine/blue_mug", True), seen)
     check("brought in: the viewer has its clips", {"idle", "bend"} <= set(seen.get("clips", ())), seen)
     check("brought in: a straight arm is tall", straight[0] > 3 * straight[1] > 30, straight)
     check("brought in: a soft skin bends with its bones", bent[0] < 0.8 * straight[0] and bent[1] > 2 * straight[1],
@@ -2306,6 +2307,18 @@ def test_brought_in():
         ed.bring.update(path="Stranger.glb", height=2.0)
         ed.bring_in(spec)
         seen["report"], seen["spec"] = ed.bring["report"], dict(spec)
+        # and what was made by hand, in the hub's workshop
+        from andopy_gui import pieces
+        from procibattle import clay
+        os.environ[pieces.FOLDER] = os.path.join(games, "pieces")
+        mug = clay.Piece("blue mug", {"blue": ("paint", (0.1, 0.2, 0.7))})
+        mug.part("body").can((0, 0.05, 0), (0.04, 0.04, 0.10), "blue")
+        pieces.Shelf().keep(mug)
+        own = {}
+        ed.bring["pieces"] = proj.pieces()
+        ed.bring_piece("blue mug", own)
+        seen["own"] = ed.bring["pieces"], own.get("asset"), os.path.exists(ed.project.path("models", "blue_mug.py"))
+        del os.environ[pieces.FOLDER]
 
     def place(view, g):
         ed = g["app"].editor

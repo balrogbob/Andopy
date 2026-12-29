@@ -14877,12 +14877,101 @@ def test_carried():
             carried._bag, carried.here = real, was
 
 
+def _pieces(folder):
+    """A folder of things made by hand, with a wand in it, and the wand."""
+    from andopy_gui import pieces
+    from procibattle import clay
+    os.environ[pieces.FOLDER] = folder
+    p = clay.Piece("tin wand", {"wood": ("composite", (0.4, 0.24, 0.13)), "glow": ("lit", (0.3, 0.9, 1.0), 3.0)},
+                   grid=0.006, use="weapon")
+    a = p.part("body")
+    a.can((0, 0, 0.12), (0.014, 0.014, 0.46), "wood", turn=(0, 90, 0))
+    a.ball((0, 0, 0.38), (0.04, 0.04, 0.04), "glow")
+    return pieces.Shelf(folder), p
+
+
+def test_pieces():
+    """What's made by hand (andopy_gui.pieces): kept as a program, sent to a friend, and what's not to be let in."""
+    import json
+    import zlib
+    from andopy_gui import carried, pieces
+    from procibattle import clay
+    with tempfile.TemporaryDirectory() as folder:
+        shelf, wand = _pieces(os.path.join(folder, "mine"))
+        path = shelf.keep(wand, "Robin")
+        check("pieces: kept", shelf.names == ["tin wand"] and os.path.basename(path) == "tin_wand.py", shelf.names)
+        same = shelf.open("tin wand")
+        check("pieces: and the same again", same.text() == wand.text() and shelf.cards["tin wand"]["mine"])
+        # a program that's changed by hand is what's opened
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace("0.4, 0.24, 0.13", "0.9, 0.24, 0.13"))
+        other = pieces.Shelf(shelf.where)
+        check("pieces: a changed program counts", other.open("tin wand").colours["wood"][1][0] == 0.9)
+        # to a friend, and from one
+        parcel = pieces.pack(wand, "Robin")
+        check("pieces: a parcel's small", len(parcel) < 1500, len(parcel))
+        piece, card = pieces.unpack(parcel)
+        check("pieces: a parcel", piece.text() == wand.text() and card["by"] == "Robin" and card["mine"], card)
+        theirs = pieces.Shelf(os.path.join(folder, "theirs"))
+        name, _ = theirs.take_in(parcel)
+        name2, _ = theirs.take_in(parcel)
+        check("pieces: let in, once", name == name2 == "tin wand" and theirs.names == ["tin wand"], theirs.names)
+        d = json.loads(zlib.decompress(parcel))
+        stranger = clay.strip(wand, "Robin", bytes(range(32)))
+        _, card = pieces.unpack(zlib.compress(json.dumps(stranger).encode()))
+        check("pieces: somebody else's by the same name", card["borrowed"] and not card["mine"] and not card["known"],
+              card)
+        name, _ = theirs.take_in(zlib.compress(json.dumps(stranger).encode()))
+        check("pieces: is another", name == "tin wand 2" and len(theirs.names) == 2, theirs.names)
+
+        def spoilt(what):
+            try:
+                pieces.unpack(what)
+            except clay.ClayError:
+                return True
+            return False
+        changed = json.loads(json.dumps(d).replace("tin wand", "tin wond"))
+        check("pieces: not one that's been changed", spoilt(zlib.compress(json.dumps(changed).encode())))
+        check("pieces: nor nonsense", all(spoilt(q) for q in (b"", b"x" * 40, zlib.compress(b"[1]"), zlib.compress(
+            b"{}"), zlib.compress(b"[" * 100000), parcel[:-30], zlib.compress(bytes(pieces.MOST + 9)))))
+        # one that's only put in the folder
+        with open(os.path.join(theirs.where, "gift.clay"), "w") as f:
+            json.dump(d, f)
+        theirs.look()
+        theirs.open("gift")
+        with open(theirs.path("gift")) as f:
+            check("pieces: its program's written here", f.read() == wand.text("Robin"))
+        # in the bag, and worn
+        it = carried._sound_item(pieces.weapon(wand, "pistol"))
+        check("pieces: a weapon", it["look"]["maker"] == "craft" and carried.glow_of(it)[2] == 1.0 and it["long"],
+              it)
+        it["look"]["glow"] = ["x"]
+        check("pieces: its look is checked", carried._sound_item(it) is None)
+        check("pieces: what isn't there has none", pieces.model("nobody") is None and pieces.model("tin wand"))
+        from procibattle.hifi import people
+        who = people.make("human", "civilian", 7, 1.0)
+        hat = clay.Piece("hat", {"red": ("paint", (0.7, 0.1, 0.1))}, grid=0.02, use="outfit")
+        hat.part("cap").ball((0, 1.62, 0), (0.12, 0.08, 0.12), "red")
+        gloves = hat.part("hands")
+        for x in (-1, 1):
+            gloves.ball(who.joints[people.AT["hand.l"]] * (x, 1, 1), (0.07, 0.07, 0.07), "red")
+        a = pieces.body(hat, who)
+        on, want = set(a["bones"][:, 0].astype(int).tolist()), {people.AT[n] for n in ("head", "hand.l", "hand.r")}
+        check("pieces: clothes go with the bones they're on", on == want, (on, want))
+    os.environ.pop(pieces.FOLDER)
+
+
 def _armed(example, begin, foes, before):
     """A game of examples, opened from the hub with a rifle, a knife and grenades in the bag: each does its work, and
     the game's own is in the hand again after it. foes(g): how much health its foes have, all of them; before(g): stands
     one before the player, and looks at it."""
-    from andopy_gui import carried
+    from andopy_gui import carried, pieces
     seen, name = {}, example.split(".")[0]
+    folder = tempfile.mkdtemp()
+    shelf, wand = _pieces(folder)
+    shelf.keep(wand)
 
     class Pictures(dict):
         """Says that there's one to be taken, of the frame that's next, when it's asked for."""
@@ -14902,6 +14991,7 @@ def _armed(example, begin, foes, before):
     def drive(view, g):
         b, arms = carried.bag(), g["arms"]
         b.things = [carried.weapon(*q) for q in (("rifle", "league"), ("knife", "cut"), ("grenade", "engine"))]
+        b.things[1] = pieces.weapon(wand, "blade")       # (made by hand)
         b.out = b.things[0]
         yield from begin(g)
         for kind, q in zip(("rifle", "knife", "grenade"), b.weapons):
@@ -14952,6 +15042,8 @@ def _armed(example, begin, foes, before):
         harness.run(example, frames=4000, drive=drive, save=pictures)
     finally:
         os.environ.pop("ANDOPY_HUB", None)
+        os.environ.pop(pieces.FOLDER, None)
+        shutil.rmtree(folder, ignore_errors=True)
         carried.bag().things, carried.bag().out = [], None
         carried.bag().keep()
     check(f"{name}: the hub's weapons hurt its foes", all(seen[k][0] for k in ("rifle", "knife", "grenade")), seen)
