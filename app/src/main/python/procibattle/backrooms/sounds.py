@@ -383,14 +383,10 @@ def reed_sigh(rng, pitch=1.0):
 
 SOUNDS = {f.__name__: f for f in (
     footstep_carpet, footstep_wet, footstep_grit, footstep_tile, hum_lamps, hum_tubes, hum_pipes, hum_machines,
-                                  hum_office,
-    hum_hotel, chair_leg, hum_wrong, paper_tear, castor_squeak, wet_breath, castor_rush, pipe_tap, pipe_knock,
-                                  steam_shriek,
-    iron_step, keys_jangle, gate_slam, chair_roll, typing, drawer_slam, trolley_squeak, desk_bell, far_bell,
-                                  brass_cough,
-    valve_turn, torch_click, lamps_out, heartbeat, anchor_hum, anchor_set, steam_jet, place_shift, hum_pools,
-                                  swim_stroke,
-    pool_splash, balls_wade, reed_sigh)}
+    hum_office, hum_hotel, chair_leg, hum_wrong, paper_tear, castor_squeak, wet_breath, castor_rush, pipe_tap,
+    pipe_knock, steam_shriek, iron_step, keys_jangle, gate_slam, chair_roll, typing, drawer_slam, trolley_squeak,
+    desk_bell, far_bell, brass_cough, valve_turn, torch_click, lamps_out, heartbeat, anchor_hum, anchor_set, steam_jet,
+    place_shift, hum_pools, swim_stroke, pool_splash, balls_wade, reed_sigh)}
 LOOPING = {n for n in SOUNDS if n.startswith("hum_") and n != "hum_wrong"} | {"anchor_hum", "steam_jet"}
 
 _sfx.SOUNDS.update(SOUNDS)

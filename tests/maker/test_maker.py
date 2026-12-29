@@ -8157,6 +8157,12 @@ def test_backrooms_aside():
         yield
         yield from lit()
         seen["pools"] = r.level.name, game.place.level.water
+        w, (cx, cz) = r.world, r.world.at(r.x, r.z)
+        i, j = next((i, j) for c in [w.plan(cx, cz)] for i in range(2, 30) for j in range(8, 30)
+                    if (c.what[i - 1:i + 2, j - 7:j + 1] == 0).all() and not c.low[i - 1:i + 2, j - 7:j + 1].any()
+                    and c.floor[i - 1:i + 2, j - 7:j + 1].max() < -0.2)        # (four metres of water before them)
+        r.x, r.z, r.yaw = (cx * 32 + i + 0.5) * w.cell, (cz * 32 + j + 0.5) * w.cell, 0.0
+        r.y = w.floor(r.x, r.z)
         game.keys.held.add("w")
         for _ in range(40):
             yield

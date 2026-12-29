@@ -376,7 +376,7 @@ class Wanders(stages.Stages):
             elif kind == "level":
                 self.title_t = 6.0
                 L = B.level(e[1])
-                if L.first and (self.msg_t <= 0 or r.visits > 1):
+                if L.first and (self.msg_t <= 0 or r.visits > 1 or L.number is None):
                     self.say(L.first, 7.0)
                 self.happened("quest", "level " + e[1])
                 call("on_level", self, e[1])

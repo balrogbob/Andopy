@@ -42,7 +42,8 @@ a sea's wrecks and bases (mode "dive", maker/dive_edit.py); a pond's or a river'
 a railway's stations and works (mode "railway", maker/railway_edit.py); or a building at night, its rooms and the rounds
 in it (mode "stealth", maker/stealth_edit.py); or a battlefield of cliffs, roads, ore and armies (mode "strategy",
 maker/strategy_edit.py); or a galaxy, its systems, worlds and gates (mode "cosmos", maker/cosmos_edit.py); or a cliff,
-its holds and ledges (mode "climb", maker/climb_edit.py).
+its holds and ledges (mode "climb", maker/climb_edit.py); or a level of the backrooms from above (mode "backrooms",
+maker/backrooms_edit.py).
 """
 
 import copy

@@ -160,6 +160,7 @@ Without `Feet` (third person, say): `way = wayback.Way(view, save=save_game)`; `
 when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, lights, first=False)`.
 
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
+Endless rooms with handles, wheels, ladders and water to swim in: its mode `"backrooms"` (`maker/backrooms_hands.py`).
 
 ## Crouching and leaning: `andopy_gui.posture`
 The view goes down and round corners by itself, and `afoot.Feet` is as low as the player. Leave the camera and the
