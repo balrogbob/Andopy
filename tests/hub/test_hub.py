@@ -1507,6 +1507,80 @@ def test_in_a_friends_hub():
     shutil.rmtree(theirs, ignore_errors=True)
 
 
+def test_a_world_thats_lent():
+    """A portal of the host's that you've no world for: theirs comes, and is run only once you've said yes."""
+    from andopy_gui import net, pieces
+    from andopy_gui.hub import lent, meet
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"mine": TALK.replace("Talk", "Mine")}, vr_=False)
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    ran = os.path.join(theirs, "ran")
+    left = f"\nopen({ran!r}, 'a').write('x')\n"
+    m, o = h.meet, _another(theirs, {"talk": TALK + left, "more": TALK.replace("Talk", "More") + left})
+    o.open(net.host(meet.GAME, "Ada", meet.SEATS))
+    until = time.time() + 10
+    while not o.on and time.time() < until:
+        o.step(0.01)
+        time.sleep(0.01)
+    port = o.room.addresses[0].rsplit(":", 1)[1] if ":" in o.room.addresses[0] else str(net.PORT)
+    m.open(net.join(meet.GAME, "Wren", "127.0.0.1:" + port))
+
+    def step(f):
+        o.step(min(f.dt, 0.05), ["at", "hall", [0, 0, 2500], [[0, 1650, 0, 0, 1000, 0, 0], None, None], False])
+    v.until(lambda: m.doors and h.shut == 0 and h.mode == "house" and not m.changed, 60, "their portals", step)
+    door = {d.name: d for d in m.doors}
+    talk, more = (next(d for d in door.values() if d.title == t) for t in ("Talk", "More"))
+    h._to(talk)
+    check("they don't lend, to begin with", not m.lends and "Only Ada" in m.notes[-1][0] and h.mode == "house", m.notes)
+    o.room.send(["world", talk.mark, 0, 1, "AAAA"])      # (nobody asked)
+    o.lend(True)
+    v.until(lambda: m.lends, 10, "now they do", step)
+    check("nothing comes that wasn't asked for", m.offer is None)
+    h._to(talk)
+    v.until(lambda: m.offer is not None and h.menu_open, 20, "it's here, to say yes or no to", step)
+    v.flat("hub_lent")
+    check("it isn't run, nor kept", not os.path.exists(ran) and not os.path.exists(m.box.folder) and h.mode == "house")
+    m.offer, h.menu_open = None, False                   # (no, thanks)
+    time.sleep(2.0)
+    h._to(talk)
+    v.until(lambda: m.offer is not None, 20, "asked for again", step)
+    m.take(always=True)
+    v.until(lambda: h.mode != "house", 10, "yes: in you go", step)
+    v.until(lambda: h.mode == "house" and os.path.exists(ran), 40, "and it was run", step)
+    check("kept apart from your own", talk.mine.path.startswith(os.path.join(v.folder, ".friends")) and
+          [w.name for w in h.shelf.worlds] == ["mine"], talk.mine.path)
+    v.until(lambda: h.report == "says" and h.run.over, 20, "what it says is on its page", step)
+    h._told()
+    h.menu_open = False
+    h._to(more)
+    v.until(lambda: more.mine is not None, 20, "the next isn't asked about", step)
+    v.until(lambda: h.report == "says" and h.run.over, 40, "and it's been run", step)
+    h._told()
+    # what isn't what it says
+    w = o.shelf.worlds[0]
+    good = lent.pack(w, "Ada")
+    check("one that's as it was", lent.Lent(good, w.mark).known)
+    import json
+    import zlib
+    d = json.loads(zlib.decompress(good))
+    for k, bad in {"text": d["text"] + " ", "name": "../x", "by": "Wren", "key": "0" * 64, "mark": "0" * 128}.items():
+        try:
+            it = {**d, k: bad}
+            lent.Lent(zlib.compress(json.dumps(it).encode()), worlds._mark(it["text"]))
+            check(f"another {k}", False)
+        except ValueError:
+            pass
+    with open(more.mine.path, "a") as f:
+        f.write("# more\n")
+    check("one that has changed since isn't the same", m.box.find(more.mark) is None)
+    lent.forget(pieces.me()[1])
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
 class Toy:
     """What the vgamepad package has, without a gamepad."""
 

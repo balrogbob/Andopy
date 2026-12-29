@@ -183,7 +183,15 @@ class Hub:
         if self.fire is None:
             self.fire = procgen.play("amb_fire", 0.0, loop=True, at=self.house.fire, camera=self.cam,
                                      reach=9.0) or False
+        if self.meet.offer is not None and self.report is None and not self.menu_open and not self.seated:
+            self._open_menu()                            # (a world that was asked for is here)
+        if self.meet.enter is not None:
+            door, self.meet.enter, self.menu_open = self.meet.enter, None, False
+            self._to(door)
+            return self._going(f, 0.0) if self.mode != "house" else None
         if self.keys.tap("escape") and not (self.report == "says" and self.stage is None):       # (that's its own)
+            if self.menu_open and self.meet.offer is not None:
+                self.meet.offer = None
             if self.seated and self.stage is None:
                 if not self.ui.busy():
                     self.stand()
@@ -254,6 +262,10 @@ class Hub:
         self.friends = self.friends and self.menu_open and self.report is None
         if self.report is not None:
             self._report(f)
+        elif self.meet.offer is not None:
+            em = self._window(f, f"From {self.meet.host}", 34)
+            self.meet.draw_offer(imgui, em)
+            imgui.end()
         elif self.friends:
             if self.meet.draw(f) == "back":
                 self.menu_open = self.friends = False
@@ -800,8 +812,8 @@ class Hub:
     def go(self, world, arch=None):
         """Off to a world, through an arch if that's how."""
         if isinstance(world, meet.Door):
-            if world.mine is None:                       # (nothing of theirs is run here)
-                return self.meet.note(f"Only {self.meet.host} has {world.title}: you'd need it in your own folder")
+            if world.mine is None:                       # (nothing of theirs is run before you've said yes to it)
+                return self.meet.ask(world)
             world = world.mine
             self.place.sign_for(world)
         self.world, self.arch, self._was_on = world, arch, self.tv.shown

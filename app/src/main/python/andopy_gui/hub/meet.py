@@ -7,9 +7,10 @@ themselves, with their own heads and hands if they're in headsets, before the ho
     m.rows("hall"), m.tags("hall", glow, back, eye)      # whoever's there too, to be drawn, and their names
     m.draw(f)                                 # the window: "back" when that's been read
 
-All that comes from others is numbers, names and words, and each is checked: nobody's program is ever run, or even sent.
-A portal is a title and a picture: it opens if you have the very same world yourself. What somebody's made is steps
-and numbers (andopy_gui.pieces), and it's on your shelf only when you say so.
+All that comes from others is numbers, names and words, and each is checked. A portal is a title and a picture: it opens
+if you have the very same world yourself. If you haven't, and the host lends theirs, you can ask for it; it's a program,
+so it's kept and run only once you've said yes (hub/lent.py). What somebody's made is steps and numbers
+(andopy_gui.pieces), and it's on your shelf only when you say so.
 """
 import base64
 import collections
@@ -19,6 +20,7 @@ import os
 import queue
 import re
 import threading
+import time
 import zlib
 
 import numpy as np
@@ -26,7 +28,7 @@ from procibattle import pngio
 from procibattle.hifi.geo import place as put
 
 from andopy_gui import net, pieces, presence, programs, scene, vr
-from andopy_gui.hub import avatar, house, playhall, shown
+from andopy_gui.hub import avatar, house, lent, playhall, shown
 from andopy_gui.hub import place as P
 
 GAME = "andopy-hub/1"
@@ -210,6 +212,9 @@ class Meet(net.Lobby):
         self._jobs, self._done = queue.SimpleQueue(), queue.SimpleQueue()
         self._worker = None
         self._boards = {}
+        self.box, self.lends = lent.Box(shelf.folder), False     # worlds lent to you; whether the host lends any
+        self.offer, self.enter = None, None               # (the Door, its lent.Lent) to say yes or no to; a Door to go in
+        self._asked, self._coming, self._read, self._ask_t = None, None, False, -9.0
         self.screens = shown.Screens()
         self.asks, self.sharer = [], None                # who'd like the big screen, and who has it
         self.wish, self._list = None, None               # the window you'd like to show there, and those there are
@@ -300,6 +305,7 @@ class Meet(net.Lobby):
         self._told.clear()
         self.screens.enter(self.room)
         self.asks, self.sharer, self.wish, self._list = [], None, None, None
+        self.lends, self.offer, self.enter, self._asked, self._coming = False, None, None, None, None
         if self.room is not None:
             self.room.raw = True
         self._t = self._look_t = 0.0
@@ -390,6 +396,7 @@ class Meet(net.Lobby):
                 if self._on(s) and not (s == "hall" and self.sharer == to):
                     self.room.send(["on", s, True], to=to)
             self.room.send(["doors", self._sent.get("doors", [])], to=to)
+            self.room.send(["lends", self.lending], to=to)
             now = {w.mark for w in self.shelf.worlds}
             self._out.extend((to, msg) for mark, msg in self._pics.items() if mark in now)
 
@@ -405,6 +412,123 @@ class Meet(net.Lobby):
         if self.on:
             self.room.send(["say", words])
             self.notes.append([f"You: {words}", 0.0])
+
+    # ------------------------------------------------------------------ worlds that are lent
+    lending = property(lambda self: vr.settings().get("lends") is True, doc="(the host's) Whether friends may have your "
+                       "worlds.")
+
+    def lend(self, on):
+        """(the host's) Friends may have your worlds, or not any more."""
+        vr.keep(lends=bool(on))
+        if self.on and self.room.hosting:
+            self.room.send(["lends", bool(on)])
+
+    def ask(self, door):
+        """(a guest's) For a world that only the host has."""
+        if not self.lends:
+            return self.note(f"Only {self.host} has {door.title}: you'd need it in your own folder")
+        if self._asked is not None and self._asked.mark == door.mark:
+            return self.note(f"{door.title} is on its way")
+        if time.monotonic() - self._ask_t < 2.0:
+            return                                       # (you're still standing in it)
+        self._ask_t = time.monotonic()
+        self._asked, self._coming, self.offer = door, lent.Parts(door.mark, PART), None
+        self.room.send(["world?", door.mark], to=0)
+        self.note(f"Asking {self.host} for {door.title}")
+
+    def _lend(self, who, mark):
+        w = next((w for w in self.shelf.worlds if w.mark == mark), None)
+        if w is None or not self.lending:
+            return self.room.send(["no world", mark], to=who)
+        if any(to == who and m[0] == "world" for to, m in self._out):
+            return                                       # (one at a time)
+        name = net.settings()["name"]
+
+        def pack():
+            try:
+                return lent.pack(w, name)
+            except (OSError, ValueError):
+                return b""
+
+        def then(parcel):
+            if not parcel:
+                return self.room.send(["no world", mark], to=who)
+            n = math.ceil(len(parcel) / PART)
+            self._out.extend((who, ["world", mark, i, n, base64.b64encode(parcel[i * PART:(i + 1) * PART]).decode()])
+                             for i in range(n))
+        self._do(pack, then)
+
+    def _lent(self, mark, i, n, text):
+        """A part of the one that was asked for."""
+        door = self._asked
+        if door is None or mark != door.mark or type(text) is not str or len(text) > PART * 2:
+            raise ValueError("nobody asked for it")
+        try:
+            whole = self._coming.add(i, n, base64.b64decode(text, validate=True))
+        except ValueError:
+            self._asked = None
+            self.note(f"{door.title} didn't come through")
+            raise
+        if whole is None:
+            return
+
+        def look():
+            try:
+                return lent.Lent(whole, mark)
+            except ValueError as e:
+                return str(e)
+
+        def then(got):
+            if self._asked is not door:
+                return
+            self._asked = None
+            if isinstance(got, str):
+                return self.note(f"{door.title} is no good: {got}")
+            self.offer, self._read = (door, got), False
+            if got.known:
+                self.take()
+            else:
+                self.note(f"{door.title} is here, if you want it", "discovery")
+        self._do(look, then)
+
+    def take(self, always=False):
+        """You'd like the world that's offered: it's kept, and to be gone into. always: that friend's, from now on."""
+        (door, got), self.offer = self.offer, None
+        try:
+            door.mine = self.box.put(got)
+            if always:
+                lent.trust(got.key, net.clean(got.by))
+        except OSError as e:
+            return self.note(str(e))
+        self.enter = door
+
+    def draw_offer(self, im, em):
+        """What to know of a world that's offered, and yes or no."""
+        door, got = self.offer
+        by = net.clean(got.by)
+        im.text_wrapped(f"{got.title}: {got.about}" if got.about else got.title)
+        im.separator()
+        im.text_wrapped(f"This is a program from {self.host}'s computer, and it would run on yours. It can do whatever you "
+                        "can do there: open your files, or send them somewhere. Nothing checks that it's harmless, so "
+                        "say yes only if you trust whoever it's from.")
+        if by != self.host:
+            im.text_wrapped(f"It's signed as {by}'s.")
+        if got.other:
+            im.text_colored((1.0, 0.55, 0.45, 1.0), f"You trust somebody called {by}, but this isn't signed with their "
+                            "key.\nIt may be somebody else, or their Andopy is new.")
+        if self._read:
+            if im.begin_child("program", (0, em * 14), True):
+                for line in got.text[:60000].split("\n"):
+                    im.text_unformatted(line[:300])
+            im.end_child()
+        elif im.button("Let me read it first", (-1, em * 1.9)):
+            self._read = True
+        if im.button("Yes, this one", (-1, em * 2.1)):
+            return self.take()
+        if im.button(f"Yes, and always {by}'s, without asking", (-1, em * 2.1)):
+            return self.take(True)
+        if im.button("No, thanks", (-1, em * 2.1)):
+            self.offer = None
 
     def give(self, to, name):
         """One of your pieces for a friend, who's asked whether they want it."""
@@ -456,6 +580,17 @@ class Meet(net.Lobby):
             self.asks = [a for a in self.asks if a != who]
             if who == self.sharer:
                 self.clear()
+        elif what == "world?" and self.room.hosting:
+            if type(m[1]) is str:
+                self._lend(who, m[1])
+        elif who == 0 and what == "lends":
+            self.lends = m[1] is True
+        elif who == 0 and what == "world":
+            self._lent(*m[1:])
+        elif who == 0 and what == "no world":
+            if self._asked is not None and m[1] == self._asked.mark:
+                self.note(f"{self.host} can't lend you {self._asked.title}")
+                self._asked = None
         elif who == 0 and what == "on":
             if m[1] in shown.SCREENS and not (m[1] == "hall" and self.sharer == self.room.me):
                 self.screens.watch(m[1], 0 if m[2] is True else None)
@@ -585,7 +720,7 @@ class Meet(net.Lobby):
     def _match(self):
         mine = {w.mark: w for w in self.shelf.worlds}
         for d in self.doors:
-            d.mine = mine.get(d.mark)
+            d.mine = mine.get(d.mark) or self.box.find(d.mark)
 
     # ------------------------------------------------------------------ seeing them
     def there(self, where):
@@ -649,6 +784,10 @@ class Meet(net.Lobby):
                 if im.small_button(f"Send away##{p.id}"):
                     room.kick(p.id)
         self._gifts(im)
+        if room.hosting:
+            changed, on = im.checkbox("They may have copies of my worlds, to go through my portals", self.lending)
+            if changed:
+                self.lend(on)
         self._big(im)
         im.separator_text("Say")
         enter, self.line = im.input_text("##say", self.line[:80], im.InputTextFlags_.enter_returns_true)
