@@ -24,8 +24,8 @@ import andopy_pc  # noqa: E402
 andopy_pc.setup()
 
 import numpy as np  # noqa: E402
-from andopy_gui import gl, hub, vr  # noqa: E402
-from andopy_gui.hub import assistant, desk, house, worlds  # noqa: E402
+from andopy_gui import gl, hub, scene, vr  # noqa: E402
+from andopy_gui.hub import assistant, desk, house, lights, worlds  # noqa: E402
 
 failures = []
 
@@ -354,6 +354,43 @@ class Hands:
                     yield
 
 
+def lit_keys(h):
+    """The mean colour of what's bright on the keyboard, drawn by itself from over it."""
+    from andopy_gui.gl import gles as g
+    from andopy_gui.hub import place as shown
+    n, d = 512, h.desk
+    f, t = g.glGenFramebuffers(1), scene.Texture(width=n, height=n, repeat=False)
+    was, port = (g.ctypes.c_int * 1)(), (g.ctypes.c_int * 4)()
+    g.glGetIntegerv(g.GL_FRAMEBUFFER_BINDING, was)
+    g.glGetIntegerv(g.GL_VIEWPORT, port)
+    g.glBindFramebuffer(g.GL_FRAMEBUFFER, f)
+    g.glFramebufferTexture2D(g.GL_FRAMEBUFFER, g.GL_COLOR_ATTACHMENT0, g.GL_TEXTURE_2D, t.id, 0)
+    g.glViewport(0, 0, n, n)
+    g.glDisable(g.GL_DEPTH_TEST)
+    cut = g.glIsEnabled(g.GL_SCISSOR_TEST)
+    g.glDisable(g.GL_SCISSOR_TEST)
+    g.glClearColor(0, 0, 0, 1)
+    g.glClear(g.GL_COLOR_BUFFER_BIT)
+    glow = h.place.glow
+    kept = glow.view, glow.proj
+    glow.view = scene.look_at((0, 0.5, 0), (0, 0, 0), (1, 0, 0))
+    glow.proj = scene.perspective(60, 1.0, 0.05, 5.0)
+    back = shown.place((-desk.BOARD[0], -desk.BOARD[1], 0.0))
+    m = back @ shown.place((desk.BOARD[0], desk.BOARD[1], 0.0))
+    glow.draw("keys", d.caps, m, d.letters, **d.app.lights.how(back))
+    glow.view, glow.proj = kept
+    out = (g.ctypes.c_ubyte * (n * n * 4))()
+    g.glReadPixels(0, 0, n, n, g.GL_RGBA, g.GL_UNSIGNED_BYTE, out)
+    g.glBindFramebuffer(g.GL_FRAMEBUFFER, was[0])
+    g.glViewport(*port)
+    if cut:
+        g.glEnable(g.GL_SCISSOR_TEST)
+    g.glDeleteFramebuffers([f])
+    t.delete()
+    a = np.frombuffer(out, np.uint8).reshape(-1, 4)[:, :3].astype(float)
+    return a[a.max(1) > 130].mean(0)
+
+
 def test_the_computer():
     v = Visit({"cube": CUBE % 60, "talk": TALK})
     h, hands = v.hub, Hands(v)
@@ -446,6 +483,27 @@ def test_the_computer():
         for _ in range(4):
             yield
         check("saved", worlds._read(app.path) == app.text and not app.dirty)
+        # its lights: a colour's on the keys, in the tower and round the mouse, and it's kept
+        app.page, L = "lights", app.lights
+        yield
+        seen_lit = {}
+        for now in ("red", "green", "off", "aurora"):
+            L.set(now)
+            yield
+            yield
+            seen_lit[now] = lit_keys(h)
+        r, gr, off = (seen_lit[k] for k in ("red", "green", "off"))
+        check("the keys are lit as they're told to be", r[0] > 2 * r[1] and gr[1] > 2 * gr[0] and
+              max(off) < 1.6 * min(off) and seen_lit["aurora"].max() > 1.25 * seen_lit["aurora"].min(), seen_lit)
+        check("and it's kept", lights.Lights().now == "aurora")
+        for bad in ("puce", None):
+            try:
+                L.set(bad)
+                check(f"no such lights as {bad}", False)
+            except ValueError:
+                pass
+        app.page = "code"
+        yield
         frames.append(1)
 
     steps, over = play(), []

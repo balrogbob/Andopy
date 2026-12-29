@@ -14,7 +14,7 @@ import math
 import numpy as np
 
 from andopy_gui import imgui, scene, vr
-from andopy_gui.hub import app, house
+from andopy_gui.hub import app, house, lights
 from andopy_gui.maker import hifi_view
 from procibattle import fonts
 from procibattle.hifi.geo import Solid, place
@@ -41,8 +41,9 @@ SIGNS = {"Up": "^", "Down": "v", "Left": "<", "Right": ">"}
 MOUSE = (0.034, 0.030, 0.055)                            # half as wide, how high, half as long
 PAD = (0.115, 0.13)                                      # where it goes: so far each way
 MOUSE_AT = (house.DESK[0] - 0.215, 0.46)                 # to begin with (x, z)
-ROAM = (0.30, 0.055), (0.32, 0.70)                       # where it can be pushed to, off the pad too: so far from the
-                                                         # desk's middle to you, and away; and to the right, from and to
+ROAM = (0.30, -0.09), (0.32, 0.70)                       # where it can be pushed to, off the pad too: so far from the
+                                                         # desk's middle to you, and away (the tower's there); and
+                                                         # to the right, from and to
 LIFTED = 0.28                                            # over the desk by this much, a hand has picked it up
 SPEED = 5200.0                                           # pixels to a metre it's pushed
 MOD_CTRL, MOD_SHIFT = imgui.ImGuiMod_Ctrl, imgui.ImGuiMod_Shift
@@ -151,7 +152,8 @@ class Desk:
         self.mouse = np.array(MOUSE_AT)                  # where it lies (x, z)
         self.held = None                                 # (the hand that has it, where it was in that hand's place)
         self.at, self.moved = [TALL * 0.9, TALL * 0.5], False         # what it points at; whether it's used
-        self.solid = self.caps = self.letters = None
+        self.solid = self.caps = self.letters = self.foot = None
+        self.tower = lights.Tower()
         self._mouse = self._shown = None
         self._clicks = False
         self.wide, self.high = int(TALL * WIDE / HIGH), TALL
@@ -168,18 +170,21 @@ class Desk:
         s.box((5 * PITCH + 0.022, 0.011, 16 * PITCH + 0.022), BODY, 0.004, (BOARD[0], TOP + 0.0055, 0))
         s.box((2 * PAD[0] + 0.05, 0.003, 2 * PAD[1] + 0.05), ("cloth", (0.10, 0.17, 0.19)), 0.001,
               (MOUSE_AT[0], TOP + 0.0015, MOUSE_AT[1]))
+        self.tower.solids(s)
         self.solid = hifi_view.Thing(s.arrays())
         s = Solid()
         s.ball(1.0, ("paint", (0.62, 0.61, 0.58)), (0, 0, 0), 12, 24, (MOUSE[2], MOUSE[1], MOUSE[0]), 0.0, 90.0)
         s.box((0.018, 0.010, 0.006), DARK, 0.002, (0.030, MOUSE[1] * 0.86, 0))
         self._mouse = hifi_view.Thing(s.arrays())
+        self.foot = lights.ring(MOUSE[0] - 0.001, MOUSE[0] + 0.005, 40, (MOUSE[2] + 0.004) / (MOUSE[0] + 0.004))
+        self.wheel = lights.strips([((0.030, MOUSE[1] * 0.86 + 0.0052, 0), (0.010, 0.0012, 0.0066))])
         self._letters()
 
     def _letters(self):
         """A picture of every key's top, in one: a row of cells for each row of keys."""
         px = 64
         a = np.zeros((5 * px, 16 * px, 4), np.uint8)
-        a[..., :3], a[..., 3] = (12, 13, 16), 255            # (their sides; the tops are lighter)
+        a[..., :3] = 12, 13, 16                          # (their sides; the tops are lighter. Alpha: the letters)
         for k in self.board.keys:
             y, x = int((2 - k.v / PITCH) * px), round((k.u / PITCH + 8.0 - k.wide / 2) * px)
             a[y + 2:y + px - 2, x + 2:x + round(k.wide * px) - 2, :3] = 50, 55, 63
@@ -196,6 +201,7 @@ class Desk:
                 r = r[:part.shape[0], :part.shape[1]]
                 al = r[..., 3:] / 255.0
                 part[..., :3] = part[..., :3] * (1 - al) + r[..., :3] * al
+                part[..., 3] = np.maximum(part[..., 3], r[..., 3])
         self.letters = scene.Texture(a, repeat=False)
 
     # ------------------------------------------------------------------ hands
@@ -302,7 +308,14 @@ class Desk:
             if self.caps is not None:
                 self.caps.delete()
             self._shown, self.caps = now, self._caps(now[0])
-        glow.draw("sign", self.caps, back @ place((BOARD[0], BOARD[1], 0.0)), self.letters)
+        how = self.app.lights.how(back)
+        glow.draw("keys", self.caps, back @ place((BOARD[0], BOARD[1], 0.0)), self.letters, **how)
+        m = back @ place((self.mouse[0], TOP + 0.0045, self.mouse[1]))
+        flat = np.eye(4)
+        flat[:3, 1], flat[:3, 2] = (0, 0, -1), (0, 1, 0)  # (from facing +z to facing up)
+        glow.draw("lit", self.foot, m @ flat, **how)
+        glow.draw("lit", self.wheel, m, **how)
+        self.tower.glows(glow, back, self.app.lights)
 
     def _caps(self, down):
         """Every key's block, its top with its letter on it."""

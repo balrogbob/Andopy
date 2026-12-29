@@ -165,6 +165,52 @@ void main() {
 }
 """
 }
+# the lights on the desk (lights.py), that all show the same. seed: which way; tint: the eye, from the desk's middle
+_LIGHT = """
+vec3 hue(float h) { return clamp(abs(fract(h + vec3(0.0, 2.0, 1.0) / 3.0) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
+vec3 light() {
+    vec3 p = v_at + tint;
+    int way = int(seed + 0.5);
+    if (way == 1) return colour;
+    if (way == 2) return hue(p.z * 0.95 - p.x * 0.25 + p.y * 0.5 - time * 0.16);
+    if (way == 3) return hue(time * 0.06);
+    if (way == 4) return hue(floor(time / 4.0) * 0.2857) * (0.07 + 0.93 * pow(sin(3.14159 * fract(time / 4.0)), 2.0));
+    if (way == 5) {
+        float a = smoothstep(0.25, 0.70, cloud(vec2(p.z * 3.0 + time * 0.16, p.x * 2.0 + p.y * 2.0 - time * 0.11)));
+        return a < 0.5 ? mix(vec3(0.05, 1.0, 0.35), vec3(0.0, 0.65, 1.0), a * 2.0) :
+                         mix(vec3(0.0, 0.65, 1.0), vec3(0.70, 0.12, 1.0), a * 2.0 - 1.0);
+    }
+    return vec3(0.0);
+}
+"""
+_PARTS.update({
+    # (v_uv: how solid it is, and how bright)
+    "lit": _LIGHT + """
+void main() {
+    vec3 c = light();
+    frag = vec4(vec3(0.030, 0.033, 0.038) + mix(c, vec3(dot(c, vec3(0.4))), 0.10) * v_uv.y, v_uv.x);
+}
+""",
+    # a letter's light shines through it, and some gets out between the keys. The picture's alpha: where letters are
+    "keys": _LIGHT + """
+void main() {
+    vec4 t = texture(picture, v_uv);
+    vec3 c = light();
+    float gap = smoothstep(0.17, 0.08, t.b);
+    frag = vec4(seed < 0.5 ? t.rgb : mix(t.rgb * 0.8 + c * mix(0.025, 0.34, gap), c * 0.90 + 0.12, t.a), 1.0);
+}
+""",
+    "name": _LIGHT + """
+void main() { frag = vec4(seed < 0.5 ? vec3(0.55) : light() * 0.9 + 0.12, texture(picture, v_uv).a); }
+""",
+    # clear glass: a sheen across it, more where it's seen from the side
+    "pane": """
+void main() {
+    float sheen = smoothstep(0.10, 0.0, abs(fract((v_uv.x + v_uv.y * 0.6) * 1.1 + 0.15) - 0.5) - 0.08);
+    frag = vec4(0.55, 0.64, 0.70, 0.035 + 0.05 * sheen);
+}
+"""
+})
 
 
 class Glow:

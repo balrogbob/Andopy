@@ -11,7 +11,7 @@ import os
 import time
 
 from andopy_gui import imgui
-from andopy_gui.hub import assistant, worlds
+from andopy_gui.hub import assistant, lights, worlds
 
 SIGNS = ("    ",
          "(", ")", ":", "=", '"', "'", "[", "]", "{", "}", ".", ",", "_", "#", "+", "-", "*", "/", "<", ">", "!",
@@ -56,9 +56,10 @@ class App:
     def __init__(self, shelf, sound=None, helper=None):
         self.shelf, self.sound, self.wants = shelf, sound or (lambda *_: None), None
         self.it = helper or assistant.Assistant(shelf)
+        self.lights = lights.Lights()
         self.path, self.text, self.saved = None, "", ""
         self.said, self.wrong = "", False                # what the world that's open said, when it last ran
-        self.page, self.helps = "code", False            # "code", "new" (a name for one), "key", "throw"
+        self.page, self.helps = "code", False            # "code", "new" (a name for one), "key", "throw", "lights"
         self.name = self.question = self._key = ""
         self._address = self._model = None               # (what's being typed there, or None)
         self._past, self._ahead, self._typed = [], [], 0.0
@@ -180,7 +181,8 @@ class App:
             if self.helps:
                 wide -= max(size * 19, wide * 0.42)
             imgui.begin_child("middle", (wide, -foot))
-            {"code": self._code, "new": self._new, "throw": self._throw, "key": self._keys}[self.page](size)
+            {"code": self._code, "new": self._new, "throw": self._throw, "key": self._keys,
+             "lights": self._lights}[self.page](size)
             imgui.end_child()
             if self.helps:
                 imgui.same_line()
@@ -235,6 +237,9 @@ class App:
             self.helps = not self.helps
             if self.helps and not self.it.models:
                 self.it.look()
+        imgui.same_line()
+        if self._button("Lights", high, colour=(0.30, 0.18, 0.42, 1) if self.page == "lights" else None):
+            self.page = "code" if self.page == "lights" else "lights"
         imgui.same_line()
         name = self.file + (" *" if self.dirty else "")
         room = imgui.get_content_region_avail()[0]
@@ -318,6 +323,36 @@ class App:
             self.make(self.name)
         imgui.same_line()
         if self._button("Never mind", em * 2):
+            self.page = "code"
+
+    def _lights(self, em):
+        """The keyboard's, the mouse's and the tower's."""
+        L = self.lights
+        imgui.separator_text("The desk's lights")
+        imgui.text_disabled("The keys, the mouse and the tower's fans all show the same.")
+        imgui.spacing()
+        for i, (k, name) in enumerate(lights.PROFILES.items()):
+            if i % 2:
+                imgui.same_line(em * 13)
+            if imgui.radio_button(name, L.now == k):
+                L.set(k)
+        imgui.spacing()
+        imgui.separator_text("One colour")
+        for i, (k, c) in enumerate(lights.COLOURS.items()):
+            if i:
+                imgui.same_line()
+            on = L.now == k
+            imgui.push_style_color(imgui.Col_.border, (1, 1, 1, 1) if on else (0, 0, 0, 0.6))
+            imgui.push_style_var(imgui.StyleVar_.frame_border_size, 3.0 if on else 1.0)
+            if imgui.color_button(k.capitalize(), (*c, 1.0), imgui.ColorEditFlags_.no_alpha, (em * 2.6, em * 2.6)):
+                L.set(k)
+            imgui.pop_style_var()
+            imgui.pop_style_color()
+        imgui.spacing()
+        if imgui.radio_button("Off", L.now == "off"):
+            L.set("off")
+        imgui.spacing()
+        if self._button("Done", em * 2):
             self.page = "code"
 
     def _throw(self, em):
