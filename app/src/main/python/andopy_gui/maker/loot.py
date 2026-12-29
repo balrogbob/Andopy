@@ -187,11 +187,32 @@ def cooldown(game, base):
 
 def reload(game):
     p, w = game.player, game.player.weapon
-    if w is None or w["role"] == "melee" or p.reload_t > 0 or p.ammo >= w["stats"]["magazine"]:
+    if w is None or w["role"] == "melee" or p.reload_t > 0:
+        return
+    by_hand = _by_hand(game)
+    if by_hand is not None and by_hand.open and p.ammo > 0:      # (a button does what a pull would)
+        by_hand.load(True)
+        game.play("lever", 0.5, 1.7)
+        return
+    if p.ammo >= w["stats"]["magazine"]:
         return
     p.reload_t = w["stats"]["reload"]
     game.play("lever", 0.5, 1.3)
     game._safe(game.mode.reloading)
+
+
+def strike(game, e, power=1.0):
+    """A blow of the weapon in hand lands on e. power: of one as the trigger has them."""
+    w = game.player.weapon
+    dmg, crit = _roll_damage(w)
+    hit(game, e, dmg * power, w, crit)
+    game.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
+    game.rumble("strike")
+
+
+def _by_hand(game):
+    """In a headset: what's worked with the hands of the weapon in them (andopy_gui.handling), or None."""
+    return getattr(game.mode, "handled", None)
 
 
 def _roll_damage(w):
@@ -225,13 +246,12 @@ def attack(game):
             v = e.pos - p.pos
             d = float(math.hypot(v[0], v[2]))
             if d < s["reach"] + 0.4 * e.scale and (d < 0.6 or float(v[0] * fwd[0] + v[2] * fwd[2]) / d > 0.35):
-                dmg, crit = _roll_damage(w)
-                hit(game, e, dmg, w, crit)
-                game.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
-                game.rumble("strike")
+                strike(game, e)
         return True
+    by_hand = _by_hand(game)
     if s["magazine"] and p.ammo <= 0:
-        reload(game)
+        if by_hand is None or not by_hand.manual:
+            reload(game)
         return True
     if not (w["effect"] == "endless" and random.random() < 1 / 3):
         p.ammo -= 1
@@ -241,7 +261,14 @@ def attack(game):
     right = np.array((-math.cos(yaw), 0, math.sin(yaw)), dtype=np.float32)
     up = np.cross(right, aim)
     start_at = p.pos + np.array((0, 1.45, 0), dtype=np.float32) + p.head + right * 0.15 + aim * 0.9
-    speed = max(8.0, s["speed"])
+    speed, drawn = max(8.0, s["speed"]), 1.0
+    if by_hand is not None:
+        by_hand.fired(p.ammo)
+        if by_hand.sighted is not None:                  # (through its scope: where the cross is)
+            start_at = np.array(by_hand.sighted, dtype=np.float32) + aim * 0.4
+        if by_hand.bow:
+            drawn = by_hand.loosed
+            speed *= 0.35 + 0.65 * drawn
     pellets = s["pellets"] * (3 if w["effect"] == "split" else 1)
     el = s["element"]
     colour = tuple(c / 255 for c in (w["element_colour"] or (255, 225, 150) if s["projectile"] != "plasma"
@@ -253,10 +280,10 @@ def attack(game):
         d = d / float(np.linalg.norm(d))
         dmg, crit = _roll_damage(w)
         game.bolts.append({"pos": start_at.copy(), "vel": d * speed, "life": s["range"] / speed + 0.15,
-                           "damage": dmg, "crit": crit, "weapon": w, "colour": colour,
+                           "damage": dmg * (0.3 + 0.7 * drawn), "crit": crit, "weapon": w, "colour": colour,
                            "size": 0.12 if w["role"] == "launcher" else SIZE.get(s["projectile"], 0.05)})
     game.play(_sound(w), 0.6 if el is None else 0.7, random.uniform(0.92, 1.08))
-    if s["magazine"] and p.ammo <= 0:
+    if s["magazine"] and p.ammo <= 0 and (by_hand is None or not by_hand.manual):
         reload(game)
     return True
 
@@ -355,6 +382,8 @@ def tick(game, dt):
         p.reload_t -= dt
         if p.reload_t <= 0 and p.weapon is not None:
             p.reload_t, p.ammo = 0.0, p.weapon["stats"]["magazine"]
+            if _by_hand(game) is not None:
+                _by_hand(game).load(True)
     if p.frenzy_t > 0:
         p.frenzy_t -= dt
         if p.frenzy_t <= 0:

@@ -15,14 +15,13 @@ import math
 
 import numpy as np
 
-from andopy_gui import belt
+from andopy_gui import afoot, belt
 from andopy_gui.maker import backrooms
 from procibattle import backrooms as B
 
 NEAR = 0.17                                     # how near its handle a hand has to be
 RUNG, SHOULDERS = 0.30, 0.42                    # how far up and down a ladder counts; how far to the side of it
 MOUTH = 0.17
-STROKE = 1.15                                   # how far a stroke carries one, times how far the hand has gone
 TURNS = 1.25                                    # a wheel's
 MODEL = np.diag([-1.0, 1.0, -1.0, 1.0])
 
@@ -44,7 +43,7 @@ class Hands:
 
     def reset(self):
         self.held, self.was, self.near = [None, None], [None, None], [None, None]
-        self.belt, self.swum = None, 0.0
+        self.belt, self.arms = None, afoot.Strokes()
 
     # ------------------------------------------------------------------ where they are
     def frame(self, h):
@@ -279,21 +278,11 @@ class Hands:
     def _swim(self, dt):
         """Arms that pull through the water: one goes the other way."""
         r, s = self.game.run, self.game.stage
-        turn = s.world.origin[:3, :3]
-        go = np.zeros(3)
-        for i, h in enumerate(s.hands):
-            if h.here and self.held[i] is None and self.frame(h)[1, 3] < r.level.water:
-                v = turn @ np.asarray(h.speed, float)
-                fast = float(np.linalg.norm(v))
-                if fast > 0.45 and ("grip" in h.held or "trigger" in h.held or fast > 0.9):
-                    go -= v * STROKE
-        look = turn @ -s.head.R[:, 2]
-        if go @ look < 0:                                # (the way back of a stroke doesn't undo it)
-            go *= 0.12
-        r.push = np.clip(r.push + go * dt * 2.2, -2.2, 2.2)
-        self.swum += float(np.linalg.norm(go)) * dt
-        if self.swum > 1.1:
-            self.swum = 0.0
+        turn, sea = s.world.origin[:3, :3], r.level.water - self.base()[1]
+        some = [h for h, held in zip(s.hands, self.held) if held is None]
+        self.arms.push = np.array(r.push, float)         # (the run's own water slows it)
+        r.push = self.arms.step(dt, some, turn, turn @ -s.head.R[:, 2], lambda q: q[1] < sea, drag=False)
+        if self.arms.pulled:
             self.game.play("swim_stroke", 0.4)
 
     # ------------------------------------------------------------------ what's worn

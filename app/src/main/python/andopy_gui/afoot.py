@@ -22,6 +22,16 @@ out) has hold of it, and then the hand stays and it's you that moves. Hand over 
 fly on as fast as you were pulling; over a ledge you're stood on it. From then on you walk, jump and fall by what's in
 the world (a table's top, a roof) till you're back on the game's own floor, and it takes over.
 
+Where nothing weighs anything (gravity=0) a Climber moves you all the time, in a headset or not: you drift till your
+hands have hold of something, pull yourself along, and go on as fast as you let go. want's then a push of the suit's
+little jets, up and down too, and a jump kicks off from what's near, the way you look.
+
+In water arms pull you along:
+
+    strokes = Strokes()
+    v = strokes.step(dt, stage.hands, turn, wet)  # m/s to go with, besides what the stick asks; wet(q): is a hand there
+                                                  # (from the eyes, in the game's axes) under water?; .pulled: just now
+
 Metres, seconds, +Y up. A game whose up is another way gives places in a frame of its own (as physics.World's are).
 """
 import math
@@ -30,10 +40,47 @@ import numpy as np
 
 from andopy_gui import physics, wayback
 
-__all__ = ["Feet", "Hop", "Climber", "Blocks", "JUMP"]
+__all__ = ["Feet", "Hop", "Climber", "Blocks", "Strokes", "JUMP"]
 
 JUMP = 3.6                                               # m/s off the floor: about 0.66 m up
 UP = np.array([0.0, 1.0, 0.0])
+
+
+class Strokes:
+    """Swimming with your arms: a hand that pulls through water (squeezed, or quick) sends you the other way. push: how
+    fast they have you going (m/s, in the game's axes); pulled: a stroke's just been done (for its sound)."""
+
+    CARRY, SLOW, QUICK, TOP = 1.15, 0.45, 0.9, 2.2       # how far, times the hand's way; m/s: squeezed, not; the most
+    DRAG = 0.9                                           # and how much of it water takes, a second
+    BACK = 0.12                                          # what's left of a stroke's way back
+
+    def __init__(self):
+        self.push, self.pulled, self._gone = np.zeros(3), False, 0.0
+
+    def stop(self):
+        self.push, self._gone, self.pulled = np.zeros(3), 0.0, False
+
+    def step(self, dt, hands, turn, look, wet, drag=True):
+        """hands: a stage's; turn: their axes in the game's (3x3); look: the way you look, in the game's axes; drag:
+        whether the water slows you here (a game may do it itself)."""
+        self.pulled = False
+        go, look = np.zeros(3), np.asarray(look, float)
+        for h in hands:
+            if not h.here or h.busy or not wet(turn @ h.grip.p):
+                continue
+            v = turn @ np.asarray(h.speed, float)
+            fast = float(np.linalg.norm(v))
+            if fast > self.QUICK or fast > self.SLOW and ("grip" in h.held or "trigger" in h.held):
+                go -= v * self.CARRY
+        if go @ look < 0:                                # (the way back of a stroke doesn't undo it)
+            go *= self.BACK
+        if drag:
+            self.push = self.push * math.exp(-dt * self.DRAG)
+        self.push = np.clip(self.push + go * dt * 2.2, -self.TOP, self.TOP)
+        self._gone += float(np.linalg.norm(go)) * dt
+        if self._gone > 1.1:
+            self._gone, self.pulled = 0.0, True
+        return self.push
 
 
 class Hop:
@@ -71,6 +118,7 @@ class Climber:
 
     REACH, STEP, WIDE = 0.12, 0.42, 0.22                 # a hand's; how high feet step up; how wide you are
     LEAP = 4.6                                           # m/s, the fastest arms throw you
+    KICK, FAR = 2.6, 0.75                                # weightless: m/s off a wall, and how near it has to be
 
     def __init__(self, world, floor=None, tall=1.66, gravity=9.8, feel=None):
         """feel(p): what a hand there could hold that isn't in the world (rock the game makes up): truthy if it can."""
@@ -82,6 +130,7 @@ class Climber:
 
     at = property(lambda self: self.p + self.slack, doc="Where your feet would be, for your eyes to be where they are.")
     held = property(lambda self: any(h is not None for h in self.holds))
+    adrift = property(lambda self: self.gravity == 0, doc="Whether nothing weighs anything.")
 
     def drop(self):
         """Lets go of everything, and the game has you back."""
@@ -147,6 +196,8 @@ class Climber:
         Where your feet are now, or None if the game's to say."""
         self.took, self.landed = [], 0.0
         hands = self.world.hands if self.world is not None else None
+        if self.world is not None and self.adrift and dt > 0:
+            return self._adrift(min(dt, 0.1), hands, *(np.array(q, float) for q in (p, ahead, want)), jump, free, turn)
         if hands is None or dt <= 0:
             if self.off and hands is None:
                 self.drop()
@@ -194,6 +245,61 @@ class Climber:
             return np.array([self.p[0], own, self.p[2]])
         return self.at
 
+    def _adrift(self, dt, hands, p, ahead, want, jump, free, turn):
+        """Nothing weighs anything: what a hand has hold of stays, and else you go on as you were."""
+        if not self.off:                                 # (just here: from the floor, gently)
+            self.p, self.slack, self.v, self.off = p, np.zeros(3), UP * 0.12, True
+        self.on, self.slack, reach, had = False, np.zeros(3), None, self.held
+        if hands is None:
+            self.holds = [None, None]
+        else:
+            turn = hands.stage.world.origin[:3, :3] if turn is None else np.asarray(turn, float)
+            eye, head = self.p + UP * self.tall, turn @ hands.stage.head.p
+            hands.stage.posture.walls(self.world, eye, turn, physics.THINGS)
+            reach = [turn @ s.hand.grip.p for s in hands.sides]
+            for i, s in enumerate(hands.sides):
+                h = s.hand
+                if self.holds[i] is not None and (not h.here or "grip" not in h.held):
+                    self.holds[i] = None
+                elif self.holds[i] is None and h.here and "grip" in h.pressed and free[i] and not h.busy and \
+                        s.held is None and s.grip.nearest() is None:
+                    self._take(i, h, eye + reach[i], eye + head)
+        if jump and (self.held or self._beside()):       # a kick off from it, the way you look
+            self.holds, self._past = [None, None], []
+            self.v = ahead / max(1e-6, float(np.linalg.norm(ahead))) * self.KICK
+        elif self.held:
+            if not had:
+                self._past = []
+            self._hang(dt, reach, eye)
+            for i, s in enumerate(hands.sides):
+                if self.holds[i] is not None:
+                    s.hand.shape, s.hand.keeps, s.hand.hangs = "hold", True, True
+            return self.at
+        elif had:
+            t = sum(d for d, _ in self._past)
+            v = sum((q for _, q in self._past), np.zeros(3)) / t if t > 0 else np.zeros(3)
+            self.v, self._past = v * min(1.0, self.LEAP / max(float(np.linalg.norm(v)), 1e-6)), []
+        if want.any():
+            self.v += (want - self.v) * min(1.0, dt * 1.2)
+        n = max(1, math.ceil(float(np.linalg.norm(self.v)) * dt / 0.1))
+        for _ in range(n):
+            to = self.p + self.v * dt / n
+            self.p = self._apart(to, (0.25, 0.7, 1.15, self.tall - 0.1), self.WIDE)
+            off = self.p - to
+            far = float(np.linalg.norm(off))
+            if far > 1e-5:                               # (a soft bump, and a little way back)
+                off /= far
+                into = float(self.v @ off)
+                if into < 0:
+                    self.landed = max(self.landed, -into)
+                    self.v = self.v - off * into * 1.25
+        return self.at
+
+    def _beside(self):
+        """Whether there's something to kick off from."""
+        return any(b.kind != physics.FREE for y in (0.1, 0.8, self.tall - 0.1)
+                   for b, far, _ in self.world.near(self.p + UP * y, self.FAR, physics.THINGS))
+
     def _take(self, i, h, q, head):
         if self.world.leaves is not None and self.world.leaves.near(q) is not None:
             return                                       # (a drawer or a lever: that's what the hand's for)
@@ -210,7 +316,7 @@ class Climber:
         by = sum(some) / len(some)
         self.slack *= max(0.0, 1.0 - dt * 6)
         was = self.p.copy()
-        low = self._ground(self.p)
+        low = self._ground(self.p) if not self.adrift else math.inf
         over = self.p[1] >= low - 0.05
         n = max(1, math.ceil(float(np.linalg.norm(by)) / 0.1))
         for _ in range(min(n, 8)):                       # (your head and chest stay out of the wall; legs tuck in)

@@ -208,6 +208,8 @@ class World:
                 if c > -0.9:
                     k = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
                     m[:3, :3] = (np.eye(3) + k + k @ k / (1.0 + c)) @ m[:3, :3]
+        if self.heavy is not None and side == self.armed:
+            m[:3, :3] = self.heavy
         return m
 
     def on_weapon(self, side):
@@ -227,7 +229,7 @@ class World:
             return
         near = float(np.linalg.norm((self.pose(self.armed) @ self._fits[1])[:3, 3] - b.grip.p))
         if was:
-            self.both = "grip" in b.held and near < 0.5
+            self.both = self.lets or "grip" in b.held and near < 0.5
         elif "grip" in b.pressed and near < 0.17:
             self.both = True
             b.buzz(0.35, 0.03)
@@ -244,7 +246,7 @@ class World:
     def swing(self, side):
         """Whether this hand is in the middle of a blow."""
         h, now = self.stage.hands[side], self.stage.time
-        if self.armed != side or not self._swings or not h.here:
+        if self.armed != side or not self._swings or not h.here or self.stage.blows.on:
             return False
         fast = float(np.linalg.norm(h.speed + np.cross(h.turning, h.aim.R @ np.array([0.0, 0.0, -0.5]))))
         if fast > 4.0 and self._ready[side]:
@@ -254,6 +256,8 @@ class World:
         return 0 <= now - self._swung[side] < 0.08
 
     _swings = False
+    heavy = None                                         # how a weapon's turned that comes after the hand: 3x3
+    lets = None                                          # (the string of a bow that's just been let go of)
 
     def walk(self, x, y):
         """The left stick while a hand aims: ahead is where the player looks, though the game goes by the aim."""
@@ -924,8 +928,8 @@ class World:
         if mask & g.GL_DEPTH_BUFFER_BIT and self._deep:
             self.stage.hide(self._now)
 
-    def draw(self, eye):
-        """The world once more, for the other eye: its framebuffer is bound and clear."""
+    def draw(self, eye, last=True):
+        """The world once more, for the other eye: its framebuffer is bound and clear. last: it's not needed again."""
         g = self.stage._g
         set_, now = g.glUniformMatrix4fv, self.lens
         if self._clear is not None:
@@ -944,7 +948,8 @@ class World:
                 f(*a)
         self.lens = now
         self._baseline()
-        self._empty()
+        if last:
+            self._empty()
 
 
 class _Lens:

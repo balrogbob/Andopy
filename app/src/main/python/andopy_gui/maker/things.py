@@ -4,10 +4,12 @@ letting go drops or throws them (harm to foes by weight and speed: andopy_gui.ph
 lids go with the hand that has hold of them or pushes (andopy_gui.leaves). A gripped hand by a chest or a person is
 USE; a hand on gold or a potion takes it.
 
-    game.things.world                         # the physics.World, or None when it isn't seen through a headset
+    game.things.world                         # the physics.World, or None when it isn't seen through a headset (in a
+                                              # level where nothing weighs anything it's there on a screen too)
     entity.body                              # an entity's physics.Body, if it can be picked up"""
 
 import math
+import random
 
 import numpy as np
 
@@ -129,7 +131,8 @@ class Things:
     def wanted(self):
         g = self.game
         stage = vr.stage(g.view)
-        return stage is not None and stage.world.want and g.project.mode == "first_person" and not g.map2d.on
+        there = stage is not None and stage.world.want or g.level.weightless
+        return there and g.project.mode == "first_person" and not g.map2d.on
 
     # ------------------------------------------------------------------ making it
     def open(self):
@@ -139,7 +142,7 @@ class Things:
         self.close()
         self.level = lv
         self.entities = g.entities
-        self.world = w = physics.World(view=g.view)
+        self.world = w = physics.World((0.0, 0.0, 0.0), view=g.view) if lv.weightless else physics.World(view=g.view)
         kept = getattr(lv, "_loose", None)
         if kept is None:
             model, movers = lv.model, lv.movers.parts
@@ -175,7 +178,7 @@ class Things:
             b = w.free(shapes, at, mass)
             b.data = _Loose(b, gpu, at)
             b.data.name = _word(n).replace("_", " ")
-            b.rest()
+            self._lie(b, mass)
             self.loose.append(b.data)
         self._doors, self.leaves = [], Leaves(w)
         for it in lv.movers.items:                       # they shove what's in their way
@@ -204,6 +207,15 @@ class Things:
         for e in self.entities:
             self._entity(e)
 
+    def _lie(self, body, mass):
+        """It stays where it stands; or drifts off, where nothing keeps it there."""
+        if self.level.weightless:
+            r = random.Random(body.i)
+            at = body.matrix[:3, 3] + [r.uniform(-0.05, 0.05) for _ in range(3)]
+            body.knock([mass * v for v in (r.uniform(-0.1, 0.1), r.uniform(0.03, 0.14), r.uniform(-0.1, 0.1))], at)
+        else:
+            body.rest()
+
     def _entity(self, e):
         """A prop that a hand can lift, if it's one."""
         self._seen.add(e)
@@ -220,7 +232,7 @@ class Things:
             return
         e.body = self.world.free(shapes, procgen.yaw_matrix(*e.pos, e.yaw), mass)
         e.body.data = e
-        e.body.rest()
+        self._lie(e.body, mass)
         e._put = e.pos.copy(), e.yaw
 
     def close(self):

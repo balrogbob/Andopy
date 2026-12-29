@@ -57,6 +57,7 @@ MOST = 60                                                # as much as goes in
 LONG = ("shoulder_right", "shoulder_left")
 SMALL = ("hip_right", "hip_left", *LONG)
 OURS = ("hub", "craft")                                  # the makers whose things are drawn here, in every game
+KNIFE = (0.0, 0.03, 0.0), (0.0, 0.31, 0.0)               # where its blade is, in the hand's frame
 FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # from the way a hand points (-z) to a model's (+z)
 
 
@@ -310,9 +311,28 @@ class Arms:
         it = self.out
         if it is None:
             return False
+        if it["speed"] <= 0:
+            self._swing(it)
         if self.wait <= 0 and (pressed or firing and it["every"] < 0.2):
             self.fire(it)
         return True
+
+    def _swing(self, it):
+        """In a headset a knife cuts what it goes through."""
+        from andopy_gui import blows
+        b = blows.of(self.view)
+        if b is None:
+            return
+        b.hold(None, 0.3, 1.0 / it["every"], KNIFE)
+        if not b.on or self._at is None or self.wait > 0 or b.fast < blows.LEAST:
+            return
+        m = self._at
+        way = m[:3, 1] / np.linalg.norm(m[:3, 1])
+        if self.shot((m @ (0, 0.02, 0, 1))[:3], way, 0.45, it["harm"] * self.foe * strength() *
+                     min(blows.MOST, b.fast / blows.FULL)) is not None:
+            self.wait = it["every"]
+            b.lands()
+            _play("sword_hit", 0.6)
 
     def _aim(self):
         """(where a shot begins, which way it goes)."""

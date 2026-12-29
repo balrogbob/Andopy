@@ -357,6 +357,12 @@ class Pages(Reign, Drafts, Assets):
                     self.get_out()
                 imgui.text_disabled("You go in a suit" if base["size"] in "SM" else "You go in a fighter, and your "
                                     "crew in the escape pods")
+            if self.mode == "aboard" and not self.parked:
+                if imgui.button("Gravity on" if self.weightless else "Gravity off"):
+                    self.weightless = not self.weightless
+                    self.sound("lever", 0.5, 0.7 if self.weightless else 1.1)
+                imgui.text_disabled("Jets go the way you look; jump kicks off from what's near. In a headset, pull "
+                                    "yourself along by what you hold")
             self._cargo(c)
             return
         cost = u.mend(c)

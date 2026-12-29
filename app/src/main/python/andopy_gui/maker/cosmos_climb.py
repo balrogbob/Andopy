@@ -3,7 +3,10 @@ planet, steep rock, boulders, trees, houses, towers, ships and the walls of cave
 
 In rooms it goes by the world their loose things are in (maker.cosmos_stuff). On a planet there's none till a hand's
 squeezed: then what's drawn within a few metres is put in one (what isn't far is all anybody can hold), and again as you
-get on. Off what you've climbed, the planet's own rules have you back, jets and all."""
+get on. Off what you've climbed, the planet's own rules have you back, jets and all.
+
+Aboard your own ship, out in space, her gravity can be put off (the Ship page): then you drift, on a screen too, and
+pull yourself along by what your hands hold. In a planet's sea arms pull you through the water."""
 import math
 
 import numpy as np
@@ -22,6 +25,7 @@ class Climbs:
 
     def __init__(self, game):
         self.game, self.took, self.last = game, [], None
+        self.strokes = afoot.Strokes()
         self.rooms = self.land = None                    # (what the Climber's for, it)
         self.world, self.mesh, self.at, self.F, self.O = None, [None, None], None, np.eye(3), np.zeros(3)
         self.jumped = False
@@ -80,12 +84,17 @@ class Climbs:
         g = self.game
         d, w, stage = g.deck, g.stuff.world, self._stage
         self.took = []
-        if stage is None or w is None or w.hands is None or g.stuff.deck is not d:
+        if w is None or g.stuff.deck is not d or (stage is None or w.hands is None) and not g.adrift:
             self.rooms = None
             return False
         if self.rooms is None or self.rooms[0] is not w:
             self.rooms = w, afoot.Climber(w, lambda p: d.inn.floor(p[0], p[2], 0.28))
         c = self.rooms[1]
+        if c.adrift != g.adrift:                         # (her gravity's been put off, or on)
+            c.gravity = 0.0 if g.adrift else 9.8
+            g.stuff.weigh(not g.adrift)
+        if g.adrift:
+            return self._drift(dt, c, d, stage, move, jump)
         x, z = move
         n = max(1.0, math.hypot(x, z))
         top = (5.2 if run else 2.9) / n
@@ -106,6 +115,43 @@ class Climbs:
         if not c.off:
             d.under, d.lift, d.rise = d.y, 0.0, 0.0
         return True
+
+    def _drift(self, dt, c, d, stage, move, jump):
+        """Aboard, and nothing weighs anything: little jets the way you look, and what your hands do."""
+        s, k, up, flat = math.sin(d.yaw), math.cos(d.yaw), math.sin(d.pitch), math.cos(d.pitch)
+        look = np.array((s * flat, up, k * flat))
+        want = (look * move[1] + np.array((-k, 0.0, s)) * move[0]) * 1.6
+        turn, free = None, (False, False)
+        if stage is not None:
+            turn = stage.world.ground.T @ stage.world.origin[:3, :3]
+            look, free = -(turn @ stage.head.R)[:, 2], self._free(stage)
+        if not c.off:
+            self.last = d.at, d.y - d.lift
+        at = c.step(dt, (d.at[0], d.y, d.at[1]), look, want, jump, free, turn)
+        if at is None:
+            return False
+        self.took = list(c.took)
+        self._heard(c, False)
+        if d.inn.where(float(at[0]), float(at[2])) is None and d.inn.floor(float(at[0]), float(at[2])) is None:
+            at, c.v = np.array((d.at[0], d.y, d.at[1])), c.v * 0     # (not out through the hull)
+            c.p = at
+        d.speed, d.lift, d.rise = 0.0, 0.0, 0.0
+        d.at, d.y = (float(at[0]), float(at[2])), float(at[1])
+        d.under = d.y
+        return True
+
+    def _paddle(self, dt, L, stage):
+        """Arms that pull you through a sea."""
+        L.pull = (0.0, 0.0, 0.0)
+        if stage is None or L.water <= 0.9 or L.mech is not None or L.riding:
+            self.strokes.stop()
+            return
+        turn = self.pic_turn().T @ stage.world.origin[:3, :3]        # (the planet's axes)
+        up, deep = np.asarray(L.up, float), L.water - 1.7
+        v = self.strokes.step(dt, stage.hands, turn, -(turn @ stage.head.R)[:, 2], lambda q: q @ up < deep + 0.1)
+        L.pull = tuple(v.tolist())
+        if self.strokes.pulled:
+            self.game.sound("swim_stroke", 0.4)
 
     # ------------------------------------------------------------------ on a planet
     def pic_turn(self):
@@ -202,6 +248,7 @@ class Climbs:
         L, stage = g.land, self._stage
         self.took = []
         L.hung = None
+        self._paddle(dt, L, stage if g.pic.on is not None else None)
         if stage is None or L.mech is not None or L.riding or g.pic.on is None:
             self.close()
             return

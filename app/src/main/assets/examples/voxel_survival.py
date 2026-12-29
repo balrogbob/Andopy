@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble
+from andopy_gui import afoot, awards, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble, vr
 from andopy_gui import saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
@@ -165,6 +165,7 @@ ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump"
                "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item"),
                "start": ("@pause", "Pause")},
               menus={"y": "e"})         # a gamepad: the sticks move and look
+strokes = afoot.Strokes()                                   # and swimming with your arms
 feet = afoot.Feet(view, lambda: game["world"], tall=EYE, hops=False)   # climbing by hand, in a headset
 keys, tapped = ctl.held, ctl.tapped
 
@@ -611,6 +612,11 @@ def floor(p):
     return None
 
 
+def under(q):
+    """Whether a place (from the eyes', over the feet) is in water."""
+    return game["world"].block(*(int(math.floor(c)) for c in q + (0, EYE, 0))).fluid == "water"
+
+
 def physics(dt):
     s, w = game, game["world"]
     dx, dy = ctl.look(look)
@@ -644,6 +650,15 @@ def physics(dt):
         if jumping and s["ground"]:
             v[1] = JUMP
             s["tired"] += 0.05
+    stage = vr.stage(view)
+    if wet and stage is not None and stage.world.want:
+        turn = stage.world.origin[:3, :3]
+        pull = strokes.step(dt, stage.hands, turn, -(turn @ stage.head.R)[:, 2], lambda q: under(s["pos"] + q))
+        v += (pull - v) * min(1.0, dt * 6) * (np.abs(pull) > 0.15)
+        if strokes.pulled:
+            sound("swim_stroke", 0.4)
+    else:
+        strokes.stop()
     at = feet.step(dt, s["pos"], fwd, wish, jumping, floor)      # up what a hand has hold of, in a headset
     if at is not None:
         s["pos"], s["vel"], s["ground"], s["top"] = np.asarray(at, s["pos"].dtype), np.zeros(3), True, float(at[1])

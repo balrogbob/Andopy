@@ -1987,24 +1987,36 @@ class Viewmodel:
                 back[:3, 3] = -(np.asarray(rest[hand], float) @ np.array([*at, 1.0]))[:3]
             if muzzle is not None:                       # what shoots points where the hand does
                 way = np.asarray(rest[muzzle["part"]], float)[:3, :3] @ np.asarray(muzzle["normal"], float)
-                z = -way / np.linalg.norm(way)
-                x = np.cross((0.0, 1.0, 0.0), z)
-                x /= np.linalg.norm(x)
                 turn = np.eye(4)
-                turn[:3, :3] = np.stack([x, np.cross(z, x), z])
+                turn[:3, :3] = self._ahead(way)
                 back = turn @ back
-            swings = muzzle is None and self.model.meta.get("asset", "").split("/")[-1] in ("melee", "fists", "tool")
+            if "string" in self.model.meta:              # (nor does a bow point any other way)
+                turn = np.eye(4)
+                turn[:3, :3] = self._ahead(np.asarray(rest["weapon"], float)[:3, 2])
+                back = turn @ back
+            meta = self.model.meta
+            swings = muzzle is None and (meta.get("asset", "").split("/")[-1] in ("melee", "fists", "tool") or
+                                         meta.get("variant") == "melee")
             fists = {k: np.asarray(v, float) for k, v in self.model.meta.get("fists", {}).items()}
             fists = {k: v if v.shape == (4, 4) else np.vstack([v, (0, 0, 0, 1)]) for k, v in fists.items()}
             others = ("arm_", "hand_l" if hand == "hand_r" else "hand_r", *([hand] if hand in fists else ()))
             pair = self.model.meta.get("family") not in ("bow", "fists")         # (those aren't held with both)
             self._fists = fists.get(hand), fists.get(others[1]) if pair else None, hand, others[1]
+            self._string, self._still = fists.get(others[1]), rest
             self._grip = int(hand == "hand_r"), swings, back, others
             if "skin" in self.model.meta:                # (the player's other hand is like the ones on it)
                 world.stage.dress(like=(self.model.meta["skin"], self.model.meta.get("sleeve", "")))
         side, swings, back, others = self._grip
         m = world.carry(side, swings)
         return None if m is None else ((m @ back).astype(np.float32), others, swings)
+
+    @staticmethod
+    def _ahead(way):
+        """What turns that way to -z, and keeps it level."""
+        z = -way / np.linalg.norm(way)
+        x = np.cross((0.0, 1.0, 0.0), z)
+        x /= np.linalg.norm(x)
+        return np.stack([x, np.cross(z, x), z])
 
     @property
     def busy(self):
@@ -2036,10 +2048,24 @@ class Viewmodel:
             clip, t = ("idle", 0.0) if held[2] or self.clip == "walk" else (self.clip, self.t)
             self._at = held[0], clip, t
             one, two, a, b = self._fists
+            mats, back, works = self.rig.matrices(self.rig.frame(clip, t)), self._grip[2], scene.through.stage.works
+            mine, hide = works.seen(self, back @ self._still["weapon"]), held[1]
+            if held[2]:
+                scene.through.stage.blows.seen(self, back @ self._still["weapon"], (back @ self._still[a])[:3, 3])
+            if mine and works.bow:                       # drawn by hand (andopy_gui.handling)
+                clip, t = "idle", 0.0
+                mats = self.rig.matrices(self.rig.frame(clip, t))
+                two, hide = self._string, (*hide, "string")
+            elif mine and works.each and clip == "fire":
+                was = mats["weapon"] @ np.linalg.inv(self._still["weapon"])
+                mats.update({k: was @ self._still[k] for k in ("action", b) if k in mats})
+            for name, m in works.moves().items() if mine else ():
+                mats[name] = mats[name] @ m
             if one is not None:                          # finer hands than its own, where those are
-                mats, back = self.rig.matrices(self.rig.frame(clip, t)), self._grip[2]
                 scene.through.fits(back @ mats[a] @ one, None if two is None else back @ mats[b] @ two)
-            self.rig.draw(r, held[0], clip=clip, time=t, tint=tint, hide=held[1])
+            self.rig.draw(r, held[0], placed=mats, tint=tint, hide=hide)
+            if mine and works.bow:
+                works.string(r, held[0] @ mats["weapon"])
             return
         self._at = None
         if any(h.keeps for h in getattr(getattr(scene.through, "stage", None), "hands", ())):    # (it's put away)

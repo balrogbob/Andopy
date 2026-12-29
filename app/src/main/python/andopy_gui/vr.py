@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, body, ears, gamepad, posture, rumble, stereo
+from andopy_gui import _platform, blows, body, ears, gamepad, handling, posture, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -660,6 +660,8 @@ class Stage:
         self.grips = True                                # and whether its bumpers are the grips
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
         self.body = body.Body(self)                      # the player's own, under their eyes
+        self.works = handling.Works(self)                # the slide, string or scope of what's in their hand
+        self.blows = blows.Blows(self)                   # and the swings of a blade
         self.belt = None                                 # what the player wears: a belt.Belt, once a game has one
         self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
         self.models, self._wears = {}, _own_hands()      # {how dressed: {shape: Mesh}} for the right hand; see dress()
@@ -741,6 +743,8 @@ class Stage:
         self._now, self.took = now, dt
         if (self.strip, self.cuff) != (self._strip, self._cuff):
             self.resize(*self.size)
+        moved = c.time - self.time                       # (where hands are is told for when a frame's seen: what's
+        moved = moved if 1e-4 < moved < 0.5 else dt      # between two of those is what their speeds go by)
         self._t, self.time, self.period, self._floor = now, c.time, c.period or 1 / 72, c.floor or self._floor
         self.frames += 1
         self._lower(c, self.posture.step(c, dt))
@@ -752,12 +756,14 @@ class Stage:
             self.head = Pose.of(c.head)
             self.eyes = [Eye(e, Pose.of(c.eye[e]), tuple(c.fov[e]), *sizes[e]) for e in (0, 1)]
         for h, was in zip(self.hands, c.hand):
-            h._read(was, dt)
+            h._read(was, moved)
             h.busy, h.keeps, h.shown, h.at, h.hangs = h.keeps, False, True, None, False
             h.shape = "fist" if "grip" in h.held else "point"
         if self.before is not None:
             self.before(self)
+        self.works.step(dt)
         self.world.steer()
+        self.blows.step(moved)
         self._place_big()
         if self.holds is not None:
             self.holds.step(self, dt)
@@ -806,6 +812,8 @@ class Stage:
         g.glBindTexture(g.GL_TEXTURE_2D, self.canvas.texture.id)
         g.glGenerateMipmap(g.GL_TEXTURE_2D)
         shot = shot or self._snap(dt)
+        if inside and c.draw:
+            self.works.look()
         shown = []
         for eye in self.eyes if c.draw else ():
             if inside and eye.index == 0:                # (its world's in there already)
@@ -1223,7 +1231,7 @@ class Stage:
                 p = np.concatenate([t, np.zeros((len(t), 1), np.float32)], 1)
                 made.append(self._scene.Mesh(p) if len(p) else None)
             self._masks = self.headset.masks, made
-        mesh = self._masks[1][eye.index]
+        mesh = None if eye.index is None else self._masks[1][eye.index]       # (a scope's isn't an eye)
         if mesh is None:
             return
         caps = [(c, g.glIsEnabled(c)) for c in (g.GL_DEPTH_TEST, g.GL_CULL_FACE, g.GL_STENCIL_TEST, g.GL_BLEND)]
@@ -1402,6 +1410,7 @@ class Stage:
         g.glDisable(g.GL_BLEND)
         g.glDisable(g.GL_CULL_FACE)
         self.body.draw(eye)
+        self.works.draw(eye)
         models = self._hand_models()
         aim = self.world.aim() if self.world.on and not self._menus else None
         if aim is not None:                              # where a shot would go
@@ -1565,6 +1574,8 @@ def likes():
     now = settings()
     posture.options()
     body.option()
+    handling.option()
+    blows.option()
     steps = bool(now.get("steps"))
     imgui.text("The right stick turns you")
     for name, on in (("smoothly", False), ("by steps", True)):

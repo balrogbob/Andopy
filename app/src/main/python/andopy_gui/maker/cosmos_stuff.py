@@ -15,6 +15,7 @@ What hasn't been touched is drawn with the room, as ever. A thing that moves is 
 by itself, and put back when you leave.
 """
 import math
+import random
 
 import numpy as np
 
@@ -130,7 +131,8 @@ class Stuff:
     def wanted(self):
         """The Model of the rooms you're in, if there are hands to reach about in it."""
         g_, stage = self.game, vr.stage(self.game.gl)
-        if stage is None or not stage.world.want or not stage.world.on or self.seen is None or g_.deck is None or \
+        there = stage is not None and stage.world.want and stage.world.on
+        if not there and not g_.adrift or self.seen is None or g_.deck is None or \
                 g_.mode not in ("deck", "aboard", "raid") or g_.view != "eyes":
             return None
         m = self.seen[0]
@@ -187,6 +189,16 @@ class Stuff:
         self.homes = np.array([t.home for t in self.things], np.float32).reshape(-1, 4, 4)
         self.furniture = []
         self._sign, self._missing = (), []
+
+    def weigh(self, on):
+        """Things have weight again; or none, and they drift off from where they stand."""
+        w = self.world
+        w.gravity = (0.0, -9.81, 0.0) if on else (0.0, 0.0, 0.0)
+        for t in self.things:
+            r, m = random.Random(t.body.i), t.body.mass
+            at = t.body.matrix[:3, 3] + [r.uniform(-0.03, 0.03) for _ in range(3)]
+            up = 0.01 if on else r.uniform(0.04, 0.16)
+            t.body.knock([m * r.uniform(-0.07, 0.07) * (not on), m * up, m * r.uniform(-0.07, 0.07) * (not on)], at)
 
     def _home(self):
         """What's in a home of your own stands in the way of things, and its chairs can be lifted."""

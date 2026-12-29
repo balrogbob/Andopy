@@ -167,6 +167,23 @@ when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, li
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
 Endless rooms with handles, wheels, ladders and water to swim in: its mode `"backrooms"` (`maker/backrooms_hands.py`).
 
+### Swimming, and no weight at all
+
+Arms that pull through water carry the player, on top of what the stick does:
+
+```python
+strokes = afoot.Strokes()
+turn = stage.world.origin[:3, :3]
+look = -(turn @ stage.head.R)[:, 2]
+v = strokes.step(dt, stage.hands, turn, look, lambda q: eye[1] + q[1] < sea)   # m/s; q: a hand, from the eyes
+if strokes.pulled: sound("swim_stroke", 0.4)
+```
+
+Where nothing weighs anything, make the `physics.World` with gravity `(0, 0, 0)` and the climber with
+`afoot.Climber(world, tall=1.6, gravity=0)`: it moves the player all the time, in a headset or not (`step` always
+gives a place). `want` is then the push of little jets (up and down too), `ahead` the way they look, and `jump` a kick
+off from what's near. A Game Maker first-person level does all this with `environment["gravity"] = "none"`.
+
 ## Crouching and leaning: `andopy_gui.posture`
 The view goes down and round corners by itself, and `afoot.Feet` is as low as the player. Leave the camera and the
 player's place where they are, for somebody standing up; what's left is your rules:
@@ -182,6 +199,42 @@ if roof_too_low:
 All of it is 0 (`quiet`: 1) without a headset, in a cockpit and seen from outside, so the same code does for a flat
 screen. A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches
 by pulling the right stick down: don't use that stick's up and down for something else in first person.
+
+## Weapons worked by hand: `andopy_gui.handling`
+
+For a `procgen.Viewmodel` of `fps/gun`, `fps/gear` or `fps/bow`: slides, handles and pumps to pull, bows to draw. Scopes
+work without any of it.
+
+```python
+w = handling.of(view)                      # None: no headset, or the player would rather not
+if w is not None:
+    w.hold(hands, shots)                   # each frame: the Viewmodel, and the shots in it
+    w.tell(say)                            # say("Pull its slide back"), the first few times
+if w is not None and w.bow:
+    if w.loosed:                           # how far it was drawn, up to 1, in the frame it's let go of
+        shoot(speed * w.loosed)
+elif trigger and (w is None or w.ready()):
+    shoot(w.sighted if w else None)        # where a scope's line begins, if one's looked through; else None
+    if w is not None:
+        w.fired()
+```
+
+After a clip (`belt`'s "load") call `w.load()`; when a button has reloaded it, `w.load(True)`. Don't reload by yourself
+when it's empty if `w.manual`: that's the player's to do.
+
+## Swings, blocks and parries: `andopy_gui.blows`
+
+```python
+b = blows.of(view)                         # None: no headset, or the player would rather press a button
+if b is not None and melee:
+    b.hold(hands, rate=1.6)                # each frame: the Viewmodel; weight= if it isn't one it knows
+    for foe, place, power in b.hits((f, f.pos, 0.35, 1.8) for f in foes):    # how wide and tall each is
+        foe.hp -= damage * power           # 0.06 (tapping away) to 1.5 (as fast as it goes)
+what = b.guard(foe.pos + (0, 1.2, 0))      # as their blow lands: "parry", "block" or None
+hp -= damage * blows.LEFT[what]            # and after a parry, have the foe reel for blows.REELS seconds
+```
+
+Give the player half a second between the start of a foe's swing and its landing. The trigger stays the game's own blow.
 
 ## The player's own body: `andopy_gui.body`
 

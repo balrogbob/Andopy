@@ -239,6 +239,7 @@ class Level:
         self.spec = spec
         env = spec["environment"]
         dark = env.get("dark", "auto")
+        self.weightless = env.get("gravity") == "none"
         self.dark = (self.asset.split("/")[0] in DARK_KITS) if dark == "auto" else dark in (True, "yes", "on")
         for it in self.movers.items:
             it["open"] = it["target"] = 0.0

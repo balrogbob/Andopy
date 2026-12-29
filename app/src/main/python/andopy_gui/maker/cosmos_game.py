@@ -710,6 +710,14 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.view = "eyes"  # (there's no room behind you in most)
         self.mode, self.near = "aboard", None
 
+    weightless = False                                   # whether your ship's gravity has been put off
+
+    @property
+    def adrift(self):
+        """Whether nothing weighs anything where you are: in your own ship, out in space, from your own eyes."""
+        return self.weightless and self.mode == "aboard" and self.view == "eyes" and self.seat is None and \
+            not self.parked and self.sc is not None and not self.sc.docked and not self.sc.ship.landed
+
     # ------------------------------------------------------------------ where things are, for the picture
     def looks(self):
         if self.mode == "foot" and self.land is not None and self.land.armoured:

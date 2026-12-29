@@ -1155,9 +1155,14 @@ class Game(awards.Host):
             v = e.pos - self.player.pos
             d = float(math.hypot(v[0], v[2]))
             if d < reach + 0.4 * e.scale and (d < 0.6 or float(v[0] * fwd[0] + v[2] * fwd[2]) / d > 0.35):
-                self.harm(e, dmg, self.player)
-                self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
-                self.rumble("strike")
+                self.struck(e)
+
+    def struck(self, e, power=1.0):
+        """A blow of the player's own (the project's attack) lands on e."""
+        a = self.project.player["attack"]
+        self.harm(e, (float(a.get("damage", 10)) + self.player.bonus) * carried.strength() * power, self.player)
+        self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
+        self.rumble("strike")
 
     def usable_near(self):
         best, bd = None, None

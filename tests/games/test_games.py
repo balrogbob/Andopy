@@ -11842,13 +11842,14 @@ def test_belt_ashen():
         s = vr.start(view, head, samples=1)
         s.world.want = True
         try:
-            run["weapon"] = g["gear"].roll("rifle", g["ERA"], level=1, seed=3)
-            g["gpu"].pop("hands", None)
             run.update(flasks=2, ammo=1, hp=20.0)
-            for _ in range(4):
-                yield
+            for role, name in (("rifle", "bow"), ("shotgun", "worn")):
+                run["weapon"] = g["gear"].roll(role, g["ERA"], level=1, seed=3)
+                g["gpu"].pop("hands", None)
+                for _ in range(4):
+                    yield
+                seen[name] = sorted(s.belt.items)
             b = s.belt
-            seen["worn"] = sorted(b.items)
             for name, to in (("pouch_1", (b.waist() @ np.append(belt.CHEST, 1.0))[:3]),
                              ("pouch_3", (0.19, -0.33, -0.46))):
                 head.grip[0] = head.aim[0] = vr.Pose(b.place(name)[:3, 3], np.eye(3))
@@ -11873,6 +11874,7 @@ def test_belt_ashen():
 
     _pictures("ashen_spiral.py", play, "ashen", 4000, size=(480, 480))
     check("belt, ashen: a flask and a clip", seen.get("worn") == ["pouch_1", "pouch_3"], seen)
+    check("belt, ashen: no clip for a bow, whose string's drawn", seen.get("bow") == ["pouch_1"], seen)
     check("belt, ashen: one's drunk, the other's in the gun", seen.get("then") == (1, True, True), seen)
 
 
@@ -12413,6 +12415,59 @@ def test_voyage_climbing():
           seen["up"][1] == "hold", seen)
     check("climbing: stood on something, then", seen.get("then", (0, 0))[1], seen)
     check("climbing: back on the floor", seen.get("back", (1, 1)) == (0.0, False), seen)
+
+
+def test_voyage_weightless():
+    """Aboard your own ship with her gravity off: you drift, what's loose does, and it all comes down again."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._leave()
+        yield
+        for _ in range(600):
+            if game.mode == "aboard":
+                break
+            game._aboard()
+            yield
+        yield from _made(game)
+
+    def play(game, head, s):
+        d, c = game.deck, None
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.6, -0.2), np.eye(3))
+        head.grip[1] = head.aim[1] = vr.Pose((0.3, -0.6, -0.2), np.eye(3))
+        seen["where"] = game.mode, game.view, game.parked, game.adrift
+        floor, game.weightless = d.y, True
+        for _ in range(60):
+            yield
+        c = game.climb.climber
+        seen["up"] = round(d.y - floor, 2), c is not None and c.adrift and c.off
+        things = [t for t in game.stuff.things if t.own is None]
+        seen["things"] = sum(t.moved for t in things), len(things)
+        head.stick[0] = (0.0, 1.0)                       # the jets, till there's a wall
+        was = d.at
+        for _ in range(40):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        seen["jets"] = round(math.dist(d.at, was), 2)
+        for _ in range(60):
+            yield
+        seen["inside"] = d.inn.where(*d.at) is not None
+        yield "weightless"
+        game.weightless = False
+        for _ in range(120):
+            yield
+        y = d.inn.floor(*d.at, 0.28)
+        seen["down"] = c.off, c.on, y is not None and round(d.y - y, 2)
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("weightless: aboard, out in space", seen.get("where") == ("aboard", "eyes", False, False), seen)
+    check("weightless: you drift", seen["up"][0] > 0.02 and seen["up"][1], seen)
+    check("weightless: so does what's loose", seen["things"][0] >= seen["things"][1] * 0.6, seen)
+    check("weightless: little jets, and walls", seen["jets"] > 0.15 and seen["inside"], seen)
+    check("weightless: and down again", seen["down"][1] or not seen["down"][0], seen)
 
 
 def test_voyage_climbing_rocks():

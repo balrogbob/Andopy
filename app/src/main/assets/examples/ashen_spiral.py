@@ -30,8 +30,8 @@ import os
 import random
 
 import numpy as np
-from andopy_gui import afoot, awards, belt, carried, controls, gl, imgui, pausing, prizes, procgen, rumble
-from andopy_gui import saves, scene
+from andopy_gui import afoot, awards, belt, blows, carried, controls, gl, handling, imgui, pausing, prizes, procgen
+from andopy_gui import rumble, saves, scene
 from andopy_gui import ears, posture, talk, touch, wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
@@ -609,6 +609,10 @@ def attack():
     st = w["stats"]
     if run["reload"] > 0 or s["cool"] > 0:
         return
+    by_hand = handling.of(view)
+    if by_hand is not None and by_hand.on and w["role"] != "melee" and not (by_hand.loosed if by_hand.bow else
+                                                                           by_hand.ready()):
+        return
     rate = st["rate"] * mult("rate") * (1.3 if w["effect"] == "frenzy" else 1.0)
     s["cool"] = 1.0 / max(0.2, rate)
     aim, right = aim_vectors()
@@ -625,14 +629,23 @@ def attack():
                 procgen.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=foe["pos"], camera=cam)
                 rumble.play("strike")
         return
+    pulls = by_hand is not None and by_hand.manual
     if st["magazine"] and run["ammo"] <= 0:
-        reload()
+        if not pulls:
+            reload()
         return
     if not (w["effect"] == "endless" and random.random() < 1 / 3):
         run["ammo"] -= 1
     up = np.cross(right, aim)
     start = s["pos"] + (0, EYE + feet.lift - 0.15, 0) + posture.head(view) + right * 0.15 + aim * 0.9
-    speed = max(8.0, st["speed"])
+    speed, drawn = max(8.0, st["speed"]), 1.0
+    if by_hand is not None:
+        by_hand.fired(run["ammo"])
+        if by_hand.sighted is not None:                  # (through its scope: where the cross is)
+            start = by_hand.sighted + aim * 0.4
+        if by_hand.bow:
+            drawn = by_hand.loosed
+            speed *= 0.35 + 0.65 * drawn
     colour = tuple(c / 255 for c in (w["element_colour"] or (255, 225, 150)))
     for k in range(st["pellets"] * (3 if w["effect"] == "split" else 1)):
         cone = math.radians(st["spread"])
@@ -640,19 +653,24 @@ def attack():
         d = aim + right * math.cos(a) * math.tan(rr) + up * math.sin(a) * math.tan(rr)
         d = d / float(np.linalg.norm(d))
         dmg, crit = roll_damage(w)
-        s["bolts"].append({"pos": start.copy(), "vel": d * speed, "life": st["range"] / speed + 0.15, "damage": dmg,
+        s["bolts"].append({"pos": start.copy(), "vel": d * speed, "life": st["range"] / speed + 0.15,
+                           "damage": dmg * (0.3 + 0.7 * drawn),
                            "crit": crit, "colour": colour, "splash": st["splash"],
                            "size": 0.12 if w["role"] == "launcher" else 0.06})
     shot = st["projectile"]
     procgen.play({"arrow": "bow_shot", "bolt": "bow_shot", "plasma": "magic_bolt"}.get(shot, "gunshot")
                  if w["role"] != "launcher" else "fireball", 0.65, random.uniform(0.92, 1.08))
     rumble.play("shot", {"launcher": 1.0, "shotgun": 1.0, "sniper": 1.0}.get(w["role"], 0.6))
-    if st["magazine"] and run["ammo"] <= 0:
+    if st["magazine"] and run["ammo"] <= 0 and not pulls:
         reload()
 
 
 def reload():
-    w = run["weapon"]
+    w, by_hand = run["weapon"], handling.of(view)
+    if by_hand is not None and by_hand.open and run["ammo"] > 0:         # (a button does what a pull would)
+        by_hand.load(True)
+        procgen.play("lever", 0.5, 1.7)
+        return
     if w["stats"]["magazine"] and run["reload"] <= 0 and run["ammo"] < magazine(w):
         run["reload"] = w["stats"]["reload"]
         hands().play("reload")
@@ -689,6 +707,20 @@ def strike(foe, dmg, w, crit=False, chain=True):
         killed(foe)
     else:
         voice(foe, "hurt")
+
+
+def swung():
+    """In a headset a blade hits what it's swung through (andopy_gui.blows)."""
+    b, w = blows.of(view), run["weapon"]
+    if b is None or w["role"] != "melee" or arms.out is not None:
+        return
+    b.hold(hands(), rate=w["stats"]["rate"] * mult("rate") * (1.3 if w["effect"] == "frenzy" else 1.0))
+    for foe, place, power in b.hits([(f, f["pos"], 0.35 * f["scale"], 1.8 * f["scale"]) for f in game["foes"]
+                                     if f["state"] != "dead"]):
+        dmg, crit = roll_damage(w)
+        game["fx"].spawn("sparks", place, 0.4)
+        strike(foe, dmg * power, w, crit)
+        procgen.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=foe["pos"], camera=cam)
 
 
 def killed(foe):
@@ -800,16 +832,22 @@ def wear():
     b = belt.of(view)
     if b is None:
         return
+    by_hand = handling.of(view)
+    if by_hand is not None and arms.out is None:
+        by_hand.hold(hands(), 0 if run["reload"] > 0 or by_hand.bow and game["cool"] > 0 else run["ammo"])
+        by_hand.tell(say)
     for e in b.events:
         if e[0] == "use":
             drink()
         elif e[0] == "load":
             run["ammo"], run["reload"] = magazine(run["weapon"]), 0.0
+            if by_hand is not None:
+                by_hand.load()
             procgen.play("lever", 0.6, 1.5)
     worn = {}
     if run["flasks"] > 0:
         worn["pouch_1"] = belt.Item("flask", f"Flasks: {run['flasks']}", "use")
-    if run["weapon"]["stats"].get("magazine"):
+    if run["weapon"]["stats"].get("magazine") and not (by_hand is not None and by_hand.bow):
         worn["pouch_3"] = belt.Item("clip", "Reload", "load")
     b.wear(**worn)
 
@@ -833,6 +871,7 @@ def step(dt):
     mx += ("d" in keys or "right" in keys) - ("a" in keys or "left" in keys)
     my += ("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)
     wear()
+    swung()
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my))
@@ -862,8 +901,11 @@ def step(dt):
         run["reload"] -= dt
         if run["reload"] <= 0:
             run["ammo"] = magazine(run["weapon"])
+            if handling.of(view) is not None:
+                handling.of(view).load(True)
     fire = fire_btn.held or ctl.down(1) or not ctl.mouse and ("space" in keys or "space" in tapped)
-    if not arms.step(dt, s["pos"] + (0, EYE + feet.lift, 0) + posture.head(view), aim_vectors()[0], fire) and fire:
+    if not arms.step(dt, s["pos"] + (0, EYE + feet.lift, 0) + posture.head(view), aim_vectors()[0], fire) and (
+            fire or handling.of(view) is not None and handling.of(view).loosed):
         attack()
     if "r" in tapped:
         reload()
@@ -950,6 +992,7 @@ def bolts(dt):
 
 
 def foes_step(dt):
+    b = blows.of(view)
     s = game
     flow = flow_to_player()
     for foe in s["foes"]:
@@ -964,6 +1007,9 @@ def foes_step(dt):
                 killed(foe)
                 continue
         foe["slow"] = max(0.0, foe["slow"] - dt)
+        foe["reels"] = max(0.0, foe.get("reels", 0.0) - dt)
+        if foe["reels"] > 0:                             # its blow was parried
+            continue
         to = s["pos"] - foe["pos"]
         dist = float(np.hypot(to[0], to[2]))
         if foe["state"] == "idle" and dist < 12 * posture.quiet(view) and line_of_sight(
@@ -1002,8 +1048,14 @@ def foes_step(dt):
             length = foe["rig"].clip_length("attack")
             if foe["t"] > length * 0.5 and not foe["struck"]:
                 foe["struck"] = True
-                if dist < reach + 0.4:
-                    hurt(foe["dmg"], f"{'The ' if not foe['boss'] else ''}{foe['name']} hits you",
+                what = b.guard(foe["pos"] + (0, 1.2 * foe["scale"], 0)) if b is not None and b.on and \
+                    dist < reach + 0.4 else None
+                if what is not None:
+                    s["fx"].spawn("sparks", b.middle, 0.9 if what == "parry" else 0.5)
+                if what == "parry":
+                    foe["reels"], foe["state"], foe["cool"] = blows.REELS, "chase", 0.6
+                elif dist < reach + 0.4:
+                    hurt(foe["dmg"] * blows.LEFT[what], f"{'The ' if not foe['boss'] else ''}{foe['name']} hits you",
                          foe["pos"] + (0, 1.0 * foe["scale"], 0))
             if foe["t"] >= length:
                 foe["state"], foe["cool"] = "chase", 0.6

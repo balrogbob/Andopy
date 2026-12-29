@@ -942,6 +942,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def right(self):
         return cross(self.ahead, self.up)
 
+    pull = ZERO  # m/s that your own arms add, in water, if the game says (swimming)
     hung = None  # (p, vel, whether you stand): where your own hands or feet have you, if the game says (climbing)
 
     def _hang(self, dt, p, vel, on):
@@ -979,6 +980,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if self.water > 1.1 and not skiff:
             top = 2.4
         want = add(mul(self.right(), x * top), self.ahead, z * top)
+        pull = self.pull if self.water > 0.9 and not self.riding else ZERO
+        deep = dot(pull, self.up)
+        want = add(want, sub(pull, mul(self.up, deep)))
         rise = dot(self.vel, self.up)
         flat = sub(self.vel, mul(self.up, rise))
         grip = (1.8 if skiff else 5.0 if self.riding else 10.0) if off < 0.3 or skiff else 2.5
@@ -999,7 +1003,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         elif self.mount is not None and jump and off < 0.15 and self.on:
             rise = 6.0 if self.gravity < 14 else 7.5
         elif self.water > 1.1:
-            rise += (self.gravity + (self.water - 1.35) * 5.0 - rise * 3.0) * dt
+            light = (self.water - 1.35) * 5.0
+            light = min(light, 0.5) if size(pull) > 0.3 else light  # (you stay down while you mean to)
+            rise += (self.gravity + light - (rise - deep) * 3.0) * dt
         self.jetting = jet
         if off < 0.1 and not jet:
             f["jet"] = min(1.0, f["jet"] + dt / 1.8)

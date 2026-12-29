@@ -1552,6 +1552,513 @@ def test_two_hands():
     play(view, steps(), draw)
 
 
+def at_part(s, place):
+    """Where a place in a weapon's own frame is, in the player's room."""
+    m = s.world.pose(s.world.armed) @ s.works._at
+    return (m @ np.array([place[0], place[1], place[2], 1.0]))[:3]
+
+
+def test_by_hand():
+    """A slide, a handle and a pump that are pulled, a bow that's drawn, and a scope that's looked through."""
+    from andopy_gui import handling
+    view = window()
+    s, head = pretend(view)
+    pads, cam, turn = gamepad.layer(view), scene.Camera(near=0.05, far=80), [0.0, 0.0]
+    look = touch.layer(view).drag((0.0, 0.0, 1.0, 1.0))
+    guns = {k: procgen.Viewmodel(*k.split()) for k in ("fps/gun pistol", "fps/gun rifle", "fps/gun shotgun",
+                                                       "fps/bow longbow", "fps/gun revolver")}
+    now, cube = {"gun": "fps/gun pistol", "shots": 2, "loosed": [], "says": []}, scene.Mesh.cube(1.0)
+
+    def draw(f):
+        pads.playing = True
+        dx, dy = look.take()
+        turn[0] += dx * 0.3
+        turn[1] -= dy * 0.3
+        cam.position, cam.target = np.zeros(3), vr.turned(-turn[0], turn[1]) @ np.array([0.0, 0.0, -1.0])
+        w = handling.of(view)
+        if w is not None:
+            w.hold(guns[now["gun"]], now["shots"])
+            w.tell(now["says"].append)
+            if w.loosed:
+                now["loosed"].append((w.loosed, cam.target.copy()))
+        scene.clear((0, 0, 0.2, 1))
+        r = procgen.renderer()
+        r.begin(cam, f)
+        m = np.eye(4, dtype=np.float32)
+        m[:3, 3] = 0.0, 0.0, -40.0
+        r.draw(cube, m @ np.diag(np.array([1.2, 1.2, 1.2, 1.0], np.float32)), None, (1.0, 0.1, 0.1, 1.0))
+        guns[now["gun"]].update(0.05)
+        guns[now["gun"]].draw(r)
+        r.end()
+
+    def shot(name):
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            eye = picture(head.textures[0].id, *head.sizes[0])[..., :3].astype(np.uint8)
+            Image.fromarray(eye).save(os.path.join(os.environ["ANDOPY_SHOTS"], name + ".png"))
+
+    def wait(n=3):
+        for _ in range(n):
+            yield
+
+    def pull(place, far):
+        """The left hand takes that place of the weapon and goes so far back with it."""
+        at = at_part(s, place)
+        ahead_of(head, 0, *at)
+        yield from wait()
+        head.squeeze[0] = 1.0
+        yield from wait()
+        for k in range(1, 6):
+            ahead_of(head, 0, at[0], at[1], at[2] + far * k / 5)
+            yield
+        yield
+
+    def let_go():
+        head.squeeze[0] = 0.0
+        yield from wait()
+        ahead_of(head, 0, -0.4, -0.6, -0.2)
+        yield from wait(20)
+
+    def steps():
+        w = s.works
+        ahead_of(head, 1, 0.1, -0.15, -0.35)
+        ahead_of(head, 0, -0.4, -0.6, -0.2)
+        yield from wait(30)
+        slide = guns["fps/gun pistol"].model.meta["action"]
+        check("pistol: worked by hand, and ready", w.manual and w.ready() and w.hint == "", (w.on, w.open, w.hint))
+        now["shots"] = 1
+        w.fired(1)
+        check("pistol: ready again by itself", w.ready() and not w.open)
+        now["shots"] = 0
+        w.fired(0)
+        yield from wait(20)
+        check("pistol: empty, its slide's back", w.open and w.back > 0.9 * slide["travel"] and not w.ready(), w.back)
+        check("pistol: and says so", now["says"] and "clip" in now["says"][-1], now["says"])
+        shot("hand_pistol_empty")
+        now["shots"] = 10
+        w.load()
+        yield from wait(10)
+        check("pistol: a clip isn't all", not w.ready() and "slide" in w.hint, w.hint)
+        yield from pull(np.array(slide["at"]) - (0, 0, w.back), 0.05)
+        check("pistol: held", w._held and s.hands[0].at is not None and not s.world.both, (w._held, s.world.both))
+        shot("hand_pistol_pull")
+        yield from let_go()
+        check("pistol: and ready", w.ready() and w.back < 0.005, (w.open, w.back))
+
+        now.update(gun="fps/gun rifle", shots=5)
+        yield from wait(10)
+        bolt = guns["fps/gun rifle"].model.meta["action"]
+        w.fired(0)
+        now["shots"] = 0
+        w.load()
+        now["shots"] = 20
+        yield
+        check("rifle: wants its handle pulled", not w.ready() and "handle" in w.hint, w.hint)
+        yield from pull(bolt["at"], 0.02)
+        yield from let_go()
+        check("rifle: a little isn't enough", not w.ready())
+        yield from pull(bolt["at"], 0.12)
+        check("rifle: no farther back than it goes", abs(w.back - bolt["travel"]) < 1e-6, w.back)
+        shot("hand_rifle_pull")
+        yield from let_go()
+        check("rifle: ready", w.ready())
+
+        now.update(gun="fps/gun shotgun", shots=5)
+        yield from wait(10)
+        fore = s.world._fits[1][:3, 3]
+        at = (s.world.pose(1) @ np.append(fore, 1.0))[:3]
+        ahead_of(head, 0, *at)
+        yield from wait()
+        head.squeeze[0] = 1.0
+        yield from wait(4)
+        check("shotgun: held with both", s.world.both and w.ready())
+        w.fired(4)
+        now["shots"] = 4
+        yield from wait(4)
+        check("shotgun: wants pumping after each", not w.ready() and "Pump" in w.hint, w.hint)
+        for z in (0.03, 0.06, 0.1):
+            ahead_of(head, 0, at[0], at[1], at[2] + z)
+            yield
+        yield
+        check("shotgun: back", w.back > 0.08 and not w.ready(), w.back)
+        shot("hand_pump")
+        for z in (0.06, 0.03, 0.0):
+            ahead_of(head, 0, at[0], at[1], at[2] + z)
+            yield
+        yield
+        check("shotgun: and ready", w.ready() and s.world.both, (w.open, w.back))
+        yield from let_go()
+
+        now.update(gun="fps/gun revolver", shots=0)
+        yield from wait(5)
+        check("revolver: nothing to pull", not w.manual and w.on and w.ready())
+
+        now.update(gun="fps/bow longbow", shots=1)
+        ahead_of(head, 0, 0.0, -0.1, -0.5)
+        ahead_of(head, 1, 0.3, -0.5, -0.2)
+        yield from wait(30)
+        check("bow: in the left hand", s.world.armed == 0 and w.bow and not w.ready(), s.world.armed)
+        nock = (s.world.pose(0) @ s.world._fits[1])[:3, 3]
+        check("bow: its string's behind it", nock[2] > -0.40 and abs(nock[0]) < 0.03, nock)
+        ahead_of(head, 1, *nock)
+        yield from wait()
+        head.squeeze[1] = 1.0
+        yield from wait()
+        check("bow: string in hand", s.world.both)
+        for k in range(1, 11):
+            ahead_of(head, 1, nock[0] + 0.01 * k, nock[1], nock[2] + 0.035 * k)
+            yield
+        yield from wait(4)
+        check("bow: drawn", 0.3 < w.pull < 0.42, w.pull)
+        want = head.grip[0].p - head.grip[1].p
+        want /= np.linalg.norm(want)
+        lies = s.world.pose(0)[:3, :3] @ np.array([0.0, 0.0, -1.0])
+        check("bow: it points from hand to hand", near(lies, want, 0.08), (lies, want))
+        shot("hand_bow")
+        check("bow: not yet", not now["loosed"])
+        head.squeeze[1] = 0.0
+        yield from wait(4)
+        check("bow: loosed, once", len(now["loosed"]) == 1 and 0.7 < now["loosed"][0][0] <= 1.0, now["loosed"])
+        check("bow: where it pointed", near(now["loosed"][0][1], want, 0.08), (now["loosed"], want))
+        check("bow: and the string's home", w.pull == 0.0 and not s.world.both)
+
+        now.update(gun="fps/gun rifle", shots=5)
+        ahead_of(head, 0, -0.4, -0.6, -0.2)
+        ahead_of(head, 1, 0.1, -0.3, -0.35)
+        yield from wait(20)
+        check("scope: nothing in it from there", not w._seen and w.sighted is None and w._scope is not None)
+        eye = guns["fps/gun rifle"].model.meta["scope"]["eye"]
+        off = at_part(s, eye) - head.grip[1].p
+        left = s.eyes[0].pose.p
+        ahead_of(head, 1, *(left + (0.0, 0.0, -0.10) - off))
+        yield from wait(20)
+        check("scope: looked through", w._seen and w.sighted is not None)
+        inside = picture(w._target.texture.id, handling.SIZE, handling.SIZE)
+        red = (inside[..., 0] > 100) & (inside[..., 2] < 90)
+        rows, cols = np.nonzero(red)
+        wide = cols.max() - cols.min() if len(cols) else 0
+        # 1.2 m at 40 m through a lens 9 degrees wide
+        fits = handling.SIZE * 1.2 / (2 * 40.0 * math.tan(math.radians(4.5)))
+        check("scope: as much nearer as it should be", abs(wide - fits) < 0.12 * fits, (wide, fits))
+        check("scope: and it's in the middle", abs(cols.mean() - handling.SIZE / 2) < 25 and
+              abs(rows.mean() - handling.SIZE / 2) < 40, (cols.mean(), rows.mean()))
+        shot("hand_scope")
+        vr.settings()["handling"] = False
+        yield from wait()
+        check("one who'd rather not", handling.of(view) is None and not w.on)
+        check("still has a scope", w._seen)
+        vr.settings()["handling"] = True
+        yield
+
+    play(view, steps(), draw)
+
+
+def test_by_hand_in_a_made_game():
+    """The Game Maker's first person: a shotgun's pumped, a clip and a pull load a rifle, and an arrow flies as far as
+    it was drawn."""
+    from andopy_gui.maker import loot, project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import gear
+    d = proj.default_data("first_person", "By hand")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-hand-")), view, imgui.Renderer(view),
+                        editor=True)
+    shots = []
+
+    def draw(f):
+        n = len(game.bolts)
+        game.frame(f)
+        if len(game.bolts) > n:
+            shots.append(float(np.linalg.norm(game.bolts[-1]["vel"])))
+
+    def wait(seconds):
+        t = s.time
+        while s.time - t < seconds:
+            yield
+
+    def trigger():
+        head.trigger[1] = 1.0
+        yield from wait(0.12)
+        head.trigger[1] = 0.0
+        yield from wait(1.3)
+
+    def steps():
+        ahead_of(head, 1, 0.1, -0.15, -0.35)
+        ahead_of(head, 0, -0.4, -0.6, -0.2)
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        p, mode = game.player, game.mode
+        shotgun, rifle = (gear.roll(r, "modern", 1, "common", seed=3) for r in ("shotgun", "rifle"))
+        bow = gear.roll("rifle", "tribal", 1, "common", seed=3)
+        for gun in (rifle, bow, shotgun):
+            loot.take(game, gun)
+        loot.equip(game, shotgun)
+        yield from wait(1.0)
+        full = shotgun["stats"]["magazine"]
+        w = s.works
+        check("made by hand: a shotgun", mode.handled is w and w.manual and w.each and p.ammo == full, (p.ammo, w.on))
+        yield from trigger()
+        check("made by hand: a shot", p.ammo == full - 1 and w.open, (p.ammo, w.open))
+        yield from trigger()
+        check("made by hand: not another", p.ammo == full - 1 and p.reload_t <= 0, p.ammo)
+        loot.reload(game)
+        check("made by hand: a button does it too", not w.open)
+        yield from trigger()
+        check("made by hand: and then it shoots", p.ammo == full - 2, p.ammo)
+
+        loot.equip(game, rifle)
+        p.ammo = 1
+        yield from wait(1.0)
+        yield from trigger()
+        check("made by hand: the last of it", p.ammo == 0 and p.reload_t <= 0 and w.open, (p.ammo, p.reload_t))
+        ahead_of(head, 0, *mode.belt.place("pouch_2")[:3, 3])
+        yield from wait(0.1)
+        head.squeeze[0] = 1.0
+        yield from wait(0.5)
+        ahead_of(head, 0, 0.1, -0.18, -0.41)
+        yield from wait(0.2)
+        check("made by hand: a clip's in", p.ammo == rifle["stats"]["magazine"] and w.open, (p.ammo, w.open))
+        head.squeeze[0] = 0.0
+        yield from wait(0.1)
+        at = at_part(s, w._meta["action"]["at"])
+        ahead_of(head, 0, *at)
+        yield from wait(0.1)
+        head.squeeze[0] = 1.0
+        yield from wait(0.1)
+        ahead_of(head, 0, at[0], at[1], at[2] + 0.09)
+        yield from wait(0.1)
+        head.squeeze[0] = 0.0
+        yield from wait(0.1)
+        check("made by hand: and pulled", not w.open and w.ready(), (w.open, w.back))
+
+        loot.equip(game, bow)
+        ahead_of(head, 0, 0.0, -0.1, -0.5)
+        ahead_of(head, 1, 0.3, -0.5, -0.2)
+        yield from wait(1.0)
+        fast = []
+        for far in (0.16, 0.44):
+            for _ in range(600):
+                if w.shots > 0:
+                    break
+                yield
+            n = len(shots)
+            yield from trigger()
+            check("made by hand: a trigger's nothing to a bow", len(shots) == n)
+            nock = (s.world.pose(0) @ s.world._fits[1])[:3, 3]
+            ahead_of(head, 1, *nock)
+            yield from wait(0.1)
+            head.squeeze[1] = 1.0
+            yield from wait(0.1)
+            for k in range(1, 9):
+                ahead_of(head, 1, nock[0], nock[1], nock[2] + far * k / 8)
+                yield
+            yield from wait(0.1)
+            head.squeeze[1] = 0.0
+            yield from wait(0.15)
+            check("made by hand: an arrow", len(shots) == n + 1, (shots, w.pull))
+            fast.append(shots[-1])
+            ahead_of(head, 1, 0.3, -0.5, -0.2)
+            yield from wait(0.1)
+        check("made by hand: drawn farther, faster", fast[1] > 1.4 * fast[0], fast)
+        check("made by hand: nothing went wrong", not game.scripts.errors, game.scripts.errors)
+
+    try:
+        play(view, steps(), draw)
+    finally:
+        vr.stop(view)
+
+
+def test_blows():
+    """A sword hits what it's swung through, harder the faster, comes after the hand, and stops what's coming when it's
+    held across."""
+    from andopy_gui import blows
+    view = window()
+    s, head = pretend(view)
+    pads, cam, turn = gamepad.layer(view), scene.Camera(near=0.05, far=80), [0.0, 0.0]
+    look = touch.layer(view).drag((0.0, 0.0, 1.0, 1.0))
+    arms = {k: procgen.Viewmodel("fps/melee", k) for k in ("sword", "warhammer")}
+    now = {"arm": "sword", "hits": [], "foes": [("near", (0.0, -1.5, -1.0), 0.3, 1.8), ("far", (0.0, -1.5, -4.0), 0.3,
+                                                                                         1.8)]}
+
+    def draw(f):
+        pads.playing = True
+        dx, dy = look.take()
+        turn[0] += dx * 0.3
+        turn[1] -= dy * 0.3
+        cam.position, cam.target = np.zeros(3), vr.turned(-turn[0], turn[1]) @ np.array([0.0, 0.0, -1.0])
+        b = blows.of(view)
+        if b is not None:
+            b.hold(arms[now["arm"]], rate=1.5)
+            now["hits"] += b.hits(now["foes"])
+        scene.clear((0, 0, 0.2, 1))
+        r = procgen.renderer()
+        r.begin(cam, f)
+        arms[now["arm"]].draw(r)
+        r.end()
+
+    def level(turned=0.0):
+        """How a hand's held whose sword points ahead and level, then turned to a side: degrees."""
+        return vr.turned(turned, -70.0)
+
+    def swing(frames, first=-60.0, last=60.0):
+        lags = []
+        for k in range(frames + 1):
+            head.grip[1] = head.aim[1] = vr.Pose((0.0, -0.3, -0.35), level(first + (last - first) * k / frames))
+            yield
+            lags.append(math.degrees(math.acos(min(1.0, (np.trace(s.world.pose(1)[:3, :3].T @ head.aim[1].R) - 1)
+                                                   / 2))))
+        now["lag"] = max(lags)
+
+    def rest(n=40):
+        for _ in range(n):
+            yield
+
+    def steps():
+        b = s.blows
+        head.grip[1] = head.aim[1] = vr.Pose((0.0, -0.3, -0.35), level(-60.0))
+        yield from rest()
+        check("a blade's in the hand", b.on and b.fast < 0.1 and b.ends is not None, (b.on, b.fast))
+        tip = s.world.pose(1)[:3, :3] @ b.ends[1]
+        check("as long as it looks", 0.7 < np.linalg.norm(tip) < 1.0, tip)
+        yield from swing(150)
+        check("slowly through somebody's no blow", now["hits"] == [], now["hits"])
+        yield from rest()
+        yield from swing(16, 60.0, -60.0)
+        yield from rest()
+        check("a swing's one blow, on who's near", [h[0] for h in now["hits"]] == ["near"], now["hits"])
+        soft, lag = now["hits"][-1][2], now["lag"]
+        check("where they are", near(now["hits"][-1][1][[0, 2]], (0.0, -1.0), 0.5), now["hits"][-1][1])
+        yield from swing(7)
+        yield from rest()
+        check("a faster one's harder", len(now["hits"]) == 2 and now["hits"][-1][2] > 1.3 * soft, now["hits"])
+        yield from swing(16, 60.0, -60.0)
+        yield from rest(5)
+        yield from swing(16)
+        yield from rest()
+        check("one at once after another isn't as much", len(now["hits"]) == 4 and
+              now["hits"][3][2] < 0.8 * now["hits"][2][2], [h[2] for h in now["hits"]])
+        now["arm"] = "warhammer"
+        yield from rest()
+        yield from swing(16, 60.0, -60.0)
+        check("a hammer comes slower after the hand", now["lag"] > 1.5 * lag > 0, (now["lag"], lag))
+
+        now["arm"], now["hits"] = "sword", []
+        head.grip[1] = head.aim[1] = vr.Pose((0.35, -0.6, -0.1), vr.turned(0.0, -150.0))
+        yield from rest()
+        foe = (0.0, 0.0, -1.5)
+        check("lowered, it stops nothing", b.guard(foe) is None)
+        head.grip[1] = head.aim[1] = vr.Pose((0.35, -0.3, -0.4), level(75.0))
+        yield from rest(5)
+        check("raised just then, it parries", b.guard(foe) == "parry", (b.raised, b.fast))
+        yield from rest(90)
+        check("held there, it blocks", b.guard(foe) == "block", (b.raised, b.fast))
+        check("but not what's behind", b.guard((0.0, 0.0, 1.5)) is None)
+        head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.3, -0.4), level(0.0))
+        yield from rest(90)
+        check("nor does one that points at them", b.guard(foe) is None)
+        vr.settings()["blows"] = False
+        yield from rest(3)
+        check("one who'd rather not", blows.of(view) is None and not b.on and s.world.heavy is None)
+        vr.settings()["blows"] = True
+        yield
+
+    play(view, steps(), draw)
+
+
+def test_blows_in_a_made_game():
+    """The Game Maker's first person: a sword's swing hurts a foe, and theirs is blocked, parried or felt."""
+    from andopy_gui.maker import loot, project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import gear
+    d = proj.default_data("first_person", "Blows")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-blows-")), view, imgui.Renderer(view),
+                        editor=True)
+
+    def hand(turned, tipped=-70.0, x=0.0, y=-0.3, z=-0.35):
+        head.grip[1] = head.aim[1] = vr.Pose((x, y, z), vr.turned(turned, tipped))
+
+    def wait(seconds):
+        t = s.time
+        while s.time - t < seconds:
+            yield
+
+    def steps():
+        hand(-60.0)
+        head.grip[0] = head.aim[0] = vr.Pose((-0.4, -0.6, -0.2), np.eye(3))
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        p, mode, b = game.player, game.mode, s.blows
+        loot.take(game, gear.roll("melee", "fantasy", 1, "common", seed=3))
+        yield from wait(1.0)
+        check("made blows: a sword in the hand", mode.blade is b and b.on, mode.blade)
+        way = s.world.origin[:3, :3] @ np.array([0.0, 0.0, -1.0])
+        way[1] = 0.0
+        foe = game.spawn("enemy", p.pos + (way * 1.0).astype(np.float32), health=500, damage=10, range=1.8, rate=9.0,
+                         speed=0.0, aggro=0.1)
+        yield
+        foe.cool = 99.0
+        yield from wait(0.5)
+        health = foe.health
+        check("made blows: nobody's hurt by standing there", health == foe.max_health, health)
+        t = s.time
+        while s.time - t < 0.3:                          # (however long a frame takes)
+            hand(-60.0 + 400.0 * (s.time - t))
+            yield
+        yield from wait(0.4)
+        check("made blows: a swing hurts", foe.health < health and foe.awake, (foe.health, health))
+        after = foe.health
+        yield from wait(1.0)
+        check("made blows: once", foe.health == after)
+
+        def theirs():
+            """They strike. What the player has left of what they had."""
+            foe.pos[:] = p.pos + way * 1.0
+            before = p.health
+            foe.strike(p)
+            now = p.health == before
+            yield from wait(0.7)
+            check("made blows: theirs takes a moment", now)
+            felt.append(before - p.health)
+
+        felt = []
+        hand(0.0, -150.0, 0.35, -0.6, -0.1)
+        yield from wait(0.5)
+        yield from theirs()
+        hand(75.0, -70.0, 0.35, -0.3, -0.4)
+        yield from wait(1.5)
+        yield from theirs()
+        check("made blows: felt, then a fifth of it", felt[0] > 5 and abs(felt[1] - felt[0] * 0.2) < 0.02 * felt[0],
+              felt)
+        check("made blows: it isn't put off", foe.reels == 0)
+        hand(0.0, -150.0, 0.35, -0.6, -0.1)
+        yield from wait(0.5)
+        foe.pos[:] = p.pos + way * 1.0
+        before = p.health
+        foe.strike(p)
+        while foe.blow is not None and foe.blow[0] > 0.2:
+            yield
+        hand(75.0, -70.0, 0.35, -0.3, -0.4)
+        yield from wait(0.4)
+        check("made blows: parried", p.health == before and foe.reels > 0.0, (before - p.health, foe.reels))
+        check("made blows: nothing went wrong", not game.scripts.errors, game.scripts.errors)
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        vr.stop(view)
+
+
 def test_wrist():
     """The display on an arm: lit for a glance; its menu, touched open and worked by the other hand; and on a screen."""
     from andopy_gui import wrist, wristmenu
@@ -2106,8 +2613,10 @@ def test_the_hubs_weapons():
         yield
         yield from grab(1, "pouch_4")
         n, was_ = bombs["shots"], foe.health             # (it's right before the hand: it may go off at once)
-        for i in range(8):
-            head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.2 + 0.05 * i, -0.3 - 0.09 * i), np.eye(3))
+        far, then = 0.0, s.time
+        for i in range(8):                               # (at 3 m/s, however long a frame takes)
+            far, then = far + 3.0 * min(0.1, s.time - then), s.time
+            head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.2 + 0.5 * far, -0.3 - 0.85 * far), np.eye(3))
             if i == 6:
                 head.squeeze[1] = 0.0
             yield
@@ -2945,6 +3454,135 @@ def test_backrooms_pools():
     play(view, steps(), game.frame)
     check("all of it was tried there", bool(done))
     check("nothing went wrong in it there", not game.scripts.errors, game.scripts.errors)
+
+
+def test_strokes():
+    """Arms that pull through water: ahead for a stroke, next to nothing for its way back or out of the water."""
+    from andopy_gui import afoot
+
+    class Hand:
+        here, busy, held = True, False, {"grip"}
+
+        def __init__(self, speed, high=-0.3):
+            self.speed, self.grip = np.array(speed, float), vr.Pose((0.2, high, -0.4))
+
+    def after(speed, high=-0.3, seconds=0.5):
+        a, n = afoot.Strokes(), int(seconds * 72)
+        for _ in range(n):
+            v = a.step(1 / 72, [Hand(speed, high)], np.eye(3), (0, 0, -1), lambda q: q[1] < 0)
+        return a, v
+
+    a, v = after((0, 0, 1.2))
+    check("strokes: a pull takes you ahead", v[2] < -0.8 and abs(v[0]) < 1e-9, v)
+    back, w = after((0, 0, -1.2))
+    check("strokes: its way back hardly undoes it", 0 < w[2] < 0.15 * -v[2], (v, w))
+    check("strokes: none in the air", not after((0, 0, 1.2), 0.2)[1].any())
+    check("strokes: a hand that's still does nothing", not after((0, 0, 0.3))[1].any())
+    check("strokes: a pull down takes you up", after((0, 1.2, 0))[1][1] < -0.8 < 0.8 < after((0, -1.2, 0))[1][1])
+    for _ in range(72 * 4):
+        v = a.step(1 / 72, [], np.eye(3), (0, 0, -1), lambda q: True)
+    check("strokes: water slows you", -0.05 < v[2] < 0, v)
+
+
+def test_weightless_in_a_made_game():
+    """The Game Maker's level where nothing weighs anything: drifting, pulled along by a hand, let go of, a kick off;
+    and the same on a screen, with the stick."""
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    d = proj.default_data("first_person", "Adrift")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    d["levels"][0]["environment"]["gravity"] = "none"
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-adrift-")), view, imgui.Renderer(view),
+                        editor=True)
+    done = []
+
+    def steps():
+        ahead_of(head, 1, 0.2, -0.5, -0.2)
+        ahead_of(head, 0, -0.2, -0.5, -0.2)
+        for _ in range(1500):
+            if game.state == "play" and game.things.world is not None and game.things.world.hands is not None:
+                break
+            yield
+        p, w = game.player, game.things.world
+        floor = float(p.pos[1])
+        for _ in range(30):
+            yield
+        c = game.mode.climber
+        check("adrift: up off the floor by itself", c.adrift and c.off and p.pos[1] > floor + 0.03, (p.pos, floor))
+        loose = [t.body for t in game.things.loose]
+        was = np.array([b.p for b in loose])
+        for _ in range(20):
+            yield
+        moved = np.linalg.norm(np.array([b.p for b in loose]) - was, axis=1)
+        check("adrift: what's loose drifts too", len(loose) > 5 and np.median(moved) > 0.01, moved)
+
+        c.v[:], best = 0.0, None                         # something that can be held, near where one can be
+        for x in np.arange(p.pos[0] - 4, p.pos[0] + 4, 0.4):
+            for z in np.arange(p.pos[2] - 4, p.pos[2] + 4, 0.4):
+                feet = np.array((x, floor + 0.3, z))
+                if best is not None or game.level.grid.node_at(x, floor, z) is None or not c._room(feet):
+                    continue
+                for a in np.arange(0, 6.28, 0.785):
+                    q = feet + (0, 1.1, 0) + np.array((math.sin(a), 0.0, math.cos(a))) * 0.5
+                    got = w.hold(q, 0.08)
+                    if best is None and got is not None and got[4] > 60 and got[0].kind != physics.FREE and \
+                            c._clear(feet + (0, 1.6, 0), q, 0.12):
+                        best = feet, q
+        check("adrift: there's something to hold", best is not None)
+        feet, q = best
+        c.p, c.v[:] = feet.copy(), 0.0
+
+        def to(q):
+            rel = np.linalg.inv(s.world.origin[:3, :3]) @ (np.asarray(q) - c.p - (0, 1.6, 0))
+            ahead_of(head, 1, *rel)
+        for _ in range(3):
+            c.v[:] = 0.0
+            to(q)
+            yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        check("adrift: a hand has hold of it", c.held, (feet, q))
+        a, was = head.grip[1].p.copy(), c.p.copy()
+        for k in range(12):                              # down with the hand: up with the rest
+            ahead_of(head, 1, *(a - (0, 0.05 * (k + 1), 0)))
+            yield
+        check("adrift: pulled along by it", 0.3 < c.p[1] - was[1] < 0.7, c.p - was)
+        head.squeeze[1] = 0.0
+        yield
+        yield
+        v = c.v.copy()
+        check("adrift: and on, once it's let go of", not c.held and v[1] > 0.1, v)
+        for _ in range(300):
+            yield
+            if c.v[1] < 0.1:
+                break
+        check("adrift: a ceiling stops that", c.v[1] < 0.02 and c.p[1] < game.level.bounds[1][1], (c.v, c.p))
+        head.buttons[1] = {"first"}
+        yield
+        yield
+        head.buttons[1] = set()
+        yield
+        look = -s.world.origin[:3, 2]
+        check("adrift: a kick off it, the way you look", c.v @ look > 1.0, (c.v, look))
+        vr.stop(view)
+        for _ in range(4):
+            yield
+        check("adrift: on a screen as well", game.things.world is not None and game.things.world.hands is None and
+              game.mode.climber is not None and game.mode.climber.off)
+        c = game.mode.climber
+        c.v[:] = 0.0
+        for _ in range(10):
+            c.step(0.1, c.p, (0, 0, 1), (0, 1.0, 0), False)
+        check("adrift: jets push you", c.v[1] > 0.4 or c.landed or c.p[1] > floor + 0.5, (c.v, c.p))
+        done.append(True)
+
+    play(view, steps(), game.frame)
+    check("adrift: all of it was tried", done)
+    check("adrift: nothing went wrong in it", not game.scripts.errors, game.scripts.errors)
 
 
 def test_climbing_rules():

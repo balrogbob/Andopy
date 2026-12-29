@@ -1024,6 +1024,14 @@ class Editor:
                                    ["Auto (when cold or wet)", "Always", "Never"])
         _, env["hazards"] = _combo("Cold and heat", env.get("hazards", "auto"), CLIMATE,
                                    ["Auto (below 4 C, above 42 C)", "Always", "Never"])
+        if self.project.mode == "first_person":
+            changed, none = imgui.checkbox("Nothing weighs anything", env.get("gravity") == "none")
+            if changed:
+                env["gravity"] = "none" if none else "normal"
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("You drift, and so does what's loose. In a headset your hands pull you along by "
+                                  "whatever they hold;\non a screen you go the way you look, and JUMP kicks off "
+                                  "from what's near.")
         imgui.separator_text("Work")
         res = spec.setdefault("resources", {"rocks": 0, "herbs": 0, "level": 1})
         _, res["rocks"] = imgui.slider_int("Rocks to mine", int(res.get("rocks", 0)), 0, 40)
