@@ -26,8 +26,8 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import belt, carried, controls, ears, gl, imgui, pieces, presence, procgen, scene, touch, vr
-from andopy_gui import wayback, wrist, wristmenu
+from andopy_gui import belt, carried, controls, ears, friends, gl, imgui, pieces, presence, procgen, scene, touch
+from andopy_gui import vr, wayback, wrist, wristmenu
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, shown, tv, upright, \
     workshop, worlds
 from andopy_gui.maker import hifi_view
@@ -83,7 +83,7 @@ class Hub:
         self.shop = workshop.Workshop(pieces.Shelf(os.path.join(self.shelf.folder, "pieces")), self.sound, self.me)
         self.crafting = False                            # whether you're in the workshop
         self.me.shelf = self.shop.shelf
-        self.meet = meet.Meet(self.shelf, self.shop.shelf, self.sound)       # friends, and the window for that
+        self.meet = meet.Meet(self.shelf, self.shop.shelf, self.sound, self.cam)     # friends, and their window
         self.friends = False                             # whether that's what the menu shows
         os.environ[pieces.FOLDER] = self.shop.shelf.where        # (for the worlds: what's in the bag is made of it)
         self.tools = vr.Panel(None, None, 0.52, near=True)       # what's on the workshop's tools
@@ -277,6 +277,8 @@ class Hub:
         if not self.menu_open:
             for i, (words, age) in enumerate(reversed(self.meet.notes)):
                 self._words(f, words, 0.64 - 0.07 * i, 0.95, min(0.9, (6.0 - age) * 1.5))
+        if self.meet.voices.mic:
+            friends.microphone(self.meet.voices.talks())
         self._on_arm()
         if self.shut > 0 and self.stage is None:
             imgui.get_foreground_draw_list().add_rect_filled((0, 0), (f.width, f.height),

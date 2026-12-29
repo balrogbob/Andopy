@@ -241,6 +241,8 @@ def show(dt, playing, view=None):
         w[1] += dt
     k.said = [w for w in k.said if w[1] < STAYS]
     _lines(k)
+    if k.its.get("mic"):
+        microphone()
     if showing:
         _window(k)
     elif _known and not playing:
@@ -250,6 +252,16 @@ def show(dt, playing, view=None):
             if imgui.button("Friends (F4)", (-1, em * 2.2)):
                 showing = True
             imgui.end()
+
+
+def microphone(talks=False):
+    """The mark that you're to be heard: it's always to be seen while you are."""
+    from andopy_gui import imgui
+    w, _ = imgui.shown()
+    em, dl = imgui.get_font_size(), imgui.get_foreground_draw_list()
+    x, y = w * 0.5, em * 1.6
+    dl.add_circle_filled((x - em * 2.6, y), em * (0.42 if talks else 0.3), imgui.color_u32(0.95, 0.2, 0.2, 0.95))
+    dl.add_text((x - em * 1.9, y - em * 0.5), imgui.color_u32(1.0, 1.0, 1.0, 0.8), "Mic on")
 
 
 def _lines(k):
@@ -275,7 +287,7 @@ def _window(k):
         imgui.text_disabled("here, too" if name in k.here else where)
     mic = k.its.get("mic")
     if mic is not None:
-        changed, on = imgui.checkbox("They hear you: your microphone is on", bool(mic))
+        changed, on = imgui.checkbox("My microphone is on: they hear me", bool(mic))
         if changed:
             k.send("mic", on)
             k.its["mic"] = on

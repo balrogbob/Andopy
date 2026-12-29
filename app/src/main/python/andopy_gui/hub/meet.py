@@ -30,7 +30,7 @@ from procibattle import pngio
 from procibattle.hifi.geo import place as put
 
 from andopy_gui import friends, net, pieces, presence, programs, scene, vr
-from andopy_gui.hub import avatar, house, lent, playhall, shown
+from andopy_gui.hub import avatar, house, lent, playhall, shown, voice
 from andopy_gui.hub import place as P
 
 GAME = "andopy-hub/1"
@@ -201,7 +201,7 @@ NONSENSE = (KeyError, TypeError, ValueError, IndexError, AttributeError, Overflo
 class Meet(net.Lobby):
     """See the module's doc."""
 
-    def __init__(self, shelf, made, sound=lambda *a: None):
+    def __init__(self, shelf, made, sound=lambda *a: None, cam=None):
         super().__init__(GAME, "Friends in the hub", SEATS)
         self.shelf, self.made, self.sound = shelf, made, sound       # the hub's worlds.Shelf, and its pieces.Shelf
         self.friends, self.doors, self.changed = {}, None, False     # changed: the portals have (the hub clears it)
@@ -221,7 +221,7 @@ class Meet(net.Lobby):
         self._asked, self._coming, self._read, self._ask_t = None, None, False, -9.0
         self.world, self.link = "", None                 # the mark of the one you're in, and the friends.Pipe to it
         self.play, self._game, self._said_in = None, None, ""     # the host's room, for the game; what was said of it
-        self.screens = shown.Screens()
+        self.screens, self.voices = shown.Screens(), voice.Voices(cam or scene.Camera())
         self.asks, self.sharer = [], None                # who'd like the big screen, and who has it
         self.wish, self._list = None, None               # the window you'd like to show there, and those there are
 
@@ -278,6 +278,10 @@ class Meet(net.Lobby):
                 then(got)
         for q in self.friends.values():
             q.step(dt)
+        self.voices.step(self._mouth)
+        if self.voices.why:
+            self.note(self.voices.why)
+            self.voices.why = ""
         self._games()
         if self.room.state != "open":
             return
@@ -303,6 +307,12 @@ class Meet(net.Lobby):
                 self.room.send(msg, to=to)
                 self._have -= len(msg[-1]) + 60
 
+    def _mouth(self, who):
+        """Where somebody talks from, if they're in the same room; or None."""
+        q = self.friends.get(who)
+        same = q is not None and self._last is not None and not self.world and q.where == self._last[1]
+        return tuple(float(v) for v in q.head) if same else None
+
     def _begin(self):
         """A room's just been gone into, or left."""
         self._room = self.room
@@ -313,6 +323,7 @@ class Meet(net.Lobby):
         self._out.clear()
         self._told.clear()
         self.screens.enter(self.room)
+        self.voices.enter(self.room)
         self.asks, self.sharer, self.wish, self._list = [], None, None, None
         self.lends, self.offer, self.enter, self._asked, self._coming = False, None, None, None, None
         self.play, self._game, self._said_in = None, None, ""
@@ -323,7 +334,10 @@ class Meet(net.Lobby):
     def _event(self, what, who, msg):
         people = self.room.people
         if what == "msg" and isinstance(msg, bytes):
-            self.screens.heard(who, msg)
+            if not voice.is_voice(msg):
+                self.screens.heard(who, msg)
+            elif who in self.friends:
+                self.voices.heard(who, msg)
         elif what == "msg":
             try:
                 self._heard(who, msg)
@@ -343,6 +357,7 @@ class Meet(net.Lobby):
             self.asks = [a for a in self.asks if a != who]
             if who == self.sharer and self.room.hosting:
                 self.clear()
+            self.voices.left(who)
             q = self.friends.pop(who, None)
             if q is not None:
                 q.who.close()
@@ -460,10 +475,12 @@ class Meet(net.Lobby):
             return
         same = [q.name for q in self.friends.values() if q.world and q.world == self.world] if on else []
         me = self.room.people.get(self.room.me) if on else None
-        d = {"host": on and self.room.hosting, "name": self.host, "me": me.name if me is not None else "",
+        d = {"host": on and self.room.hosting, "mic": self.voices.mic if on else None,
+             "name": self.host, "me": me.name if me is not None else "",
              "here": same, "room": None,
              "relay": self.room.relay if on else "",
-             "all": [[q.name, WHERE.get(q.where, q.where)] for q in self.friends.values()] if on else []}
+             "all": [[q.name, WHERE.get(q.where, q.where) + (", talking" if self.voices.talks(q.id) else "")]
+                     for q in self.friends.values()] if on else []}
         if on and self.play is not None and self.play[0] == self.world and 0 in self.friends and \
                 self.friends[0].world == self.world:
             _, port, code, id = self.play
@@ -474,6 +491,8 @@ class Meet(net.Lobby):
         for what in link.heard():
             if what[0] == "say" and len(what) > 1:
                 self.say(str(what[1]))
+            elif what[0] == "mic" and len(what) > 1:
+                self.voices.listen(what[1] is True)
 
     # ------------------------------------------------------------------ worlds that are lent
     lending = property(lambda self: vr.settings().get("lends") is True,
@@ -822,7 +841,8 @@ class Meet(net.Lobby):
             m = back @ put(q.head + (0, 0.27, 0), turn) @ np.diag([k, k, 1.0, 1.0])
             if not hasattr(self, "_quads"):
                 self._quads = P.quad(0.72, 0.12), P.quad(1.44, 0.12, 0.13)
-            glow.draw("sign", self._quads[0], m, self._board(q.name, 480, _colour(q.id)), clear=True)
+            glow.draw("sign", self._quads[0], m, self._board(
+                q.name, 480, (255, 255, 255) if self.voices.talks(q.id) else _colour(q.id)), clear=True)
             if q.age < SPOKEN:
                 glow.draw("sign", self._quads[1], m, self._board(q.words, 960, (240, 244, 250)), clear=True)
 
@@ -846,7 +866,12 @@ class Meet(net.Lobby):
             im.text(f"{p.name}{' (you)' if p.id == room.me else ''}")
             im.same_line()
             im.text_disabled("connection dropped" if p.away else "" if q is None else
-                             f"{WHERE.get(q.where, q.where)}   {p.ping} ms")
+                             f"{WHERE.get(q.where, q.where)}   {p.ping} ms{'   talking' * self.voices.talks(p.id)}")
+            if q is not None:
+                im.same_line()
+                quiet = self.voices.muted(p.id)
+                if im.small_button(f"{'Hear them' if quiet else 'Mute'}##{p.id}"):
+                    self.voices.mute(p.id, not quiet)
             if room.hosting and p.id:
                 im.same_line()
                 if im.small_button(f"Send away##{p.id}"):
@@ -858,6 +883,12 @@ class Meet(net.Lobby):
                 self.lend(on)
         self._big(im)
         im.separator_text("Say")
+        changed, on = im.checkbox("My microphone is on: they hear me", self.voices.mic)
+        if changed:
+            self.voices.listen(on)
+        if self.voices.mic:
+            im.same_line()
+            im.text_disabled("(they do now)" if self.voices.talks() else "(quiet)")
         enter, self.line = im.input_text("##say", self.line[:80], im.InputTextFlags_.enter_returns_true)
         im.same_line()
         if (im.button("Say it") or enter) and self.line.strip():
@@ -961,6 +992,7 @@ class Meet(net.Lobby):
                 self.give(q.id, some[self.piece])
 
     def close(self):
+        self.voices.close()
         self.leave()
         self._begin()
         self.screens.close()

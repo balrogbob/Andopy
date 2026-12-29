@@ -1599,6 +1599,100 @@ def test_through_a_portal_together():
     shutil.rmtree(theirs, ignore_errors=True)
 
 
+class Mouth:
+    """A microphone with somebody at it: a note while they talk, and otherwise a quiet room."""
+
+    def __init__(self):
+        self.talks, self.closed, self.t = False, False, time.monotonic()
+        self.n = 0
+
+    def read(self):
+        k = int((time.monotonic() - self.t) * 16000) - self.n
+        t = np.arange(self.n, self.n + k) / 16000
+        self.n += k
+        a = 0.3 * np.sin(t * 440 * 2 * np.pi) if self.talks else np.random.default_rng(self.n).normal(0, 0.001, k)
+        return a.astype(np.float32).tobytes()
+
+    def close(self):
+        self.closed = True
+
+
+def test_voices():
+    """Friends talk: only once they've said so, only while there's something to hear, and from where they are."""
+    from andopy_gui import net
+    from andopy_gui.hub import meet, voice
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"talk": TALK}, vr_=False)
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    m, o, mouth = h.meet, _another(theirs), Mouth()
+    o.voices._make = lambda: mouth
+    m.open(net.host(meet.GAME, "Wren", meet.SEATS))
+    v.until(lambda: m.on, 10, "the room's open")
+    port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
+    o.voices.listen(True)
+    check("nobody listens before there's a room", not o.voices.mic)
+    o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
+    n = [0]
+
+    def step(f):
+        n[0] += 1
+        o.step(min(f.dt, 0.05), ["at", "hall", [0, 0, 1000], [[0, 1650, 0, 0, 0, 0, 1000], None, None], False])
+    v.until(lambda: m.there("hall"), 60, "somebody's here", step)
+    check("nor till you say so", not o.voices.mic and not m.voices.mic)
+    mouth.t, mouth.n = time.monotonic(), 0
+    o.voices.listen(True)
+    end = time.monotonic() + 1.5
+    v.until(lambda: time.monotonic() > end, 10, step=step)
+    check("a quiet room isn't sent", o.voices.mic and o.voices.sent == 0, o.voices.sent)
+    mouth.talks = True
+    v.until(lambda: m.voices.talks(1), 10, "they're heard", step)
+    end, had = time.monotonic() + 2.0, o.voices.sent
+    v.until(lambda: time.monotonic() > end, 10, step=step)
+    much = (o.voices.sent - had) / 2.0
+    q = m.voices.people[1]
+    check("at 8 KB a second", 6000 < much < 11000, much)
+    check("from where they are", q.at is not None and math.dist(q.at, m.friends[1].head) < 0.2 and
+          q.speaker is not None and q.speaker.voice._spot is not None, q.at)
+    h.menu_open = h.friends = True
+    end = n[0] + 10
+    v.until(lambda: n[0] > end, 30, step=step)
+    v.flat("hub_voices")
+    h.menu_open = False
+    m.voices.mute(1, True)
+    time.sleep(0.4)
+    end = n[0] + 10
+    v.until(lambda: n[0] > end, 30, step=step)
+    check("not if you'd rather not", not m.voices.talks(1) and m.voices.muted(1))
+    m.voices.mute(1, False)
+    for bad in (b"\x03", b"\x03\x00\x00\x00", b"\x03\x00\x00\x00" + b"x" * 5000,
+                b"\x03\x00\x00\x00\xff\xff\xff\xff\xff"):
+        o.room.send(bad)
+    for _ in range(300):                                 # (more than anybody could say)
+        o.room.send(voice.HEAD.pack(voice.VOICE, 0, 0) + b"\0" * 324)
+    end = n[0] + 20
+    v.until(lambda: n[0] > end, 30, step=step)
+    check("nonsense does nothing", m.on and o.on and q.speaker.queued < 0.6, q.speaker.queued)
+    v.until(lambda: m.voices.talks(1), 10, "heard again", step)
+    m.world = "x"                                        # (as if you were in a game)
+    v.until(lambda: q.at is None and m.voices.talks(1), 10, "wherever you are, beside you then", step)
+    m.world = ""
+    mouth.talks = False
+    v.until(lambda: not m.voices.talks(1), 10, "they've stopped", step)
+    o.leave()
+    v.until(lambda: mouth.closed and not o.voices.mic and not m.voices.people, 40, "the microphone's off", step)
+
+    def none():
+        raise OSError("nothing's plugged in")
+    m.voices._make = none
+    m.voices.listen(True)
+    v.until(lambda: any("no microphone" in q[0] for q in m.notes) and not m.voices.mic, 10, "you're told there's none")
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
 def test_a_world_thats_lent():
     """A portal of the host's that you've no world for: theirs comes, and is run only once you've said yes."""
     from andopy_gui import net, pieces
