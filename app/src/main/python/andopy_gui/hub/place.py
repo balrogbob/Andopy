@@ -449,7 +449,7 @@ class Place:
             self.solids(eye, ("dressing", "hall"), self.reflection(), (*mirror, *more), 40.0)
         v.lights = []
         v.draw([(self.dome, back)], 0.05, 200.0)
-        for arch in (*self.house.arches, self.house.here):
+        for arch in (*self.house.arches, self.house.here, self.house.new):
             self._portal(arch, back, time, (near or {}).get(arch.n, 0.0))
         mist = self.house.mist.matrix
         self.glow.draw("mist", self.mist, back @ mist, clear=True, time=time, colour=(0.62, 0.72, 0.92),
@@ -495,7 +495,8 @@ class Place:
         self.glow.draw("floor", self.sill, m @ place((0, 0.012, 0)), tex, **how)
         self.glow.draw("veil", self.veil, m, clear=True, **how)
         if w is not None:
-            self.glow.draw("sign", self.sign, m @ place((0, 0, 0.047)), self.boards[w.title], clear=True)
+            at = (0, H.HUNG[0] - H.SIGN[2], H.HUNG[1]) if arch.n == -2 else (0, 0, 0.047)
+            self.glow.draw("sign", self.sign, m @ place(at), self.boards[w.title], clear=True)
 
     @staticmethod
     def reflection():

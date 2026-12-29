@@ -389,6 +389,10 @@ class Ship:
             v.box((0.035, 0.13, 0.045), dark, 0.014, (side * 0.44, -0.43, 0.42), matrix=at)  # stick, and throttle
             v.box((0.05, 0.03, 0.05), self.of("metal"), 0.008, (side * 0.44, -0.50, 0.42), matrix=at)
         s.box((1.2, 0.05, 2.0), dark, 0.01, (0, -1.2, 0.05), matrix=at)
+        s.box((1.2, 0.86, 0.05), trim, 0.01, (0, -0.76, 1.0), matrix=at)  # shut before their feet, and behind the seat:
+        s.box((1.2, 0.90, 0.05), trim, 0.01, (0, -0.76, -0.88), matrix=at)  # past it is the hull from its inside
+        for x in (-0.16, 0.16):  # pedals
+            s.box((0.12, 0.20, 0.03), self.of("metal"), 0.01, matrix=at @ place((x, -1.02, 0.90), pitch=-28))
         s.box((0.50, 0.75, 0.12), dark, 0.05, (0, -0.42, -0.42), matrix=at)
         s.box((0.30, 0.20, 0.10), dark, 0.04, (0, 0.04, -0.40), matrix=at)
         self.parts["tub"], self.parts["levers"] = s, v

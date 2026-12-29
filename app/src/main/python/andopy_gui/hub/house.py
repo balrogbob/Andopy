@@ -27,6 +27,7 @@ GALLERY = (3.4, 4.0, 2.9)                                # half as wide, how hig
 STUDY = (R + 0.3, 11.7, 3.1, 3.1)                        # from x, to x, half as wide (z), high
 PORTAL = (1.55, 2.45)                                    # a portal's opening
 SIGN = (1.75, 0.30, 3.12)                                # the board over it: how wide and high, and its middle
+HUNG = (2.64, 0.262)                                     # the study's, whose ceiling's low: its middle, how far out
 MIRROR = (2.6, 2.35)                                     # the mirror: how wide and high
 GLASS = -11.2                                            # and where (x)
 DESK = (10.45, 0.0)                                      # the desk's middle (x, z): its user looks towards +x
@@ -88,17 +89,19 @@ def _doorway(s, m, wide, high, look=OAK, thick=0.42):
     s.box((wide + 0.40, 0.04, thick + 0.08), BRASS, 0.01, (0, high - 0.03, 0), matrix=m)
 
 
-def _boards(s, x0, x1, z0, z1, look, along="z", wide=0.18, seed=1, clip=None):
-    """A floor of boards, each its own shade. clip(x, z): which of them are wanted."""
+def _boards(s, x0, x1, z0, z1, look, along="z", wide=0.18, seed=1, ends=None):
+    """A floor of boards, each its own shade. ends(u): where those at u (across them) begin and end, if that differs."""
+    s.quads([[(x0, -0.026, z0), (x0, -0.026, z1), (x1, -0.026, z1), (x1, -0.026, z0)]], DARK)       # between them
     rng = np.random.default_rng(seed)
     at, sizes = [], []
     u0, u1, v0, v1 = (x0, x1, z0, z1) if along == "z" else (z0, z1, x0, x1)
     for i in range(int(math.ceil((u1 - u0) / wide))):
         u, v = u0 + (i + 0.5) * wide, v0 - rng.uniform(0, 1.8)
+        lo, hi = ends(u) if ends else (v0, v1)
         while v < v1:
             long = rng.uniform(1.4, 2.4)
-            a, b = max(v, v0), min(v + long, v1)
-            if b - a > 0.02 and (clip is None or clip(*((u, (a + b) / 2) if along == "z" else ((a + b) / 2, u)))):
+            a, b = max(v, lo), min(v + long, hi)
+            if b - a > 0.02:
                 at.append((u, -0.015, (a + b) / 2) if along == "z" else ((a + b) / 2, -0.015, u))
                 sizes.append((wide - 0.006, 0.03, b - a - 0.006) if along == "z" else (b - a - 0.006, 0.03,
                                                                                         wide - 0.006))
@@ -136,6 +139,7 @@ def portal_frame(look=STONE, lamps=True):
         m = place((math.cos(a) * (r + 0.13), h - r + math.sin(a) * (r + 0.13), 0), roll=math.degrees(a) - 90)
         s.box((0.33, 0.30, 0.42 if i == 4 else 0.34 + 0.03 * (i % 2)), look, 0.02, top=(1.12, 1.0), matrix=m)
     s.box((w + 0.9, 0.05, 0.62), look, 0.015, (0, 0.0, 0.10))
+    s.box((w + 0.40, 0.04, 1.05), ("concrete", (0.05, 0.055, 0.08)), 0, (0, h + 0.055, -0.52))      # over its picture
     for x in (-1, 1) if lamps else ():
         _sconce(s, place((x * (r + 0.52), 1.75, 0.0)))
     return s
@@ -169,8 +173,8 @@ class House:
                 _doorway(s, m, *DOOR)
             c = corner[2 * i + 1]                        # a post at each corner, up to the dome
             s.box((0.34, HIGH + 0.1, 0.34), OAK, 0.03, matrix=place((c[0], HIGH / 2, c[1]), angle + 22.5))
-        clear = [np.array((math.sin(math.radians(a)), math.cos(math.radians(a)))) for a in range(0, 360, 45)]
-        _boards(s, -R, R, -R, R, OAK, clip=lambda x, z: all(x * n[0] + z * n[1] < R + 0.1 for n in clear))
+        slant = (R + 0.15) * math.sqrt(2)                # (cut to its eight sides, under their walls)
+        _boards(s, -R, R, -R, R, OAK, ends=lambda u: (max(-R, abs(u) - slant), min(R, slant - abs(u))))
         s.disc(1.9, STONE, (0, 0.004, 0), sides=48, hole=1.75)              # a compass let into the floor
         for i in range(8):
             a, r = math.radians(45 * i), 1.7 if i % 2 == 0 else 1.0
@@ -193,7 +197,8 @@ class House:
             s.lathe([(r + 0.03 * math.cos(q), y + 0.03 * math.sin(q)) for q in np.linspace(-math.pi, math.pi, 9)],
                     BRASS, 32, None, 90)
         self.dome = Solid()
-        self.dome.lathe([(r + 0.02, y) for r, y in bow], ("glass", (0.42, 0.52, 0.62)), 32, None, 90)
+        self.dome.lathe([*((r + 0.02, y) for r, y in bow), (0.0, bow[-1][1])], ("glass", (0.42, 0.52, 0.62)), 32,
+                        None, 90)
         _lantern(s, (0, 4.1, 0), 0.30)
         s.tube([(0, 4.5, 0), (0, HIGH + 0.2 + top, 0)], 0.012, BRASS, 6)
         self.lamps += [((0, 3.9, 0), (1.0, 0.78, 0.52), 11.0)]
@@ -229,7 +234,7 @@ class House:
         wide, high, step = GALLERY
         z0, n = R + 0.15, math.ceil(self.portals / 2)
         self.end = z1 = z0 + n * step + 1.6
-        _boards(s, -wide, wide, z0 - 0.2, z1, ("composite", (0.24, 0.15, 0.09)), seed=2)
+        _boards(s, -wide - 0.1, wide + 0.1, z0 - 0.2, z1 + 0.1, ("composite", (0.24, 0.15, 0.09)), seed=2)
         runner = [(-0.9, 0.008, z0), (-0.9, 0.008, z1 - 0.8), (0.9, 0.008, z1 - 0.8), (0.9, 0.008, z0)]
         s.quads([runner], ("cloth", (0.17, 0.27, 0.46)))
         for x in (-0.86, 0.86):
@@ -280,6 +285,10 @@ class House:
                     ((-wide, -k, 0.0), (k, wide, 0.0), (-k, k, low)):
                 q = [(x0, y0, z), (x1, y0, z), (x1, high, z), (x0, high, z)]
                 s.quads([q if z == z0 else q[::-1]], PLASTER)
+        for q in (-1, 1):                                # and beside the way in, past where the hall's own wall ends
+            a, b = DOOR[0] / 2 + 0.1, wide + 0.1
+            s.box((b - a, high, 0.10), PLASTER, 0, (q * (a + b) / 2, high / 2, z0 + 0.03))
+            s.box((b - a, 0.16, 0.16), OAK, 0.012, (q * (a + b) / 2, 0.08, z0 + 0.03))
         s.merge(portal_frame(("concrete", (0.62, 0.55, 0.42))), place((0, 0, z1 - 0.17), 180))
         self.new = Arch((0.0, 0.0, z1 - 0.17), 180.0, -1)                    # for a world that isn't there yet
         self._areas += [("box", -DOOR[0] / 2 + 0.05, DOOR[0] / 2 - 0.05, R - 1.0, R + 1.5),
@@ -301,6 +310,8 @@ class House:
         _lantern(s, (8.4, h - 0.55, 0), 0.15)
         self.here = Arch((9.4, 0.0, w - 0.17), 180.0, -2)                   # the one the computer opens
         s.merge(portal_frame(), self.here.matrix)
+        s.box((SIGN[0] + 0.08, SIGN[1] + 0.07, 0.05), OAK, 0.015, (0, HUNG[0], HUNG[1] - 0.027),
+              matrix=self.here.matrix)
 
     def _games(self):
         """The game room: a couch before a wide screen (hub.tv has what's on it)."""
@@ -366,7 +377,7 @@ class House:
         """Four walls (the hall's is there already), a floor and a ceiling, off the hall along x. portal: the x of a way
         through its +z wall for one; pass_: (x, wide, high) of one through the other."""
         side = 1 if x0 > 0 else -1
-        _boards(s, min(x0, x1) - 0.3, max(x0, x1), -w, w, OAK, "x", seed=seed)
+        _boards(s, *sorted((x0 - side * 0.3, x1 + side * 0.1)), -w - 0.1, w + 0.1, OAK, "x", seed=seed)
         a = x0 - side * 0.15
         for q in (-1, 1):
             way = (abs(portal - a) / abs(x1 - a), PORTAL[0] + 0.04, PORTAL[1] + 0.02) if portal and q > 0 else None

@@ -335,6 +335,10 @@ def cabin(style="league", paint=(0.30, 0.34, 0.40), wide=1.44):
     s.box((0.20, 0.055, 0.02), dark, 0.010, (-0.36, 0.205, 0.50), matrix=place(yaw=0.0))                # a mirror
     s.box((0.18, 0.040, 0.002), ("metal", (0.55, 0.60, 0.66)), 0, (-0.36, 0.205, 0.488))
     s.box((wide, 0.05, 1.9), soft, 0.010, (0, -1.16, 0.20))                                  # the floor, and a seat
+    for e in (-1, 1):                                    # and shut all round: the car's own hull isn't for these eyes
+        s.box((0.04, 0.50, 1.94), soft, 0.010, (e * (w - 0.01), -0.93, 0.20))
+    s.box((wide, 0.80, 0.04), soft, 0.010, (0, -0.78, 1.10))
+    s.box((wide, 0.86, 0.04), soft, 0.010, (0, -0.75, -0.74))
     s.box((0.52, 0.16, 0.54), soft, 0.05, (0, -0.86, 0.02))
     s.box((0.50, 0.70, 0.14), soft, 0.05, (0, -0.52, -0.30))
     s.box((0.20, 0.30, 0.90), body, 0.03, (-0.40, -0.98, 0.25))

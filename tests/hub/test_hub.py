@@ -29,6 +29,9 @@ import numpy as np  # noqa: E402
 from andopy_gui import gl, hub, scene, vr  # noqa: E402
 from andopy_gui.hub import arcade, assistant, desk, house, lights, tv, upright, worlds  # noqa: E402
 
+sys.path.insert(0, HERE)
+import holes  # noqa: E402
+
 failures = []
 
 CUBE = '''"""Cube: a cube that turns, for the hub's tests."""
@@ -743,6 +746,15 @@ def test_the_arcade_on_a_screen():
     v.until(lambda: h.shut == 0, 5, "stood back")
     check("on your feet", A.playing is None and h.high == hub.EYE and A.near is c and c.on, (h.high, A.near))
     v.close()
+
+
+def test_no_holes():
+    """No way to see out of the house, between its walls, floors and ceilings. (A seam's a pixel or two.)"""
+    view, seen = gl.window("holes"), []
+    gl.run(view, lambda f: seen.append(holes.look(house.House(12))) or False)
+    worst = sorted(seen[0], key=lambda q: -q[2])
+    check("no holes in the house", not worst or worst[0][2] <= 4 and len(worst) < 60, (len(worst), worst[:12]))
+    view.master.destroy()
 
 
 def test_the_tv():
