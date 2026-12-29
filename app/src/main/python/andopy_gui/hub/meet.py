@@ -25,8 +25,8 @@ import numpy as np
 from procibattle import pngio
 from procibattle.hifi.geo import place as put
 
-from andopy_gui import net, pieces, presence, scene, vr
-from andopy_gui.hub import avatar
+from andopy_gui import net, pieces, presence, programs, scene, vr
+from andopy_gui.hub import avatar, house, playhall, shown
 from andopy_gui.hub import place as P
 
 GAME = "andopy-hub/1"
@@ -210,6 +210,9 @@ class Meet(net.Lobby):
         self._jobs, self._done = queue.SimpleQueue(), queue.SimpleQueue()
         self._worker = None
         self._boards = {}
+        self.screens = shown.Screens()
+        self.asks, self.sharer = [], None                # who'd like the big screen, and who has it
+        self.wish, self._list = None, None               # the window you'd like to show there, and those there are
 
     on = property(lambda self: self.room is not None and self.room.state in ("open", "away"),
                   doc="Whether you're in a room.")
@@ -264,6 +267,7 @@ class Meet(net.Lobby):
             q.step(dt)
         if self.room.state != "open":
             return
+        self._screens()
         self._t += dt
         if me is not None:
             self._last = me
@@ -294,17 +298,24 @@ class Meet(net.Lobby):
         self.doors, self._mine, self._sent, self._worn = None, None, {}, {}
         self._out.clear()
         self._told.clear()
+        self.screens.enter(self.room)
+        self.asks, self.sharer, self.wish, self._list = [], None, None, None
+        if self.room is not None:
+            self.room.raw = True
         self._t = self._look_t = 0.0
 
     def _event(self, what, who, msg):
         people = self.room.people
-        if what == "msg":
+        if what == "msg" and isinstance(msg, bytes):
+            self.screens.heard(who, msg)
+        elif what == "msg":
             try:
                 self._heard(who, msg)
             except NONSENSE:                             # (somebody else's program can say anything)
                 pass
         elif what in ("came", "back"):
             self._told.discard(who)
+            self.screens.again(0 if who == self.room.me else who)
             if who in people and who != self.room.me:
                 if who in self.friends and what == "came":
                     self.friends.pop(who).who.close()
@@ -313,6 +324,9 @@ class Meet(net.Lobby):
                           "discovery")
         elif what == "left":
             self._told.discard(who)
+            self.asks = [a for a in self.asks if a != who]
+            if who == self.sharer and self.room.hosting:
+                self.clear()
             q = self.friends.pop(who, None)
             if q is not None:
                 q.who.close()
@@ -372,6 +386,9 @@ class Meet(net.Lobby):
         for use, parcel in self._worn.items():
             self._give(to, use, parcel)
         if self.room.hosting:
+            for s in shown.SCREENS:
+                if self._on(s) and not (s == "hall" and self.sharer == to):
+                    self.room.send(["on", s, True], to=to)
             self.room.send(["doors", self._sent.get("doors", [])], to=to)
             now = {w.mark for w in self.shelf.worlds}
             self._out.extend((to, msg) for mark, msg in self._pics.items() if mark in now)
@@ -428,6 +445,24 @@ class Meet(net.Lobby):
                     self.gifts.append((by, name, whole))
                     self.note(f"{by} would like you to have a {name}: it's in Friends, in the menu", "discovery")
                 self._do(lambda: net.clean(pieces.unpack(whole)[0].name, 32), then)
+        elif what == "seen":
+            if m[1] in shown.SCREENS and type(m[2]) is int:
+                self.screens.seen(who, m[1], m[2])
+        elif what == "show?" and self.room.hosting:      # (may I?)
+            if who not in self.asks and who != self.sharer:
+                self.asks.append(who)
+                self.note(f"{q.name} would like to use the big screen: say so in Friends, in the menu", "discovery")
+        elif what == "done" and self.room.hosting:
+            self.asks = [a for a in self.asks if a != who]
+            if who == self.sharer:
+                self.clear()
+        elif who == 0 and what == "on":
+            if m[1] in shown.SCREENS and not (m[1] == "hall" and self.sharer == self.room.me):
+                self.screens.watch(m[1], 0 if m[2] is True else None)
+        elif who == 0 and what == "yours":               # (the big screen, and so many bytes a second)
+            if type(m[1]) is not int or not 0 <= m[1] <= 1 << 24:
+                raise ValueError("no such speed")
+            self._yours(m[1])
         elif who == 0 and what == "doors":
             if type(m[1]) is not list or len(m[1]) > MOST_DOORS:
                 raise ValueError("no portals")
@@ -441,6 +476,111 @@ class Meet(net.Lobby):
             for d in self.doors or ():
                 if d.mark == m[1]:
                     d.pixels, self.changed = unpacked(*m[2:]), True
+
+    # ------------------------------------------------------------------ the TV, and the big screen
+    def _on(self, screen):
+        """(the host's) Whether there's something on it."""
+        return screen in self.screens.shows
+
+    def _tell_on(self, screen):
+        for id in self._told:
+            if not (screen == "hall" and id == self.sharer):
+                self.room.send(["on", screen, self._on(screen)], to=id)
+
+    def share(self, window):
+        """(the host's) Your TV, for your friends: what's on it, or None."""
+        if self.on and self.room.hosting:
+            try:
+                self.screens.show("tv", window)
+            except OSError as e:
+                self.note(str(e))
+            self._tell_on("tv")
+
+    def put_up(self, window):
+        """A window of yours on the big screen: the host says whether a guest's may be."""
+        self.wish = window
+        if not self.room.hosting:
+            self.room.send(["show?"], to=0)
+            return self.note(f"{self.host} has been asked")
+        self.clear()
+        try:
+            self.screens.show("hall", window)
+            self.sharer = 0
+        except OSError as e:
+            self.note(str(e))
+        self._tell_on("hall")
+
+    def allow(self, who):
+        """(the host's) The big screen is theirs."""
+        self.clear()
+        self.asks = [a for a in self.asks if a != who]
+        if who in self.room.people:
+            self.sharer = who
+            self.screens.watch("hall", who)
+            self.screens.show("hall", self.screens.reels["hall"])
+            self.room.send(["yours", int(self.screens.most)], to=who)
+            self._tell_on("hall")
+
+    def clear(self):
+        """(the host's) Nothing's on the big screen any more."""
+        was, self.sharer = self.sharer, None
+        self.screens.show("hall", None)
+        self.screens.watch("hall", None)
+        if was:
+            self.room.send(["yours", 0], to=was)
+        if was is not None:
+            self._tell_on("hall")
+
+    def _yours(self, most):
+        if not most:
+            if self.sharer is not None or self.wish is not None:
+                self.note(f"{self.host} has the big screen back")
+            self.sharer = self.wish = None
+            return self.screens.show("hall", None)
+        if self.wish is None:                            # (you've thought better of it)
+            return self.room.send(["done"], to=0)
+        self.screens.most = min(most, shown.MOST * 4)
+        if self.sharer != self.room.me:
+            self.screens.watch("hall", None)
+            try:
+                self.screens.show("hall", self.wish)
+            except OSError as e:
+                self.wish = None
+                self.note(str(e))
+                return self.room.send(["done"], to=0)
+            self.sharer = self.room.me
+            self.note(f"{self.wish.title} is on the big screen")
+
+    def take_down(self):
+        """(whoever has it) Your window isn't to be there any more."""
+        self.wish = None
+        if self.room.hosting:
+            return self.clear()
+        self.sharer = None
+        self.screens.show("hall", None)
+        self.room.send(["done"], to=0)
+
+    def _screens(self):
+        """Each frame: who's near which, and whether what's shown is still there."""
+        near = {"tv": set(), "hall": set()}
+        if self.room.hosting:
+            for q in self.there("hall"):
+                near["tv"] |= {q.id} if math.dist(q.at, TV) < 14.0 else set()
+                near["hall"] |= {q.id} if q.at[0] > playhall.X0 - 3.0 and q.id != self.sharer else set()
+        else:
+            near["hall"] = {0}
+        self.screens.to.update(near)
+        for s, show in list(self.screens.shows.items()):
+            if not show.on:
+                self.note(getattr(show.small, "why", "") or f"{show.window.title} has closed")
+                if s == "hall":
+                    self.take_down()
+                else:
+                    self.share(None)
+
+    def film(self, screen):
+        """What's to be seen on it that's a friend's, or None."""
+        return self.screens.reels.get(screen)
 
     def _match(self):
         mine = {w.mark: w for w in self.shelf.worlds}
@@ -509,6 +649,7 @@ class Meet(net.Lobby):
                 if im.small_button(f"Send away##{p.id}"):
                     room.kick(p.id)
         self._gifts(im)
+        self._big(im)
         im.separator_text("Say")
         enter, self.line = im.input_text("##say", self.line[:80], im.InputTextFlags_.enter_returns_true)
         im.same_line()
@@ -543,6 +684,57 @@ class Meet(net.Lobby):
                     except ValueError as e:              # (a ClayError)
                         self.note(f"That won't do: {e}")
 
+    def _big(self, im):
+        """Who has the big screen in the fun hall, and who'd like it."""
+        room = self.room
+        im.separator_text("The big screen in the fun hall")
+        for who in list(self.asks):
+            p = room.people.get(who)
+            if p is None:
+                self.asks.remove(who)
+                continue
+            im.text(f"{p.name} would like to show a window of theirs")
+            im.same_line()
+            yes = im.small_button(f"Let them##{who}")
+            im.same_line()
+            if im.small_button(f"No##{who}"):
+                self.asks.remove(who)
+                room.send(["yours", 0], to=who)
+            elif yes:
+                self.allow(who)
+        if self.wish is not None or self.sharer is not None:
+            p = room.people.get(self.sharer)
+            im.text(f"Asked for: {self.wish.title[:40]}" if self.sharer is None else f"Yours: {self.wish.title[:40]}"
+                    if self.sharer == room.me and self.wish is not None else f"{p.name}'s" if p is not None else "")
+            im.same_line()
+            if im.small_button("Take it down"):
+                self.clear() if room.hosting else self.take_down()
+        elif self._list is None:
+            if im.button("Show a window of yours there"):
+                self._list = programs.windows()
+                if programs.can():
+                    self.note(programs.can())
+                    self._list = None
+        else:
+            chosen = None
+            for i, w in enumerate(self._list):
+                if im.button(f"{w.title[:60]}##window{i}"):
+                    chosen = w
+            if im.small_button("None of them") or chosen is not None:
+                self._list = None
+            if chosen is not None:
+                self.put_up(chosen)
+        if room.hosting:
+            changed, most = im.slider_int("##most", int(self.screens.most / 1000), 50, 2000, "%d KB a second at most")
+            if changed:
+                self.throttle(most * 1000)
+
+    def throttle(self, most):
+        """(the host's) What goes out to friends for both screens, in bytes a second; and what may come in for one."""
+        self.screens.most = most
+        if self.sharer:
+            self.room.send(["yours", int(most)], to=self.sharer, key="yours")
+
     def _giving(self, im):
         some, others = self.made.names, list(self.friends.values())
         if not some or not others:
@@ -564,6 +756,7 @@ class Meet(net.Lobby):
     def close(self):
         self.leave()
         self._begin()
+        self.screens.close()
         self._jobs.put((None, None, None))
 
 
@@ -583,6 +776,9 @@ def plate(a):
 
 
 WHERE = {"hall": "in the house", "armoury": "in the armoury", "workshop": "in the workshop", "": ""}
+
+
+TV = (house.GAME[0] + house.GAME[1]) / 2, house.TV[1], house.GAME[3]
 
 
 def _colour(id):

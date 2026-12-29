@@ -193,6 +193,20 @@ def test_names_windows_has():
     check("no name Windows' headers have", not re.findall(r"\b(?:near|far|small|interface|hyper)\b", text))
 
 
+def test_ear():
+    with audio.Ear(rate=16000) as e:
+        n = [0]
+        check("a microphone", wait_until(lambda: n.__setitem__(0, n[0] + len(e.read())) or n[0] > 4000))
+    check("closed", e.read() == b"")
+    with audio.Ear(pid=os.getpid()) as e:
+        check("a program", wait_until(lambda: len(e.read()) > 0))
+    try:
+        audio.Ear(pid=0)
+        check("nobody's program", False)
+    except audio.AudioError:
+        pass
+
+
 def test_stop_all_and_shutdown():
     s = audio.Sound.from_samples(audio.samples(220, 1.0, rate=8000), rate=8000)
     voices = [s.play() for _ in range(3)]
@@ -209,7 +223,7 @@ def test_stop_all_and_shutdown():
 
 
 for test in [test_tone_plays_and_ends, test_files, test_streamed_file_and_loop, test_stream, test_places,
-             test_names_windows_has, test_stop_all_and_shutdown]:
+             test_names_windows_has, test_ear, test_stop_all_and_shutdown]:
     try:
         test()
         print("ok  ", test.__name__)

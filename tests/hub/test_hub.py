@@ -1229,7 +1229,7 @@ def test_friends_in_the_hub():
     h.at, h.yaw = (0.0, -1.6), 0.0
     v.until(lambda: math.dist(q.at, (0, 0, 1.0)) < 0.02, 5, "where they are", step)
     n = [0]
-    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 10, 5, step=step)
+    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 10, 60, step=step)
     who = q.who
     got = (who.matrix @ who.who.hand(who.pose, "l")[:, 3])[:3]
     k = who.who.eye[1]
@@ -1254,7 +1254,7 @@ def test_friends_in_the_hub():
                 {"a": 1}):
         o.room.send(bad)
     n[0] = 0
-    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 30, 10, step=step)
+    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 30, 60, step=step)
     check("nonsense changes nothing", (q.where, q.who.now, len(m.gifts)) == was and m.on and m.doors is None and
           q.words == "Look at this", (q.where, q.who.now, m.gifts, m.doors))
     # a piece of theirs, to keep
@@ -1265,7 +1265,7 @@ def test_friends_in_the_hub():
     v.until(lambda: m.gifts, 20, "they've something for you", step)
     check("it isn't yours till you say so", m.gifts[0][:2] == ("Ada", "tin cup") and not h.shop.shelf.names, m.gifts)
     h.menu_open = h.friends = True
-    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 40, 10, step=step)
+    v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > 40, 60, step=step)
     v.shot("hub_friends_window")
     h.menu_open = False
     check("then it is", h.shop.shelf.take_in(m.gifts.pop()[2])[0] == "tin cup")
@@ -1279,6 +1279,180 @@ def test_friends_in_the_hub():
     o.close()
     v.close()
     shutil.rmtree(theirs, ignore_errors=True)
+
+
+def test_movie_night():
+    """What's on your TV, friends see; and a friend's window is on the big screen, once you've said it may be."""
+    from andopy_gui import net, programs
+    from andopy_gui.hub import meet, playhall, shown
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"talk": TALK}, vr_=False)
+    h, theirs, T = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-"), v.hub.tv
+    other = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "pc", "other.py"), "Four colours"],
+                             stdout=subprocess.DEVNULL)
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    m, o = h.meet, _another(theirs)
+    m.open(net.host(meet.GAME, "Wren", meet.SEATS))
+    v.until(lambda: m.on, 10, "the room's open")
+    port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
+    o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
+    at = [8.85, -5.5]
+
+    def step(f):
+        o.step(min(f.dt, 0.05), ["at", "hall", [int(at[0] * 1000), 0, int(at[1] * 1000)],
+                                 [[0, 1650, 0, 0, 0, 0, 1000], None, None], False])
+    v.until(lambda: m.there("hall") and any(w.title == "Four colours" for w in programs.windows()), 60, "both", step)
+    window = next(w for w in programs.windows() if w.title == "Four colours")
+    n = [0]
+
+    def wait(frames):
+        n[0] = 0
+        v.until(lambda: n.__setitem__(0, n[0] + 1) or n[0] > frames, 60, step=step)
+
+    def colours(reel):
+        a = reel.picture()[1].astype(int)
+        high, wide = a.shape[:2]
+        some = [a[int(high * y), int(wide * x)] for y, x in ((0.25, 0.25), (0.25, 0.75), (0.75, 0.25), (0.75, 0.75))]
+        return max(abs(c - w).max() for c, w in zip(some, ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))))
+    h.at, h.yaw = (8.85, -4.4), 180.0
+    T.show(window)
+    wait(20)
+    check("nobody sees your TV till you say so", not o.screens.reels and T.friends and not T.shared)
+    T.shared = True
+    v.until(lambda: "tv" in o.screens.reels and o.film("tv").count, 20, "they do now", step)
+    check("as it is", o.film("tv").picture()[1].shape == (360, 640, 3) and colours(o.film("tv")) < 12,
+          colours(o.film("tv")))
+    wait(20)
+    was = m.screens.sent
+    wait(40)
+    check("what stays the same isn't sent again", m.screens.sent - was < 3000, m.screens.sent - was)
+    at[1] = 9.0
+    v.until(lambda: not m.screens.to["tv"], 10, "too far off to see it", step)
+    T.shared = False
+    v.until(lambda: "tv" not in o.screens.reels, 10, "it's yours alone again", step)
+    # theirs, on the big screen
+    o.put_up(window)
+    v.until(lambda: m.asks == [1], 10, "they ask", step)
+    wait(10)
+    check("and have to wait for it", not o.screens.shows and "hall" not in m.screens.reels)
+    h.menu_open = h.friends = True
+    wait(5)
+    v.flat("hub_big_screen_asked")
+    h.menu_open = False
+    m.throttle(300_000)
+    m.allow(1)
+    v.until(lambda: "hall" in m.screens.reels and m.film("hall").count, 20, "it's up", step)
+    check("theirs, as it is", colours(m.film("hall")) < 12 and h.fun.film is m.film("hall"))
+    check("and no faster than you've said", o.screens.most == 300_000)
+    v.until(lambda: h.fun.on or h.fun.enter((playhall.X0 + 8.0, playhall.UP + 0.02, -14.0), h.view) or h.fun.on, 20)
+    p = h.fun.hall.screen[:3, 3]
+    h.at = (float(p[0]) - 9.0, float(p[2]))
+    h.fun.leave()
+    h.fun.enter((h.at[0], playhall.UP + 0.02, h.at[1]), h.view)
+    h.yaw, h.pitch = 90.0, 14.0
+    wait(20)
+    v.flat("hub_big_screen")
+    # nobody else's is believed, and rubbish is only that
+    r = m.film("hall")
+    count = r.count
+    for bad in (b"", b"\x01", b"\x01\x01\x00\x01" + b"rubbish" * 20, b"\x01\x09\x00\x01xxxxxxxxxxxx",
+                b"\x02\x01\x00\x00\xff\xff\xff\xffxxxx", b"\x07\x01\x00\x00zzzzzzz", b"\x01\x00\x00\x01zzzzzzzzzzz"):
+        o.room.send(bad, to=0)
+    for bad in (["on", "hall", True], ["yours", 5], ["seen", "hall", "x"], ["seen", 3, 3], ["show?", 1, 2, 3]):
+        o.room.send(bad)
+    wait(20)
+    check("rubbish changes nothing", m.on and r.count == count and m.film("hall") is r and m.sharer == 1)
+    m.clear()
+    v.until(lambda: not o.screens.shows and o.wish is None, 10, "you've taken it down", step)
+    check("and there's the poster again", h.fun.film is None or m.film("hall") is None)
+    # sound, without a window: what a program plays, as numbers
+    wait(6)                                              # (they've heard that there's nothing on it)
+    o.screens.watch("hall", 0)
+    reel = o.film("hall")
+    tone = np.sin(np.arange(shown.RATE) * 0.1).astype(np.float32) * 0.5
+
+    class Tune:
+        on, given = True, 0
+
+        def picture(self):
+            return 0, None
+
+        def sound(self):
+            self.given += 480
+            return tone[self.given - 480:self.given]
+    got = []
+    m.screens.shows["hall"], at[0] = shown.Reel(0), playhall.X0 + 3.0
+    tune = Tune()
+    m.screens.shows["hall"].sound, m.screens.shows["hall"].picture = tune.sound, tune.picture
+    m.screens._go.set()
+    v.until(lambda: got.append(reel.sound()) or sum(map(len, got)) > 6000, 20, "it's heard", step)
+    a = np.concatenate(got)
+    check("and it's the tune", abs(np.abs(a).max() - 0.5) < 0.05 and abs(np.abs(np.fft.rfft(a[:4800])).argmax()
+                                                                         - 0.1 / 2 / np.pi * 4800) < 2)
+    del m.screens.shows["hall"]
+    other.terminate()
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
+def test_a_slow_line():
+    """A friend whose line's slow gets fewer pictures, not old ones; and nobody gets more than there is for all."""
+    from andopy_gui.hub import shown
+
+    class Room:
+        state, late, rate = "open", 0.0, 1e9
+
+        def __init__(self):
+            self.line, self.free, self.said = [], 0.0, {}
+
+        def waiting(self, who):
+            return 0
+
+        def send(self, data, to=None):
+            now = time.monotonic()
+            self.free = max(self.free, now) + len(data) / self.rate
+            self.line.append((self.free + 0.02, to, len(data), shown.HEAD.unpack_from(data)))
+            self.said[to] = self.said.get(to, 0) + len(data)
+
+    class Noise:
+        on, n, rng = True, 0, np.random.default_rng(3)
+
+        def __init__(self):
+            self.some = [self.rng.integers(0, 256, (240, 400, 3), np.uint8) for _ in range(4)]
+
+        def picture(self):
+            self.n = int(time.monotonic() * 30)
+            return self.n, self.some[self.n % 4]
+
+        def sound(self):
+            return np.zeros(0, np.float32)
+
+    def run(rate, to, most, seconds=3.0):
+        s, room = shown.Screens(most), Room()
+        room.rate = rate
+        s.enter(room)
+        s.to["tv"], s.shows["tv"] = to, Noise()
+        s._start()
+        end, ages = time.monotonic() + seconds, []
+        while time.monotonic() < end:
+            now = time.monotonic()
+            for q in [q for q in room.line if q[0] < now]:
+                room.line.remove(q)
+                s.seen(q[1], "tv", q[3][2])
+            ages.append(max([0.0] + [q[0] - now for q in room.line]))
+            time.sleep(0.005)
+        s._stop = True
+        return sum(room.said.values()) / seconds, max(ages[len(ages) // 2:]), len(room.said)
+    import andopy_film
+    andopy_film._load()                                  # (the first time it's built)
+    rate, _, n = run(1e9, {1, 2, 3}, 600_000)
+    check("no more goes out than there is for all", 200_000 < rate < 800_000 and n == 3, rate)
+    rate, age, _ = run(100_000, {1}, 2_000_000, 6.0)
+    check("a slow line's used", 40_000 < rate < 200_000, rate)
+    print(f"    a slow line: {rate / 1000:.0f} KB a second, and what's on it is {age:.1f} s behind")
+    check("and isn't filled with old pictures", age < 2.0, age)
 
 
 def test_in_a_friends_hub():

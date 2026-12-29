@@ -497,3 +497,96 @@ AA_API double aa_length(void* voice) {
     if (v != NULL && v->kind != KIND_STREAM) ma_sound_get_length_in_seconds(&v->sound, &t);
     return t;
 }
+
+/*
+ * Listening: a microphone, or what a program on this computer plays (Windows 10 from 2004 on, or 11), as one channel
+ * of float samples in a ring that Python empties. When nobody does, the newest are lost.
+ */
+enum { HEAR_MICROPHONE = 0, HEAR_PROGRAM = 1 };
+
+typedef struct {
+    ma_device device;
+    ma_pcm_rb rb;
+} aa_ear;
+
+static void ear_filled(ma_device* device, void* out, const void* in, ma_uint32 frames) {
+    aa_ear* e = (aa_ear*)device->pUserData;
+    const float* p = (const float*)in;
+    (void)out;
+    while (p != NULL && frames > 0) {
+        ma_uint32 n = frames;
+        void* to;
+        if (ma_pcm_rb_acquire_write(&e->rb, &n, &to) != MA_SUCCESS || n == 0) return;
+        MA_COPY_MEMORY(to, p, n * sizeof(float));
+        if (ma_pcm_rb_commit_write(&e->rb, n) != MA_SUCCESS) return;
+        p += n;
+        frames -= n;
+    }
+}
+
+/* what: HEAR_...; pid: whose sounds, and those of what it has started; null_backend: silence, for tests. */
+AA_API void* aa_hear_new(int what, unsigned int pid, int sample_rate, int null_backend, int* result) {
+    if (sample_rate < 8000 || sample_rate > 48000 || (what == HEAR_PROGRAM && pid == 0)) {
+        *result = MA_INVALID_ARGS;
+        return NULL;
+    }
+#ifndef _WIN32
+    if (what == HEAR_PROGRAM && !null_backend) {
+        *result = MA_DEVICE_TYPE_NOT_SUPPORTED;
+        return NULL;
+    }
+#endif
+    aa_ear* e = (aa_ear*)calloc(1, sizeof(aa_ear));
+    if (e == NULL) {
+        *result = MA_OUT_OF_MEMORY;
+        return NULL;
+    }
+    *result = ma_pcm_rb_init(ma_format_f32, 1, (ma_uint32)sample_rate / 2, NULL, NULL, &e->rb);
+    if (*result != MA_SUCCESS) {
+        free(e);
+        return NULL;
+    }
+    ma_device_config config = ma_device_config_init(
+        what == HEAR_PROGRAM && !null_backend ? ma_device_type_loopback : ma_device_type_capture);
+    config.capture.format = ma_format_f32;
+    config.capture.channels = 1;
+    config.sampleRate = (ma_uint32)sample_rate;
+    config.periodSizeInMilliseconds = 20;
+    config.dataCallback = ear_filled;
+    config.pUserData = e;
+    if (what == HEAR_PROGRAM) config.wasapi.loopbackProcessID = pid;
+    ma_backend nothing[] = { ma_backend_null };
+    *result = null_backend ? ma_device_init_ex(nothing, 1, NULL, &config, &e->device)
+                           : ma_device_init(NULL, &config, &e->device);
+    if (*result == MA_SUCCESS) {
+        *result = ma_device_start(&e->device);
+        if (*result == MA_SUCCESS) return e;
+        ma_device_uninit(&e->device);
+    }
+    ma_pcm_rb_uninit(&e->rb);
+    free(e);
+    return NULL;
+}
+
+/* Up to so many samples that have come in: how many. */
+AA_API int aa_hear_read(void* ear_, float* out, int most) {
+    aa_ear* e = (aa_ear*)ear_;
+    int got = 0;
+    while (e != NULL && got < most) {
+        ma_uint32 n = (ma_uint32)(most - got);
+        void* from;
+        if (ma_pcm_rb_acquire_read(&e->rb, &n, &from) != MA_SUCCESS || n == 0) break;
+        MA_COPY_MEMORY(out + got, from, n * sizeof(float));
+        ma_pcm_rb_commit_read(&e->rb, n);
+        got += (int)n;
+    }
+    return got;
+}
+
+AA_API void aa_hear_free(void* ear_) {
+    aa_ear* e = (aa_ear*)ear_;
+    if (e == NULL) return;
+    ma_device_uninit(&e->device);
+    ma_pcm_rb_uninit(&e->rb);
+    free(e);
+}

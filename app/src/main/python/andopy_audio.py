@@ -29,8 +29,8 @@ import threading
 import time
 import weakref
 
-__all__ = ["AudioError", "Sound", "Voice", "Stream", "play", "tone", "samples", "heard", "stop_all", "set_volume",
-           "sample_rate", "shutdown"]
+__all__ = ["AudioError", "Sound", "Voice", "Stream", "Ear", "play", "tone", "samples", "heard", "stop_all",
+           "set_volume", "sample_rate", "shutdown"]
 
 
 class AudioError(RuntimeError):
@@ -68,6 +68,7 @@ def _load():
         "aa_set": (None, [P, I, F]), "aa_fade": (None, [P, F, F, I]),
         "aa_playing": (I, [P]), "aa_at_end": (I, [P]), "aa_seek": (I, [P, D]),
         "aa_cursor": (D, [P]), "aa_length": (D, [P]),
+        "aa_hear_new": (P, [I, ctypes.c_uint, I, I, IP]), "aa_hear_read": (I, [P, P, I]), "aa_hear_free": (None, [P]),
     }
     for name, (res, args) in sigs.items():
         fn = getattr(lib, name)
@@ -455,6 +456,7 @@ class Stream:
             _lib.aa_stream_clear(self._h.ptr)
         self._started = False
 
+    voice = property(lambda self: self._voice, doc="Its Voice: to give it a place, say.")
     volume = property(lambda self: self._voice.volume, lambda self, v: setattr(self._voice, "volume", v))
     pan = property(lambda self: self._voice.pan, lambda self, v: setattr(self._voice, "pan", v))
 
@@ -466,6 +468,42 @@ class Stream:
 
     def __exit__(self, *exc):
         self.close()
+
+
+class Ear:
+    """Listens: to the microphone, or with pid to what that program plays, and those it has started (Windows 10 from
+    version 2004 on, or 11; AudioError elsewhere). read() has what's come in since: float32 bytes, one channel. Half a
+    second waits for you; then the rest is lost. close() it: a microphone that's open is somebody's room."""
+
+    def __init__(self, pid=None, rate=24000):
+        lib, self.rate = _load(), int(rate)
+        null = os.environ.get("ANDOPY_AUDIO_BACKEND", "") == "null"
+        self._ptr = None
+        self._ptr = _make(lib.aa_hear_new, 0 if pid is None else 1, int(pid or 0), self.rate, int(null))
+        self._room = (ctypes.c_float * self.rate)()
+
+    def read(self):
+        if self._ptr is None:
+            return b""
+        n = _lib.aa_hear_read(self._ptr, self._room, len(self._room))
+        return ctypes.string_at(self._room, n * 4)
+
+    def close(self):
+        ptr, self._ptr = self._ptr, None
+        if ptr is not None:
+            _lib.aa_hear_free(ptr)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except (AttributeError, TypeError):              # (Python's on its way out)
+            pass
 
 
 def play(source, volume=1.0, pan=0.0, pitch=1.0, loop=False, rate=44100, channels=1, stream=None):

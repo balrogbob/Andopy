@@ -26,9 +26,9 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import belt, carried, controls, gl, imgui, pieces, presence, procgen, scene, touch, vr, wayback, wrist
-from andopy_gui import wristmenu
-from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, tv, upright, \
+from andopy_gui import belt, carried, controls, ears, gl, imgui, pieces, presence, procgen, scene, touch, vr
+from andopy_gui import wayback, wrist, wristmenu
+from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, shown, tv, upright, \
     workshop, worlds
 from andopy_gui.maker import hifi_view
 from andopy_gui.maker.modes import forward, right_of
@@ -377,9 +377,33 @@ class Hub:
     def _telly(self, dt):
         """What's on the TV, and who has the controllers."""
         s, here = self.stage, self.gaming and not self.menu_open and self.report is None
+        self._films()
         self.tv.step(dt, (self.at[0], self.high, self.at[1]), s, self.keys.pads.state, here)
         p, c, r = self.place.lamps[self.house.lit]
         self.place.lamps[self.house.lit] = p, self.tv.light * 5.0, r
+
+    def _films(self):
+        """What friends show on the TV and the big screen, and what of yours they see."""
+        m, T = self.meet, self.tv
+        T.friends = m.on and m.room.hosting
+        shares = T.shown if T.shared and T.friends else None
+        if shares is not self._shares:
+            self._shares = shares
+            m.share(shares)
+        for name, to, at in (("tv", T, tv.AT), ("hall", self.fun, None)):
+            film = m.film(name)
+            if film is not to.film:
+                to.film = film
+                if name == "tv" and film is not None:
+                    T.open = False
+            if film is not None and film.speaker is None:
+                a = procgen.audio()
+                if a is not None:
+                    at = at or tuple(float(v) for v in self.fun.hall.screen[:3, 3])
+                    film.speaker = a.Stream(shown.RATE, 1, 0.8, volume=0.9)
+                    ears.follow(film.speaker.voice, ears.Place(at, self.cam, 26.0 if name == "tv" else 45.0))
+
+    _shares = None                                       # the window on your TV that your friends see
 
     def _compute(self):
         """What's done at the computer, and what it asks for."""

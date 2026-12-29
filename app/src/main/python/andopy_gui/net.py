@@ -30,6 +30,10 @@ of its own, so nothing here ever waits; read what has come once a frame:
 What comes from other people's programs can be anything at all: check it before using it (its type, its range, and
 whether it was their turn). Names are cleaned already, and messages are JSON of at most 256 KB, never code.
 
+A game that sends pictures or sound says room.raw = True as soon as it has the room: then a message may be bytes as
+well, and room.send(data, to=who) sends them as they are. Without it, somebody who sends any is hung up on.
+room.waiting(who) says how many bytes haven't gone out to them yet: don't send more than the line takes.
+
 Lobby is a window that does all of this for a game: a name, the games found on this Wi-Fi, an address to type, a
 relay and its codes, who's in, and Start.
 
@@ -49,6 +53,7 @@ import secrets
 import selectors
 import socket
 import ssl
+import struct
 import sys
 import threading
 import time
@@ -64,6 +69,7 @@ FIND = 47612                # UDP, where rooms answer "who's playing?"
 SPEAKS = 1                  # this protocol's version
 GRACE = 30.0                # seconds a dropped guest may take to come back
 QUIET = 9.0                 # seconds without a word before a connection counts as dropped
+RAW = struct.Struct("!BHB")  # before bytes: a nought (JSON has none), who they're to or from, whether for everybody
 CHATTER = 400.0             # messages a second a guest may send (and twice that at once)
 
 
@@ -183,6 +189,7 @@ class Room:
         self._events, self._todo = queue.SimpleQueue(), collections.deque()
         self._t0, self._ahead, self._best = time.monotonic(), 0.0, None      # the shared clock
         self._stop, self._token = False, None
+        self.raw = False                        # whether bytes may be sent, too
         self._links, self._seats, self._ids = [], {}, 1
         self._relaying = self._wire = None
         self._mark = secrets.token_hex(8)       # (tells rooms of the same name apart, in the list of those found)
@@ -211,6 +218,11 @@ class Room:
         """Says something to everybody else in the room, or to one of them. key: newest only (see the module)."""
         if self.state == "closed":
             return
+        if isinstance(msg, bytes):
+            if len(msg) > _relay.BIGGEST - 64:
+                raise ValueError(f"a message of {len(msg)} bytes is too big")
+            return self._do(("send", RAW.pack(0, 0 if self.hosting or to is None else to,
+                                              to is None and not self.hosting) + msg, to, key))
         payload = {"m": msg}
         if not self.hosting:
             payload.update({} if to is None else {"to": to}, **({} if key is None else {"k": key}))
@@ -218,6 +230,13 @@ class Room:
         if len(payload) > _relay.BIGGEST - 64:
             raise ValueError(f"a message of {len(payload)} bytes is too big")
         self._do(("send", payload, to, key))
+
+    def waiting(self, who=0):
+        """Bytes that are still to go out to somebody (a guest's all go to the host)."""
+        if not self.hosting:
+            w = self._wire
+            return w.waiting if w is not None else 0
+        return next((q.wire.waiting for q in tuple(self._links) if q.who == who), 0)
 
     def now(self):
         """Seconds on the host's clock, the same for everybody to within a few hundredths."""
@@ -504,6 +523,13 @@ class Room:
         q.at = now
         if kind != DATA or q.credit < 0:
             raise Gone("nonsense")
+        if payload[:1] == b"\0" and q.who is not None and self.raw and len(payload) >= RAW.size:
+            _, to, everybody = RAW.unpack_from(payload)
+            if to == 0:
+                self._tell("msg", q.who, payload[RAW.size:])
+            if to or everybody:
+                self._pass_on(RAW.pack(0, q.who, 0) + payload[RAW.size:], q.who, None if everybody else to, None)
+            return
         d = words(payload)
         if q.who is None:
             self._hello(q, d)
@@ -681,7 +707,9 @@ class Room:
                     self._hush()
             for kind, _, payload in w.take():
                 heard = time.monotonic()
-                if kind == DATA:
+                if kind == DATA and payload[:1] == b"\0" and self.raw and len(payload) >= RAW.size:
+                    self._tell("msg", RAW.unpack_from(payload)[1], payload[RAW.size:])
+                elif kind == DATA:
                     self._told(words(payload))
             while self._todo:
                 what = self._todo.popleft()

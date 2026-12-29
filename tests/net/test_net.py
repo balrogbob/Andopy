@@ -147,6 +147,26 @@ def test_talk():
     check("closed by oneself says nothing", h.room.why == "")
 
 
+def test_bytes():
+    """Pictures and sound go as they are, to whoever's said they want them; the others hang up on it."""
+    h, g1, g2 = rooms = table()
+    for q in rooms:
+        q.room.raw = True
+    g1.room.send(b"\0to the host", to=0)
+    g1.room.send(b"to all")
+    g1.room.send(b"to the other", to=2)
+    h.room.send(b"from the host", to=1)
+    until(lambda: len(h.msgs()) == 2 and len(g2.msgs()) == 2 and len(g1.msgs()) == 1)
+    check("bytes to the host", h.msgs() == [(1, b"\0to the host"), (1, b"to all")], h.msgs())
+    check("and to each other", g2.msgs() == [(1, b"to all"), (1, b"to the other")], g2.msgs())
+    check("and from the host", g1.msgs() == [(0, b"from the host")], g1.msgs())
+    check("nothing's waiting", until(lambda: h.room.waiting(1) == 0 and g1.room.waiting() == 0))
+    h.room.raw = False
+    g2.room.send(b"unasked", to=0)
+    check("where they aren't wanted, that's nonsense", until(lambda: h.room.people[2].away), h.room.people)
+    done(rooms)
+
+
 def test_doors():
     rooms = table(1, seats=2)
     h = rooms[0]

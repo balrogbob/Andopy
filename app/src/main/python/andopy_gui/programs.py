@@ -910,6 +910,12 @@ def windows():
     return sorted(h.windows(), key=lambda w: w.title.lower()) if h is not None else []
 
 
+def program_of(id_):
+    """The pid of the program a window is of."""
+    h = _how()
+    return h.pid(id_) if h is not None and hasattr(h, "pid") else 0
+
+
 def family(pid):
     """A program and all that it has started, and those: their pids."""
     of = {}

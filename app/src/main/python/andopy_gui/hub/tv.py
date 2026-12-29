@@ -91,6 +91,8 @@ class TV:
         self.sound, self.shown, self.playing, self.open = sound, None, False, True
         self.capture = self.player = self.pad = None
         self.list, self.modes, self.said, self.time = [], {}, "", 0.0
+        self.friends, self.shared = False, False         # whether there are any to share it with, and whether it is
+        self.film = None                                 # a friend's TV, on yours (shown.Reel), while nothing else is
         self.texture, self.size, self.light = None, (16, 9), np.zeros(3)
         self.at = None                                   # where a hand points at the picture, 0 to 1 each way
         self._looked, self._leads, self._mesh, self._stage = -9.0, 1, None, None
@@ -157,6 +159,7 @@ class TV:
         if self.texture is not None:
             self.texture.delete()
         self.shown = self.capture = self.player = self.texture = None
+        self.shared = False                              # (another window's another question)
         self.open, self.light = True, np.zeros(3)
 
     def play(self):
@@ -216,6 +219,9 @@ class TV:
     def _picture(self):
         """The newest of what's on, as a texture; and the light that falls from it."""
         if self.capture is None:
+            if self.film is not None:
+                self.film.texture()
+                self.light = self.light * 0.8 + self.film.light * 0.2
             return
         a = self.capture.take()
         if a is None:
@@ -344,11 +350,11 @@ class TV:
         imgui.set_next_window_size(rect[2:])
         imgui.push_font(imgui.get_font(), em)
         imgui.begin("The TV###tv", None, F.no_collapse | F.no_move | F.no_resize | F.no_saved_settings)
-        high = -em * (2.6 if self.shown is None else 13.0 if headset else 5.0)
+        high = 2.6 if self.shown is None else (13.0 if headset else 5.0) + (2.0 if self.friends else 0.0)
         why = programs.can()
         imgui.text_wrapped(why or "Touch a program, and its window's on the TV")
         chosen = None
-        if imgui.begin_child("programs", (0, high), True):
+        if imgui.begin_child("programs", (0, -em * high), True):
             for i, w in enumerate(self.list):
                 on = self.shown is not None and w.id == self.shown.id
                 if on:
@@ -362,6 +368,8 @@ class TV:
                 imgui.text_disabled("Nothing has a window open. Start it on the computer, and it's here.")
         imgui.end_child()
         if self.shown is not None:
+            if self.friends:
+                _, self.shared = imgui.checkbox("My friends see it too", self.shared)
             if headset:
                 for i, (k, words) in enumerate(MODES.items()):
                     if i % 2:
@@ -397,5 +405,8 @@ class TV:
                                      (-WIDE / 2, HIGH / 2, 0)], None, [(0, 0), (1, 0), (1, 1), (0, 1)], None,
                                     [0, 1, 2, 0, 2, 3])
         x, y = self.at or (-9.0, -9.0)
-        glow.draw("tv", self._mesh, back @ place(AT), self.texture, tint=(*fits(self.size), 0.0),
-                  colour=(x, y, self.size[0] / self.size[1]), time=self.time)
+        texture, size = self.texture, self.size
+        if self.shown is None and self.film is not None:
+            texture, size = self.film.texture(), self.film.size
+        glow.draw("tv", self._mesh, back @ place(AT), texture, tint=(*fits(size), 0.0),
+                  colour=(x, y, size[0] / size[1]), time=self.time)

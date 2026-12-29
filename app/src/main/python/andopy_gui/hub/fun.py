@@ -311,6 +311,8 @@ class Fun:
             self.world = self.walker = None
         self.on = False
 
+    film = None                                          # what a friend shows on the big screen (shown.Reel)
+
     # ------------------------------------------------------------------ in it
     def enter(self, at, view):
         """In through the door; or put down somewhere in it: (x, y, z)."""
@@ -416,7 +418,14 @@ class Fun:
             where = self.where = self.world.matrices(self.balls)[:, :3, 3]
         eye = np.asarray(eye, float)
         self.gpu.draw(glow, np.concatenate([np.column_stack([where, self.colour]), self.bed]), eye, lamps, dark)
-        glow.draw("picture", self.sheet, back @ self.hall.screen, self.poster, shade=dark)
+        shown = self.film.texture() if self.film is not None else None
+        if shown is None:
+            glow.draw("picture", self.sheet, back @ self.hall.screen, self.poster, shade=dark)
+        else:
+            w, h = self.film.size
+            k = w / h * H.SCREEN[1] / H.SCREEN[0]
+            glow.draw("tv", self.sheet, back @ self.hall.screen, shown, tint=(min(1.0, k), min(1.0, 1.0 / k), 0.0),
+                      colour=(-9.0, -9.0, w / h), time=0.0)
         for (_, m, _, _, _), t, b in zip(self.hall.signs, self.pictures, self.boards):
             glow.draw("sign", b, back @ m, t, clear=True, colour=(dark, dark, dark))
         self.games.glows(glow, back, eye, dark)
