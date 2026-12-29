@@ -1,4 +1,4 @@
-"""The editor's side for the backrooms (mode "backrooms"): the Game tab's fields (who you are, the words), the Wanders tab
+"""The editor's side for the mode "backrooms": the Game tab's fields (who you are, the words), the Wanders tab
 (each one's levels and their order, what gets you out, how far that is, the light, who's about, what's left lying, how
 often it shifts, the anchors, the notes) and, on the right, one of its levels from above, as far as you care to drag it:
 there's no end to it. Where you begin, the way on, what has to be worked and all that lies about are marked. Another
@@ -120,7 +120,8 @@ def on_caught(game, kind):
         name, later = self.level(), self.later
         wide = B.N * float(spec["cell"])
         middle = (0, 0) if self.scale is None else tuple(int(math.floor(q / wide)) for q in self.centre)
-        key = repr((name, later, [spec[k] for k in ("seed", "goal", "size", "cell", "light", "items", "luck", "funrooms",
+        key = repr((name, later, [spec[k] for k in ("seed", "goal", "size", "cell", "light", "items", "luck",
+                                                    "funrooms",
                                                     "anchors")]))
         old = self.world if self.world is not None and self.world[0] == key else None
 

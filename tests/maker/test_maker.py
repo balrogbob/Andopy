@@ -8031,6 +8031,192 @@ def test_backrooms_play():
     _saved("underhum", change, look, first=6, frames=8)
 
 
+def test_backrooms_aside():
+    """The two places that have no number: found, swum, climbed out of, waded, left again; the slide, and coming in by
+    it; and both on a flat screen."""
+    import walker
+    from andopy_gui.maker import backrooms
+    B = backrooms.B
+    r = walker.run(seed=5, creatures=0)
+    spot = r.x, r.z
+    r.aside("poolrooms")
+    r.enter(*r.next)
+    L, w = r.level, r.world
+    check("the poolrooms are where a hidden way leads", L.name == "pools" and L.number is None
+          and r.back[0] == "yellow")
+
+    def cells(ok):
+        for c in sorted(w.recipes, key=lambda c: (max(map(abs, c)), c)):
+            p = w.plan(*c)
+            for i in range(4, 28):
+                for j in range(4, 28):
+                    if ok(p, i, j):
+                        yield ((c[0] * B.N + i + 0.5) * w.cell, (c[1] * B.N + j + 0.5) * w.cell)
+
+    r.x, r.z = next(cells(lambda p, i, j: (p.what[i - 2:i + 3, j - 2:j + 3] == 0).all()
+                          and p.floor[i - 2:i + 3, j - 2:j + 3].max() < -2.4))
+    r.y = -0.5
+    for _ in range(80):
+        r.step(0.05)
+    check("deep water carries them, with their eyes over it", r.swims and 0 < r.eye[1] - L.water < 0.3, r.eye[1])
+    for _ in range(40):
+        r.step(0.05, up=-1.0)
+    low = r.breath
+    check("and they can go under", r.under and r.eye[1] < L.water - 0.8 and low < 1.0, (r.eye[1], low))
+    for _ in range(80):
+        r.step(0.05)
+    check("and come up again to breathe", not r.under and r.breath > low, r.breath)
+
+    # a ladder; and the brink, with a heave
+    c, s, at = next((c, s, (c[0] * B.N * w.cell + s["x"], c[1] * B.N * w.cell + s["z"])) for c in w.recipes
+                    for s in w.plan(*c).spots if s["kind"] == "ladder")
+    f = backrooms.frame_of(w, c, s)
+    for how in ("ladder", "heave", "no heave"):
+        r.x, r.z = (f[:3, :3] @ (1.0 if how != "ladder" else 0.0, 0, 0.5) + f[:3, 3])[[0, 2]]
+        r.y = L.water - backrooms.TALL
+        for _ in range(10):
+            r.step(0.05)
+        if how == "ladder":
+            r.press(next(u for u in r.usable(r.x, r.z) if u.kind == "ladder"))
+        else:
+            for _ in range(30):
+                r.step(0.05, tuple(-f[[0, 2], 2]), jump=how == "heave")
+        check(f"out of the pool: {how}", (abs(r.y) < 0.5 and not r.swims) == (how != "no heave"), (how, r.y, at))
+
+    # the one who lives there keeps to the deep
+    x, z = next(cells(lambda p, i, j: (p.what[i - 2:i + 3, j - 2:j + 3] == 0).all()
+                      and p.floor[i - 2:i + 3, j - 2:j + 3].max() < -2.4))
+    one = B.lurkers.Lurker(w, "bather", x, z, r.rng, 1.0)
+    least = 9.0
+    for k in range(1500):
+        one.step(0.05, {"x": r.x, "z": r.z, "seen": 1.0}, [(r.x, r.z, 30.0)] if k % 40 == 0 else ())
+        least = min(least, w.depth(one.x, one.z))
+    check("what's in the water stays in the deep of it", least >= 0.6, least)
+    r.out()
+    check("and the way out leads back to where they were", r.next[0] == "yellow"
+          and math.hypot(r.next[1][0] - spot[0], r.next[1][1] - spot[1]) < 0.1, r.next)
+
+    # walked right through, both of them, by somebody who only looks for the way out
+    for way, seed in (("poolrooms", 1), ("poolrooms", 6), ("funrooms", 2), ("funrooms", 3)):
+        r = walker.run(seed=seed, creatures=0)
+        r.aside(way)
+        r.enter(*r.next)
+        began = r.took
+        while r.next is None and r.state == "in" and r.took - began < 600:
+            goal, side = r.world.goals[0], B.N * r.world.cell
+            got = walker.before(r, goal)
+            if got is not None:
+                if walker.go(r, got[1]):
+                    walker.use(r, got[0], goal)
+                continue
+            x, z = ((q + 0.5) * side for q in goal["at"])
+            k = min(1.0, 22.0 / max(1e-6, math.hypot(x - r.x, z - r.z)))
+            walker.go(r, r._free(r.x + (x - r.x) * k, r.z + (z - r.z) * k), 1.0, 60.0)
+        check(f"the way out of the {way} can be walked to", (r.next is not None and r.next[0] == "yellow")
+              if way == "poolrooms" else r.state == "funrooms", (seed, r.state, r.next, r.took - began))
+
+    # balls to wade in
+    r = backrooms.Run(walker.spec(seed=2, creatures=0), lambda: 100.0, start="funrooms")
+    check("start=\"funrooms\" is in the playrooms", r.level.name == "playrooms")
+    w = r.world
+    x, z = next(cells(lambda p, i, j: (p.what[i:i + 4, j] == 0).all() and p.floor[i:i + 4, j].max() < -0.6))
+    r.x, r.z, r.y = x, z, w.floor(x, z)
+    r.events = []
+    for _ in range(20):
+        r.step(0.05, (1.0, 0.0))
+    gone = r.x - x
+    check("balls are slow going, and heard", 0.8 < gone < 1.6
+          and any(e[:2] == ("sound", "balls_wade") for e in r.events), gone)
+    kept = r.kept()
+    r.out()
+    check("and there's a way on for whoever came in that way", r.next[0] == "yellow", r.next)
+    again = backrooms.Run(walker.spec(seed=2, creatures=0), lambda: 100.0, kept=json.loads(json.dumps(kept)))
+    check("a wander's kept there too", again.level.name == "playrooms" and abs(again.x - (x + gone)) < 0.01)
+
+    seen = {}
+
+    def drive(view, g):
+        yield
+        game = g["game"]
+        game.clock = lambda: 100.0
+        game.slot.clear()
+        game.list()[0].update(creatures=0, outages=False)
+        game.go(0)
+        yield
+        _stage_ready(game)
+        r = game.run
+
+        def lit():
+            for _ in range(2500):
+                if game.dim < 0.02 and r.next is None:
+                    return
+                time.sleep(0.004)
+                yield
+        yield from lit()
+        r.aside("poolrooms")
+        yield
+        yield from lit()
+        seen["pools"] = r.level.name, game.place.level.water
+        game.keys.held.add("w")
+        for _ in range(40):
+            yield
+        game.keys.held.discard("w")
+        seen["rings"] = sum(q[3] > 0 for q in game.place.rings)
+        save[drawn[0] + 1] = shot("maker_backrooms_pools.png")
+        for _ in range(3):
+            yield
+        w = r.world
+        for c in w.recipes:
+            p = w.plan(*c)
+            deep = [(i, j) for i in range(6, 26) for j in range(6, 26)
+                    if p.floor[i - 2:i + 3, j - 2:j + 3].max() < -2.4]
+            if deep:
+                r.x, r.z = ((q * 32 + k + 0.5) * w.cell for q, k in zip(c, deep[len(deep) // 2]))
+                break
+        r.y, r.pitch = -2.4, 0.7
+        yield from lit()
+        for _ in range(4):
+            r.y = -2.7
+            yield
+        seen["under"] = r.under
+        save[drawn[0] + 1] = shot("maker_backrooms_under.png")
+        yield
+        r.y = -2.7
+        yield
+        r.next = ("playrooms", None)
+        yield
+        yield from lit()
+        seen["play"] = r.level.name
+        save[drawn[0] + 1] = shot("maker_backrooms_playrooms.png")
+        for _ in range(3):
+            yield
+        r.slide()
+        for _ in range(60):
+            yield
+        seen["down"], seen["over"], seen["saved"] = r.state, game.over, bool(game.save())
+        seen["errors"] = list(game.scripts.errors)
+        yield
+
+    drawn, save = [0], {-1: ""}
+
+    def counted(view, g):
+        for _ in drive(view, g):
+            drawn[0] += 1
+            yield
+        yield
+
+    harness.run(program("backrooms_aside.py", PLAYSTAGES % {
+        "work": WORK, "name": "underhum", "mod": "backrooms_play", "cls": "Wanders"}), frames=9000, size=(960, 540),
+        save=save, drive=counted)
+    check("backrooms: into the poolrooms", seen.get("pools", ("",))[0] == "pools" and seen.get("rings", 0) > 1, seen)
+    check("backrooms: under the water", seen.get("under"), seen)
+    check("backrooms: into the playrooms, and down the slide", seen.get("play") == "playrooms"
+          and seen.get("down") == "funrooms" and seen.get("over") and seen.get("saved"), seen)
+    check("backrooms: no script errors there", seen.get("errors") == [], seen)
+    for name in ("pools", "under", "playrooms"):
+        check(f"backrooms: maker_backrooms_{name}.png is drawn", busy(shot(f"maker_backrooms_{name}.png")) > 8)
+
+
 def test_editor_backrooms():
     """The backrooms' editor: a level from above, dragged along, another level, another shift, another order, and Play
     here."""

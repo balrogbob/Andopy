@@ -379,10 +379,10 @@ def _painting(m):
 
 # -- the poolrooms ----------------------------------------------------------------------------------------------------
 def _pool(m, base, n=8, uneven=0.03):
-    t, r, c_, far = tiles(m, n, n, 0.008, 1.5)
+    t, r, c_, far = tiles(m, n, n, 0.006, 1.5)
     r = r % n
     shade, tilt = m.rng.uniform(1 - uneven * 1.6, 1 + uneven * 0.7, (n, n))[r, c_], m.rng.normal(0, 1, (2, n, n))
-    c = mix(rgb((0.17, 0.22, 0.20), _ones(m)), rgb(base, shade * (1 + 0.015 * m.noise(2, 20))), t)
+    c = mix(rgb((0.30, 0.35, 0.33), _ones(m)), rgb(base, shade * (1 + 0.015 * m.noise(2, 20))), t)
     lean = (tilt[0][r, c_] * (m.x * n % 1 - 0.5) + tilt[1][r, c_] * (m.y * n % 1 - 0.5)) * 0.03
     return c, 0.35 + 0.3 * step(0, 0.010, far) + lean, 0.13 + 0.7 * (1 - t), 0.0, 0.9
 
@@ -393,7 +393,37 @@ def _beach_ball(m):
     return np.asarray(hues)[np.floor(m.x * 6).astype(int) % 6], _ones(m) * 0.5, 0.3, 0.0, 0.0
 
 
+# -- the playrooms ----------------------------------------------------------------------------------------------------
+def _playwall(m):
+    """Gloss paint, a hundred birthdays old: white, to be tinted."""
+    big, mid, run = m.noise(1, 5), m.noise(5, 30), fall(m, 44, 0.85, 0.008)
+    rub = np.clip(m.scratches(50, 0.10), 0, 1)
+    c = rgb((0.93, 0.93, 0.91), 0.93 + 0.07 * big + 0.03 * mid)
+    c = mix(c, (0.40, 0.40, 0.32), run * 0.30 + np.clip(big - 0.7, 0, 1) * 0.5)
+    return mix(c, (0.45, 0.43, 0.40), rub * 0.30), 0.5 + 0.03 * mid - 0.05 * rub, 0.55 + 0.1 * big, 0.0, 0.7
+
+
+def _slide(m):
+    """A slide's plastic, which was bright once: chalky, streaked, and brown where the bolts are."""
+    big, mid, run = m.noise(1, 6), m.noise(6, 40, 0.6), fall(m, 50, 0.9, 0.01)
+    spots = np.clip(m.noise(8, 60, 0.8) - 1.1, 0, 1)
+    c = rgb((0.90, 0.92, 0.88), 0.92 + 0.10 * big + 0.05 * mid)
+    c = mix(c, (0.42, 0.36, 0.22), np.clip(run * 0.45 + spots * 2.2, 0, 0.85))
+    return c, 0.5 + 0.03 * mid - 0.08 * np.clip(spots * 4, 0, 1), 0.42 + 0.25 * np.clip(run + spots, 0, 1), 0.0, 0.7
+
+
+def _playmat(m):
+    """Padded vinyl, seams and all: white, to be tinted."""
+    t, _, _, far = tiles(m, 2, 2, 0.006, 2.0)
+    puff = step(0.0, 0.10, far)
+    c = rgb((0.90, 0.90, 0.90), (0.72 + 0.28 * t) * (0.93 + 0.05 * m.noise(1, 6) + 0.05 * m.noise(8, 50)))
+    dirt = np.clip(m.noise(2, 20) - 0.6, 0, 1)
+    return mix(c, (0.35, 0.32, 0.28), dirt * 0.5), 0.2 + 0.5 * puff + 0.03 * m.noise(20,
+                                                                                     90), 0.45 + 0.2 * dirt, 0.0, 1.0
+
+
 MAKERS.update({
+    "playwall": _playwall, "slide": _slide, "playmat": _playmat,
     "concrete": lambda m: _poured(m, "concrete"), "slab": lambda m: _poured(m, "slab"),
     "soffit": lambda m: _poured(m, "soffit"), "conduit": _conduit, "bay_line": _bay_line, "plaster": _plaster,
     "green_band": _green_band, "cement": _cement, "soot": _soot, "lagging": _lagging, "rust": _rust, "brick": _brick,

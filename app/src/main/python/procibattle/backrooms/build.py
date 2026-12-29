@@ -3,6 +3,7 @@
     b = build(world, cx, cz)
     b["hard"]       # pos, nor, uv, col, mat, idx (shape.Shape.arrays): what's solid, in metres from the chunk's corner
     b["soft"]       # the same for what's blended over it: marks on walls, the glow about lamps
+    b["over"]       # the water, or what else one wades in: its surface
     b["light"]      # (colour, way): (slices, 64, 64, 4) of uint8 each, [height, z, x]: how light it is in the air
 
 The light is worked out beforehand, for the whole of the air and not for the walls: at each point its colour (the square
@@ -209,7 +210,14 @@ def build(world, cx, cz, lit=True):
     world.level.dress(p, hard, soft)
     for look, at, u, v, flip, tint, glow in p.marks:
         soft.quad(at, u, v, look, tint, glow, fit=True, flip=flip)
-    return {"hard": hard.arrays(), "soft": soft.arrays(), "light": light(world, cx, cz) if lit else None}
+    over, lies = Shape({"plain": 0}), world.level.surface(p)
+    if lies is not None:
+        c = world.cell
+        for x0, z0, x1, z1, _ in _rects(np.asarray(lies[0]).astype(int)):
+            over.quad((x0 * c, lies[1], z1 * c), ((x1 - x0) * c, 0, 0), (0, 0, (z0 - z1) * c), "plain",
+                      *lies[2:])
+    return {"hard": hard.arrays(), "soft": soft.arrays(), "over": over.arrays(),
+            "light": light(world, cx, cz) if lit else None}
 
 
 def start(world, near=(0, 0)):

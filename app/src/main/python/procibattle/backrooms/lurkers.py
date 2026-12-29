@@ -35,6 +35,9 @@ KINDS = {
                "sees": 15.0,
                "wide": 0.35, "still": 0.15, "step": "trolley_squeak", "every": 1.0, "call": "far_bell",
                "hunt": "brass_cough"},
+    "bather": {"name": "the Bather", "tall": 0.5, "r": 0.44, "walk": 0.55, "run": 2.3, "hears": 1.3, "sees": 9.0,
+               "wide": 0.0, "still": 1.0, "step": "swim_stroke", "every": 1.7, "call": "reed_sigh",
+               "hunt": "pool_splash", "swims": 0.6},
 }
 
 
@@ -223,7 +226,31 @@ def _porter(s):
         s.box((x, y, z - size[2] / 2 - 0.008), (0.09, 0.03, 0.02), "metal", brass)
 
 
-BODIES = {"hushabout": _hushabout, "castor": _castor, "tappet": _tappet, "turnkey": _turnkey, "clerk": _clerk,
+def _bather(s):
+    """A toy, for as long as one looks at what's above the water."""
+    n, pale, red = 20, (0.86, 0.80, 0.68), (0.62, 0.17, 0.13)
+    s.part()                                             # a swimming ring
+    ring = [(0.36 * math.sin(k * 2 * math.pi / n), 0.02, 0.36 * math.cos(k * 2 * math.pi / n)) for k in range(n + 1)]
+    for k in range(n):
+        s.tube(ring[k], ring[k + 1], 0.115, "plain", 9, (pale, red)[k // 5 % 2])
+    s.part()                                             # a rubber cap with goggles on, and nobody
+    s.ball((0, 0.10, 0), 0.135, "plain", (0.80, 0.84, 0.80), squash=(0.92, 1.1, 1.05), rows=9, sides=14)
+    s.tube((0, 0.085, 0.0), (0, 0.105, 0.0), 0.139, "plain", 14, (0.03, 0.03, 0.03))
+    for x in (-0.050, 0.050):
+        m = place((x, 0.095, -0.118), 0, -math.pi / 2)
+        s.lathe([(0.040, 0.0), (0.042, 0.026), (0.030, 0.032)], "plain", 12, m, (0.02, 0.02, 0.02))
+        s.lathe([(0.030, 0.024), (0.0, 0.024)], "lamp", 12, m, (0.20, 0.95, 0.80), 1.0)
+    # and what hangs down from it, which is longer than it should be
+    for k in range(5):
+        s.part()
+        for j in range(5):
+            r = 0.034 - 0.005 * j
+            s.tube((0, -0.42 * j, 0), (0, -0.42 * (j + 1), 0), r, "cloth", 7, (0.10, 0.17, 0.13), r2=r - 0.005)
+        _hand(s, -2.08, (0.42, 0.52, 0.44), 0.30)
+
+
+BODIES = {"bather": _bather, "hushabout": _hushabout, "castor": _castor, "tappet": _tappet, "turnkey": _turnkey,
+          "clerk": _clerk,
           "porter": _porter}
 
 
@@ -319,6 +346,18 @@ def pose(kind, t, gait=0.0, state="drift", k=1.0):
         out, base = _walk(gait * 2.4, k, 0.88, 0.66, 0.24, hunt * 0.5, 0.62, 0.0)
         return out + [base @ place((0, 0.77 + 0.02 * math.sin(t * 1.1), 0), 0.25 * math.sin(t * 0.5) * (1 - k), 0.12),
                       place((0, 0, -0.98))]
+    if kind == "bather":
+        bob = place((0, 0.03 * math.sin(t * 1.3), 0), 0.25 * math.sin(t * 0.21), 0.05 * math.sin(t * 1.1) - 0.10 * hunt,
+                    0.05 * math.sin(t * 0.9))
+        out = [bob, bob @ place((0, 0.06 + 0.05 * hunt, 0), 0.5 * math.sin(t * 0.33) * (1 - k), 0.12 * hunt)]
+        for i in range(5):
+            a = (i + 0.5) * 2 * math.pi / 5
+            sway = 0.16 * math.sin(t * 0.8 + i * 1.7)
+            reach = 1.05 if hunt and i in (1, 2, 3) else 0.0
+            back = -0.55 * k * (1 - 0.5 * hunt)          # (they trail behind it, until they don't)
+            out.append(bob @ place((0.20 * math.sin(a), -0.05, 0.20 * math.cos(a)), 0.0, back + sway + reach * 1.25,
+                                   0.7 * sway - 0.12 * math.sin(a)))
+        return out
     raise ValueError(f"no lurker {kind!r}")
 
 
@@ -339,7 +378,13 @@ class Lurker:
 
     @property
     def floor(self):
-        return self.world.floor(self.x, self.z)
+        """How high what it's on is: the water, for one that swims."""
+        return self.world.level.water if self.swims else self.world.floor(self.x, self.z)
+
+    @property
+    def swims(self):
+        """How deep the water has to be for it, if it can't leave it."""
+        return self.k.get("swims", 0.0) if self.world.level.water is not None else 0.0
 
     def matrix(self):
         return place((self.x, self.floor, self.z), self.yaw)
@@ -444,7 +489,7 @@ class Lurker:
         for _ in range(6):
             a, d = self.rng.uniform(0, 6.28), self.rng.uniform(0.35, 1.0) * far
             to = (self.x + math.cos(a) * d, self.z + math.sin(a) * d)
-            if not self.world.solid(*to):
+            if not self.world.solid(*to) and self.world.depth(*to) >= self.swims:
                 self.go(to)
                 break
         self.wait = self.rng.uniform(0.5, 7.0) * self.k["still"] * 2
@@ -453,14 +498,15 @@ class Lurker:
         self.think -= dt
         if self.think <= 0:
             self.think = 0.45 if self.state == "hunt" else 1.5
-            self.way = self.world.path((self.x, self.z), self.goal, 2, 1500)
+            self.way = self.world.path((self.x, self.z), self.goal, 2, 1500, deep=self.swims)
             if not self.way and math.hypot(self.goal[0] - self.x, self.goal[1] - self.z) > 0.9:
                 self.goal = None
                 return
         while self.way and math.hypot(self.way[0][0] - self.x, self.way[0][1] - self.z) < 0.35:
             self.way.pop(0)
         to = self.way[0] if self.way else self.goal
-        if len(self.way) > 2 and self.world.clear(self.x, self.z, *self.way[2], low=True):
+        if len(self.way) > 2 and not self.swims and self.world.clear(
+                self.x, self.z, *self.way[2], low=True):
             to = self.way[2]
         dx, dz = to[0] - self.x, to[1] - self.z
         d = math.hypot(dx, dz)
@@ -471,6 +517,9 @@ class Lurker:
         self.yaw = _turned(self.yaw, math.atan2(-dx, -dz), dt * (4.5 if self.state == "hunt" else 2.6))
         s = min(d, self.speed * dt)
         x, z = self.world.push(self.x + dx / max(d, 1e-6) * s, self.z + dz / max(d, 1e-6) * s, min(0.29, self.k["r"]))
+        if self.world.depth(x, z) < self.swims:          # (not out of the deep)
+            self.way, self.think = [], 0.0
+            return
         gone = math.hypot(x - self.x, z - self.z)
         self.gait += gone
         self.x, self.z = x, z

@@ -2241,8 +2241,8 @@ class _InTheBackrooms:
 
 
 def test_backrooms_game():
-    """The Game Maker's backrooms mode: the torch, a wheel, a door, a drawer, a locker, things thrown and drunk, and a way
-    out up a ladder, all by hand."""
+    """The Game Maker's backrooms mode: the torch, a wheel, a door, a drawer, a locker, things thrown and drunk, and
+    a way out up a ladder, all by hand."""
     from andopy_gui.maker import backrooms, backrooms_play
     from andopy_gui.maker import project as proj
     d = proj.default_data("backrooms", "Under")
@@ -2286,7 +2286,8 @@ def test_backrooms_game():
         yield
         at, way = game.hands.torch()
         ahead = -(s.world.origin[:3, :3] @ (0.0, 0.0, 1.0))
-        check("its button puts it on, and it shines where it points", r.torch and near(way, ahead, 0.01), (r.torch, way))
+        check("its button puts it on, and it shines where it points", r.torch and near(way, ahead, 0.01),
+              (r.torch, way))
         yield from eye_picture("vr_torch")
         yield from bot.grab(0, False)
         check("let go of, it's on the hip again", game.hands.held[0] is None)
@@ -2401,6 +2402,122 @@ def test_backrooms_game():
     play(view, steps(), game.frame)
     check("all of it was tried", bool(done))
     check("nothing went wrong in it", not game.scripts.errors, game.scripts.errors)
+
+
+def test_backrooms_pools():
+    """The backrooms' two places without a number, in a headset: swimming with one's arms, looking up from under the
+    water, a ladder out of it; balls to wade in, and the slide."""
+    from andopy_gui.maker import backrooms_play
+    from andopy_gui.maker import project as proj
+    d = proj.default_data("backrooms", "Aside")
+    spec = proj.backrooms_settings(d)["wanders"][0]
+    spec.update(seed=3, levels=["yellow"], size=1, creatures=0, outages=False)
+    view = window()
+    s, head = pretend(view)
+    if os.environ.get("ANDOPY_SHOTS"):
+        head.sizes = [(900, 900)] * 2 + head.sizes[2:]
+    game = backrooms_play.Wanders(proj.Project(d, tempfile.mkdtemp(prefix="andopy-backrooms-")), view,
+                                  imgui.Renderer(view), editor=True)
+    game.clock = lambda: 1000.0
+    done = []
+
+    def eye_picture(name):
+        yield
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            p = picture(head.textures[1].id, *head.sizes[1])
+            Image.fromarray(p[..., :3].astype(np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], f"{name}.png"))
+
+    def steps():
+        for _ in range(3000):
+            if game.state == "play" and game.stage is not None:
+                break
+            yield
+        r, bot = game.run, _InTheBackrooms(game, s, head)
+        yield from bot.lit()
+        r.enter("pools")
+        game._open(r)
+        yield from bot.lit()
+        yield from eye_picture("vr_pools")
+        yield from bot.find("ladder", 1.2)
+        w = r.world
+        r.y = r.level.water - 1.5
+        for _ in range(20):
+            yield
+        check("they float in a pool", r.swims and not r.under, (r.y, r.swims))
+        yield from eye_picture("vr_pools_swim")
+
+        # strokes: from out before them back to their sides, a second or so of it each
+        r.push[:] = 0.0
+        turn = s.world.origin[:3, :3]
+        ahead = turn @ (0.0, 0.0, -1.0)
+        x, z, swum = r.x, r.z, 0.0
+        for stroke in range(3):
+            for i, side in ((0, -1), (1, 1)):
+                bot.hand(i, (side * 0.15, -0.30, -0.60))
+            yield
+            head.squeeze[0] = head.squeeze[1] = 1.0
+            began = time.perf_counter()
+            while True:
+                k = min(1.0, (time.perf_counter() - began) / 0.5)
+                for i, side in ((0, -1), (1, 1)):
+                    bot.hand(i, (side * (0.15 + 0.35 * k), -0.35, -0.60 + 0.65 * k))
+                yield
+                swum = max(swum, float(r.push @ ahead))
+                if k >= 1:
+                    break
+            head.squeeze[0] = head.squeeze[1] = 0.0
+            yield
+        gone = (r.x - x) * ahead[0] + (r.z - z) * ahead[2]
+        check("arms that pull through the water carry them ahead", swum > 0.3 and gone > 0.05, (swum, gone))
+
+        # under it, looking up
+        yield from bot.find("ladder", 1.2)
+        for _ in range(4):
+            r.y, r.push[:] = -2.6, 0.0
+            yield
+        check("under the water", r.under and game.eyes()[1] < r.level.water - 0.4, game.eyes())
+        yield from eye_picture("vr_pools_under")
+
+        # out up the ladder
+        yield from bot.find("ladder", 0.45)
+        r.y = r.level.water - 1.5
+        for _ in range(10):
+            yield
+        u = bot.use("ladder")
+        check("a ladder's within reach", u is not None, r.y)
+        yield from bot.to(1, u.at)
+        yield from bot.grab(1)
+        yield from bot.grab(1, False)
+        check("and up it, out of the pool", not r.swims and abs(r.y) < 0.35 and w.depth(r.x, r.z) < 0.2, r.y)
+
+        # the playrooms, and down the slide
+        r.enter("playrooms")
+        game._open(r)
+        yield from bot.lit()
+        yield from eye_picture("vr_playrooms")
+        yield from bot.find("slide", 1.4)
+        yield from eye_picture("vr_slide")
+        yield from bot.find("slide", 0.9)
+        u = bot.use("slide")
+        yield from bot.to(1, u.at)
+        yield from bot.grab(1)
+        yield from bot.grab(1, False)
+        for _ in range(10):
+            yield
+        check("into the slide", r.state == "funrooms" and game.down, r.state)
+        if os.environ.get("ANDOPY_SHOTS"):               # (what the other levels look like from in there)
+            r.state, r.shut = "in", 0.0
+            for name in ("garage", "tunnels", "bricks", "hotel"):
+                r.enter(name)
+                game._open(r)
+                yield from bot.lit()
+                yield from eye_picture("vr_" + name)
+        done.append(True)
+
+    play(view, steps(), game.frame)
+    check("all of it was tried there", bool(done))
+    check("nothing went wrong in it there", not game.scripts.errors, game.scripts.errors)
 
 
 def test_climbing_rules():

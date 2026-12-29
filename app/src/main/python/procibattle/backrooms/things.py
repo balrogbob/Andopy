@@ -23,7 +23,8 @@ HOLD = {"door": (0.38, 1.02, 0.09), "lift": (0.0, 1.15, 0.06), "front": (0.06, 1
         "valve": (0.0, 1.12, 0.36), "switch": (0.13, 1.30, 0.34), "bell": (0.32, 1.06, 0.36),
         "locker": (0.17, 1.02, 0.24),
         "funrooms": (0.36, 0.98, 0.09), "poolrooms": (0.0, 1.05, 0.05), "gate": (0.0, 1.10, 0.05),
-        "drawers": (0.0, 0.88, 0.50), "room_door": (0.38, 1.02, 0.06), "ghost": (0.0, 1.3, 0.0)}
+        "drawers": (0.0, 0.88, 0.50), "room_door": (0.38, 1.02, 0.06),
+        "slide": (0.0, 0.95, 0.45), "ladder": (0.0, 0.35, 0.10), "ghost": (0.0, 1.3, 0.0)}
 LIES = ("battery", "drink", "note", "loose", "anchor", "key", "torch")
 LOOSE = ("mug", "bottle", "tin", "half brick", "ball", "spanner")
 
@@ -187,12 +188,29 @@ def _poolrooms(s, soft, m, spot, plan):
     soft.halo(_at(m, 0, 1.2, 0.4), 1.7, (0.2, 1.0, 0.8), 0.26)
 
 
-STILL = {"door": _door, "hatch": _hatch, "lift": _lift, "front": _front, "valve": _valve, "switch": _switch,
+def _slide(s, soft, m, spot, plan):
+    """The mouth of a slide, low in a wall, and lit from somewhere down inside it."""
+    from .playrooms import sweep
+    r = 0.62
+    pts = [_at(m, 0, 0.80, z) for z in (0.02, 0.25, 0.5, 0.8)]
+    sweep(s, pts, r, (0.95, 0.62, 0.12), 20, 0.05, 1)
+    for k, z in enumerate((0.30, 0.20, 0.12, 0.05)):     # rings of light that go in and in
+        s.lathe([(0.60 - 0.13 * k, z), (0.60 - 0.13 * k - 0.05, z)], "lamp", 20,
+                m @ place((0, 0.80, 0), 0, math.pi / 2),
+                PARTY[k], 0.45)
+    s.lathe([(0.60, 0.02), (0.0, 0.02)], "lamp", 20, m @ place((0, 0.80, 0), 0, math.pi / 2), (1.0, 0.62, 0.26), 0.25)
+    s.box((0, 0.09, 0.62), (1.0, 0.18, 0.5), "playmat" if "playmat" in s.index else "plain", PARTY[0], matrix=m)
+    soft.halo(_at(m, 0, 0.85, 1.0), 2.0, (1.0, 0.72, 0.35), 0.16)
+
+
+STILL = {"slide": _slide, "door": _door, "hatch": _hatch, "lift": _lift, "front": _front, "valve": _valve,
+         "switch": _switch,
          "bell": _bell,
          "locker": _locker, "drawers": _drawers, "room_door": _room_door, "funrooms": _funrooms,
          "poolrooms": _poolrooms}
 # how far out of the wall and how high its lamp is, its colour, and how far it reaches
-LAMPS = {"door": (0.25, 2.3, (0.10, 0.45, 0.25), 3.0), "hatch": (0.5, 2.6, (0.9, 1.2, 1.6), 5.0),
+LAMPS = {"slide": (1.4, 1.0, (1.5, 1.0, 0.45), 8.0), "door": (0.25, 2.3, (0.10, 0.45, 0.25), 3.0),
+         "hatch": (0.5, 2.6, (0.9, 1.2, 1.6), 5.0),
          "funrooms": (0.6, 1.6, (1.5, 1.0, 0.6), 5.0), "poolrooms": (0.6, 1.2, (0.15, 1.6, 1.25), 6.0),
          "front": (0.4, 2.4, (0.2, 0.5, 0.3), 3.5)}
 

@@ -95,7 +95,7 @@ class Wanders(stages.Stages):
         return 1.0 if self.stage is None and _platform.backend() == "desktop" else 0.6
 
     def arrive(self, start=None):
-        """Where to begin, if it isn't the title: start "funrooms" (or ANDOPY_START, if start's None) goes straight in by
+        """Where to begin, if it isn't the title: start "funrooms" (or ANDOPY_START, if it's None) goes straight in by
         the playrooms, on with the saved game, if there's one, or with a new one."""
         start = start or os.environ.get(START, "").strip().lower() or None
         if start is None:
@@ -371,6 +371,8 @@ class Wanders(stages.Stages):
                     self.play(name, volume, pitch, 0.03, at=tuple(float(q) for q in at), camera=self.cam, reach=30.0)
             elif kind == "say":
                 self.say(e[1], 5.5)
+            elif kind == "ring":
+                self.place.ring(*e[1:])
             elif kind == "level":
                 self.title_t = 6.0
                 L = B.level(e[1])

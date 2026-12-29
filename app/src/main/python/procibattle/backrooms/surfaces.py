@@ -49,7 +49,8 @@ MATERIALS = {
              "leaf": (1, 1, 0.5, 0.0),
     "hotel_door": (1, 1, 0.35, 0.0), "painting": (1, 1, 0.45, 0.0),
     # the poolrooms
-    "pool_floor": (1.2, 1.2, 0.2, 0.0), "pool_edge": (1.2, 1.2, 0.15, 0.0), "beach_ball": (1, 1, 0.3, 0.0)
+    "pool_floor": (1.2, 1.2, 0.2, 0.0), "pool_edge": (1.2, 1.2, 0.15, 0.0), "beach_ball": (1, 1, 0.3, 0.0),
+    "playwall": (3.2, 3.2, 0.55, 0.0), "slide": (2.4, 1.6, 0.42, 0.0), "playmat": (2.4, 2.4, 0.45, 0.0)
 }
 SIZE = {n: m[:2] for n, m in MATERIALS.items()}
 COMMON = ["plain", "metal", "cloth", "lamp", "arrow", "arrow_thin", "stain", "drips", "scratches", "wet_sign",

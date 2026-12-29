@@ -10,7 +10,7 @@ place, a normal, a place on the picture, a tint and how they shine by themselves
 Pictures are laid on in metres (surfaces.SIZE says how many each covers), or once over all of a quad with fit=True. col
 is the tint and how much it shines by itself; mat is the picture's number and what sort of corner it is: PLAIN, lit by a
 lamp that flickers (FLICKER), or a HALO's, which a renderer turns to face the player (its normal is then right, up, and
-how big). In a thing with parts that move, the sort is which part it's of.
+how big), or SKY, seen through. In a thing with parts that move, the sort is which part it's of.
 """
 import math
 
@@ -18,7 +18,7 @@ import numpy as np
 
 from .surfaces import SIZE
 
-PLAIN, FLICKER, HALO, HALO_FLICKER = 0.0, 1.0, 2.0, 3.0
+PLAIN, FLICKER, HALO, HALO_FLICKER, SKY = 0.0, 1.0, 2.0, 3.0, 4.0
 
 
 def turn(yaw=0.0, pitch=0.0, roll=0.0):

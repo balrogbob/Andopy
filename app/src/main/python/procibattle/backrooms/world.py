@@ -6,7 +6,7 @@
     w.solid(x, z), w.floor(x, z)        # what's at a place, in metres
 
 A chunk is N by N cells of CELL metres. What's in it follows from numbers alone: the level, the seed in force when it
-was made (the seed, and one more for every period that has gone by on the clock: its shift), where it is, and what it was
+was made (the seed, and one more for every period that has gone by on the clock: its shift), where it is, what it was
 asked to hold (its recipe, a small dict: that's all a host has to send, or a base to save). Chunks farther than KEEP
 from everybody are let go; made again after the clock has moved on, they're another place.
 
@@ -450,6 +450,10 @@ class World:
         p, i, j = self.cell_at(x, z)
         return self.level.height if p is None else float(p.top[i, j])
 
+    def depth(self, x, z):
+        """How deep the water is somewhere."""
+        return 0.0 if self.level.water is None else max(0.0, self.level.water - self.floor(x, z))
+
     def push(self, x, z, r, y=None, climb=0.36, extra=()):
         """Where a round thing of radius r ends up that has walked to (x, z): out of the walls, and not up what's higher
         than it can step (y: where its feet are). extra: more boxes in its way, (x0, z0, x1, z1) each."""
@@ -488,10 +492,10 @@ class World:
                 return False
         return True
 
-    def path(self, a, b, wide=1, most=4000, doors=False, partly=False):
+    def path(self, a, b, wide=1, most=4000, doors=False, partly=False, deep=0.0):
         """Places from a to b (metres) that can be walked, the first being the next to go to; [] if there's no way
         within `most` cells. wide=2 for what doesn't fit through a gap of one cell; doors: for somebody who opens them;
-        partly: as near as one can get, if one can't get there."""
+        partly: as near as one can get, if one can't get there; deep: only where the water's that deep."""
         c = self.cell
         cache = {}
 
@@ -499,7 +503,8 @@ class World:
             if (i, j) not in cache:
                 p = self.plan(i // N, j // N)
                 cache[i, j] = p is not None and p.what[i % N, j % N] == OPEN and \
-                    not p.low[i % N, j % N] and (not p.shut[i % N, j % N] or doors and bool(p.blind[i % N, j % N]))
+                    not p.low[i % N, j % N] and (not p.shut[i % N, j % N] or doors and bool(p.blind[i % N, j % N])) \
+                    and (deep <= 0 or self.level.water - p.floor[i % N, j % N] >= deep)
             return cache[i, j]
 
         def fits(i, j):

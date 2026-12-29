@@ -35,14 +35,14 @@ def go(r, at, near=0.5, limit=120.0, fast=False):
         a, b = to[0] - r.x, to[1] - r.z
         n = math.hypot(a, b) or 1.0
         r.yaw = math.atan2(-a, -b)
-        r.step(STEP, (a / n, b / n), fast=fast)
+        r.step(STEP, (a / n, b / n), fast=fast, jump=r.world.depth(r.x, r.z) > 0.4)
         t += STEP
     return False
 
 
 def before(r, goal):
-    """What's been put somewhere to be found, and where to stand to use it: (spot, place), or None if it's too far off to
-    be there yet."""
+    """What's been put somewhere to be found, and where to stand to use it: (spot, place), or None if it's too far off
+    to be there yet."""
     p = r.world.plan(*goal["at"])
     kind = {"exit": r.level.exits, "work": r.level.work}.get(goal["kind"], goal["kind"])
     for s in p.spots if p is not None else ():

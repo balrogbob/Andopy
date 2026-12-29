@@ -30,6 +30,7 @@ WALK, FAST, CREEP = 2.1, 4.1, 1.05              # metres a second
 WIND = 7.0                                      # seconds one can run for
 NOISE = {"creep": 1.6, "walk": 5.0, "run": 11.0, "throw": 13.0, "work": 9.0, "door": 4.0, "drawers": 3.0, "swim": 5.0}
 TORCH = 260.0                                   # seconds a battery lasts
+HEAVE = 0.25                                    # how far over the water a brink may be to be got up on
 BREATH = 28.0                                   # seconds under water
 GOALS = {"escape": "Get out", "find": "Find things", "survive": "Last so long"}
 EXITS = ("door", "lift", "front", "hatch", "stairs")
@@ -45,6 +46,7 @@ WORDS = {"door": "open the door", "lift": "call the lift", "front": "open the do
          "gate": "open the gate", "battery": "take the batteries", "drink": "take the drink", "note": "read the note",
          "anchor": "take the anchor", "key": "take the key", "find": "take it", "funrooms": "open the painted door",
          "poolrooms": "step through", "ladder": "climb out", "slide": "crawl into the slide"}
+SHORT = 3                                       # how many chunks off the way out of an unnumbered place is, at most
 INSIDE = 1000                                   # added to a drawer's number: what was in it
 PLACES = {"funrooms": "playrooms", "poolrooms": "pools"}     # which level a hidden way leads to
 
@@ -160,7 +162,8 @@ class Run:
             name, seed=int(spec["seed"]),
             clock=self.clock, period=float(spec["hours"]),
             cell=float(spec["cell"]),
-            luck=float(spec["luck"]) / 100.0 if level.number is not None else 0.0, size=int(spec["size"]),
+            luck=float(spec["luck"]) / 100.0 if level.number is not None else 0.0,
+                       size=int(spec["size"]) if level.number is not None else min(SHORT, int(spec["size"])),
             ways=ways, light=float(spec["light"]),
             items=float(spec["items"]),
             anchors=float(spec["anchors"]))
@@ -221,7 +224,7 @@ class Run:
         have = {g["kind"] for g in w.goals}
         for kind in want:
             if kind not in have:
-                self._want(kind, max(1, int(self.spec["size"]) - (1 if kind == "work" and self.works else 0)))
+                self._want(kind, max(1, w.size - (1 if kind == "work" and self.works else 0)))
                 self.age = 0.0
 
     def _want(self, kind, far):
@@ -386,6 +389,8 @@ class Run:
                 out.append(Use(kind, (at[0], at[1] + 0.05, at[2]),
                            self._words(kind, spot.get("which", 0)), chunk, spot))
                 continue
+            if kind == "ladder" and self.world.depth(self.x, self.z) < 0.5:
+                continue                                 # (one's out already)
             hold = B.things.HOLD.get(kind)
             if hold is None or kind in WORKS and k >= 1 or kind == "ghost":
                 continue
@@ -781,16 +786,23 @@ class Run:
             pace = 2.0 if fast else 1.35
         elif depth > 0.1:
             pace *= max(0.42, 1 - 0.5 * depth)
-        pace *= 1 - 0.55 * w.level.mire
+        sunk = 1.0 if L.balls is None else max(0.0, min(1.0, (L.balls - self.y) / 0.5))
+        pace *= 1 - 0.55 * L.mire * sunk
         self.push = self.push * math.exp(-dt * (0.9 if self.swims else 8.0))
         x = self.x + (want[0] * pace + self.push[0]) * dt
         z = self.z + (want[1] * pace + self.push[2]) * dt
         was = self.x, self.z
-        self.x, self.z = w.push(x, z, WIDE + L.skin, self.y, 0.36)
+        climb = 0.36
+        if depth > 0.4:                                  # water carries one over what's under it; and out, with a heave
+            climb = max(climb, L.water + (HEAVE if jump or up > 0.5 or self.push[1] > 0.7 else -0.10) - self.y)
+        self.x, self.z = w.push(x, z, WIDE + L.skin, self.y, climb)
         gone = math.hypot(self.x - was[0], self.z - was[1])
         ground = w.floor(self.x, self.z)
         if self.swims:                                   # one floats, unless one means not to
             top = L.water - TALL + 0.13
+            if ground > L.water:                         # (they've heaved themselves out)
+                self.swims, self.y = False, ground
+                self.sound("footstep_wet", 0.5)
             up = up * 1.3 + self.push[1]
             rise = up if abs(up) > 0.12 else max(-0.5, min(0.6, (top - self.y) * 1.4))
             self.y = max(ground, min(top, self.y + rise * dt))
@@ -823,7 +835,9 @@ class Run:
         if self.stride > (1.6 if self.swims else 0.95 if fast else 0.72 if not self.crouched else 0.62):
             self.stride = 0.0
             how = "swim" if self.swims else "run" if fast else "creep" if self.crouched else "walk"
-            self._trod({"run": 0.7, "walk": 0.42, "creep": 0.14, "swim": 0.4}[how], how, depth, quiet)
+            self._trod({"run": 0.7, "walk": 0.42, "creep": 0.14, "swim": 0.4}[how], how, depth, quiet, sunk)
+            if depth > 0.1 or L.balls is not None and sunk > 0.1:
+                self.events.append(("ring", self.x, self.z, {"run": 0.30, "creep": 0.08}.get(how, 0.18)))
         p, i, j = w.cell_at(self.x, self.z)
         if p is not None and p.what[i, j] == B.world.GHOST:
             self.out()
@@ -831,9 +845,10 @@ class Run:
     running = hanging = False                            # hanging: whoever moves them by their hands says so each time
     push = np.zeros(3)                                   # how fast their arms carry them through water
 
-    def _trod(self, volume, how, depth=0.0, quiet=1.0):
+    def _trod(self, volume, how, depth=0.0, quiet=1.0, sunk=0.0):
         L = self.level
-        name = "swim_stroke" if how == "swim" else "footstep_water" if depth > 0.12 else L.step
+        name = "swim_stroke" if how == "swim" else "footstep_water" if depth > 0.12 else \
+            "balls_wade" if L.balls is not None and sunk > 0.1 else L.step
         self.sound(name, volume * (0.5 + 0.5 * quiet))
         carry = NOISE["run" if how == "run" else how] * quiet * (1.5 if depth > 0.12 and how != "swim" else 1.0)
         self.noises.append((self.x, self.z, carry * (1.25 if L.wet else 1.0)))
@@ -858,6 +873,7 @@ class Run:
                     t.p[a] = q[a]
             if water is not None and t.p[1] > water >= q[1]:
                 self.sound("pool_splash", 0.6, t.p.copy(), 1.3)
+                self.events.append(("ring", t.p[0], t.p[2], 0.4))
                 self.noise("throw", (t.p[0], t.p[2]))
                 t.v *= 0.25
             floor, top = w.floor(t.p[0], t.p[2]) + 0.045, w.top(t.p[0], t.p[2]) - 0.05
@@ -933,12 +949,12 @@ class Run:
         self.wait -= dt
         if len(self.lurkers) < many and self.wait <= 0:
             self.wait = 6.0
-            at = self._away(15.0, 34.0)
+            at = self._away(15.0, 34.0, B.lurkers.KINDS[kind].get("swims", 0.0))
             if at is not None:
                 self.lurkers.append(B.lurkers.Lurker(w, kind, *at, self.rng, float(self.spec["sharp"])))
         seen = (0.35 + 0.65 * min(1.0, self.light * 1.4)) * (0.65 if self.crouched else 1.0)
         prey = {"x": self.x + head[0], "z": self.z + head[1], "seen": min(1.0, seen + (0.4 if self.torch else 0.0)),
-                "hidden": self.hidden is not None or self.under}
+                "hidden": self.hidden is not None or self.under and "swims" not in B.lurkers.KINDS[kind]}
         if self.next is not None or self.shut > 0.5:
             prey["hidden"] = True
         noises, self.noises = self.noises, []
@@ -955,19 +971,23 @@ class Run:
             for m in words_:
                 if m[0] == "sound":
                     self.sound(m[1], m[2], (q.x, q.floor + 0.8, q.z))
+                    if q.swims:
+                        self.events.append(("ring", q.x, q.z, 0.16))
                 elif m[0] == "state":
                     self.events.append(("lurker", q.kind, m[1]))
                 elif m[0] == "caught" and not self.home:
                     self.taken_by(q)
                     return
 
-    def _away(self, least, most):
-        """Somewhere that far off, out of sight."""
+    def _away(self, least, most, deep=0.0):
+        """Somewhere that far off, out of sight (deep: and in water that deep)."""
         w = self.world
         for _ in range(12):
             a, d = self.rng.uniform(0, 2 * math.pi), self.rng.uniform(least, most)
             x, z = self.x + math.cos(a) * d, self.z + math.sin(a) * d
-            if w.solid(x, z) or w.clear(self.x, self.z, x, z) or w.anchors and w.at(x, z) in w.pinned():
+            if w.solid(x, z) or w.depth(x, z) < deep or w.clear(self.x, self.z, x, z):
+                continue
+            if w.anchors and w.at(x, z) in w.pinned():
                 continue
             c = w.cell
             return (math.floor(x / c) + 0.5) * c, (math.floor(z / c) + 0.5) * c
@@ -985,8 +1005,8 @@ class Run:
         self.events.append(("caught", q.kind if q is not None else "dark"))
         if self.chances <= 0:
             self.state = "lost"
-            self.why = f"{B.lurkers.KINDS[q.kind]['name']} has you.".capitalize(
-            ) if q is not None else "The dark was enough."
+            name = B.lurkers.KINDS[q.kind]["name"] if q is not None else ""
+            self.why = f"{name[0].upper()}{name[1:]} has you." if name else "The dark was enough."
             self.events.append(("lost", ))
             return
         x, z = self.safe

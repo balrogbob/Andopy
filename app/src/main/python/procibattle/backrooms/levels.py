@@ -47,6 +47,8 @@ class Level:
     work, need = None, 0                # what has to be done before the exit opens (valve, switch), and how often
     mire = 0.0                          # how much what lies on its floor slows one down (0 to 1)
     water = None                        # how high its water stands, if it has any
+    absorb, murk = (0.6, 0.1, 0.1), (0.0, 0.3, 0.3)     # what a metre of that swallows, and its own colour
+    balls = None                        # how high coloured balls lie, if they do
     outages = 0.0                       # how often its lamps go out for a while
 
     def __init__(self):
@@ -104,6 +106,14 @@ class Level:
     def ceilings(self, p):
         return np.ones((N, N), int), {1: (self.ceiling_look, (1, 1, 1))}
 
+    def surface(self, p):
+        """Where water (or whatever one wades in) lies: (cells, how high[, its tint]), or None."""
+        return None
+
+    def fits(self, p, x, z, dx, dz):
+        """Whether a door will do in the wall towards (dx, dz) of a cell."""
+        return True
+
     # -- things every level can have ----------------------------------------------------------------------------------
     def special(self, p, rng):
         """The way out, a hidden way or what has to be worked, if this chunk was asked to hold one."""
@@ -114,6 +124,7 @@ class Level:
         if "ways" in p.data:                             # in a corridor sooner than in a room off it
             spots = [w for w in spots if any(q[0] <= w[0] < q[2] and q[1] <= w[1] < q[3]
                                              for q in p.data["ways"])] or spots
+        spots = [w for w in spots if self.fits(p, *(int(q) for q in w))] or spots
         near = sorted(spots, key=lambda w: (abs(w[0] - N / 2) + abs(w[1] - N / 2) + rng.uniform(0, 6)))
         if not near:                                     # nothing but floor: a stub of wall to put it on
             x = z = N // 2
