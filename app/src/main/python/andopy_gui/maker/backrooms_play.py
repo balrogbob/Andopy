@@ -37,6 +37,7 @@ from procibattle import backrooms as B
 
 START = "ANDOPY_START"                          # set to "funrooms": one comes in by the playrooms
 FIRST = {"people": "human", "parts": "", "role": "civilian", "looks": 7}
+METAL = ("metal", (0.42, 0.44, 0.47), (0.16, 0.17, 0.19))      # the hands of those who are built
 RESTS = {"battery": 0.034, "drink": 0.064, "anchor": 0.0, "loose": 0.045, "key": 0.006, "find": 0.10, "torch": 0.034}
 FAR, SMALL = 26.0, 10.0                         # metres to which doors, and little things, are drawn
 SMOOTH = {"lamps": 5.0, "dim": 2.6}
@@ -143,9 +144,9 @@ class Wanders(stages.Stages):
         if self.worn != who:
             try:
                 from procibattle.hifi import people
-                own = people.make(who["people"], who["role"], int(who["looks"]), 1.0, hands="fine")
-                palm = own.palms["r"]
-                self.wear = palm[0], palm[1], people.CLOTH.get(who["role"], ((0.3, 0.3, 0.32), ))[0]
+                name = who["people"] + ("*" + who["parts"] if who["parts"] and who["people"] not in people.MADE else "")
+                palm = people.make(name, who["role"], int(who["looks"]), 1.0, hands="fine").palms.get("r")
+                self.wear = (palm[0], palm[1], people.CLOTH[who["role"]][0]) if palm else METAL
             except Exception:  # noqa: BLE001  (a wrong word in the settings is no reason not to have hands)
                 self.wear = None
             self.worn = who
