@@ -392,7 +392,7 @@ def test_shared_modules(_out=None):
     sys.path.insert(0, PC)
     import andopy_pc
     app = os.path.join(ROOT, "app", "src", "main", "python")
-    only = {"andopy_cc", "andopy_native", "andopy_runner"}      # the Android app's own
+    only = {"andopy_cc", "andopy_missing", "andopy_native", "andopy_runner"}      # the Android app's own
     mine = {f[:-3] for f in os.listdir(app) if f.startswith("andopy_") and f.endswith(".py")} - only
     check("pc: every shared module can be imported", mine <= set(andopy_pc.SHARED), mine - set(andopy_pc.SHARED))
     program = os.path.join(tempfile.mkdtemp(), "space.py")

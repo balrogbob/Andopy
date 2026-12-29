@@ -76,6 +76,9 @@ jobs:
       - name: GUI toolkit tests (Python, headless)
         run: python tests/gui/test_tk.py
 
+      - name: What a program lacks is offered by the names pip knows (Python)
+        run: python tests/gui/test_missing.py
+
       - name: Native library loader test (Python, needs gcc)
         run: python tests/native/test_native.py
 

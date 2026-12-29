@@ -17,13 +17,15 @@ class HeadsetActivity : ConsoleActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         errorFile(this).delete()
+        missingFile(this).delete()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Headset.show(this)
         super.onCreate(savedInstanceState)
     }
 
-    override fun onEnded(code: Int, errors: String) {
+    override fun onEnded(code: Int, errors: String, missing: String) {
         if (code != 0) errorFile(this).writeText(errors.ifBlank { getString(R.string.program_finished, code) })
+        if (missing.isNotEmpty()) missingFile(this).writeText(missing)
         // Back to the editor's panel, as it was.
         packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
         finish()
@@ -32,9 +34,15 @@ class HeadsetActivity : ConsoleActivity() {
     companion object {
         private fun errorFile(context: Context) = File(context.cacheDir, "headset-error.txt")
 
+        private fun missingFile(context: Context) = File(context.cacheDir, "headset-missing.txt")
+
         /** What the last program in the headset ended with, once, if it was an error. */
-        fun takeError(context: Context): String? {
-            val file = errorFile(context)
+        fun takeError(context: Context): String? = take(errorFile(context))
+
+        /** The packages it lacked, separated by spaces, once, if that was why. */
+        fun takeMissing(context: Context): String? = take(missingFile(context))
+
+        private fun take(file: File): String? {
             if (!file.isFile) return null
             return runCatching { file.readText() }.getOrNull().also { file.delete() }
         }

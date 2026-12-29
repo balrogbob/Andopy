@@ -47,8 +47,10 @@ open class ConsoleActivity : AppCompatActivity() {
     /** Whether the program is shown in a headset (HeadsetActivity). */
     protected open val inHeadset get() = false
 
-    /** The program has ended, with the end of its error output. */
-    protected open fun onEnded(code: Int, errors: String) {}
+    /** The program has ended, with the end of its error output, and any packages it stopped for (names and spaces). */
+    protected open fun onEnded(code: Int, errors: String, missing: String) {
+        if (missing.isNotEmpty()) offerPackages(missing)
+    }
 
     private lateinit var toolbar: MaterialToolbar
     private lateinit var scroll: ScrollView
@@ -223,7 +225,10 @@ open class ConsoleActivity : AppCompatActivity() {
                 bridge.write("\n$e\n", true)
                 code = -1
             }
-            runOnUiThread { onProgramFinished(code) }
+            // What it lacked, if that's what stopped it (the assistant's runs close by themselves: it reads the error).
+            val missing = if (mode == MODE_PIP || intent.getBooleanExtra(EXTRA_CLOSE_WHEN_DONE, false)) "" else
+                runCatching { runner?.callAttr("missing_packages")?.toString() }.getOrNull().orEmpty()
+            runOnUiThread { onProgramFinished(code, missing) }
         }
     }
 
@@ -264,7 +269,7 @@ open class ConsoleActivity : AppCompatActivity() {
         return super.dispatchGenericMotionEvent(event)
     }
 
-    private fun onProgramFinished(code: Int) {
+    private fun onProgramFinished(code: Int, missing: String) {
         bridge.flush()
         gui.shutdown()
         running = false
@@ -282,7 +287,21 @@ open class ConsoleActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_CLOSE_WHEN_DONE, false)) {
             output.postDelayed({ if (!isFinishing) finish() }, CLOSE_DELAY_MS)
         }
-        onEnded(code, errorTail.toString().trim())
+        onEnded(code, errorTail.toString().trim(), missing)
+    }
+
+    /** Asks whether to install the packages a program stopped for; the editor then shows its pip dialog with them. */
+    private fun offerPackages(missing: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.missing_title)
+            .setMessage(getString(R.string.missing_message, missing.replace(" ", "\n")))
+            .setPositiveButton(R.string.missing_install) { _, _ ->
+                setResult(RESULT_INSTALL, Intent().putExtra(EXTRA_PACKAGES, missing))
+                finish()
+            }
+            .setNegativeButton(R.string.missing_later, null)
+            .show()
     }
 
     /** Ends the program (if it still runs) and closes the console, noting [why] in the output and log. */
@@ -452,6 +471,9 @@ open class ConsoleActivity : AppCompatActivity() {
         const val RESULT_RERUN = android.app.Activity.RESULT_FIRST_USER + 1
         const val RESULT_ASK_AI = android.app.Activity.RESULT_FIRST_USER + 2
         const val EXTRA_ERROR = "error"
+        /** The user would like these packages (their names, separated by spaces: EXTRA_PACKAGES). */
+        const val RESULT_INSTALL = android.app.Activity.RESULT_FIRST_USER + 3
+        const val EXTRA_PACKAGES = "packages"
         private const val MAX_ERROR_CHARS = 6000
 
         private const val MAX_OUTPUT_CHARS = 400_000

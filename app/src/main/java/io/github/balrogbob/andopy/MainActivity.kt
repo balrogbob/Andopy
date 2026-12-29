@@ -79,6 +79,8 @@ class MainActivity : AppCompatActivity() {
                 ConsoleActivity.RESULT_ASK_AI -> {
                     askToFix(result.data?.getStringExtra(ConsoleActivity.EXTRA_ERROR).orEmpty())
                 }
+                ConsoleActivity.RESULT_INSTALL ->
+                    showPipDialog(result.data?.getStringExtra(ConsoleActivity.EXTRA_PACKAGES).orEmpty())
             }
         }
 
@@ -396,7 +398,9 @@ class MainActivity : AppCompatActivity() {
             .putExtra(ConsoleActivity.EXTRA_ARGS, splitArgs(prefs.scriptArgs))
             .putExtra(ConsoleActivity.EXTRA_TITLE, doc.name)
         configure(intent)
-        if (inHeadset) launchInHeadset(HeadsetActivity.of(this, intent)) else launchConsole(intent)
+        // (What only prints or has tkinter windows is a floating window there, like this one: nobody could see it else.)
+        if (inHeadset && Immersive.suits(script)) launchInHeadset(HeadsetActivity.of(this, intent))
+        else launchConsole(intent)
     }
 
     /** A task of its own, as headsets need: nothing comes back from it but what HeadsetActivity keeps (onResume). */
@@ -406,13 +410,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showHeadsetError() {
+        val missing = HeadsetActivity.takeMissing(this)
         val error = HeadsetActivity.takeError(this) ?: return
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.headset_error)
-            .setMessage(error)
-            .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(R.string.ask_ai_fix) { _, _ -> askToFix(error) }
-            .show()
+        if (missing == null) {
+            dialog.setMessage(error).setPositiveButton(android.R.string.ok, null)
+        } else {
+            dialog.setMessage(getString(R.string.missing_message, missing.replace(" ", "\n")) + "\n\n" + error)
+                .setPositiveButton(R.string.missing_install) { _, _ -> showPipDialog(missing) }
+                .setNegativeButton(R.string.missing_later, null)
+        }
+        dialog.show()
     }
 
     private fun askToFix(error: String) {
@@ -514,10 +524,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Dialogs ---------------------------------------------------------------------------
 
-    private fun showPipDialog() {
+    /** The dialog for pip, with these packages [wanted] in it already (separated by spaces). */
+    private fun showPipDialog(wanted: String = "") {
         val view = layoutInflater.inflate(R.layout.dialog_pip, null)
         val packages = view.findViewById<EditText>(R.id.pip_packages)
         val index = view.findViewById<EditText>(R.id.pip_index)
+        packages.setText(wanted)
         index.setText(prefs.pipExtraIndex)
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.packages)

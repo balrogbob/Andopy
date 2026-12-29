@@ -154,6 +154,21 @@ def _print_exception(exc, script_path=None):
     traceback.print_exception(type(exc), exc, tb)
 
 
+def _note_missing(exc, path=None, folder=None):
+    """Keeps what the program lacked, if that's what ended it, for the console to offer (see missing_packages)."""
+    try:
+        import andopy_missing
+        andopy_missing.note(exc, path, folder)
+    except Exception:
+        pass  # (what went wrong has been said already)
+
+
+def missing_packages():
+    """What the program that ended needs from pip, separated by spaces: "" if that isn't what stopped it."""
+    mod = sys.modules.get("andopy_missing")
+    return " ".join(mod.packages()) if mod is not None else ""
+
+
 def _exit_code(exc):
     code = exc.code
     if code is None:
@@ -194,9 +209,13 @@ def run_script(path, bridge, site_dir, home_dir, args=(), work_dir=None):
         runpy.run_path(path, run_name="__main__")
         return 0
     except SystemExit as e:
-        return _exit_code(e)
+        code = _exit_code(e)
+        if code:
+            _note_missing(e, path, script_dir)
+        return code
     except BaseException as e:
         _print_exception(e, path)
+        _note_missing(e, path, script_dir)
         return 1
     finally:
         _stop_audio()
@@ -221,7 +240,16 @@ def run_repl(bridge, site_dir, home_dir, work_dir=None):
     banner = "Python %s on Android\nType \"help\", \"copyright\", \"credits\" or \"license\" for more information." % sys.version
     namespace = {"__name__": "__main__", "__builtins__": __builtins__}
     try:
-        code.interact(banner=banner, local=namespace, exitmsg="")
+        console = code.InteractiveConsole(namespace)
+        shown = console.showtraceback
+
+        def showtraceback():
+            exc = sys.exc_info()[1]
+            shown()
+            _note_missing(exc, None, work_dir and str(work_dir))
+
+        console.showtraceback = showtraceback
+        console.interact(banner=banner, exitmsg="")
         return 0
     except SystemExit as e:
         return _exit_code(e)
