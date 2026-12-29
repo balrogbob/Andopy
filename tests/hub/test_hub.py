@@ -1832,6 +1832,26 @@ def test_the_mirror():
     v.close()
 
 
+def test_blinking_about():
+    """In the house, to where the left hand points."""
+    v = Visit({"talk": TALK})
+    h, s, p = v.hub, vr.stage(v.view), v.heads[-1]
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    vr.settings()["blink"] = True
+    p.grip = p.aim = [vr.Pose((-0.2, -0.3, -0.3), vr.turned(tilt=-45)), vr.Pose((0.2, -0.5, -0.2))]
+    p.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(tilt=-35))
+    p.stick[0] = (0.0, 1.0)
+    v.until(lambda: s.blink.aims and s.blink.spot is not None, 10, "an arc")
+    v.shot("hub_blink")
+    was, by = tuple(h.at), s.world.origin[:3, :3] @ s.blink.spot
+    p.stick[0] = (0.0, 0.0)
+    v.until(lambda: s.blink.goal is not None, 10, "off")
+    v.until(lambda: s.blink.goal is None, 20, "there")
+    check("there", math.dist(h.at, (was[0] + by[0], was[1] + by[2])) < 0.35, (was, by, h.at))
+    vr.settings()["blink"] = False
+    v.close()
+
+
 def test_your_own_body():
     """Whoever's in the mirror is under your own eyes too: walking about, and in the chair at the desk."""
     v = Visit({"talk": TALK})

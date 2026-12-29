@@ -2157,6 +2157,116 @@ def test_a_panel_of_the_headsets():
         vr.settings().pop("layers", None)
 
 
+def test_blinking():
+    """Going to where the left hand points, in a game that knows nothing of it: it walks there, and stops at walls."""
+    from andopy_gui.maker import modes, runtime
+    from andopy_gui.maker import project as proj
+    folder = tempfile.mkdtemp(prefix="andopy-blink-")
+    d = proj.default_data("first_person", "Blink")
+    d["levels"], d["player"]["viewmodel"] = [proj.new_level("The inn", "walkable/tavern", None, 1)], None
+    d["levels"][0]["encounters"]["on"] = False
+    view = window()
+    vr.settings().update(inside=True, wrist="off", blink=True)
+    head = vr.Pretend(size=(500, 500))
+    s = vr.start(view, head, scale=1.6)
+    game = runtime.Game(proj.Project(d, folder), view, imgui.Renderer(view, ini=None), editor=True)
+
+    def steps():
+        b, out = s.blink, vr.Pose((0.5, -0.9, 0.2), np.eye(3))
+        head.grip[0] = head.grip[1] = out
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        for _ in range(3):
+            yield
+        p = game.player
+        # the freest way to go from here
+        far = {}
+        for yaw in range(0, 360, 30):
+            q = np.array(p.pos, float)
+            for _ in range(20):
+                q = np.asarray(game.level.walk(q, modes.forward(yaw) * 0.1), float)
+            far[yaw] = np.linalg.norm(q - p.pos)
+        p.yaw = float(max(far, key=far.get))
+        for _ in range(3):
+            yield
+        check("blink: it's on", b.on and s.world.kind == "inside", (b.walks, s.posture.afoot))
+        start = np.array(p.pos, float)
+        down = vr.turned(0, -42)
+        head.grip[0] = head.aim[0] = vr.Pose((-0.2, -0.3, -0.3), down)
+        head.stick[0] = (0.0, 1.0)
+        for _ in range(4):
+            yield
+        check("blink: an arc to the ground", b.aims and b.spot is not None and abs(b.spot[1] + 1.6) < 0.02 and
+              -2.6 < b.spot[2] < -1.2, b.spot)
+        check("blink: nobody's gone yet", np.linalg.norm(p.pos - start) < 0.01)
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            Image.fromarray(picture(head.textures[0].id, 500, 500)[..., :3].astype(np.uint8)).resize(
+                (1000, 1000)).save(os.path.join(os.environ["ANDOPY_SHOTS"], "blink.png"))
+        want = (s.world.origin @ np.append(b.spot, 1.0))[:3]
+        head.stick[0] = (0.0, 0.0)
+        places, went = [], []
+        for _ in range(400):
+            yield
+            places.append(tuple(np.round(s.world.origin[:3, 3], 3)))
+            went.append(tuple(np.round(p.pos, 3)))
+            if b.goal is None and not b.aims and len(places) > 3:
+                break
+        for _ in range(3):
+            yield
+        check("blink: there", np.linalg.norm((p.pos - want)[[0, 2]]) < 0.3, (p.pos, want, start))
+        check("blink: seen from fewer places than it went by", len(set(places)) < 0.7 * len(set(went)) + 1,
+              (len(set(places)), len(set(went))))
+        check("blink: and now from where it is", np.linalg.norm(
+            (s.world.origin[:3, 3] - p.pos)[[0, 2]]) < 0.02, (s.world.origin[:3, 3], p.pos))
+        start = np.array(p.pos, float)
+        head.stick[0] = (0.0, -1.0)
+        for _ in range(60):
+            yield
+        back = (np.asarray(p.pos, float) - start) @ s.world.origin[:3, 2]        # (behind who's looking)
+        check("blink: a step back, and only one", 0.5 < back < 1.1, back)
+        head.stick[0] = (0.0, 0.0)
+        yield
+        yield
+        head.aim[0] = head.grip[0] = vr.Pose((-0.2, -0.3, -0.3), vr.turned(0, 75))
+        head.stick[0] = (0.0, 1.0)
+        yield
+        yield
+        check("blink: held up high it goes nowhere", b.aims and b.spot is None)
+        head.stick[0] = (0.0, 0.0)
+        yield
+        yield
+        check("blink: so nobody goes", b.goal is None)
+        # against a wall: it gives up
+        p.yaw = float(min(far, key=far.get))
+        head.aim[0] = head.grip[0] = vr.Pose((-0.2, -0.3, -0.3), vr.turned(0, 20))
+        for _ in range(3):
+            head.stick[0] = (0.0, 1.0)
+            for _ in range(3):
+                yield
+            head.stick[0] = (0.0, 0.0)
+            for _ in range(90):
+                yield
+        check("blink: no further than a wall lets it", b.goal is None and
+              abs(p.pos[1] - start[1]) < 1.0, (b.goal, p.pos))
+        vr.settings()["blink"] = False
+        yield
+        yield
+        head.stick[0] = (0.0, -1.0)
+        start = np.array(p.pos, float)
+        for _ in range(12):
+            yield
+        check("blink: and the stick as it was", not b.on and np.linalg.norm(p.pos - start) > 0.2, p.pos - start)
+        head.stick[0] = (0.0, 0.0)
+
+    try:
+        play(view, steps(), game.draw if hasattr(game, "draw") else game.frame)
+    finally:
+        vr.settings().pop("blink", None)
+
+
 def test_the_keyboard():
     """A text field anywhere brings up a keyboard: fingers and pointed triggers type on it, and it goes with the field."""
     for playing in (False, True):

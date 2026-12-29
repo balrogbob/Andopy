@@ -167,6 +167,13 @@ when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, li
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
 Endless rooms with handles, wheels, ladders and water to swim in: its mode `"backrooms"` (`maker/backrooms_hands.py`).
 
+### Going where they point
+
+A player may choose to get about by pointing (`vr.keep(blink=True)`, or `vr.likes()`); it's nothing you have to do
+anything for (`andopy_gui.blink`): the game gets a left stick that walks to the spot, and the eyes are shown further on
+a few times a second. A game that draws its world round the camera has to say where that is (`camera.at`), and one
+where the stick isn't for walking for a while (afloat, say) says `camera.blinks = False`.
+
 ### Something to type
 
 Nothing to do: while any Dear ImGui text field (`imgui.input_text`) is being written in, a keyboard is up in front of

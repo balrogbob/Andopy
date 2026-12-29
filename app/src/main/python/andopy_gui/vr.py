@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, blows, body, ears, gamepad, handling, posture, rumble, stereo
+from andopy_gui import _platform, blink, blows, body, ears, gamepad, handling, posture, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -693,6 +693,7 @@ class Stage:
         self.focused, self.recentred, self.time, self.period = False, 0, 0.0, 1 / 72
         self.body = body.Body(self)                      # the player's own, under their eyes
         self.works = handling.Works(self)                # the slide, string or scope of what's in their hand
+        self.blink = blink.Blink(self)                   # getting about by pointing
         self.blows = blows.Blows(self)                   # and the swings of a blade
         self.belt = None                                 # what the player wears: a belt.Belt, once a game has one
         self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
@@ -816,6 +817,7 @@ class Stage:
             self.wrist.step(self, dt)
         self.board.step(self, getattr(self.view, "_imgui", None), dt)
         self._point(dt)
+        self.blink.step(dt)
         w, h = self.size
         self.view.size_px = (w, h)
         self._current()
@@ -1137,9 +1139,12 @@ class Stage:
         if flat and self.world.on and self.world.kind == "inside" and not any("menu" in h.held for h in self.hands):
             self.world.stick(axes.get("rx", 0.0))        # (the head looks up and down)
             axes["rx"] = axes["ry"] = 0.0
-            x, y = self.world.walk(axes.get("lx", 0.0), -axes.get("ly", 0.0))
+            blinks = self.blink.on
+            x, y = axes.get("lx", 0.0), -axes.get("ly", 0.0)
+            x, y = self.blink.stick(x, y) if blinks else self.world.walk(x, y)
             axes["lx"], axes["ly"] = x * self.posture.pace, -y * self.posture.pace
-            going = min(1.0, max(math.hypot(x, y) * 1.2 - 0.2, 1.3 * abs(self.world._sweep)))
+            going = 0.0 if blinks else math.hypot(x, y)
+            going = min(1.0, max(going * 1.2 - 0.2, 1.3 * abs(self.world._sweep)))
         going = going if settings().get("edges") else 0.0
         self._going += (going - self._going) * min(1.0, (9.0 if going > self._going else 4.0) * self.period)
         self._chord(axes, held)
@@ -1414,7 +1419,7 @@ class Stage:
     def _edges(self, eye):
         """Darkens what's far aside while a stick moves or turns the player, if they like it so (likes()); and
         everything, with the head in a wall."""
-        dark = self.posture.dark if self.world.on else 0.0
+        dark = max(self.posture.dark, self.blink.dark) if self.world.on else 0.0
         if self._going < 0.02 and dark < 0.02:
             return
         g, s = self._g, self._shaders["edges"].use()
@@ -1534,6 +1539,7 @@ class Stage:
         g.glDisable(g.GL_CULL_FACE)
         self.body.draw(eye)
         self.works.draw(eye)
+        self.blink.draw(eye)
         models = self._hand_models()
         aim = self.world.aim() if self.world.on and not self._menus else None
         if aim is not None:                              # where a shot would go
@@ -1733,6 +1739,7 @@ def likes():
     wide = float(now.get("glasses", stereo.FOV))
     wrist.options()
     typist.option()
+    blink.option()
     sharp = _trial[0] is not None or bool(now.get("layers"))
     changed, on = imgui.checkbox("Sharper words and menus (the headset shows them itself)", sharp)
     if changed:                                          # (tried first: not every headset's program can do it)

@@ -273,7 +273,7 @@ class Body:
         """How fast the game moves them, in their room's axes (metres a second)."""
         o, at = np.array(self.stage.world.origin, float), self.stage.world.at
         was, self._was = self._was, at.copy()
-        if was is None:
+        if was is None or self.stage.blink.on:           # (that way there's no walking to be seen)
             return np.zeros(3)
         v = o[:3, :3].T @ (at - was) / dt
         if float(np.linalg.norm(v)) > 14.0:              # (that's another place, not a step)

@@ -309,6 +309,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             cam.kind = "riding"
             return
         cam.kind, cam.scale = "inside" if game.view == "eyes" else "outside", 1.0
+        cam.blinks = not game.adrift
         if game.mode != "foot":                          # (a deck turns with its ship: which way it's laid)
             u, f = np.asarray(top, float), np.asarray(ahead, float)
             f = f - u * (f @ u)

@@ -527,7 +527,7 @@ class FirstPerson(Walker):
 
     def place_camera(self, f):
         p, cam = self.game.player, self.game.cam
-        cam.fov, cam.near, cam.far = 72, 0.03, 200
+        cam.fov, cam.near, cam.far, cam.blinks = 72, 0.03, 200, not self.game.level.weightless
         eye = p.pos + _np((0, 1.6 + p.lift + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
         cam.position = eye                   # (in a headset the player's own head does the nodding)
         cam.target = eye + forward(p.yaw, p.pitch)

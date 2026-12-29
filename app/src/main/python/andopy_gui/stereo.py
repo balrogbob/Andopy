@@ -287,15 +287,20 @@ class World:
             ahead = self.ground.T @ ahead
         scale = getattr(camera, "scale", None) or (max(1.0, far / 5.0) if kind == "outside" else 1.0)
         if not self._cams:                               # the first is the one that says
+            self.stage.blink.walks = getattr(camera, "blinks", True)
+            place = np.array(at if getattr(camera, "at", None) is None else camera.at, float)
+            self._apart = at, self.stage.blink.seen(place) if kind == "inside" else np.zeros(3)
             self.kind, self.scale = kind, float(scale)
             hands = getattr(camera, "hands", None)
             self.hands = kind == "inside" if hands is None else hands
             self.body = getattr(camera, "body", None) is not False
             self.tall = float(getattr(camera, "tall", None) or 1.6)
             self.sunk, self.sits = float(getattr(camera, "sunk", 0.0)), bool(getattr(camera, "sits", False))
-            self.at = np.array(at if getattr(camera, "at", None) is None else camera.at, float)
+            self.at = place + self._apart[1]
             self._raws = _yaw_of(ahead), math.degrees(math.asin(max(-1.0, min(1.0, ahead[1]))))
         self._cams += 1
+        if np.abs(at - self._apart[0]).max() < 0.01:     # (the player's eyes: not some other view)
+            at = at + self._apart[1]
         if kind == "inside":
             level = _about_y(self.base if self.base is not None else self._raws[0] - _yaw_of(-head.R[:, 2]))
         elif kind == "outside":
