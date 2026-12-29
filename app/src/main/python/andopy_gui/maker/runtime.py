@@ -1659,7 +1659,7 @@ STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"
           "dive": ("dive_play", "Dives"), "fishing": ("fishing_play", "Outings"),
           "railway": ("railway_play", "Runs"), "stealth": ("stealth_play", "Nights"),
           "strategy": ("strategy_play", "Battles"), "cosmos": ("cosmos_play", "Voyages"),
-          "climb": ("climb_play", "Climbs")}
+          "climb": ("climb_play", "Climbs"), "backrooms": ("backrooms_play", "Wanders")}
 
 
 def play(folder_or_project, title=None):

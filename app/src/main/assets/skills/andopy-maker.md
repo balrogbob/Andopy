@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth, strategy and VR climbing games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth, strategy, backrooms and VR climbing games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -16,7 +16,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
                                                   # rookery, cuttlewick, pennywort, marlwick,
-                                                  # lostproperty, wintergate, tallow, thrumble
+                                                  # lostproperty, wintergate, tallow, thrumble, underhum
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -1097,14 +1097,48 @@ Scripts get `on_climb(game, spec)`, `on_grip(game, hand, seconds)`, `on_slip(gam
 `on_won(game)`, and `on_save`/`on_load`. `game.run` is the `climb.Run` (took, falls, got, ledge, high), `game.crag` the
 wall, `game.say(text)` speaks.
 
+## Backrooms
+
+Mode `"backrooms"` (`andopy_gui.maker.backrooms_play.Wanders`; the rules, without a window, are
+`andopy_gui.maker.backrooms`, on `procibattle.backrooms`), kept in `"backrooms"`. Seen from the eyes, on a screen or in
+a headset.
+
+```python
+from andopy_gui.maker import backrooms, backrooms_play, project
+p = project.new("games/below", preset="underhum")
+st = project.backrooms_settings(p.data)    # p.data["backrooms"], with what's missing filled in
+spec = dict(project.DEFAULTS_BACKROOMS_WANDER, name="Two Floors", seed=8, levels=["garage", "hotel"], size=2)
+backrooms.problems(spec)                   # what's wrong with it, in words
+st["wanders"].append(spec)
+run = backrooms.Run(spec, clock=lambda: 1000.0)     # played with no window: run.step(dt, (dx, dz)), run.events
+backrooms_play.play(p)                     # start="funrooms" (or ANDOPY_START=funrooms): in by the playrooms
+```
+
+- `levels`, in turn: yellow, garage, tunnels, bricks, offices, hotel ([]: all six). `goal`: "escape", "find" (`count`
+  lost things) or "survive" (`minutes`). `size`: how many chunks of 19 m off the way on is. `chances` before it's lost.
+- `light`, `items`, `outages`, `batteries`; `creatures` at a time and how `sharp` they are; `fear`; `notes` of your own.
+- `hours` till a level shifts, by the clock in UTC and not by time played; `luck`: of a hundred chunks, how many have a
+  hidden way to a place without a number, `pools` or `playrooms` (`funrooms` False: never the playrooms).
+- `anchors`: how often a reality anchor's found; `anchor_reach` chunks round it stay; `anchor_most`; `anchor_first`.
+  Nothing else of a level is saved but which shift it was made in.
+- `st["who"]` is who you are, as the hub's mirror has them; `game.who` in the game.
+
+`game.clock` is one function that gives hours since 1970: give every player the host's, and they walk through the same
+rooms. `game.funrooms()` is called once, when the player goes down the slide in the playrooms: on a computer that lets
+them out in the hub's fun hall, as who they were. Override it to have something else at the bottom. Scripts get `on_wander(game, spec)`, `on_level(game, name)`, `on_took(game, kind)`, `on_note(game, text)`,
+`on_worked(game, kind, n)`, `on_lamps(game, on)`, `on_lurker(game, kind, state)`, `on_caught(game, kind)`,
+`on_anchor(game, at)`, `on_funrooms(game)`, `on_out(game, stars)`, `on_lost(game)`, `on_update(game, dt)`,
+`on_won(game)`, and `on_save`/`on_load`. `game.run` is the `backrooms.Run`: bag, nerves, battery, level, world.
+A level of your own is a class: `procibattle.backrooms.Level`'s module shows one.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
   `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
-  `"railway"`, `"stealth"`, `"strategy"`, `"cosmos"` (a space simulation) or `"climb"`
-  (cliffs climbed by hand, in a headset only): see above.
+  `"railway"`, `"stealth"`, `"strategy"`, `"cosmos"` (a space simulation), `"climb"`
+  (cliffs climbed by hand, in a headset only) or `"backrooms"` (endless rooms that shift): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

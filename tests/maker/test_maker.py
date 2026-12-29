@@ -7852,6 +7852,456 @@ def test_climb_flat():
     _saved("thrumble", change, look, first=6, frames=8)
 
 
+def test_backrooms_rules():
+    """The backrooms' rules, without a window: every wander of Underhum can be won, by one who walks; what's far off
+    changes with the clock, what's near or held by an anchor doesn't; and a saved game has the base and nothing else."""
+    import walker
+    from andopy_gui.maker import backrooms
+    from procibattle import backrooms as B
+    p = presets.make("underhum")
+    check("backrooms: the preset is a valid project", proj.validate(p.data) == [], proj.validate(p.data))
+    wanders = proj.backrooms_settings(p.data)["wanders"]
+    for w in wanders:
+        r = walker.run(**dict(w, creatures=0))
+        seen, most = [], [0]
+
+        def look(r, seen=seen, most=most):
+            most[0] = max(most[0], len(r.world.recipes))
+            if r.level.name not in seen:
+                seen.append(r.level.name)
+        state = walker.play(r, seen=look)
+        check(f"backrooms: {w['name']} can be won", state == "won" and backrooms.stars(w, r) >= 1,
+              (state, r.took, seen))
+        if w["goal"] == "escape":
+            check("backrooms: by every level in turn", seen == backrooms.levels(w), seen)
+        check("backrooms: and the place is never big", most[0] < 120, most)
+
+    now = [100.0]
+    r = walker.run(lambda: now[0], levels=["offices"], seed=5, creatures=0, anchor_first=True, luck=0.0)
+    side = B.N * r.world.cell
+
+    def like(c):
+        q = r.world.plan(*c)
+        return None if q is None else (q.what.tobytes(), q.floor.tobytes())
+    base = r.world.at(r.x, r.z)
+    check("backrooms: an anchor's set down", r.set_anchor() and base in r.world.pinned() and r.home)
+    held = {c: like(c) for c in r.world.pinned()}
+    far = (base[0] + 7, base[1])
+    r.world.walk([((far[0] + 0.5) * side, (far[1] + 0.5) * side)])
+    there, was = like(far), like((far[0] + 1, far[1]))
+    now[0] += 3.0                                        # one shift on
+    r.world.walk([((far[0] + 0.5) * side, (far[1] + 0.5) * side)])
+    check("backrooms: nothing changes round anybody", like(far) == there and like((far[0] + 1, far[1])) == was)
+    r.world.walk([(r.x, r.z)])
+    check("backrooms: what's anchored is as it was", {c: like(c) for c in held} == held and len(held) == 9, len(held))
+    r.world.walk([((far[0] + 0.5) * side, (far[1] + 0.5) * side)])
+    check("backrooms: what nobody saw has changed", there is not None and like(far) not in (None, there))
+
+    at = r._free(r.x + 1.0, r.z)
+    r.world.walk([(r.x, r.z)])
+    r.hand = 3
+    r.put_down((at[0], 1.0, at[1]))
+    for _ in range(60):
+        r.step(0.05)
+    r.x, r.z = r._free((base[0] + 4.5) * side, (base[1] + 0.5) * side)
+    r.step(0.05)
+    out = r.world.at(r.x, r.z)
+    kept = json.loads(json.dumps(r.kept()))
+    outside = like(out)
+    again = backrooms.Run(r.spec, lambda: now[0], kept)
+    r2, r = r, again
+    check("backrooms: gone on with in the same shift, it's all as it was", like(out) == outside
+          and math.hypot(again.x - r2.x, again.z - r2.z) < 0.01, (again.x, r2.x))
+    now[0] += 6.0
+    r = later = backrooms.Run(r2.spec, lambda: now[0], kept)
+    check("backrooms: after a shift, it's another place, with room to stand", like(out) not in (None, outside)
+          and not later.world.solid(later.x, later.z))
+    later.world.walk([((base[0] + 0.5) * side, (base[1] + 0.5) * side)])
+    check("backrooms: but the base is there, and what was left in it", {c: like(c) for c in held} == held
+          and any(t.kind == "loose" and t.which == 3 for t in later.lying), [t.kind for t in later.lying])
+    check("backrooms: and one can walk home", bool(later.world.path(
+        (later.x, later.z), ((base[0] + 0.5) * side, (base[1] + 0.5) * side), 1, 60000, True, True)))
+    check("backrooms: a save is small", len(json.dumps(kept)) < 20000, len(json.dumps(kept)))
+
+    bad = dict(p.data, backrooms=dict(p.data["backrooms"], wanders=[dict(wanders[0], levels=["attic"], hours=0)]))
+    check("backrooms: nonsense is noticed", len(proj.validate(bad)) >= 2, proj.validate(bad))
+
+
+def test_backrooms_play():
+    """Underhum on a flat screen: walked into, the torch, a note, a throw, a locker, on to another level, caught, and
+    out; and a saved wander."""
+    from andopy_gui.maker import backrooms
+    seen = {}
+
+    def drive(view, g):
+        yield
+        game = g["game"]
+        game.clock = lambda: 100.0
+        seen["title"] = game.state
+        game.slot.clear()
+        yield
+        game.list()[0].update(creatures=0, outages=False)
+        game.go(0)
+        yield
+        _stage_ready(game)
+        r = game.run
+
+        def lit():
+            for _ in range(2500):
+                if game.dim < 0.02 and r.next is None:
+                    return
+                time.sleep(0.004)
+                yield
+        yield from lit()
+        x, z = r.x, r.z
+        game.keys.held.add("w")
+        for _ in range(25):
+            yield
+        game.keys.held.discard("w")
+        seen["walked"] = math.hypot(r.x - x, r.z - z)
+        game.keys.tapped.add("f")
+        yield
+        yield
+        seen["torch"] = r.torch, game.place.torch is not None
+        r.lying.append(backrooms.Thing("note", r.eye + r.ahead() * 0.9 - (0, 0.05, 0), which=1))
+        yield
+        yield
+        seen["aim"] = game.target is not None and game.target.kind
+        game.keys.tapped.add("e")
+        yield
+        yield
+        seen["note"], seen["read"] = game.note_up, len(r.read)
+        yield
+        yield
+        game.keys.tapped.add("e")
+        yield
+        yield
+        seen["away"] = game.note_up
+        r.hand, r.pitch = 1, 0.2
+        game.keys.tapped.add("q")
+        yield
+        yield
+        seen["thrown"] = r.hand, len(r.lying)
+        for name in ("tunnels", "hotel"):
+            r.next = (name, None)
+            yield
+            yield from lit()
+            seen[name] = r.level.name
+            for _ in range(4):
+                yield
+        r.spec["chances"] = r.chances = 2
+        r.taken_by(backrooms.B.lurkers.Lurker(r.world, "porter", r.x, r.z, r.rng, 1.0))
+        yield
+        yield from lit()
+        seen["caught"] = r.state, r.chances, r.caught
+        x, z = r.x, r.z
+        seen["saved"] = bool(game.save())
+        r.state = "won"
+        r.events.append(("won",))
+        for _ in range(80):
+            yield
+        seen["won"], seen["over"], seen["stars"] = r.state, game.over, dict(game.stars)
+        seen["errors"] = list(game.scripts.errors)
+        yield
+
+    harness.run(program("backrooms_play.py", PLAYSTAGES % {
+        "work": WORK, "name": "underhum", "mod": "backrooms_play", "cls": "Wanders"}), frames=9000, size=(960, 540),
+        save={3: shot("maker_backrooms_title.png"), 40: shot("maker_backrooms.png")}, drive=drive)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("backrooms: W walks", seen.get("title") == "title" and seen.get("walked", 0) > 0.8, seen)
+    check("backrooms: F is the torch", seen.get("torch") == (True, True), seen)
+    check("backrooms: a note's read, and put away", seen.get("aim") == "note" and seen.get("note") and seen["read"] == 1
+          and seen.get("away") == "", seen)
+    check("backrooms: Q throws", seen.get("thrown") == (None, 1), seen)
+    check("backrooms: on from level to level", seen.get("tunnels") == "tunnels" and seen.get("hotel") == "hotel", seen)
+    check("backrooms: caught, and put back", seen.get("caught") == ("in", 1, 1), seen)
+    check("backrooms: out", seen.get("won") == "won" and seen.get("over") and seen.get("stars"), seen)
+    check("backrooms: no script errors", seen.get("errors") == [], seen)
+    check("backrooms: maker_backrooms.png is drawn", busy(shot("maker_backrooms.png")) > 10)
+
+    def change(game):
+        r = game.run
+        r.bag["drink"], r.battery, r.took = 3, 0.5, 77.0
+        return r.level.name, round(r.x, 2), round(r.z, 2), dict(r.bag), r.battery
+
+    def look(game):
+        r = game.run
+        return r.level.name, round(r.x, 2), round(r.z, 2), dict(r.bag), r.battery
+
+    _saved("underhum", change, look, first=6, frames=8)
+
+
+def test_backrooms_aside():
+    """The two places that have no number: found, swum, climbed out of, waded, left again; the slide, and coming in by
+    it; and both on a flat screen."""
+    import walker
+    from andopy_gui.maker import backrooms
+    B = backrooms.B
+    r = walker.run(seed=5, creatures=0)
+    spot = r.x, r.z
+    r.aside("poolrooms")
+    r.enter(*r.next)
+    L, w = r.level, r.world
+    check("the poolrooms are where a hidden way leads", L.name == "pools" and L.number is None
+          and r.back[0] == "yellow")
+
+    def cells(ok):
+        for c in sorted(w.recipes, key=lambda c: (max(map(abs, c)), c)):
+            p = w.plan(*c)
+            for i in range(4, 28):
+                for j in range(4, 28):
+                    if ok(p, i, j):
+                        yield ((c[0] * B.N + i + 0.5) * w.cell, (c[1] * B.N + j + 0.5) * w.cell)
+
+    r.x, r.z = next(cells(lambda p, i, j: (p.what[i - 2:i + 3, j - 2:j + 3] == 0).all()
+                          and p.floor[i - 2:i + 3, j - 2:j + 3].max() < -2.4))
+    r.y = -0.5
+    for _ in range(80):
+        r.step(0.05)
+    check("deep water carries them, with their eyes over it", r.swims and 0 < r.eye[1] - L.water < 0.3, r.eye[1])
+    for _ in range(40):
+        r.step(0.05, up=-1.0)
+    low = r.breath
+    check("and they can go under", r.under and r.eye[1] < L.water - 0.8 and low < 1.0, (r.eye[1], low))
+    for _ in range(80):
+        r.step(0.05)
+    check("and come up again to breathe", not r.under and r.breath > low, r.breath)
+
+    # a ladder; and the brink, with a heave
+    c, s, at = next((c, s, (c[0] * B.N * w.cell + s["x"], c[1] * B.N * w.cell + s["z"])) for c in w.recipes
+                    for s in w.plan(*c).spots if s["kind"] == "ladder")
+    f = backrooms.frame_of(w, c, s)
+    for how in ("ladder", "heave", "no heave"):
+        r.x, r.z = (f[:3, :3] @ (1.0 if how != "ladder" else 0.0, 0, 0.5) + f[:3, 3])[[0, 2]]
+        r.y = L.water - backrooms.TALL
+        for _ in range(10):
+            r.step(0.05)
+        if how == "ladder":
+            r.press(next(u for u in r.usable(r.x, r.z) if u.kind == "ladder"))
+        else:
+            for _ in range(30):
+                r.step(0.05, tuple(-f[[0, 2], 2]), jump=how == "heave")
+        check(f"out of the pool: {how}", (abs(r.y) < 0.5 and not r.swims) == (how != "no heave"), (how, r.y, at))
+
+    # the one who lives there keeps to the deep
+    x, z = next(cells(lambda p, i, j: (p.what[i - 2:i + 3, j - 2:j + 3] == 0).all()
+                      and p.floor[i - 2:i + 3, j - 2:j + 3].max() < -2.4))
+    one = B.lurkers.Lurker(w, "bather", x, z, r.rng, 1.0)
+    least = 9.0
+    for k in range(1500):
+        one.step(0.05, {"x": r.x, "z": r.z, "seen": 1.0}, [(r.x, r.z, 30.0)] if k % 40 == 0 else ())
+        least = min(least, w.depth(one.x, one.z))
+    check("what's in the water stays in the deep of it", least >= 0.6, least)
+    r.out()
+    check("and the way out leads back to where they were", r.next[0] == "yellow"
+          and math.hypot(r.next[1][0] - spot[0], r.next[1][1] - spot[1]) < 0.1, r.next)
+
+    # walked right through, both of them, by somebody who only looks for the way out
+    for way, seed in (("poolrooms", 1), ("poolrooms", 6), ("funrooms", 2), ("funrooms", 3)):
+        r = walker.run(seed=seed, creatures=0)
+        r.aside(way)
+        r.enter(*r.next)
+        began = r.took
+        while r.next is None and r.state == "in" and r.took - began < 600:
+            goal, side = r.world.goals[0], B.N * r.world.cell
+            got = walker.before(r, goal)
+            if got is not None:
+                if walker.go(r, got[1]):
+                    walker.use(r, got[0], goal)
+                continue
+            x, z = ((q + 0.5) * side for q in goal["at"])
+            k = min(1.0, 22.0 / max(1e-6, math.hypot(x - r.x, z - r.z)))
+            walker.go(r, r._free(r.x + (x - r.x) * k, r.z + (z - r.z) * k), 1.0, 60.0)
+        check(f"the way out of the {way} can be walked to", (r.next is not None and r.next[0] == "yellow")
+              if way == "poolrooms" else r.state == "funrooms", (seed, r.state, r.next, r.took - began))
+
+    # balls to wade in
+    r = backrooms.Run(walker.spec(seed=2, creatures=0), lambda: 100.0, start="funrooms")
+    check("start=\"funrooms\" is in the playrooms", r.level.name == "playrooms")
+    w = r.world
+    x, z = next(cells(lambda p, i, j: (p.what[i:i + 4, j] == 0).all() and p.floor[i:i + 4, j].max() < -0.6))
+    r.x, r.z, r.y = x, z, w.floor(x, z)
+    r.events = []
+    for _ in range(20):
+        r.step(0.05, (1.0, 0.0))
+    gone = r.x - x
+    check("balls are slow going, and heard", 0.8 < gone < 1.6
+          and any(e[:2] == ("sound", "balls_wade") for e in r.events), gone)
+    kept = r.kept()
+    r.out()
+    check("and there's a way on for whoever came in that way", r.next[0] == "yellow", r.next)
+    again = backrooms.Run(walker.spec(seed=2, creatures=0), lambda: 100.0, kept=json.loads(json.dumps(kept)))
+    check("a wander's kept there too", again.level.name == "playrooms" and abs(again.x - (x + gone)) < 0.01)
+
+    seen = {}
+
+    def drive(view, g):
+        yield
+        game = g["game"]
+        game.clock = lambda: 100.0
+        game.slot.clear()
+        game.list()[0].update(creatures=0, outages=False)
+        game.go(0)
+        yield
+        _stage_ready(game)
+        r = game.run
+
+        def lit():
+            for _ in range(2500):
+                if game.dim < 0.02 and r.next is None:
+                    return
+                time.sleep(0.004)
+                yield
+        yield from lit()
+        r.aside("poolrooms")
+        yield
+        yield from lit()
+        seen["pools"] = r.level.name, game.place.level.water
+        w, (cx, cz) = r.world, r.world.at(r.x, r.z)
+        i, j = next((i, j) for c in [w.plan(cx, cz)] for i in range(2, 30) for j in range(8, 30)
+                    if (c.what[i - 1:i + 2, j - 7:j + 1] == 0).all() and not c.low[i - 1:i + 2, j - 7:j + 1].any()
+                    and c.floor[i - 1:i + 2, j - 7:j + 1].max() < -0.2)        # (four metres of water before them)
+        r.x, r.z, r.yaw = (cx * 32 + i + 0.5) * w.cell, (cz * 32 + j + 0.5) * w.cell, 0.0
+        r.y = w.floor(r.x, r.z)
+        game.keys.held.add("w")
+        for _ in range(40):
+            yield
+        game.keys.held.discard("w")
+        seen["rings"] = sum(q[3] > 0 for q in game.place.rings)
+        save[drawn[0] + 1] = shot("maker_backrooms_pools.png")
+        for _ in range(3):
+            yield
+        w = r.world
+        for c in w.recipes:
+            p = w.plan(*c)
+            deep = [(i, j) for i in range(6, 26) for j in range(6, 26)
+                    if p.floor[i - 2:i + 3, j - 2:j + 3].max() < -2.4]
+            if deep:
+                r.x, r.z = ((q * 32 + k + 0.5) * w.cell for q, k in zip(c, deep[len(deep) // 2]))
+                break
+        r.y, r.pitch = -2.4, 0.7
+        yield from lit()
+        for _ in range(4):
+            r.y = -2.7
+            yield
+        seen["under"] = r.under
+        save[drawn[0] + 1] = shot("maker_backrooms_under.png")
+        yield
+        r.y = -2.7
+        yield
+        r.next = ("playrooms", None)
+        yield
+        yield from lit()
+        seen["play"] = r.level.name
+        save[drawn[0] + 1] = shot("maker_backrooms_playrooms.png")
+        for _ in range(3):
+            yield
+        r.slide()
+        for _ in range(60):
+            yield
+        seen["down"], seen["over"], seen["saved"] = r.state, game.over, bool(game.save())
+        seen["errors"] = list(game.scripts.errors)
+        yield
+
+    drawn, save = [0], {-1: ""}
+
+    def counted(view, g):
+        for _ in drive(view, g):
+            drawn[0] += 1
+            yield
+        yield
+
+    harness.run(program("backrooms_aside.py", PLAYSTAGES % {
+        "work": WORK, "name": "underhum", "mod": "backrooms_play", "cls": "Wanders"}), frames=9000, size=(960, 540),
+        save=save, drive=counted)
+    check("backrooms: into the poolrooms", seen.get("pools", ("",))[0] == "pools" and seen.get("rings", 0) > 1, seen)
+    check("backrooms: under the water", seen.get("under"), seen)
+    check("backrooms: into the playrooms, and down the slide", seen.get("play") == "playrooms"
+          and seen.get("down") == "funrooms" and seen.get("over") and seen.get("saved"), seen)
+    check("backrooms: no script errors there", seen.get("errors") == [], seen)
+    for name in ("pools", "under", "playrooms"):
+        check(f"backrooms: maker_backrooms_{name}.png is drawn", busy(shot(f"maker_backrooms_{name}.png")) > 8)
+
+
+def test_editor_backrooms():
+    """The backrooms' editor: a level from above, dragged along, another level, another shift, another order, and Play
+    here."""
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("underhum", "underhum")
+
+    def made(d):
+        for _ in range(2):
+            d.made()
+            while d.worker.thread is not None and d.worker.thread.is_alive():
+                d.worker.thread.join()
+        d.made()
+
+    def show(view, g):
+        ed = g["app"].editor
+        ed.tab = ed.map_side.TAB
+        made(ed.map_side)
+
+    def drag(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        seen["marks"] = {q[0] for q in d.marks}
+        seen["first"], had = d.art[1].copy(), d.where
+        _drag(ed, (0, 0), (-60, 0))
+        made(d)
+        seen["along"] = had, d.where, len(d.world[1].recipes)
+        d.scale = None
+        d.centre = [0.0, 0.0]
+        made(d)
+        d.later = 1
+        made(d)
+        seen["shift"] = d.art[1].shape == seen["first"].shape and (d.art[1] != seen["first"]).mean()
+        d.shown = 5
+        made(d)
+        seen["level"] = d.world[1].level.name
+        d.scale = None
+
+    def order(view, g):
+        ed = g["app"].editor
+        d = ed.map_side
+        d.spec["levels"] = ["hotel", "yellow"]
+        d.shown = d.later = 0
+        made(d)
+        seen["order"] = d.world[1].level.name, d.names()[:2], proj.validate(ed.project.data)
+        ed.play(1, here=True)
+
+    def playing(view, g):
+        game = g["app"].editor.game
+        _stage_ready(game)
+        seen["here"] = game.index, game.slot, game.run.level.name
+
+    def stop(view, g):
+        g["app"].editor.game.keys.tapped.add("escape")
+
+    def back(view, g):
+        ed = g["app"].editor
+        seen["back"] = ed.game is None and ed.region.enabled
+        ed.tab = "Game"
+
+    harness.run(program("edit_backrooms.py", EDIT % {"games": os.path.join(WORK, "games_backrooms")}), frames=80,
+                size=(1100, 680), save={20: shot("maker_backrooms_edit.png"), 34: shot("maker_backrooms_edit2.png"),
+                                        78: shot("maker_backrooms_edit3.png")},
+                script={5: [start], 10: [show], 24: [drag], 40: [order], 46: [playing], 58: [stop], 68: [back]})
+    first = seen.pop("first", None)
+    if os.environ.get("ANDOPY_TEST_VERBOSE"):
+        print(seen)
+    check("editor backrooms: what's in it is marked", first is not None and {"exit", "note"} <= seen["marks"], seen)
+    check("editor backrooms: there's more, however far it's dragged", seen["along"][0] != seen["along"][1], seen)
+    check("editor backrooms: another shift is another place", seen.get("shift", 0) > 0.05, seen)
+    check("editor backrooms: any of its levels", seen.get("level") == "hotel", seen)
+    check("editor backrooms: in any order", seen.get("order") == ("hotel", ["hotel", "yellow"], []), seen)
+    check("editor backrooms: Play here", seen.get("here") == (0, None, "hotel") and seen.get("back"), seen)
+    for name in ("maker_backrooms_edit.png", "maker_backrooms_edit2.png", "maker_backrooms_edit3.png"):
+        check(f"editor backrooms: {name} is drawn", busy(shot(name)) > 10)
+
+
 def test_editor_strategy():
     """The strategy editor: ground drawn on both sides, a road, ore, troops put, moved and tagged, events, a unit
     changed, the computer trying it, and Play here."""

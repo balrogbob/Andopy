@@ -172,7 +172,7 @@ class Hall:
         w, h = SCREEN                                    # and a screen as wide as a car, seen from every floor
         self.screen = place((X1 - 0.12, 7.6, SOUTH - 0.2), -90)
         self.box((w + 0.24, h + 0.24, 0.12), DARK, (0, 0, -0.06), 0.03, matrix=self.screen)
-        self.signs += [("THE FUN HALL", place((X0 + 0.09, 3.05, DOOR[0]), 90), 3.0, 0.42, NEON[0]),
+        self.signs += [("THE FUN HALL", place((X0 + 0.09, 3.05, DOOR[0]), 90), 2.05, 0.29, NEON[0]),
                        ("THE FUN HALL", place((11.68, 2.76, DOOR[0]), -90), 1.9, 0.27, NEON[0])]
 
     def _floors(self):

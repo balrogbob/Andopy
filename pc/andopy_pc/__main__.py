@@ -13,7 +13,7 @@
                                      thistledown, lanternhook, stonewake, tamarisk,
                                      kettleford, lowlight, rookery, cuttlewick,
                                      pennywort, marlwick, lostproperty, wintergate,
-                                     tallow, thrumble)
+                                     tallow, thrumble, underhum)
     andopy play FOLDER               play a game made with the game maker
     andopy hub [FOLDER] [--vr]       a house with a portal for every program in a folder (default ~/vrworlds), a
                                      computer to write more on, a mirror and an armoury

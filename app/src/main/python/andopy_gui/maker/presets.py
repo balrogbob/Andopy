@@ -96,6 +96,11 @@
                stairs, a cliff like organ pipes, a way across laid out by hand, a tooth of ice, and the big one. Its
                script is Old Fennick, who has rung them all, and listens for them from his bench.
 
+    underhum   Underhum (backrooms): four wanders (maker.backrooms) through rooms that have no end and shift behind your
+               back: a first look at the yellow ones, the long way down through six levels and out, five lost things to
+               bring back, and a night to sit out in an empty office. Its script is the voice on the loudspeakers,
+               which reads out notices for people who left years ago.
+
     wintergate Wintergate (strategy): six battles (maker.strategy) for a mining town in the ice when something under it
                wakes: a first base, a crawler to bring up the ice road (a map drawn by hand), a long night, a wager over
                ore, three old machines to be put out, and a last battle to be shared with a friend. The town's hands
@@ -123,7 +128,7 @@ NAMES = {"crypt": "Crypt Crawler", "village": "Village Quest", "skirmish": "Skir
          "rookery": "Rookery Lane", "cuttlewick": "Cuttlewick Sound",
          "pennywort": "Pennywort Waters", "marlwick": "The Marlwick Line",
          "lostproperty": "Lost Property", "wintergate": "Wintergate", "tallow": "Tallow Reach",
-         "thrumble": "Thrumble Bells"}
+         "thrumble": "Thrumble Bells", "underhum": "Underhum"}
 ABOUT = {
     "crypt": "First person: down through a crypt, a cave and a tomb. Foes, loot and keys are placed for you.",
     "village": "Third person: a valley village, a captain's quest, wolves in the hills and a crypt below.",
@@ -171,6 +176,8 @@ ABOUT = {
                     "people who lost them. Creep, hide, throw a penny, and put everything in the ledger.",
     "thrumble": "Climbing, by hand, in a VR headset: seven cliffs over a village, each with a bell at the top. Squeeze "
                 "the grip where there's an edge, and pull.",
+    "underhum": "Backrooms: endless rooms that shift behind your back. Walk softly, mind your torch, find a way down, "
+                "and leave somebody else a note. In a headset, everything's done by hand.",
     "wintergate": "Strategy: six battles for a mining town in the ice. Build a base, gather ore, make an army, see a "
                   "crawler up the ice road, last a very long night, and share the final battle with a friend.",
     "tallow": "Space simulation: six voyages round Tallow Reach. Light the lamps of three systems, live on one world "
@@ -2391,6 +2398,80 @@ def thrumble():
     return d
 
 
+UNDERHUM_SCRIPT = '''"""Underhum's script: a voice on the loudspeakers, reading notices to people who left years ago."""
+
+LEVELS = {
+    "yellow": "Loudspeaker: Good morning. The humming is normal. The humming is normal.",
+    "garage": "Loudspeaker: Would the driver of a small green car please remember where they left it.",
+    "tunnels": "Loudspeaker: The heating is being seen to. Please don't answer the pipes.",
+    "bricks": "Loudspeaker: The caretaker has every key. If you meet the caretaker, stand quite still.",
+    "offices": "Loudspeaker: The four o'clock meeting has been moved to four o'clock.",
+    "hotel": "Loudspeaker: Your room's ready. It has always been ready.",
+    "pools": "Loudspeaker: No running, please. No diving. No looking down at the deep end.",
+    "playrooms": "Loudspeaker: Somebody's birthday is about to begin.",
+}
+CAUGHT = ("Loudspeaker: A visitor has been found and put back.",
+          "Loudspeaker: Lost property has been returned to its owner.",
+          "Loudspeaker: Please don't sleep in the corridors.")
+WAYS = {"valve": "Loudspeaker: Thank you to whoever that was.", "switch": "Loudspeaker: Mind your eyes.",
+        "bell": "Loudspeaker: Somebody will be with you shortly."}
+
+
+def on_level(game, name):
+    seen = game.flags.setdefault("levels", [])
+    if name not in seen:
+        seen.append(name)
+        if name in LEVELS and len(seen) > 1:
+            game.flags["notice"] = [LEVELS[name], 9.0]
+
+
+def on_worked(game, kind, n):
+    if not game.flags.get(kind):
+        game.flags[kind] = True
+        game.flags["notice"] = [WAYS[kind], 6.0]
+
+
+def on_caught(game, kind):
+    k = game.flags["caught"] = game.flags.get("caught", 0) + 1
+    game.flags["notice"] = [CAUGHT[(k - 1) % len(CAUGHT)], 8.0]
+
+
+def on_update(game, dt):
+    # a notice waits till the wanderer's own thoughts have been read
+    notice = game.flags.get("notice")
+    if notice:
+        notice[1] -= dt
+        if notice[1] <= 0:
+            game.flags["notice"] = None
+            game.play("ui_confirm", 0.3, 0.6)
+            game.say(notice[0], 5.0)
+'''
+SCRIPTS["underhum"] = {"underhum.py": UNDERHUM_SCRIPT}
+
+
+def underhum():
+    d = proj.default_data("backrooms", NAMES["underhum"])
+    d["about"] = ABOUT["underhum"]
+    st = proj.backrooms_settings(d)
+    st.update(wanders=[], unlock=False,
+              won_text="Out, and in again, and out. The street's still there. If you stand quite still on it, late, "
+                       "you can hear a lamp somewhere that needs seeing to.")
+
+    def wander(name, **kw):
+        proj.new_stage(st["wanders"], proj.DEFAULTS_BACKROOMS_WANDER, name, **kw)
+    wander("The Long Way Down", seed=11, chances=5, luck=0.8,
+           intro="You leaned on a wall, and it wasn't there. Listen for a hum that's out of tune. There's a way down.")
+    wander("Only the Yellow Rooms", seed=4, levels=["yellow"], size=2, chances=5, sharp=0.7,
+           intro="One level, for a start. Somewhere the wallpaper's hung upside down: walk into it.")
+    wander("Five Lost Things", seed=23, goal="find", count=5, size=3, creatures=1,
+           intro="Somebody's lost five little music boxes down here, and wants them back. The way out comes after.")
+    wander("Working Late", seed=31, goal="survive", minutes=15, levels=["offices"], creatures=2, items=1.4, sharp=1.2,
+           fear=1.2, anchor_first=True,
+           intro="Fifteen minutes, and then the building lets you go. You've an anchor: set it down where you like.")
+    d["scripts"] = ["scripts/underhum.py"]
+    return d
+
+
 AWARDS = {
     "crypt": [("in", "Down the Steps", "Clear a level", "down", "level", 1, ""), _FIRST,
               ("kills", "Rest, All of You", "Lay 30 of the dead to rest", "sword", "kill", 30, ""),
@@ -2511,6 +2592,14 @@ AWARDS = {
                  ("clean", "Never Looked Down", "Ring a bell without a fall", "favourite", "quest", 1, "clean"),
                  ("stars", "A Full Peal", "Win every star", "favourite", "stars", "all", ""),
                  ("won", "Fennick's Bench", "Ring all seven bells", "trophy", "won", 1, "")],
+    "underhum": [("down", "Mind the Wallpaper", "Get down to the garage", "down", "quest", 1, "level garage"),
+                 ("bell", "Is Anybody There?", "Get as far as the hotel", "quest", "quest", 1, "level hotel"),
+                 ("notes", "Somebody Was Here", "Read ten notes", "scroll", "quest", 10, "note"),
+                 ("slip", "Not at Home", "Lose something that was hunting you", "boots", "quest", 1, "slipped"),
+                 ("anchor", "Hold Still", "Set a reality anchor down", "home", "quest", 1, "anchor"),
+                 ("slide", "Whose Party Is It?", "Go down the slide", "favourite", "quest", 1, "funrooms"),
+                 ("stars", "Every Lamp Humming", "Win every star", "favourite", "stars", "all", ""),
+                 ("won", "Fresh Air, and a Milk Float", "Come back from every wander", "trophy", "won", 1, "")],
     "wintergate": [("first", "Mind the Step", "Win a battle", "boots", "level", 1, ""),
                    ("kills", "Out of Chalk", "Beat 250 of them", "attack", "kill", 250, ""),
                    ("army", "Good Boots", "Raise 100 rangers", "party", "item", 100, "trooper"),
@@ -2531,7 +2620,7 @@ def awards_of(name, data):
     """A preset's achievements, as game.json has them."""
     part, lists = data.get(data["mode"], {}), ("maps", "tracks", "levels", "tables", "missions", "trips", "battles",
                                                "farms", "dives", "outings", "runs", "jobs", "voyages",
-                                               "climbs")
+                                               "climbs", "wanders")
     stages = next((part[k] for k in lists if isinstance(part, dict) and part.get(k)), ())
     stages = 3 * sum(m.get("goal") != "free" for m in stages)
     return [{"id": i, "title": title, "about": about, "icon": icon, "when": when, "what": what, "secret": False,
@@ -2552,7 +2641,8 @@ def make(name):
                          "kettleford": kettleford, "lowlight": lowlight,
                          "rookery": rookery, "cuttlewick": cuttlewick, "pennywort": pennywort,
                          "marlwick": marlwick, "lostproperty": lostproperty,
-                         "wintergate": wintergate, "tallow": tallow, "thrumble": thrumble}[name]()
+                         "wintergate": wintergate, "tallow": tallow, "thrumble": thrumble,
+                         "underhum": underhum}[name]()
     data["awards"] = awards_of(name, data)
     return proj.Project(data)
 

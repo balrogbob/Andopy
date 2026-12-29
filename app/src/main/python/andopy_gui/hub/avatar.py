@@ -74,6 +74,27 @@ class Avatar:
         self.now.update(what)
         self._still = 0.35                               # (somebody who goes through them doesn't wait for each)
 
+    def become(self, who):
+        """Somebody else, as a world has it (wayback.land), till back(): who they were is kept."""
+        who = {k: who[k] for k in FIRST if isinstance(who.get(k), type(FIRST[k]))}
+        if who and {**self.now, **who} != self.now:
+            if not vr.settings().get("myself"):
+                vr.keep(myself=dict(self.now))
+            self.choose(**who)
+
+    @property
+    def myself(self):
+        """Who they are, really, if they've come out of a world as somebody else."""
+        was = vr.settings().get("myself")
+        return was if isinstance(was, dict) else None
+
+    def back(self):
+        """Themselves again."""
+        was = self.myself
+        vr.keep(myself=None)
+        if was:
+            self.choose(**{k: was.get(k, v) for k, v in FIRST.items()})
+
     def other(self):
         """Somebody else altogether, but for their people."""
         self.choose(role=random.choice(CLOTHES)[0], looks=random.randrange(1, 1000))
@@ -179,6 +200,8 @@ class Avatar:
         imgui.dummy((0, size * 0.3))
         if imgui.button("Somebody else", (-1, size * 2.2)):
             self.other()
+        if self.myself and imgui.button("Be yourself again", (-1, size * 2.2)):
+            self.back()
         busy = self._made != self.now
         imgui.text_disabled("Getting changed..." if busy else self.why or "Kept. Those are your hands now")
         out = done is not None and imgui.button(done, (-1, size * 2.2))

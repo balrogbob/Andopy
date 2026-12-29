@@ -204,6 +204,151 @@ def test_there_and_back():
     v.close()
 
 
+UNDER = """'Underhum: rooms that have no end.'
+import json, os
+from andopy_gui import gl, imgui, wayback
+view = gl.window("under")
+ui, n = imgui.Renderer(view), [0]
+def draw(f):
+    n[0] += 1
+    ui.new_frame(f)
+    ui.render()
+    if n[0] == 30:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "began.json"), "w") as out:
+            json.dump(os.environ.get("ANDOPY_START"), out)
+        who = {"people": "robot", "parts": "", "role": "engineer", "looks": 3}
+        wayback.land(view, "fun", who) if os.path.exists("%s") else wayback.leave(view)
+    return n[0] < 400
+gl.run(view, draw)
+"""
+
+
+def test_the_playrooms():
+    """The fun hall's own portal goes to the backrooms, by the playrooms; and their slide lets you out there, as who
+    you were in them, till you're yourself again before the mirror."""
+    import json
+    slide = os.path.join(tempfile.mkdtemp(prefix="andopy-slide-"), "down")
+    vr.keep(avatar=None, myself=None)
+    v = Visit({"underhum": UNDER % slide.replace("\\", "/")})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    began = os.path.join(v.folder, "began.json")
+    house = hub.house.BELOW
+    check("a portal of its own", h.below is not None and h.below.title == "The playrooms" and
+          h.below.env == {"ANDOPY_START": "funrooms"}, h.below)
+
+    def before():
+        p = house.at + house.matrix[:3, 2] * 1.5
+        h.fun.enter((p[0], 0.0, p[2]), v.view)
+        h.at, h._was, h.yaw = (float(p[0]), float(p[2])), None, -90.0
+
+    def through(what):
+        before()
+        v.until(lambda: h.mode == "going", 20, what,
+                lambda f: setattr(v.heads[-1], "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)}))
+        v.heads[-1].stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+        v.until(lambda: h.mode == "house", 90, "and back")
+
+    def there():
+        q = np.linalg.inv(house.matrix) @ (h.at[0], 0.0, h.at[1], 1.0)
+        return h.fun.on and 0.8 < q[2] < 2.0 and abs(q[0]) < 0.3
+    before()
+    count = []
+    v.until(lambda: len(count) > 4, 30, "", count.append)
+    check("not without a step", h.mode == "house", h.mode)
+    v.shot("hub_playrooms")
+    through("through it")
+    with open(began) as f:
+        check("in by the playrooms", json.load(f) == "funrooms")
+    check("left by the portal there: where one went in", there() and h._came is None, (h.at, h.fun.on))
+    check("and nobody else", h.me.myself is None and h.me.now["people"] == "human", h.me.now)
+    with open(slide, "w"):
+        pass
+    through("through it again")
+    check("the slide lets one out in the hall", there() and h._came is not None, (h.at, h.fun.on))
+    check("as who one was in there", h.me.now == {"people": "robot", "parts": "", "role": "engineer", "looks": 3},
+          h.me.now)
+    v.until(lambda: vr.settings().get("avatar") == h.me.now, 90, "their hands are one's own",
+            lambda f: h.me._ready(.05))
+    check("one's own self is kept", h.me.myself["people"] == "human", h.me.myself)
+    h.me.back()
+    check("oneself again", h.me.now["people"] == "human" and h.me.myself is None, h.me.now)
+    # from the gallery's portal to the same world, it lets one out there too; and it began at its beginning
+    h.fun.leave()
+    v.before("underhum")
+    v.until(lambda: h.mode == "going", 20, "in from the gallery",
+            lambda f: setattr(v.heads[-1], "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)}))
+    v.heads[-1].stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+    v.until(lambda: h.mode == "house", 90, "and back")
+    with open(began) as f:
+        check("by the front door", json.load(f) is None)
+    check("the hall, from there too", there(), h.at)
+    vr.keep(avatar=None, myself=None)
+    v.close()
+
+
+def _down_the_slide(inside):
+    """The backrooms played by themselves, with no hub about: the slide in the playrooms goes on as the hub, in the same
+    window, and one's still who one was; and that it's left is no matter to what was saved."""
+    import json
+
+    from andopy_gui import imgui
+    from andopy_gui.maker import backrooms_play, project
+    vr.keep(avatar=None, myself=None)
+    ws = tempfile.mkdtemp(prefix="andopy-down-")
+    was, os.environ["ANDOPY_WORKSPACE"] = os.environ.get("ANDOPY_WORKSPACE"), ws
+    who, seen = {"people": "robot", "parts": "", "role": "engineer", "looks": 3}, {}
+    p = project.new(os.path.join(ws, "below"), preset="underhum")
+    project.backrooms_settings(p.data)["who"] = who
+    p.save()
+    os.environ["ANDOPY_VR"] = "pretend" if inside else ""
+    view = gl.window("Down the slide", size=(640, 480))
+    view._vr_tried = True
+    if inside:
+        vr.start(view, vr.Pretend(size=(480, 480)), canvas=(960, 600), scale=1.2)
+    game = backrooms_play.Wanders(p, view, imgui.Renderer(view))
+    game.arrive("funrooms")
+    t0 = time.time()
+
+    def draw(f):
+        on = game.frame(f)
+        if game.state == "play" and game.run.state == "in" and game.dim < 0.1:
+            seen["rooms"] = game.run.level.name
+            game.run.slide()
+        h = game.hall
+        if h is not None and h.mode == "house" and h.shut == 0:
+            seen["at"] = h.fun.on, math.dist(h.at, house.BELOW.at[[0, 2]])
+            seen["me"], seen["report"], s = dict(h.me.now), h.report, vr.stage(view)
+            if s is not None:
+                seen["stage"] = h.stage is s, s.world.on, s.world.kind, s.holds, s.belt, s.strip
+            return False
+        return on and time.time() - t0 < 240
+    try:
+        gl.run(view, draw)
+        game.save()
+        game.save()
+        check("it began in the playrooms", seen.get("rooms") == "playrooms", (seen, game.state))
+        check("the slide ends in the fun hall", seen.get("at", (False, 9))[0] and seen["at"][1] < 2.0, seen)
+        check("as who one was", seen.get("me") == who and seen.get("report") is None, seen)
+        check("and the headset's the hub's",
+              not inside or seen.get("stage") == (True, True, "inside", None, None, 0), seen)
+        check("the wander's kept, by the slide", json.dumps(game.snapshot()).count("playrooms") > 0)
+    finally:
+        vr.keep(avatar=None, myself=None)
+        if was is None:
+            del os.environ["ANDOPY_WORKSPACE"]
+        else:
+            os.environ["ANDOPY_WORKSPACE"] = was
+
+
+def test_down_the_slide():
+    _down_the_slide(False)
+
+
+def test_down_the_slide_in_a_headset():
+    _down_the_slide(True)
+
+
 def test_the_way_back():
     """In a world of the hub's, Menu held has a button to warp back: a touch of it, and the world's over."""
     from andopy_gui import imgui, scene

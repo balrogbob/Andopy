@@ -30,8 +30,10 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "railway"), "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
                           "stealth"), "strategy" (bases, armies and fog in two dimensions: see
                           maker/strategy.py; its battles are in "strategy"), "cosmos" (a galaxy to fly and walk
-                          in: see maker/cosmos.py; its voyages are in "cosmos") or "climb" (cliffs climbed by hand, in a
-                          headset only: see maker/climb.py; its climbs are in "climb"): none of these fifteen use levels
+                          in: see maker/cosmos.py; its voyages are in "cosmos"), "climb" (cliffs climbed by hand, in a
+                          headset only: see maker/climb.py; its climbs are in "climb") or "backrooms" (rooms
+                          without end that shift behind your back: see maker/backrooms.py; its wanders are in
+                          "backrooms"): none of these sixteen use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -99,7 +101,7 @@ from andopy_gui import awards
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
          "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
-         "stealth", "strategy", "cosmos", "climb")
+         "stealth", "strategy", "cosmos", "climb", "backrooms")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -117,7 +119,8 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "stealth": "Stealth (creeping about at night)",
               "strategy": "Strategy (2D: bases, armies and fog)",
               "cosmos": "Space simulation (whole worlds, on foot and in flight)",
-              "climb": "Climbing (cliffs, by hand: VR headsets only)"}
+              "climb": "Climbing (cliffs, by hand: VR headsets only)",
+              "backrooms": "Backrooms (endless rooms that shift behind you)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -473,6 +476,31 @@ DEFAULTS_CLIMB_CLIMB = {
     # the wall: a plan of procibattle's crag (None: as the seed has it)
     "rock": "granite", "grade": 2, "wide": 8.0, "tall": 14.0, "lean": None, "ledges": None, "bumps": None,
     "holds": None, "crystals": None,
+}
+# the backrooms mode's (maker/backrooms.py says what they mean; maker/backrooms_play.py)
+DEFAULTS_BACKROOMS = {
+    # who: whoever's in there, as the hub's mirror has them (andopy_gui.hub.avatar); a headset shows their hands
+    "wanders": [], "unlock": True, "who": {"people": "human", "parts": "", "role": "civilian", "looks": 7}, "seed": 1,
+    "intro": "", "won_text": "",
+}
+DEFAULTS_BACKROOMS_WANDER = {
+    # levels: names from procibattle's backrooms, in turn ([]: all that have a number); goal: "escape" (out of the last
+    # of them), "find" (so many lost things: count) or "survive" (so many minutes); par: minutes (0: by the levels)
+    "name": "Wander", "seed": 1, "levels": [], "goal": "escape", "count": 5, "minutes": 20, "par": 0, "chances": 4,
+    "intro": "",
+    # the place: size: how many chunks off what one needs is; cell: metres (its rooms are bigger with bigger ones);
+    # light, items: how much of them; outages: whether lamps go out for a while; patience: minutes till what can't be
+    # found is put somewhere else
+    "size": 3, "cell": 0.6, "light": 1.0, "items": 1.0, "outages": True, "patience": 5.0,
+    # creatures: how many at a time, and how sharp their eyes and ears are; fear: how fast nerves go; batteries: how
+    # long they last
+    "creatures": 1, "sharp": 1.0, "fear": 1.0, "batteries": 1.0, "notes": [],
+    # hours: how long it is till a level shifts, by the clock; luck: of a hundred chunks, how many have a hidden way out
+    # of the count of levels; funrooms: whether one of those leads to the playrooms
+    "hours": 3.0, "luck": 0.6, "funrooms": True,
+    # reality anchors: how often one's found (1: as usual), how many chunks round it stay (0: its own), how many can be
+    # down at a time, and whether one has one to begin with
+    "anchors": 1.0, "anchor_reach": 1, "anchor_most": 3, "anchor_first": False,
 }
 # the railway mode's (maker/railway.py says what they mean; maker/railway_play.py)
 DEFAULTS_RAILWAY = {
@@ -849,6 +877,20 @@ def validate_climb(st):
     out = _names("climb", "climb", st.get("climbs"))
     for i, m in enumerate(st.get("climbs") or []):
         out += [f"climb {i + 1}: {p}" for p in climb.problems(dict(DEFAULTS_CLIMB_CLIMB, **m))]
+    return out
+
+
+def backrooms_settings(data):
+    """A project's (or game.json dict's) "backrooms" part, with anything missing filled in (in place)."""
+    return _staged(data, "backrooms", DEFAULTS_BACKROOMS, "wanders", DEFAULTS_BACKROOMS_WANDER, "Wander 1")
+
+
+def validate_backrooms(st):
+    """Problems with a "backrooms" dict (a list of strings)."""
+    from andopy_gui.maker import backrooms
+    out = _names("backrooms", "wander", st.get("wanders"))
+    for i, m in enumerate(st.get("wanders") or []):
+        out += [f"wander {i + 1}: {p}" for p in backrooms.problems(dict(DEFAULTS_BACKROOMS_WANDER, **m))]
     return out
 
 

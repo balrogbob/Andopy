@@ -12,6 +12,7 @@ In a game whose props are something else than its floor, tell it: feet.way.at(po
 
 Metres, +Y up. Without the hub it does nothing at all, so a game needn't ask; nor does one that's never been drawn.
 """
+import json
 import math
 import os
 
@@ -19,9 +20,10 @@ import numpy as np
 
 from andopy_gui import _platform, scene, vr
 
-__all__ = ["Way", "clear", "from_hub", "leave"]
+__all__ = ["Way", "clear", "from_hub", "land", "leave"]
 
 HUB, PICTURE = "ANDOPY_HUB", "ANDOPY_HUB_PICTURE"        # set for its worlds: that it's there; and what it looks like
+LAND = "ANDOPY_HUB_LAND"                                 # (and the file that says where in it one comes back)
 TITLE = "The hub"
 COLOUR, TINT = (1.0, 0.80, 0.52), (0.50, 0.24, 0.10)     # its veil's light, and its clouds'
 FAR, NEAR = 60.0, 3.0                                    # how far off it's drawn, and how near it wakes up
@@ -138,6 +140,20 @@ def leave(view, save=None):
         s.quit()                                         # (it saves, if it's been told how)
     else:                                                # (once the frame's done: as if its window were closed)
         view.master.after(1, getattr(view.master, "_close_requested", view.master.destroy))
+
+
+def land(view, where, who=None, save=None):
+    """leave(), but you come back somewhere else in the hub than you went from: where "fun" is its fun hall. who: who
+    you are there from now on, as the hub's mirror has it ({"people", "parts", "role", "looks"}), till you're
+    yourself again before that mirror."""
+    path = os.environ.get(LAND)
+    if path:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"where": where, "who": who}, f)
+        except OSError:                                  # (where you went from, then)
+            pass
+    leave(view, save)
 
 
 def clear(push_out, high=0.0, radius=0.35):
@@ -283,7 +299,7 @@ class Way:
 class _Art:
     """Its arch, and all that's in it, on the GPU."""
 
-    def __init__(self):
+    def __init__(self, title=TITLE, path=None):
         from procibattle import pngio
 
         from andopy_gui.hub import house as H
@@ -294,15 +310,15 @@ class _Art:
         self.stone = scene.Mesh(a["pos"], a["nor"], None, None, np.asarray(a["idx"]).reshape(-1))
         self.opening = quad(H.PORTAL[0] + 0.1, H.PORTAL[1] + 0.05)
         self.sign = quad(H.SIGN[0], H.SIGN[1], H.PORTAL[1] + 0.40)
-        self.title = scene.Texture(lettered(TITLE, 672, 115), repeat=False)
-        self.picture, path = None, os.environ.get(PICTURE)
+        self.title = scene.Texture(lettered(title, 672, 115), repeat=False)
+        self.picture, path = None, path or os.environ.get(PICTURE)
         if path:
             try:
                 self.picture = scene.Texture(np.ascontiguousarray(pngio.read_png(path)), repeat=False)
             except (OSError, ValueError):                # (clouds, then)
                 pass
 
-    def draw(self, view, proj, m, eye, near, lights, time, fog):
+    def draw(self, view, proj, m, eye, near, lights, time, fog=(0.0, 0.0, 0.0, 0.0), colour=COLOUR, tint=TINT):
         from andopy_gui.gl import gles as g
         sun, sunlight, sky = (0.3, 0.9, 0.3), 0.0, 0.8 if lights is None else lights
         if hasattr(lights, "ambient"):
@@ -311,7 +327,7 @@ class _Art:
         say = dict(view=np.asarray(view, np.float32), projection=np.asarray(proj, np.float32), W=self.size[0],
                    T=self.size[1], eye=tuple(map(float, eye)), sun=tuple(sun / max(1e-6, np.linalg.norm(sun))),
                    sky=tuple(map(float, np.broadcast_to(sky, 3))), near=float(near), time=float(time) % 3600.0,
-                   sunlight=tuple(map(float, np.broadcast_to(sunlight, 3))), colour=COLOUR, tint=TINT, picture=0,
+                   sunlight=tuple(map(float, np.broadcast_to(sunlight, 3))), colour=colour, tint=tint, picture=0,
                    fog=fog)
         was = [int(g.glGetIntegerv(k)) for k in (g.GL_CURRENT_PROGRAM, g.GL_VERTEX_ARRAY_BINDING, g.GL_ACTIVE_TEXTURE)]
         flags = [(k, bool(g.glIsEnabled(k))) for k in (g.GL_CULL_FACE, g.GL_BLEND, g.GL_DEPTH_TEST)]

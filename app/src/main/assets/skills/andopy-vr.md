@@ -156,10 +156,14 @@ feet.way.draw(cam, f, lights)                    # with the world, BEFORE anythi
                                                  # or 0..1 for how light it is
 feet.way.at(pos, ahead, wayback.clear(push_out)) # after reset(), if floor() doesn't know of props that are in the way
 ```
+`wayback.land(view, "fun", who, save)` leaves for the hub too, but into its fun hall, as somebody else if `who` is given
+(`{"people", "parts", "role", "looks"}`, as the mirror has them); it does nothing but leave when there's no hub.
+
 Without `Feet` (third person, say): `way = wayback.Way(view, save=save_game)`; `way.at(pos, ahead, floor, aside=True)`
 when a level starts, `way.step(pos, ahead)` each frame, and `way.draw(cam, f, lights, first=False)`.
 
 A cliff to climb, with holds, ledges and a bell: Game Maker's mode `"climb"` (andopy-maker), on `procibattle.crag`.
+Endless rooms with handles, wheels, ladders and water to swim in: its mode `"backrooms"` (`maker/backrooms_hands.py`).
 
 ## Crouching and leaning: `andopy_gui.posture`
 The view goes down and round corners by itself, and `afoot.Feet` is as low as the player. Leave the camera and the

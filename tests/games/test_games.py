@@ -2699,6 +2699,66 @@ def test_thrumble_bells():
     check("thrumble bells: the frame is drawn", busy(shot("thrumble_bells.png")) > 10)
 
 
+def test_underhum():
+    """Underhum: the backrooms example saves its maker project and is played; started with start="funrooms", it comes
+    in by the playrooms, and out by the slide."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-underhum-")
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def once(start, seen, save):
+        def drive(view, g):
+            yield
+            game = g["game"]
+            seen["title"] = game.state
+            if start is None:
+                game.go(0)
+            yield
+            ready(game)
+            for n in range(3, 2500):
+                yield
+                if game.state == "play" and game.dim < 0.02:
+                    break
+            save[n + 2] = shot(seen["picture"])
+            r = game.run
+            seen["level"], seen["who"] = r.level.name, set(game.who)
+            for _ in range(5):
+                yield
+            if start is not None:
+                r.slide()
+                for _ in range(5):
+                    yield
+            seen["state"], seen["errors"] = r.state, list(game.scripts.errors)
+        return drive
+
+    was = os.environ.pop("ANDOPY_START", None)
+    try:
+        for start, picture in ((None, "underhum.png"), ("funrooms", "underhum_playrooms.png")):
+            if start is not None:
+                os.environ["ANDOPY_START"] = start
+            seen, save = {"picture": picture}, {-1: ""}
+            r = harness.run("underhum.py", frames=4000, size=(960, 540), save=save, drive=once(start, seen, save))
+            want = ("yellow", "in") if start is None else ("playrooms", "funrooms")
+            check(f"underhum ran ({start})", r.frames > 10)
+            check(f"underhum: where it begins ({start})", (seen.get("level"), seen.get("state")) == want, seen)
+            check(f"underhum: who's in there ({start})", seen.get("who", set()) >= {"people", "looks"}, seen)
+            check(f"underhum: no script errors ({start})", seen.get("errors") == [], seen)
+            check(f"underhum: {picture} is drawn", busy(shot(picture)) > 8)
+    finally:
+        os.environ.pop("ANDOPY_START", None)
+        if was is not None:
+            os.environ["ANDOPY_START"] = was
+        os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    folder = os.path.join(ws, "games", "underhum")
+    check("underhum: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "underhum.py")))
+
+
 def test_cuttlewick_sound():
     """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
     there the next time."""
@@ -14803,6 +14863,26 @@ def test_prizes_outdoors():
             yield
         yield
     _prized("rpg_village.py", village, lambda g: g["game"].update(hp=0, gold=100), lambda g: g["game"]["gold"] == 100)
+
+
+def test_prizes_underhum():
+    """The nickel in the backrooms: the last chance gone, one wakes where it's light after all."""
+    def begin(g):
+        game = g["game"]
+        game.go(0)
+        while game.state == "loading":
+            yield
+        game.run.chances = 1
+
+    def caught(g):
+        r = g["game"].run
+        r.shut = 0.0
+        r.taken_by(None)
+    was, os.environ["ANDOPY_WORKSPACE"] = os.environ["ANDOPY_WORKSPACE"], tempfile.mkdtemp(prefix="andopy-underhum-")
+    try:
+        _prized("underhum.py", begin, caught, lambda g: g["game"].run.state == "in" and g["game"].run.chances == 1)
+    finally:
+        os.environ["ANDOPY_WORKSPACE"] = was
 
 
 def test_prizes_side_on():

@@ -59,6 +59,9 @@ class Arch:
         return p[2] > 0.12 >= q[2] > -1.0 and abs(q[0]) < PORTAL[0] / 2
 
 
+BELOW = Arch((playhall.X0 + 0.17, 0.0, -10.35), 90.0, -4)        # the fun hall's own, right by the way in
+
+
 def _wall(s, a, b, high, look, open_=None, thick=0.3, low=0.0):
     """A wall from a to b (x, z), with a skirting board and a rail, and a way through it: (how far along its middle is,
     0 to 1; how wide; how high)."""

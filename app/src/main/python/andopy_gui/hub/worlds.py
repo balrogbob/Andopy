@@ -76,7 +76,7 @@ class World:
     not an example), draws (whether it shows more than text)."""
 
     def __init__(self, path, own, text):
-        self.path, self.own = path, own
+        self.path, self.own, self.env = path, own, {}    # env: what its program's told, beside the usual
         self.name = os.path.splitext(os.path.basename(path))[0]
         self.title, self.about = describe(text, self.name)
         self.draws = bool(re.search(r"\bgl\.run\(|\bmaker\b.*\bplay\(|_app\.run\(|mainloop\(", text))
@@ -177,6 +177,17 @@ class Shelf:
             name, n = f"{base}_{n}.py", n + 1
         return name
 
+    def by(self, name, title, env):
+        """Another way into a world: one of the shelf's, or an example that's not on it; None if there's no such."""
+        w = next((w for w in self.worlds if w.name == name), None)
+        path = w.path if w is not None else os.path.join(self.examples or "", name + ".py")
+        if not os.path.isfile(path):
+            return None
+        way = World(path, False, _read(path))
+        way.picture = os.path.join(self.folder, PICTURES, name + ".png")
+        way.title, way.env = title, env
+        return way
+
     def remove(self, world):
         """Off the shelf, into .bin: it can be had back from there."""
         os.replace(world.path, self._away(world.path))
@@ -199,10 +210,12 @@ class Run:
         self.folder = tempfile.mkdtemp(prefix="andopy-world-")
         self.gate = os.path.join(self.folder, "gate")
         self._out = open(os.path.join(self.folder, "said.txt"), "wb")
+        env = {**world.env, "ANDOPY_HUB_LAND": os.path.join(self.folder, "land.json"), **(env or {})}
         e = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "ANDOPY_HUB": "1",
-             "PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **(env or {})}
-        for k in ("ANDOPY_VR_GATE", "ANDOPY_VR_PICTURE", "ANDOPY_HUB_PICTURE", "ANDOPY_FRAMES", "ANDOPY_SCREENSHOT"):
-            if k not in (env or {}):
+             "PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **env}
+        for k in ("ANDOPY_VR_GATE", "ANDOPY_VR_PICTURE", "ANDOPY_HUB_PICTURE", "ANDOPY_FRAMES", "ANDOPY_SCREENSHOT",
+                  "ANDOPY_START"):
+            if k not in env:
                 e.pop(k, None)
         if vr:
             e["ANDOPY_VR"] = os.environ.get("ANDOPY_VR") or "1"
@@ -232,6 +245,15 @@ class Run:
     def said(self):
         text = _read(os.path.join(self.folder, "said.txt"))
         return text.replace("\r\n", "\n")
+
+    @property
+    def landed(self):
+        """Where in the hub it lets the player out, and who they are now (wayback.land), or None: where they went in."""
+        try:
+            d = json.loads(_read(os.path.join(self.folder, "land.json")) or "null")
+        except ValueError:
+            return None
+        return d if isinstance(d, dict) else None
 
     @property
     def error(self):

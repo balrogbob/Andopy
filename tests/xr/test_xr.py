@@ -2167,6 +2167,359 @@ def test_climbing_game():
             Image.fromarray(p[..., :3].astype(np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], f"{name}.png"))
 
 
+class _InTheBackrooms:
+    """Two pretend hands that do what there is to do in the Game Maker's backrooms mode, as somebody's would."""
+
+    def __init__(self, game, s, head):
+        self.game, self.s, self.head = game, s, head
+        self.at = [np.array((-0.25, -0.5, -0.2)), np.array((0.25, -0.5, -0.2))]
+        for i in (0, 1):
+            self.hand(i)
+
+    def hand(self, i, rel=None):
+        """Puts a hand at a place from the eyes, in the room's axes."""
+        if rel is not None:
+            self.at[i] = np.array(rel, float)
+        self.head.grip[i] = self.head.aim[i] = vr.Pose(self.at[i], np.eye(3))
+
+    def to(self, i, at, frames=6):
+        """Moves a hand to a place in the world."""
+        turn = self.s.world.origin[:3, :3]
+        a = self.at[i].copy()
+        for k in range(1, frames + 1):
+            b = np.linalg.inv(turn) @ (np.asarray(at, float) - self.game.hands.base())
+            self.hand(i, a + (b - a) * k / frames)
+            yield
+
+    def grab(self, i, on=True):
+        self.head.squeeze[i] = 1.0 if on else 0.0
+        yield
+        yield
+
+    def lit(self):
+        """Waits till the eyes are open and the rooms are there."""
+        for _ in range(3000):
+            r = self.game.run
+            if self.game.dim < 0.02 and self.game.place.ready(r.x, r.z, 1):
+                return
+            time.sleep(0.004)
+            yield
+
+    def find(self, kind, off=0.62):
+        """Stands them before something of a kind, the nearest there is. Its Use."""
+        from andopy_gui.maker import backrooms
+        r = self.game.run
+        w = r.world
+        goals = [tuple(q["at"]) for q in w.goals]
+        for a in range(400):
+            spots = [(c, q) for c in w.recipes for q in w.plan(*c).spots if q["kind"] == kind
+                     and not r.k.get((c, q["id"])) and q["id"] not in r.taken.get(c, ())]
+            if spots:
+                break
+            size = w.cell * 32                           # (on to where it was put, or anywhere)
+            c = goals[a % len(goals)] if goals and a < 4 else (a, 0)
+            w.walk([((c[0] + 0.5) * size, (c[1] + 0.5) * size)])
+        size = w.cell * 32
+        c, q = min(spots, key=lambda v: math.hypot((v[0][0] + 0.5) * size - r.x, (v[0][1] + 0.5) * size - r.z))
+        m = backrooms.frame_of(w, c, q)
+        r.x, r.z = (m[:3, :3] @ (0.0, 0.0, off) + m[:3, 3])[[0, 2]]
+        r.yaw, r.y = math.atan2(m[0, 2], m[2, 2]), w.floor(r.x, r.z)
+        w.walk([(r.x, r.z)])
+        r.lurkers.clear()
+        r.wait = 1e9
+        self.game.hands.reset()
+        self.frame = m
+        yield from self.lit()
+        for _ in range(20):                              # (there may be something to be pushed aside by)
+            yield
+
+    def use(self, kind):
+        """The nearest thing of a kind, as the rules have it."""
+        r = self.game.run
+        got = [u for u in r.usable(r.x, r.z, 2.4) if u.kind == kind]
+        return min(got, key=lambda u: math.hypot(u.at[0] - r.x, u.at[2] - r.z)) if got else None
+
+
+def test_backrooms_game():
+    """The Game Maker's backrooms mode: the torch, a wheel, a door, a drawer, a locker, things thrown and drunk, and
+    a way out up a ladder, all by hand."""
+    from andopy_gui.maker import backrooms, backrooms_play
+    from andopy_gui.maker import project as proj
+    d = proj.default_data("backrooms", "Under")
+    spec = proj.backrooms_settings(d)["wanders"][0]
+    spec.update(seed=3, levels=["yellow", "tunnels", "offices"], size=1, creatures=0, anchor_first=True, outages=False)
+    view = window()
+    s, head = pretend(view)
+    if os.environ.get("ANDOPY_SHOTS"):
+        head.sizes = [(900, 900)] * 2 + head.sizes[2:]
+    game = backrooms_play.Wanders(proj.Project(d, tempfile.mkdtemp(prefix="andopy-backrooms-")), view,
+                                  imgui.Renderer(view), editor=True)
+    game.clock = lambda: 1000.0
+    done = []
+
+    def eye_picture(name):
+        yield
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            p = picture(head.textures[1].id, *head.sizes[1])
+            Image.fromarray(p[..., :3].astype(np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], f"{name}.png"))
+
+    def steps():
+        for _ in range(3000):
+            if game.state == "play" and game.stage is not None:
+                break
+            yield
+        r, bot = game.run, _InTheBackrooms(game, s, head)
+        yield from bot.lit()
+        check("a headset's in the backrooms", s.world.kind == "inside" and game.wear is not None, s.world.kind)
+        yield from eye_picture("vr_yellow")
+
+        # the torch, off the hip
+        yield from bot.to(0, game.hands._hip()[:3, 3])
+        yield from bot.grab(0)
+        check("the torch is in the hand", game.hands.held[0] is not None and game.hands.held[0].what == "torch")
+        bot.hand(0, (-0.2, -0.3, -0.35))
+        head.trigger[0] = 1.0
+        yield
+        yield
+        head.trigger[0] = 0.0
+        yield
+        at, way = game.hands.torch()
+        ahead = -(s.world.origin[:3, :3] @ (0.0, 0.0, 1.0))
+        check("its button puts it on, and it shines where it points", r.torch and near(way, ahead, 0.01),
+              (r.torch, way))
+        yield from eye_picture("vr_torch")
+        yield from bot.grab(0, False)
+        check("let go of, it's on the hip again", game.hands.held[0] is None)
+
+        # a loose thing: picked up, and thrown
+        r.lying.append(backrooms.Thing("loose", game.hands.base() + ahead * 0.5 - (0, 0.6, 0), which=4))
+        r.lying[-1].still = True
+        yield from bot.to(1, r.lying[-1].p + (0, 0.05, 0))
+        yield from bot.grab(1)
+        check("something's picked up", game.hands.held[1] is not None and game.hands.held[1].what == "loose"
+              and not r.lying, game.hands.held)
+        bot.hand(1, (0.2, 0.0, 0.0))
+        yield
+        began = time.perf_counter()
+        for k in range(1, 5):                            # (four metres a second, however slowly it's drawn)
+            far = 4.0 * (time.perf_counter() - began)
+            bot.hand(1, (0.2, 0.0, -far - 0.05))
+            if k == 4:
+                head.squeeze[1] = 0.0
+            yield
+        yield
+        check("and thrown the way the arm went", len(r.lying) == 1 and r.lying[0].v @ ahead > 1.0,
+              [t.v for t in r.lying])
+
+        # a wheel, hand over hand
+        r.enter("tunnels")
+        game._open(r)
+        yield from bot.find("valve")
+        u = bot.use("valve")
+        check("a wheel's within reach", u is not None and abs(u.at[1] - r.y - 1.12) < 0.05, u and u.at)
+        f, n = bot.frame, r.works
+        for turn in range(8):
+            for k in range(0, 9):
+                a = math.radians(60 - 18 * k)
+                rim = f[:3, :3] @ (0.17 * math.cos(a), 1.12 + 0.17 * math.sin(a), 0.14) + f[:3, 3]
+                yield from bot.to(1, rim, 1)
+                if k == 0:
+                    yield from bot.grab(1)
+            if turn == 1:
+                yield from eye_picture("vr_valve")
+            yield from bot.grab(1, False)
+            if r.works > n:
+                break
+        check("and turned", r.works == n + 1 and turn > 1, (r.works, turn, r.k))
+
+        # up the ladder
+        r.works = r.level.need
+        r._ask()
+        yield from bot.find("hatch")
+        f, y = bot.frame, 1.55
+        side = 1
+        for _ in range(12):
+            up = r.y
+            yield from bot.to(side, f[:3, :3] @ (0.14, 0.0, 0.14) + f[:3, 3] + (0, up + y - f[1, 3], 0))
+            yield from bot.grab(side)
+            if game.hands.held[side] is None:
+                break
+            head.squeeze[1 - side] = 0.0
+            a = bot.at[side].copy()
+            for k in range(1, 9):
+                bot.hand(side, a - (0, 0.055 * k, 0))
+                yield
+            if _ == 1:
+                yield from eye_picture("vr_ladder")
+            if r.next is not None:
+                break
+            side = 1 - side
+        check("hand over hand, out of the hatch", r.next is not None and r.next[0] == "offices", (r.next, r.y))
+        head.squeeze[0] = head.squeeze[1] = 0.0
+        for _ in range(3000):
+            if r.level.name == "offices" and game.dim < 0.02:
+                break
+            time.sleep(0.004)
+            yield
+        check("on the next level", r.level.name == "offices")
+        yield from eye_picture("vr_offices")
+
+        # a drawer
+        yield from bot.find("drawers", 0.75)
+        u = bot.use("drawers")
+        yield from bot.to(1, u.at)
+        yield from bot.grab(1)
+        yield from bot.to(1, u.at + bot.frame[:3, :3] @ (0, 0, 0.42), 20)
+        check("a drawer's pulled out", r.k.get(u.id, 0) > 0.8, (r.k, u.id))
+        yield from eye_picture("vr_drawer")
+        yield from bot.grab(1, False)
+
+        # a locker to hide in, and out of it with a push
+        yield from bot.find("locker", 0.7)
+        u = bot.use("locker")
+        yield from bot.to(1, u.at)
+        yield from bot.grab(1)
+        for k in range(1, 26):
+            yield from bot.to(1, bot.frame[:3, :3] @ r.handle("locker", k / 25) + bot.frame[:3, 3], 1)
+        yield
+        yield from bot.grab(1, False)
+        check("into a locker", r.hidden is not None, (r.k, u.id))
+        for _ in range(30):
+            yield
+        yield from eye_picture("vr_locker")
+        yield from bot.grab(1)
+        yield from bot.grab(1, False)
+        check("and out again", r.hidden is None and not r.world.solid(r.x, r.z))
+
+        # an anchor from the belt, and a drink
+        r.bag["drink"], r.nerves = 1, 0.4
+        yield
+        b = game.hands.belt
+        check("what's in the bag is on the belt", {q.key for q in b.items.values()} >= {"drink", "anchor"}, b.items)
+        done.append(True)
+
+    play(view, steps(), game.frame)
+    check("all of it was tried", bool(done))
+    check("nothing went wrong in it", not game.scripts.errors, game.scripts.errors)
+
+
+def test_backrooms_pools():
+    """The backrooms' two places without a number, in a headset: swimming with one's arms, looking up from under the
+    water, a ladder out of it; balls to wade in, and the slide."""
+    from andopy_gui.maker import backrooms_play
+    from andopy_gui.maker import project as proj
+    d = proj.default_data("backrooms", "Aside")
+    spec = proj.backrooms_settings(d)["wanders"][0]
+    spec.update(seed=3, levels=["yellow"], size=1, creatures=0, outages=False)
+    view = window()
+    s, head = pretend(view)
+    if os.environ.get("ANDOPY_SHOTS"):
+        head.sizes = [(900, 900)] * 2 + head.sizes[2:]
+    game = backrooms_play.Wanders(proj.Project(d, tempfile.mkdtemp(prefix="andopy-backrooms-")), view,
+                                  imgui.Renderer(view), editor=True)
+    game.clock = lambda: 1000.0
+    done = []
+
+    def eye_picture(name):
+        yield
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            p = picture(head.textures[1].id, *head.sizes[1])
+            Image.fromarray(p[..., :3].astype(np.uint8)).save(os.path.join(os.environ["ANDOPY_SHOTS"], f"{name}.png"))
+
+    def steps():
+        for _ in range(3000):
+            if game.state == "play" and game.stage is not None:
+                break
+            yield
+        r, bot = game.run, _InTheBackrooms(game, s, head)
+        yield from bot.lit()
+        r.enter("pools")
+        game._open(r)
+        yield from bot.lit()
+        yield from eye_picture("vr_pools")
+        yield from bot.find("ladder", 1.2)
+        w = r.world
+        r.y = r.level.water - 1.5
+        for _ in range(20):
+            yield
+        check("they float in a pool", r.swims and not r.under, (r.y, r.swims))
+        yield from eye_picture("vr_pools_swim")
+
+        # strokes: from out before them back to their sides, a second or so of it each
+        r.push[:] = 0.0
+        turn = s.world.origin[:3, :3]
+        ahead = turn @ (0.0, 0.0, -1.0)
+        x, z, swum = r.x, r.z, 0.0
+        for stroke in range(3):
+            for i, side in ((0, -1), (1, 1)):
+                bot.hand(i, (side * 0.15, -0.30, -0.60))
+            yield
+            head.squeeze[0] = head.squeeze[1] = 1.0
+            began = time.perf_counter()
+            while True:
+                k = min(1.0, (time.perf_counter() - began) / 0.5)
+                for i, side in ((0, -1), (1, 1)):
+                    bot.hand(i, (side * (0.15 + 0.35 * k), -0.35, -0.60 + 0.65 * k))
+                yield
+                swum = max(swum, float(r.push @ ahead))
+                if k >= 1:
+                    break
+            head.squeeze[0] = head.squeeze[1] = 0.0
+            yield
+        gone = (r.x - x) * ahead[0] + (r.z - z) * ahead[2]
+        check("arms that pull through the water carry them ahead", swum > 0.3 and gone > 0.05, (swum, gone))
+
+        # under it, looking up
+        yield from bot.find("ladder", 1.2)
+        for _ in range(4):
+            r.y, r.push[:] = -2.6, 0.0
+            yield
+        check("under the water", r.under and game.eyes()[1] < r.level.water - 0.4, game.eyes())
+        yield from eye_picture("vr_pools_under")
+
+        # out up the ladder
+        yield from bot.find("ladder", 0.45)
+        r.y = r.level.water - 1.5
+        for _ in range(10):
+            yield
+        u = bot.use("ladder")
+        check("a ladder's within reach", u is not None, r.y)
+        yield from bot.to(1, u.at)
+        yield from bot.grab(1)
+        yield from bot.grab(1, False)
+        check("and up it, out of the pool", not r.swims and abs(r.y) < 0.35 and w.depth(r.x, r.z) < 0.2, r.y)
+
+        # the playrooms, and down the slide
+        r.enter("playrooms")
+        game._open(r)
+        yield from bot.lit()
+        yield from eye_picture("vr_playrooms")
+        yield from bot.find("slide", 1.4)
+        yield from eye_picture("vr_slide")
+        yield from bot.find("slide", 0.9)
+        u = bot.use("slide")
+        yield from bot.to(1, u.at)
+        yield from bot.grab(1)
+        yield from bot.grab(1, False)
+        for _ in range(10):
+            yield
+        check("into the slide", r.state == "funrooms" and game.down, r.state)
+        if os.environ.get("ANDOPY_SHOTS"):               # (what the other levels look like from in there)
+            r.state, r.shut = "in", 0.0
+            for name in ("garage", "tunnels", "bricks", "hotel"):
+                r.enter(name)
+                game._open(r)
+                yield from bot.lit()
+                yield from eye_picture("vr_" + name)
+        done.append(True)
+
+    play(view, steps(), game.frame)
+    check("all of it was tried there", bool(done))
+    check("nothing went wrong in it there", not game.scripts.errors, game.scripts.errors)
+
+
 def test_climbing_rules():
     """The climbing mode's clock, hands, falls and stars, without a window."""
     from andopy_gui.maker import climb

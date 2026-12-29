@@ -379,9 +379,13 @@ class Place:
         """What's behind the arches, in their order: Worlds."""
         self.worlds = list(worlds)
         for w in self.worlds:
-            if w.title not in self.boards:
-                self.boards[w.title] = scene.Texture(lettered(w.title, 672, 115), repeat=False)
-            self.look_at(w)
+            self.sign_for(w)
+
+    def sign_for(self, w):
+        """Its board, and its picture."""
+        if w.title not in self.boards:
+            self.boards[w.title] = scene.Texture(lettered(w.title, 672, 115), repeat=False)
+        self.look_at(w)
 
     def look_at(self, w):
         """Its picture, as it is now."""

@@ -3,8 +3,9 @@
 (maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
 (maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py), runs (maker/railway_play.py), jobs
 (maker/stealth_play.py), strategy battles (maker/strategy_play.py), voyages in a space simulation
-(maker/cosmos_play.py) and cliffs to climb (maker/climb_play.py). A game is a list of stages, each opened by the one
-before and worth up to three stars. Stages has the title, the choice of stages, loading, the saved game, the menu, the
+(maker/cosmos_play.py), cliffs to climb (maker/climb_play.py) and wanders through the backrooms
+(maker/backrooms_play.py). A game is a list of stages, each opened by the one before and worth up to three stars. Stages
+has the title, the choice of stages, loading, the saved game, the menu, the
 words on the screen and the script hooks; a game says how a stage is built, stepped and drawn.
 
     class Defence(stages.Stages):
