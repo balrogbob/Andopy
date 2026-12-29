@@ -2004,6 +2004,55 @@ def test_quads_turn_right():
           math.isclose(end[2], controls.TIP[2], abs_tol=0.012), end)
 
 
+def test_skies_in_a_cockpit():
+    """What's painted over the whole picture by the way each pixel looks (a sky, a planet) is where things that are
+    really there are, in both eyes, whichever way the head's turned in its seat."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam = scene.Camera((0.0, 0.0, 0.0), (0.0, 0.0, -1.0), near=0.1, far=5000)
+    cam.kind, kit, way = "riding", [], np.array([-0.35, 0.12, -1.0])
+    way /= np.linalg.norm(way)
+
+    def draw(f):
+        if not kit:
+            kit.extend((scene.Mesh.sphere(1.0), scene.Mesh([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)]), scene.Shader(
+                "#version 300 es\nlayout(location = 0) in vec3 position; uniform mat4 back; out vec3 v_way;"
+                "void main() { vec4 p = back * vec4(position.xy, 1.0, 1.0); v_way = p.xyz / p.w;"
+                "gl_Position = vec4(position.xy, 1.0, 1.0); }",
+                "#version 300 es\nprecision highp float; in vec3 v_way; uniform vec3 way; out vec4 frag;"
+                "void main() { frag = vec4(0.0, 0.0, dot(normalize(v_way), way) > 0.9995 ? 1.0 : 0.0, 1.0); }")))
+        ball, whole, sky = kit
+        V, P = cam.view_matrix().astype(float), cam.projection_matrix(f.aspect).astype(float)
+        P[2, 2:] = -10.5 / 9.5, -10.0 / 9.5              # (from 0.5 to 10 m: not the camera's own)
+        scene.clear((0, 0, 0, 1))
+        sky.use()
+        sky.set("back", np.linalg.inv(P @ V).astype(np.float32))
+        sky.set("way", tuple(way))
+        gl.gles.glDisable(gl.gles.GL_DEPTH_TEST)
+        whole.draw()
+        gl.gles.glEnable(gl.gles.GL_DEPTH_TEST)
+        scene.draw(ball, cam, f, model=scene.translate(*(way * 2000)) @ scene.scale(30), color=(1, 0, 0), lit=False)
+
+    def steps():
+        for yaw, tilt in ((0, 0), (25, 0), (-20, 10), (35, -12)):
+            head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=yaw, tilt=tilt))
+            for _ in range(4):
+                yield
+            for e in (0, 1):
+                img = picture(head.textures[e].id, 320, 320)[:, :, :3].astype(int) if e else kept["left"]
+                blue, red = (np.argwhere(2 * img[:, :, k] - img.sum(2) > 128) for k in (2, 0))   # (no hands)
+                off = np.abs(blue.mean(0) - red.mean(0)).max() if len(blue) and len(red) else None
+                check(f"at {yaw}, {tilt} the sky's where it should be for eye {e}", off is not None and off < 1.5, off)
+
+    kept = {}
+
+    def before(_):                                       # (between frames: both eyes are done)
+        if head.textures:
+            kept["left"] = picture(head.textures[0].id, 320, 320)[:, :, :3].astype(int)
+    s.before = before
+    play(view, steps(), draw)
+
+
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
 
 if __name__ == "__main__":

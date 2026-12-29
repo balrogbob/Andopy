@@ -689,9 +689,15 @@ class World:
         if name in _BACK:
             if self.lens is None:
                 return None
-            n, f = _depths(self.lens)
-            lens = eye.projection(n, f) @ self._through(eye, True) @ np.linalg.inv(self.lens.astype(float))
-            return m.astype(float) @ np.linalg.inv(lens)
+            m, was = m.astype(float), self.lens.astype(float)
+            if abs(m[3, 2]) > 1e-12 and not np.abs(m[3, :2]).max() > 1e-6 * abs(m[3, 2]):
+                # as near and as far as the one it undoes, or the ways it gives (from the corners of the screen, and
+                # evenly between them) are bent wherever an eye looks another way than the game: in a cockpit
+                was[2, 3] = 1.0 / m[3, 2]
+                was[2, 2] = m[3, 3] * was[2, 3]
+            n, f = _depths(was)
+            lens = eye.projection(n, f) @ self._through(eye, True) @ np.linalg.inv(was)
+            return m @ np.linalg.inv(lens)
         if name in _BOTH:
             if self.lens is None or not np.abs(m[3, :3]).max() > 1e-6:
                 return None
