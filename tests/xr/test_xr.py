@@ -845,10 +845,28 @@ def test_own_body():
         head.head = vr.Pose((0.0, 0.0, 0.0))
         yield from frames("middle", 80)
         here = joint("foot.l")
-        head.head = vr.Pose((0.2, -0.04, 0.0))
-        yield from frames("leant", 40)
+        for i in range(40):                              # (as long as that takes somebody)
+            head.head = vr.Pose((0.2 * (i + 1) / 40, -0.001 * (i + 1), 0.0))
+            yield
+        yield from frames("leant", 20)
         check("leaning's no step", np.linalg.norm(joint("foot.l") - here) < 0.12, (joint("foot.l"), here))
         check("but the neck goes along", abs(joint("neck")[0] - 0.2) < 0.07, joint("neck"))
+        head.head = vr.Pose((0.0, 0.0, 0.0))
+        yield from frames("again", 80)
+        here, went = [joint("foot." + q) for q in "lr"], None
+        gone, paces = 0.0, []
+        for _ in range(60):                              # a real step or two, a metre a second by the body's own clock
+            was = b.time
+            head.head = vr.Pose((0.0, 0.0, -gone))
+            yield
+            gone += min(0.05, b.time - was)
+            paces.append(b.pace)
+            if went is None and max(np.linalg.norm(joint("foot." + q) - p) for q, p in zip("lr", here)) > 0.06:
+                went = gone
+        check("real steps: the feet go soon", went is not None and went < 0.24, went)
+        check("real steps: and keep up", 0.75 < np.mean(paces[-15:]) < 1.25, paces[-15:])
+        yield from frames("stopped", 60)
+        check("real steps: and stop", b.pace < 0.2, b.pace)
         s.dress("skin", (0.5, 0.3, 0.2), (0.7, 0.1, 0.1))
         for _ in range(2000):
             yield

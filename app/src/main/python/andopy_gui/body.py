@@ -176,7 +176,8 @@ class Body:
         self.matrix = np.eye(4)                          # from its own axes (looking along +Z) to the player's room
         self.yaw, self.base, self.time, self.phase, self.pace, self.aside = None, None, 0.0, 0.0, 0.0, 0.0
         self._look = self._making = self._new = self._mesh = self._shader = self._was = None
-        self._drop = 0.0
+        self._drop = self._quick = 0.0                   # (how fast they fall; and how fast the neck goes)
+        self._neck = None
         self._fore = [None, None]                        # (each wrist, the way to the elbow), as its hand has them
 
     # ------------------------------------------------------------------ whose it is
@@ -238,7 +239,7 @@ class Body:
         s = self.stage
         self.shown = False
         if not self.wanted:
-            self.yaw = self._was = None
+            self.yaw = self._was = self._neck = None
             return
         self._ready()
         if self.who is None:
@@ -254,7 +255,7 @@ class Body:
             ahead = head.R[:, 1] * (-1.0 if ahead[1] > 0 else 1.0)
         to = math.atan2(-ahead[0], -ahead[2])
         if self.yaw is None:
-            self.yaw, self.base = to, neck[[0, 2]]
+            self.yaw, self.base, self._quick = to, neck[[0, 2]], 0.0
         turn = (to - self.yaw + math.pi) % (2 * math.pi) - math.pi
         most = math.radians(ROUND[1] if self.pace > 0.3 else ROUND[0])
         if s.world.sits:                                 # (a chair doesn't turn for a look round)
@@ -263,9 +264,15 @@ class Body:
             self.yaw += (turn - math.copysign(most, turn)) * min(1.0, dt * 8.0)
         elif abs(turn) > 0.1 and not s.world.sits:                            # (and nobody stands twisted for long)
             self.yaw += math.copysign(min(0.6 * dt, abs(turn) - 0.1), turn)
-        # the feet come after the neck: at once as they walk, or when it's leant too far
+        # the feet come after the neck: at once as they walk or it's off as quick as a step, or when it's leant too far
+        moved = 0.0 if self._neck is None else float(np.linalg.norm(neck[[0, 2]] - self._neck))
+        self._neck = neck[[0, 2]]
+        if moved < 0.5:                                  # (else the room's been put another way)
+            self._quick += (moved / dt - self._quick) * min(1.0, dt * 12.0)
         off = neck[[0, 2]] - self.base
-        far, stays = float(np.linalg.norm(off)), LEAN if self.pace < 0.3 else 0.03
+        far = float(np.linalg.norm(off))
+        steps = self.pace > 0.3 or self._quick > 0.45 and far > 0.08 and not s.world.sits
+        stays = 0.03 if steps else LEAN
         come = np.zeros(2)
         if far > stays:
             come = off * (1.0 - stays / far) * min(1.0, dt * 8.0)
