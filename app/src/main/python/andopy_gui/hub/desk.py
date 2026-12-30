@@ -254,7 +254,7 @@ class Desk:
             return
         q = (W @ (*h.grip.p, 1.0))[:3]
         by, self.held = q - was, (h, q)
-        h.busy = h.keeps = True
+        h.busy = h.keeps = h.steers = True               # (its stick's the wheel)
         h.shape = "open"
         if q[1] < TOP + LIFTED:                          # (there's no desk to rest a hand on: it needn't be right down)
             self.at[0] = min(self.wide - 1.0, max(0.0, self.at[0] + by[2] * SPEED))

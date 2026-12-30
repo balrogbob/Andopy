@@ -204,7 +204,7 @@ class Helm:
                 if self.over[i] is not None and "grip" in h.pressed:
                     self._hold(i, k, p)
                     h.buzz(0.5, 0.03)
-            h.keeps = self.held[i] is not None or self.over[i] is not None
+            h.keeps = h.steers = self.held[i] is not None or self.over[i] is not None
         self._steer(stage, dt)
 
     def _hold(self, i, k, p):

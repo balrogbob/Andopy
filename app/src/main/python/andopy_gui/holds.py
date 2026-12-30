@@ -330,7 +330,7 @@ class Holds:
             h.holds = got
             if self.quiet and (got is not None or self.quiet == "all") and \
                     not any("menu" in o.held for o in stage.hands):
-                h.busy = True
+                h.busy = h.steers = True
         for c in self.controls:
             if c.hands:
                 if c.follow({i: self.spot(stage.hands[i]) for i in c.hands}, dt):

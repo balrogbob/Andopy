@@ -2193,6 +2193,12 @@ def test_the_armoury():
     p.squeeze[1] = 1.0
     v.until(lambda: g.held(1) is not None, 5, "a pistol's taken", lambda f: put(1, m[:3, 3]))
     check("and it's gone from there", slot.full < 1.0)
+    faces = lambda: np.array(vr.stage(v.view).world.origin)[:3, 2]
+    was, turned = h.at, faces()
+    p.stick[0], p.stick[1] = (0.0, -1.0), (1.0, 0.0)     # (what's held is no hindrance to walking and turning)
+    v.until(lambda: math.dist(h.at, was) > 0.3 and math.dist(faces(), turned) > 0.2, 5, "you walk and turn with it")
+    p.stick[0] = p.stick[1] = (0.0, 0.0)
+    check("and still hold it", g.held(1) is not None)
     # each plate in turn, as far as they go
     h.at, count = (0.0, 0.0), [0]
     hand = np.array((0.15, 1.40, -0.35))
@@ -2450,6 +2456,12 @@ def test_the_fun_hall():
     v.until(lambda: count[0] > 45, 60, "it's taken", grab)
     held = [q.held for q in it.world.hands.sides]
     check("a ball in the hand", ball in held or any(b in held for b in it.balls), held)
+    stood, turned = h.at, s.world.origin[:3, 2].copy()
+    head.stick[0], head.stick[1] = (0.0, 1.0), (1.0, 0.0)
+    v.until(lambda: math.dist(h.at, stood) > 0.1 and math.dist(s.world.origin[:3, 2], turned) > 0.2, 5,
+            "you wade and turn with it")
+    head.stick[0] = head.stick[1] = (0.0, 0.0)
+    check("and still hold it", any(q.held in it.balls for q in it.world.hands.sides if q.held is not None))
     was = head.grip[1].p.copy()
 
     def throw(f):

@@ -98,7 +98,8 @@ class Posture:
             self._ready = True
         elif self._ready and abs(y) > 0.75 and abs(x) < 0.45 and c.hand[1].here:
             self._ready = False
-            if any("menu" in h.held or h.keeps for h in hands) or hands[1].on is not None or self.stage._menus:
+            if any("menu" in h.held or h.hangs or h.steers for h in hands) or \
+                    hands[1].on is not None or self.stage._menus:
                 return                                   # (it's for something else; or they hang by a hand)
             was, self.down = self.down, y < 0 and not self.down
             if was != self.down:

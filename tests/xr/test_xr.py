@@ -1469,9 +1469,20 @@ def test_as_a_gamepad():
         head.trigger[1] = 1.0
         yield
         yield
-        check("a busy hand's buttons aren't the gamepad's", not pads.held, pads.held)
+        check("a busy hand's trigger isn't the gamepad's", not pads.held, pads.held)
+        head.trigger[1], head.squeeze[1] = 0.0, 1.0
+        head.stick[1], head.buttons[1] = (0.5, 1.0), {"first"}
+        yield
+        yield
+        ax = pads.state.axes
+        check("but you can turn with it, and jump", pads.held == {"a"} and (ax["rx"], ax["ry"]) == (0.5, -1.0),
+              (pads.held, ax))
+        s.before = lambda st: setattr(st.hands[1], "steers", True)     # (what it holds goes by the stick)
+        yield
+        yield
+        check("unless those are for what it holds", not pads.held and pads.state.axes["rx"] == 0, pads.held)
         s.before = None
-        head.trigger[1] = 0.0
+        head.stick[1], head.buttons[1], head.squeeze[1] = (0.0, 0.0), set(), 0.0
         done.append(True)
 
     play(view, steps())
@@ -1771,6 +1782,19 @@ def test_two_hands():
         for _ in range(20):
             yield
         check("let go of", not w.both and near(seen["ahead"], (0.0, 0.0, -1.0), 0.03), (w.both, seen["ahead"]))
+        vr.keep(clasp=True)                              # (and for whoever can't keep squeezing)
+        ahead_of(head, 0, *(w.pose(1) @ w._fits[1])[:3, 3])
+        yield
+        yield
+        for n, both in ((0, True), (1, False)):
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            head.squeeze[0] = 0.0
+            for _ in range(5):
+                yield
+            check("one squeeze takes hold, the next lets go", w.both == both, (n, w.both))
+        vr.keep(clasp=False)
 
     play(view, steps(), draw)
 
@@ -1779,6 +1803,96 @@ def at_part(s, place):
     """Where a place in a weapon's own frame is, in the player's room."""
     m = s.world.pose(s.world.armed) @ s.works._at
     return (m @ np.array([place[0], place[1], place[2], 1.0]))[:3]
+
+
+def test_a_hand_that_stays_shut():
+    """For whoever can't keep squeezing: what's taken is kept till the next squeeze, and an empty hand's as ever."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam, game = afoot_game(view, s)
+    world = physics.World(view=view)
+    world.fixed(physics.Box((40.0, 0.2, 40.0)), (0, -0.1, 0))
+    hand = s.hands[1]
+
+    def draw(f):
+        world.step(min(f.dt, 0.05))
+        game.draw(f)
+
+    def squeeze(n=3):
+        head.squeeze[1] = 1.0
+        for _ in range(n):
+            yield
+        head.squeeze[1] = 0.0
+        for _ in range(3):
+            yield
+
+    def steps():
+        for _ in range(4):
+            yield
+        there = lambda x, y, z: (s.world.origin @ (x, y, z, 1.0))[:3]  # noqa: E731
+        ball = world.free(physics.Ball(0.06), there(0.2, -0.3, -0.4), 0.3, weight=0.0)
+        side = world.hands[1]
+
+        def put(p):
+            head.grip[1] = vr.Pose(p, vr.turned(tilt=-25))
+        put((0.2, -0.3, -0.36))
+        yield
+        yield
+        yield from squeeze()
+        check("shut: not unless it's asked for", side.held is None and "grip" not in hand.held)
+        ball.put(there(0.2, -0.3, -0.4))
+        yield
+        try:
+            vr.keep(clasp=True)
+            yield from squeeze()
+            yield from wait(0.6)
+            check("shut: it keeps what it took", side.held is ball and "grip" in hand.held, (side.held, hand.held))
+            for i in range(12):
+                put((0.2 - 0.02 * i, -0.3, -0.36))
+                yield
+            head.stick[0] = (0.0, 1.0)
+            yield
+            yield
+            ax = gamepad.layer(view).state.axes
+            check("it's no hindrance to walking", side.held is ball and ax["ly"] < -0.9, ax)
+            head.stick[0] = head.stick[1] = (0.0, 0.0)
+            yield
+            check("shut: and takes it along", side.held is ball and
+                  np.linalg.norm(ball.p - there(-0.02, -0.3, -0.4)) < 0.15, ball.p)
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            check("shut: the next squeeze lets go", side.held is None and "grip" not in hand.held, side.held)
+            yield from wait(0.3)
+            check("shut: and doesn't take it again", side.held is None and "grip" not in hand.held)
+            head.squeeze[1] = 0.0
+            yield
+            put((0.5, 0.1, -0.5))                        # (nothing's there)
+            yield
+            yield from squeeze()
+            check("shut: with nothing in it, it opens", "grip" not in hand.held and not hand._shut)
+            ball.put(there(0.2, -0.3, -0.4))
+            put((0.2, -0.3, -0.36))
+            yield
+            yield from squeeze()
+            check("shut: taken anew", side.held is ball)
+            side.let = side.grip.drop()                  # (the game takes it away, or a wall does)
+            ball.put(there(0.2, -0.3, -2.0))
+            for _ in range(36):                          # (half a second, as the pretend headset counts)
+                yield
+            check("shut: what's gone, it lets go of by itself", "grip" not in hand.held, hand.held)
+            ball.put(there(0.2, -0.3, -0.4))
+            yield
+            yield from squeeze()
+            vr.keep(clasp=False)
+            yield
+            yield
+            check("shut: no more once it's not wanted", side.held is None and "grip" not in hand.held)
+        finally:
+            vr.keep(clasp=False)
+
+    play(view, steps(), draw)
+    world.close()
 
 
 def test_by_hand():
