@@ -154,7 +154,8 @@ def check(name, cond, detail=""):
 
 
 class Visit:
-    """A hub with a player in it: until(when) goes on till then; step() is called each frame."""
+    """A hub with a player in it: until(when) goes on till then; step() is called each frame. most: seconds of the hub's
+    own time, which goes slower than a clock where few frames are drawn."""
 
     def __init__(self, files, vr_=True):
         self.folder = tempfile.mkdtemp(prefix="andopy-worlds-")
@@ -165,7 +166,7 @@ class Visit:
         vr.settings()["inside"] = True
         self.view = gl.window("hub")
         self.view._vr_tried = True
-        self.heads = []
+        self.heads, self.time = [], 0.0
         self.hub = hub.Hub(self.view, worlds.Shelf(self.folder, fill=False), self.head)
         if vr_:
             vr.start(self.view, self.head(), canvas=(960, 600), scale=1.2)
@@ -175,13 +176,14 @@ class Visit:
         return self.heads[-1]
 
     def until(self, when, most=60.0, what="", step=None):
-        until = time.perf_counter() + most
+        until, end = self.time + most, time.perf_counter() + max(60.0, most * 6)
 
         def draw(f):
+            self.time += min(f.dt, 0.05)
             if step is not None:
                 step(f)
             keep = self.hub.frame(f)
-            return keep and not when() and time.perf_counter() < until
+            return keep and not when() and self.time < until and time.perf_counter() < end
         gl.run(self.view, draw)
         check(what or "it came to that", when(), (self.hub.mode, self.hub.run and self.hub.run.said))
 
@@ -940,8 +942,8 @@ def at_the_arcade(part):
             yield
 
     def till(when, most=5.0):
-        end = time.perf_counter() + most
-        while not when() and time.perf_counter() < end:
+        end = v.time + most
+        while not when() and v.time < end:
             yield
 
     def press(name):
@@ -1206,8 +1208,8 @@ def test_the_tv():
         head.trigger[1] = 1.0
         yield from wait()
         head.trigger[1] = 0.0
-        until = time.perf_counter() + 5
-        while T.texture is None and time.perf_counter() < until:
+        until = v.time + 5
+        while T.texture is None and v.time < until:
             yield
         check("it's on", T.shown is not None and T.size == (640, 360), (T.shown, T.said))
         if T.shown is None:
@@ -1221,8 +1223,8 @@ def test_the_tv():
         T.choose("retro")
         T.play()
         check("it's remembered", tv.TV(h.sound).modes == {"Four colours": "retro"}, tv.TV(h.sound).modes)
-        until = time.perf_counter() + 10
-        while (T._held or T.time - T._since < 0.6) and time.perf_counter() < until:
+        until = v.time + 10
+        while (T._held or T.time - T._since < 0.6) and v.time < until:
             yield
         check("the controllers are the program's", T.playing and s.lend and T.player.front, T.said)
         at = h.at
@@ -1270,8 +1272,8 @@ def test_the_tv():
         check("and clicked where it was pointed at", len(click) == 1 and
               math.dist((int(click[0][2]), int(click[0][3])), (479, 89)) < 6, told)
         other.terminate()
-        until = time.perf_counter() + 5
-        while T.shown is not None and time.perf_counter() < until:
+        until = v.time + 5
+        while T.shown is not None and v.time < until:
             yield
         check("it's closed: the TV's off, and says why", T.shown is None and T.open and "closed" in T.said, T.said)
         head.stick[0] = (0.0, 1.0)
@@ -1705,8 +1707,11 @@ def test_voices():
     end = time.monotonic() + 1.5
     v.until(lambda: time.monotonic() > end, 10, step=step)
     check("a quiet room isn't sent", o.voices.mic and o.voices.sent == 0, o.voices.sent)
-    mouth.talks = True
-    v.until(lambda: m.voices.talks(1), 10, "they're heard", step)
+
+    def heard(since):                                    # (not talks(): that's by now, and a frame may take longer)
+        return 1 in m.voices.people and m.voices.people[1].last > since
+    mouth.talks, now = True, time.monotonic()
+    v.until(lambda: heard(now), 10, "they're heard", step)
     end, had = time.monotonic() + 2.0, o.voices.sent
     v.until(lambda: time.monotonic() > end, 10, step=step)
     much = (o.voices.sent - had) / 2.0
@@ -1733,9 +1738,11 @@ def test_voices():
     end = n[0] + 20
     v.until(lambda: n[0] > end, 30, step=step)
     check("nonsense does nothing", m.on and o.on and q.speaker.queued < 0.6, q.speaker.queued)
-    v.until(lambda: m.voices.talks(1), 10, "heard again", step)
+    now = time.monotonic()
+    v.until(lambda: heard(now), 10, "heard again", step)
+    now = time.monotonic()
     m.world = "x"                                        # (as if you were in a game)
-    v.until(lambda: q.at is None and m.voices.talks(1), 10, "wherever you are, beside you then", step)
+    v.until(lambda: q.at is None and heard(now), 10, "wherever you are, beside you then", step)
     m.world = ""
     mouth.talks = False
     v.until(lambda: not m.voices.talks(1), 10, "they've stopped", step)
@@ -2453,8 +2460,8 @@ def test_the_fun_hall():
     got = next(b for b in it.balls if b in held)
     here = it.world.matrices([got])[0, :3, 3]
     v.until(lambda: count[0] > 66, 60, "and let go of", throw)
-    far = np.linalg.norm(it.world.matrices([got])[0, :3, 3] - here)
-    check("thrown", got not in [q.held for q in it.world.hands.sides] and far > 0.5, far)
+    check("not held", got not in [q.held for q in it.world.hands.sides])
+    v.until(lambda: np.linalg.norm(it.world.matrices([got])[0, :3, 3] - here) > 0.5, 5, "thrown")
     it.enter((24.6, 0.45, -10.8), v.view)
     h.at, high = (24.6, -10.8), []
     head.buttons[1] = {"first"}
@@ -2752,7 +2759,7 @@ def test_on_your_arm():
 
 
 def test_on_a_screen():
-    v = Visit({"cube": CUBE % 600}, vr_=False)
+    v = Visit({"cube": CUBE % 3000}, vr_=False)
     h = v.hub
     v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
     h.go(h.shelf.worlds[0], h.house.arches[0])

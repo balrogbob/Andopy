@@ -61,6 +61,9 @@ def screen():
 
 def main():
     screen()
+    if sys.platform == "win32":                          # (as it is for what some programs start)
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, True)
     c = terminal.start([sys.executable, "-c", ASKS], 60, 12)
     print("     ", c.way)
     said = c.screen.text

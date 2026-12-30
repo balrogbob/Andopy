@@ -76,7 +76,7 @@ class Keyboard:
             if go:
                 self._held = -WAIT
             elif on:
-                self._held += dt
+                self._held += min(dt, 0.05)              # (a picture that's late isn't a key that's held)
                 if self._held >= 0 and what not in ("Shift", "Ctrl", "F keys"):
                     go, self._held = True, self._held - AGAIN
             self._paint(dl, rect, what, box, on, imgui.is_item_hovered())

@@ -558,6 +558,7 @@ def _conpty(args, screen, env, cwd):
     k.DeleteProcThreadAttributeList.restype = None
     k.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, w.LPVOID, w.LPVOID, w.BOOL, w.DWORD, w.LPVOID, w.LPCWSTR,
                                  w.LPVOID, w.LPVOID]
+    k.SetConsoleCtrlHandler.argtypes = [w.LPVOID, w.BOOL]
     k.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
     k.TerminateProcess.argtypes = [w.HANDLE, ctypes.c_uint]
     k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
@@ -589,6 +590,8 @@ def _conpty(args, screen, env, cwd):
         ok(k.UpdateProcThreadAttribute(room, 0, 0x00020016, con, ctypes.sizeof(w.HANDLE), None, None))
         block = ctypes.create_unicode_buffer("".join(f"{a}={b}\0" for a, b in sorted(env.items())) + "\0")
         line = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
+        k.SetConsoleCtrlHandler(None, False)             # (whoever started us may have had us ignore Ctrl+C: what we
+        #                                                   start would, too, and couldn't be stopped with it)
         ok(k.CreateProcessW(None, line, None, None, False, 0x00080000 | 0x00000400, block, cwd, ctypes.byref(info),
                             ctypes.byref(p)))            # (its attributes, and its environment's in Unicode)
     except OSError:

@@ -98,7 +98,7 @@ class Board:
             if what is None or not pushing(h, was is not None):
                 self.down.pop(h.side, None)
             elif was is not None:                        # (a finger that slides goes on with the one it pushed)
-                was[1] -= dt
+                was[1] -= min(dt, 0.05)                  # (a picture that's late isn't a key that's held)
                 if was[1] <= 0 and was[0] not in STAYS:
                     was[1] += AGAIN
                     self._type(was[0], ui)
