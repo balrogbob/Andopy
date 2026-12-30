@@ -1469,17 +1469,17 @@ def test_movie_night():
     wait(6)                                              # (they've heard that there's nothing on it)
     o.screens.watch("hall", 0)
     reel = o.film("hall")
-    tone = np.sin(np.arange(shown.RATE) * 0.1).astype(np.float32) * 0.5
 
-    class Tune:
-        on, given = True, 0
+    class Tune:                                          # (it goes on and on, as fast as it's played: they hear it from
+        on, given, began = True, 0, time.monotonic()     # when they're near, and on a slow computer that's a while)
 
         def picture(self):
             return 0, None
 
         def sound(self):
-            self.given += 480
-            return tone[self.given - 480:self.given]
+            n = 480 if self.given < (time.monotonic() - self.began) * shown.RATE else 0
+            self.given += n
+            return np.sin(np.arange(self.given - n, self.given) * 0.1).astype(np.float32) * 0.5
     got = []
     m.screens.shows["hall"], at[0] = shown.Reel(0), playhall.X0 + 3.0
     tune = Tune()
