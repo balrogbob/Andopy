@@ -7,8 +7,10 @@ import os
 import sys
 import types
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "games")]
 
+import harness  # noqa: E402,F401  (nothing's drawn: it needs no display)
 import numpy as np  # noqa: E402
 from test_physics import P, failures, main  # noqa: E402  (it builds the library)
 from andopy_gui import afoot  # noqa: E402
@@ -48,6 +50,9 @@ class Body:
         stage.world = types.SimpleNamespace(on=True, kind="inside", scale=1.0, origin=np.eye(4), armed=None)
         stage.hands = [Hand(k) for k in (0, 1)]
         stage.posture = types.SimpleNamespace(low=0.0, walls=lambda *a: None)
+        stage.afar = types.SimpleNamespace(reach=lambda far: 0.0)       # (nothing's taken from afar here)
+        for h in stage.hands:
+            h.stage = stage
         self.w, self.stage, self.p, self.ahead = w, stage, np.array(p, float), np.array(ahead, float)
         w.view = types.SimpleNamespace(_vr=stage)
         self.climber = afoot.Climber(w, floor, **more)
