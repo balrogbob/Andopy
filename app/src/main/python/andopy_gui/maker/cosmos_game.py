@@ -151,7 +151,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
     facing = 0  # who you talk to on foot (an outland.Mob's id)
-    afar = 4.0  # metres: how far off a player in a headset may choose to take loose things (andopy_gui.afar)
+    takes_afar = 4.0  # metres: how far off a player in a headset may choose to take loose things (andopy_gui.afar)
     mates = None  # a maker/cosmos_company.Company, while friends are in it too
     wrist_menu = ""  # a menu on the player's arm in a headset, and on Backspace (andopy_gui.wristmenu has how it's written)
     wrist_does, wrist_fills = {}, {}  # (what its buttons do and what fills it, besides maker/onarm.py's own)
