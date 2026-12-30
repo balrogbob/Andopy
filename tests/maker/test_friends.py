@@ -188,8 +188,10 @@ def play_tower(game, seen, me):
     if me:
         b.gold += 500                                       # astray: it's put right from the host's
         slow = lambda: time.sleep(0.4) or b.gold < 500      # (and it's a slow device, at two frames a second)
-        yield from until(slow, 40)
+        end = b.time + 10                                   # the host tells its sum every 3 s of the battle's own time,
+        yield from until(lambda: slow() or b.time > end, 120)   # which goes slower than ours if frames are few
         seen["mended"] = b.gold
+    yield from both(game, "mended", 120)                    # (a host who's off by then can't put it right)
     t = next(t for t in b.towers if t["pos"] == tuple(pads[0]))
     game.sel = t
     game.upgrade()
@@ -443,11 +445,11 @@ def play_strategy(game, seen, me):
     yield from until(lambda: False, 1.0)
 
 
-def both(game, word):
+def both(game, word, seconds=60):
     """Waits until the other end has got this far too."""
     party = game.party
     party.order(["at", word])
-    yield from until(lambda: any(w == 1 - party.me and c == ["at", word] for w, c in party.log), 60)
+    yield from until(lambda: any(w == 1 - party.me and c == ["at", word] for w, c in party.log), seconds)
 
 
 def play_cosmos(game, seen, me):
@@ -523,16 +525,20 @@ def play_cosmos_foot(game, seen, me):
     helm, other = game.helm, convoy.FRIEND + 1 - me
     L = helm.land
     seen["foot"] = [helm.mode, L.key]
-    seen["there"] = yield from until(lambda: other in L.mobs, 40)
+    here = lambda: other in L.mobs                          # (who hasn't been heard for 6 s isn't, for a moment: so it
+    seen["there"] = yield from until(here, 40)              # is where two programs draw a frame in some seconds)
     yield from until(lambda: False, 1.0)
     if me:
+        yield from until(here, 20)
         there = unit(L.mobs[other].p)
         L.go_to(L.put_flat(there, 0.0, 4.0))
     yield from until(lambda: other in L.mobs and math.dist(L.mobs[other].p, L.p) < 6, 30)
     yield from until(lambda: False, 1.5)
+    yield from until(here, 20)
     to = [q - p for p, q in zip(L.p, L.mobs[other].p)]
     L.ahead = unit(L._flat(to))
     yield from until(lambda: False, 1.0)
+    yield from until(here, 20)
     seen["at"] = [round(float(v), 1) for v in L.p], [round(float(v), 1) for v in L.mobs[other].p]
     yield shot(f"friends_cosmos_foot{me}.png")
     yield from both(game, "foot")
