@@ -69,8 +69,9 @@ def _barrel_len(role, parts):
     return base * {"long": 1.35, "short": 0.65}.get(parts.get("barrel"), 1.0)
 
 
-def _gun(w):
-    """(body, mag) meshes for a gun-family weapon."""
+def _gun(w, act=None):
+    """(body, mag) meshes for a gun-family weapon. act: a Mesh for what moves on it (see build), else that's in the
+    body."""
     role, era, parts = w["role"], w["era"], w["parts"]
     look = ERA_LOOK[era]
     accent = _accent(w)
@@ -78,6 +79,7 @@ def _gun(w):
     wood = look["furniture"] if era not in ("western", "fantasy") else _wood(w)
     metal = look["metal"]
     b, mag = Mesh(), Mesh()
+    moves = b if act is None else act
     heavy = parts.get("barrel") == "heavy"
     r_bar = {"shotgun": 0.02, "sniper": 0.013, "launcher": 0.0}.get(role, 0.011) * (1.4 if heavy else 1.0)
     length = _barrel_len(role, parts)
@@ -92,14 +94,16 @@ def _gun(w):
             front = 0.07
         else:
             slide = 0.2 if era != "scifi" else 0.17
-            b.merge(box(0.032, 0.04, slide, frame, center=(0.0, 0.074, 0.05)))
+            moves.merge(box(0.032, 0.04, slide, frame, center=(0.0, 0.074, 0.05)))
+            if act is not None:                          # (what it slides on)
+                b.merge(box(0.024, 0.03, slide - 0.01, metal, center=(0.0, 0.074, 0.05)))
             b.merge(box(0.034, 0.012, slide * 0.7, accent, center=(0.0, 0.058, 0.05)))
             front = 0.05 + slide / 2
             if era == "scifi":
                 b.merge(sphere(0.03, frame, 4, 8, center=(0.0, 0.08, -0.02), stretch=(0.9, 1.0, 1.4)))
                 b.merge(I.hoop(0.02, 0.006, look["strip"], 0.0, 10, "z", centre=(0.0, BORE, front)))
             if look["strip"]:
-                b.merge(box(0.034, 0.006, slide * 0.8, look["strip"], center=(0.0, 0.09, 0.05)))
+                moves.merge(box(0.034, 0.006, slide * 0.8, look["strip"], center=(0.0, 0.09, 0.05)))
         b.merge(box(0.012, 0.025, 0.04, frame, center=(0.0, 0.035, 0.04)))   # trigger guard
         b.merge(I.bar_z(r_bar, front - 0.02, front + length, metal, y=BORE))
         if era != "western":
@@ -129,7 +133,7 @@ def _gun(w):
                                  (0.0, BORE, front + length - 0.03 - k * 0.03)))
         if role == "shotgun":  # the pump under the barrel
             b.merge(I.bar_z(0.012, front - 0.02, front + length * 0.8, metal, y=BORE - 0.035))
-            b.merge(box(0.04, 0.035, 0.12, wood, center=(0.0, BORE - 0.035, front + length * 0.35)))
+            moves.merge(box(0.04, 0.035, 0.12, wood, center=(0.0, BORE - 0.035, front + length * 0.35)))
         elif era == "scifi":
             for k in range(3):
                 b.merge(I.hoop(r_bar + 0.008, 0.005, look["strip"], 0.0, 8, "z",
@@ -137,6 +141,9 @@ def _gun(w):
         elif role != "smg":  # a handguard
             b.merge(box(0.044, 0.04, min(0.3, length * 0.7), wood if era == "western" else frame,
                         center=(0.0, BORE - 0.01, front + min(0.3, length * 0.7) / 2)))
+    if act is not None and role != "shotgun":            # a handle to pull, on the other hand's side
+        act.merge(box(0.03, 0.01, 0.012, metal, center=(0.036, 0.1, 0.06)))
+        act.merge(sphere(0.009, metal, 4, 6, center=(0.054, 0.1, 0.06)))
     # the stock
     stock = parts.get("stock", "standard")
     s_len = {"smg": 0.18, "rifle": 0.3, "shotgun": 0.32, "sniper": 0.34}[role]
@@ -378,12 +385,27 @@ def _melee(w):
 
 # --------------------------------------------------------------------------- the asset
 
-def build(w):
-    """The model for a gear.roll() dict."""
+def scope(w):
+    """The scope on a weapon, in its frame: (height, where its eyepiece is, where its front is, radius), or None."""
+    role, has = w["role"], w["parts"].get("sight") == "scope"
+    if w["family"] not in ("gun", "crossbow") or role == "launcher":
+        return None
+    if not has and (role, w["family"]) != ("sniper", "gun"):
+        return None
+    if w["family"] == "gun" and role == "pistol":
+        y, r, length = 0.112, 0.012, 0.14
+    else:
+        y, r, length = 0.145, 0.02, 0.24 if has else 0.36
+    return y, 0.06 - length * 0.35, 0.06 + length * 0.37, r
+
+
+def build(w, act=None):
+    """The model for a gear.roll() dict. act: a Mesh to have what's moved to load it (a slide, a bolt's handle, a
+    pump) apart from the model."""
     fam = w["family"]
     mag = Mesh()
     if fam == "gun":
-        body, mag = _gun(w)
+        body, mag = _gun(w, act)
     elif fam in ("bow", "longbow"):
         body = _bow(w, 0.55 if fam == "bow" else 0.85)
     elif fam == "crossbow":

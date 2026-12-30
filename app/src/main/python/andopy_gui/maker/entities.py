@@ -462,6 +462,7 @@ class Fighter(Behaviour):
         self.target = None
         self.dead_t = 0.0
         self.stuck = False
+        self.blow, self.reels = None, 0.0               # one that's on its way: [seconds left, on whom]; parried
 
     def roll_damage(self):
         d = self.damage
@@ -475,10 +476,36 @@ class Fighter(Behaviour):
         """One attack on target (a behaviour or the player)."""
         self.face(target)
         self.clip, self.t = "attack", 0.0
+        if target is self.game.player and getattr(self.game.mode, "blade", None) is not None:
+            self.blow = [0.45, target]                   # (time to get a blade in its way)
+            return
         target.hurt(self.roll_damage(), self)
+
+    def reel(self, seconds):
+        """Its blow was parried: it's out of it for a while."""
+        self.reels, self.cool = float(seconds), max(self.cool, seconds + 0.2)
+        self.blow = None
+        self.sound("hurt")
+
+    def sound(self, what):
+        """It makes a noise, if it has a voice."""
+
+    def _strikes(self, dt):
+        """A blow that's on its way lands, if there's still somebody there."""
+        self.blow[0] -= dt
+        if self.blow[0] > 0:
+            return
+        target, self.blow = self.blow[1], None
+        if self.distance(target) <= self.attack_range + 0.6:
+            left = self.game.mode.guard(self)
+            if left > 0:
+                target.hurt(self.roll_damage() * left, self)
 
     def _tick(self, dt):
         super()._tick(dt)
+        self.reels = max(0.0, self.reels - dt)
+        if self.alive and self.blow is not None:
+            self._strikes(dt)
         if not self.alive:
             self.dead_t += dt
             if self.dead_t > 6.0:
@@ -543,10 +570,13 @@ class Enemy(Fighter):
         dist = self.distance(target)
         if not self.awake:
             self.clip = "idle"
-            if dist < self.aggro and self.game.sees(self, target):
+            if dist < self.aggro * getattr(target, "quiet", 1.0) and self.game.sees(self, target):
                 self.wake()
             return
         self.cool -= dt
+        if self.reels > 0:
+            self.clip = "idle"
+            return
         if self.clip == "attack" and self.t < 0.6:
             return
         if dist <= self.attack_range:

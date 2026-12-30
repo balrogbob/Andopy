@@ -125,8 +125,8 @@ def _bunk(s, w, d, h, c, rng):
 def _cups(s, y, spots, rng):
     for x, z in spots:
         c = _pale(tuple(rng.uniform(0.1, 0.6, 3)), 0.2)
-        s.lathe([(0.030, 0), (0.038, 0.09), (0.034, 0.09), (0.028, 0.012), (0, 0.012)], ("paint", c), 18,
-                place((x, y, z)))
+        s.lay("cup", Solid().lathe([(0.030, 0), (0.038, 0.09), (0.034, 0.09), (0.028, 0.012), (0, 0.012)],
+                                   ("paint", c), 18), place((x, y, z)))
 
 
 def _table(s, w, d, h, c, rng):

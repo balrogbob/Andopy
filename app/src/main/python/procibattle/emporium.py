@@ -28,7 +28,7 @@ SHELVES = {
     "food": ("Provisions", "Meals, medkits and filters"),
 }
 LARGE = ("fit", "drone", "missiles", "mech", "supplies")
-PACKS = {"cell": 120, "medkit": 1, "meal": 2, "filter": 1, "metal": 5, "circuit": 1, "glass": 5}  # how many at a time
+PACKS = {"cell": 120, "medkit": 1, "grenade": 2, "meal": 2, "filter": 1, "metal": 5, "circuit": 1, "glass": 5}  # at a time
 CROWD = ("terran", "ocean", "city", "desert", "tundra", "jungle", "arid", "ice")  # worlds people crowd on, best first
 WORDS = ("City", "Sprawl", "Heights", "Metropolis", "Reach", "Stacks")
 
@@ -113,7 +113,7 @@ class Emporia:
                 if n < len(o.GEAR_COST):  # (made up already, so all it takes is money)
                     out.append((("gear", t), f"{name}, step {n + 1}", o.GEAR_COST[n][0] * 2.2 * k, False, about))
         if group in ("arms", "gear", "food"):
-            for g in {"arms": ("cell", "medkit"), "gear": ("metal", "circuit", "glass", "filter"),
+            for g in {"arms": ("cell", "medkit", "grenade"), "gear": ("metal", "circuit", "glass", "filter"),
                       "food": ("meal", "medkit", "filter")}[group]:
                 n = PACKS[g]
                 out.append((("item", g, n), o.ITEMS[g][0] + (f", {n}" if n > 1 else ""), o.price(g) * n * k, False, ""))

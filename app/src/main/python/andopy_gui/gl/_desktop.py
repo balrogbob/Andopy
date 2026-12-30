@@ -78,12 +78,13 @@ def _on_glfw_error(code, desc):
 
 def _attempts():
     want = os.environ.get("ANDOPY_GL_API", "").strip().lower()
-    gl_compat = ("gl", 3, 3)
+    # 3.3 will do for drawing, but headsets' programs want 4.x, and some drivers give just what they're asked for
+    gl_compat = [("gl", 4, 6), ("gl", 4, 5), ("gl", 4, 3), ("gl", 3, 3)]
     core = ("core", 4, 1) if sys.platform == "darwin" else ("core", 3, 3)
     es = ("es", 3, 0)
-    order = {"gl": [gl_compat, core, es], "core": [core, es], "es": [es, gl_compat, core]}.get(want)
+    order = {"gl": [*gl_compat, core, es], "core": [core, es], "es": [es, *gl_compat, core]}.get(want)
     if order is None:
-        order = [core, ("core", 3, 2)] if sys.platform == "darwin" else [gl_compat, core, es]
+        order = [core, ("core", 3, 2)] if sys.platform == "darwin" else [*gl_compat, core, es]
     return order
 
 
@@ -594,7 +595,7 @@ class Window(_Bindable):
 
     def _show(self):
         handle = self._ensure()
-        if not self._shown:
+        if not self._shown and not os.environ.get("ANDOPY_UNSEEN"):          # (a program that's only being tried)
             self._shown = True
             glfw.show_window(handle)
             if self._fullscreen:
@@ -1072,6 +1073,7 @@ class _Drawable:
     _last = None
     _frames = 0
     _open = False
+    _cabinet = None                                    # the andopy_gui.cabinet.Screen it's on, if it is
 
     def _frame(self, w, h):
         now = time.perf_counter()
@@ -1261,6 +1263,10 @@ class GLView(_Drawable, _Bindable):
         from andopy_gui.gl import gles
         gles._bind_default_vao()
         gles.glBindFramebuffer(gles.GL_FRAMEBUFFER, 0)
+        if os.environ.get("ANDOPY_CABINET"):           # (it's on one in the hub's game room)
+            from andopy_gui import cabinet
+            self._cabinet = cabinet.screen()
+            self._cabinet.begin(w, ht)
         gles.glViewport(0, 0, w, ht)
         f = self._frame(w, ht)
         gamepad.layer(self).frame()
@@ -1271,6 +1277,8 @@ class GLView(_Drawable, _Bindable):
         if not self._open:
             return
         self._open = False
+        if self._cabinet is not None:
+            self._cabinet.end()
         if self.master._handle is not None:
             glfw.swap_buffers(self.master._handle)
 
@@ -1379,6 +1387,8 @@ def run(view, draw, fps=None):
             if keep is False or last:
                 break
             continue
+        if view._cabinet is not None and not view._cabinet.wait():
+            break
         f = view.begin()
         if f is None:
             _pump(0.05)

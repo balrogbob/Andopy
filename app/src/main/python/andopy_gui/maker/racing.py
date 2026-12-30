@@ -101,7 +101,7 @@ def rivals(st, spec, seed):
 
 class Meet:
     """A race of the game: the grid (you start at the back), the five lights, then the race. step(dt, throttle,
-    brake, steer), then read events ([(what, details)]): lamp, go, lap, best, sector, place, hit, wrong_way,
+    brake, steer, handbrake), then read events ([(what, details)]): lamp, go, lap, best, sector, place, hit, wrong_way,
     finish, rival_finish. me is the player's racetrack.Racer, racers every car, standings() the order.
 
     With friends (maker/together.py) people is [(id, name)], mine my id and hosting whether this program drives the
@@ -165,8 +165,8 @@ class Meet:
     def event(self, what, **details):
         self.events.append((what, details))
 
-    def step(self, dt, throttle=0.0, brake=0.0, steer=0.0):
-        """dt seconds of the meeting, with the player's pedals and wheel."""
+    def step(self, dt, throttle=0.0, brake=0.0, steer=0.0, hand=0.0):
+        """dt seconds of the meeting, with the player's pedals, wheel and handbrake."""
         if self.over:
             return
         self.time += dt
@@ -182,11 +182,12 @@ class Meet:
             return
         if self.finished is not None or self.autoplay:
             throttle, brake, steer = self.helper.drive()
+            hand = 0.0
         elif self.st.get("assist", True):               # braking help: the driver's brakes, never the throttle
             t_ai, b_ai, _ = self.helper.drive()
             if b_ai > 0.2 and me.speed > 12:
                 brake, throttle = max(brake, b_ai * 0.8), min(throttle, t_ai)
-        me.control(throttle, brake, steer)
+        me.control(throttle, brake, steer, hand)
         for d in self.drivers:
             d.car.control(*d.drive())
         for r in self.racers:

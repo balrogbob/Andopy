@@ -9,7 +9,9 @@ and procibattle.caravan leave to a game. game.mates is a Company, or None while 
     on your feet     friends are drawn where they are: the ground is procibattle.caravan's to share, and decks and rooms
                      are here
     what's kept      the host's program keeps the galaxy, and each friend's part in it under their name; "go on" in the
-                     lobby takes it up again, with whoever's there
+                     lobby takes it up again, with whoever's there. It can begin as the host's own galaxy, too, and with
+                     what each has in theirs: ships, crews, money, what they've learnt (BRINGS). Everybody's own game
+                     stays as it was
 
 All that comes from the others is checked, and what's wrong is passed over.
 """
@@ -20,10 +22,10 @@ import zlib
 
 import numpy as np
 
-from andopy_gui import hud, imgui, saves
+from andopy_gui import friends, hud, imgui, presence, saves, vr
 from andopy_gui.maker import cosmos, cosmos_tale, together
 from andopy_gui.maker.together import number
-from procibattle import convoy
+from procibattle import convoy, cybernetics
 from procibattle import deepspace as ds
 from procibattle import universe as U
 from procibattle.hifi import hulls, people
@@ -117,6 +119,56 @@ def universe(got, seat, spec, peoples):
     return U.Universe.from_dict(d), mine is None
 
 
+BRINGS = ("name", "money", "found", "tally", "pack", "looks", "designs", "lore", "tech")     # of a You
+SHIP = ("id", "kind", "style", "name", "hull", "cargo", "fit", "paint", "missiles", "drones", "crew", "wing", "aboard",
+        "home", "prize", "worn", "dock", "lent")                # of a Craft: what she is, not where she is
+
+
+def brings(you):
+    """What somebody has of their own (a You, as asdict() has it) that they can take to a friend's galaxy: not where
+    they are, what they own there or have agreed to."""
+    out = {k: you[k] for k in BRINGS}
+    ships = [c for c in you["ships"] if not c["hired"] and c["kind"] != "prometheus"]
+    ids = {c["id"] for c in ships}
+    if not ids:
+        return None
+    out["ships"] = [{k: c[k] for k in SHIP} for c in ships]
+    for c in out["ships"]:
+        c["aboard"], c["home"] = (c[k] if c[k] in ids else 0 for k in ("aboard", "home"))
+    out["ship"] = you["ship"] if you["ship"] in ids else ships[0]["id"]
+    if "cyber" in you["more"]:
+        out["cyber"] = {k: v for k, v in you["more"]["cyber"].items()
+                        if k not in cybernetics.SETTINGS and k not in ("sold", "heard")}
+    return out
+
+
+def brought(mine, fresh):
+    """A You (as asdict() has it) that begins as fresh does, with what somebody brings. Raises for nonsense."""
+    you = json.loads(json.dumps(fresh))
+    if type(mine) is not dict or not 0 < len(mine["ships"]) <= 60:
+        raise ValueError("no ships")
+    for k in BRINGS:
+        if type(mine[k]) is not type(you[k]) and k not in ("money", "lore"):
+            raise ValueError(f"no such {k}")
+        you[k] = mine[k]
+    you["name"], you["money"], you["lore"] = (words(you["name"], 40), float(number(you["money"], 0, 1e12)),
+                                              float(number(you["lore"], 0, 1e12)))
+    begun = you["ships"][0]
+    ids = [number(c["id"], 1, convoy.OWN - 1, True) for c in mine["ships"]]
+    if len(set(ids)) != len(ids) or mine["ship"] not in ids:
+        raise ValueError("ships that are each other")
+    ships = []
+    for c in mine["ships"]:
+        if set(c) != set(SHIP) or type(c["kind"]) is not str or c["kind"] not in U.SHIPS:
+            raise ValueError("no such ship")
+        ships.append(dict(begun, **c))
+    you["ships"], you["ship"] = ships, mine["ship"]
+    if type(mine.get("cyber")) is dict:
+        you["more"]["cyber"] = dict(you["more"].get("cyber") or {}, **{
+            k: v for k, v in mine["cyber"].items() if k not in cybernetics.SETTINGS})
+    return you
+
+
 class Followed(cosmos_tale.Tale):
     """A story the host's program tells: it goes on when that says so."""
 
@@ -142,7 +194,8 @@ class Company:
         self.sunk = set()  # whose ships stand on the bottom of a sea
         self.got, self.down, self.shown, self.yous = {}, {}, {}, dict(deal.get("yous") or {})
         self.first, self.over = None, None  # who was there first, and how it ended ("won", "lost")
-        self.pose_t = self.tell_t = self.mine_t = 0.0
+        self.seen, self.showed = {}, False  # {seat: the head and hands of whoever's in a headset}; and yours were told
+        self.pose_t = self.tell_t = self.mine_t = self.hands_t = 0.0
         self.keep_t, self.said, self.told_t, self.standing, self.began = 0.0, "", 0.0, "", 0.0
         self.sum, self.picked = 1000, None
         self.slot = slot_for(game) if self.hosting else None
@@ -217,6 +270,7 @@ class Company:
             self.c.left(seat)
         self.down.pop(seat, None)
         self.shown.pop(seat, None)
+        self.seen.pop(seat, None)
 
     def back(self, who):
         """Somebody had lost touch (or you had): what they missed."""
@@ -256,6 +310,7 @@ class Company:
             self.pose_t = POSES
             self._stand(on)
         self._figures(dt)
+        self._hands(dt)
         self.tell_t -= dt
         if self.tell_t <= 0:
             self.tell_t = TELLS
@@ -290,6 +345,27 @@ class Company:
         elif self.standing and not on:
             self.c.sit()
         self.standing = where
+
+    def _hands(self, dt):
+        """Your head and hands, for them, if you're in a headset and on your feet; and theirs."""
+        for them in self.seen.values():
+            them.step(dt)
+        self.hands_t -= dt
+        if self.hands_t > 0:
+            return
+        self.hands_t = POSES
+        helm, row = self.helm, None
+        stands = getattr(helm.pic, "stands", None)
+        if stands is not None and helm.mode in ("foot", "deck") and helm.seat is None and helm.pic.time - stands[1] < 1:
+            stage = vr.stage(helm.gl)
+            if stage is not None:
+                row = presence.tell(stage, (0.0, 0.0, 0.0), np.linalg.inv(stands[0]) @ stage.world.origin)
+        if row is not None or self.showed:
+            self.tell("hands", row, key="hands")
+        self.showed = row is not None
+
+    def _hear_hands(self, seat, row):
+        self.seen.setdefault(seat, presence.Seen()).heard(row)
 
     def _figures(self, dt):
         """Friends in the same rooms, gliding to where they were last seen."""
@@ -533,12 +609,13 @@ class Company:
 
     # ------------------------------------------------------------------ for the picture
     def figures(self):
-        """Friends in the rooms you're in: [(their looks, (x, y, z), yaw, clip, speed, pitch)]."""
+        """Friends in the rooms you're in: [(their seat, their looks, (x, y, z), yaw, clip, speed, their
+        presence.Seen or None)]."""
         out = []
         for seat, at in self.shown.items():
             f = self.friends.get(seat)
             if f is not None and f.pose is not None and f.look:
-                out.append((f.look, tuple(at[:3]), at[3], f.pose["clip"], f.pose["speed"], f.pose["pitch"]))
+                out.append((seat, f.look, tuple(at[:3]), at[3], f.pose["clip"], f.pose["speed"], self.seen.get(seat)))
         return out
 
     def wanted(self):
@@ -588,13 +665,14 @@ class Company:
                 self._tag(dl, f, k, (got[1] @ np.array([at[0], at[1] + 2.0, at[2], 1.0]))[:3], i)
         if helm.ctl.touch or helm.mode == "race":
             return
-        y = 14 * k
+        end, y = helm.over(k)
+        y += 14 * k
         for i, fr in self.friends.items():
             text = f"{self.name(i)}   {self.where(i)}"
             wide = imgui.calc_text_size(text)[0] * 12 * k / max(1.0, imgui.get_font_size())
-            x = f.width - 16 * k - wide
+            x = end - wide
             hud.text(dl, (x, y), self.colour(i), text, 12 * k)
-            hud.bar(dl, (f.width - 76 * k, y + 9 * k, f.width - 16 * k, y + 12 * k), max(0.0, min(1.0, fr.hull)),
+            hud.bar(dl, (end - 60 * k, y + 9 * k, end, y + 12 * k), max(0.0, min(1.0, fr.hull)),
                     colour=(120, 230, 190), rounding=1)
             y += 21 * k
 
@@ -602,7 +680,7 @@ class Company:
         from andopy_gui.maker.cosmos_game import far_words
         helm, far = self.helm, float(np.linalg.norm(p))
         x, y, ok = helm.spot(f, p)
-        if ok and 0 < x < f.width and 0 < y < f.height:
+        if helm.sights(f).seen(x, y, ok):
             text = self.name(seat) + (f"  {far_words(far)}" if far > 40 else "")
             together.name_tag(dl, (x, y), text, self.party.colour(self.order[seat]), 13 * k)
         elif edge and far > 12:
@@ -722,11 +800,23 @@ def chosen(im, game, choice, hosting):
         got, k = im.combo("Play", list(WAYS).index(choice["way"]), list(WAYS.values()))
         if got:
             choice["way"] = list(WAYS)[k]
+    if choice["way"] == "together":
+        own = game.own_voyage()
+        can = own is not None and own["key"] == cosmos.key(spec)
+        if hosting:
+            choice.setdefault("bring", friends.active())
+            if can:
+                choice.setdefault("own", friends.active())
+            else:
+                choice.pop("own", None)
+        if can or "own" in choice:
+            _, choice["own"] = im.checkbox("Begin with the host's own galaxy, as it is now", bool(choice.get("own")))
+        _, choice["bring"] = im.checkbox("The others bring their own ships, crews and money", bool(choice.get("bring")))
     _, choice["duel"] = im.checkbox("Your shots hurt each other", bool(choice.get("duel")))
 
 
-def settle(game, choice, names):
-    """The host's part of a deal."""
+def settle(game, choice, names, brought_=()):
+    """The host's part of a deal. brought_: what those people have from their own games, or None, as pack() has it."""
     spec = game.list()[choice["stage"]]
     out = {"way": choice.get("way", "together") if spec["goal"] in RACES else "together",
            "duel": bool(choice.get("duel")), "session": 0}
@@ -735,6 +825,38 @@ def settle(game, choice, names):
         got = dealt(kept, names)
         if len(got["u"]) + sum(map(len, got["yous"].values())) < MOST:
             out.update(got, way=kept["way"])
+        return out
+    if out["way"] != "together":
+        return out
+    kept = game.own_voyage() if choice.get("own") else None
+    some = {i: v for i, v in enumerate(brought_) if v and i} if choice.get("bring") else {}
+    if kept is not None and kept["key"] != cosmos.key(spec):
+        kept = None
+    if kept is None and not some:
+        return out
+    peoples = game.st["peoples"]
+    fresh = cosmos.make(spec, peoples).to_dict()
+    if kept is None:
+        kept = {"u": numbered(json.loads(json.dumps(fresh)), {}), "roll": names[:1], "session": 0, "yous": {}}
+    kept = dict(kept, roll=names[:1], yous={names[0]: v for v in kept["yous"].values()})
+    got = dealt(kept, names)
+    got["yous"] = {k: v for k, v in got["yous"].items() if k == "0"}
+    if len(got["u"]) + sum(map(len, got["yous"].values())) >= MOST:
+        return out
+    first = unpack(got["u"])["you"]
+    for i, v in some.items():
+        try:
+            you = brought(unpack(v), fresh["you"])
+            you["likes"] = dict(first["likes"])
+            you["more"].update({k: first["more"][k] for k in convoy.MORE if k in first["more"]})
+            mine = dict(got["yous"], **{str(i): pack(you)})
+            if len(got["u"]) + sum(map(len, mine.values())) >= MOST:
+                break
+            universe(dict(got, yous=mine), i, spec, peoples)
+            got["yous"] = mine
+        except together.NONSENSE:                        # (they begin as anybody does)
+            pass
+    out.update(got)
     return out
 
 

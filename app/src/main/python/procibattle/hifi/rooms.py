@@ -14,6 +14,8 @@ muster (marines), lift, control; and home, which is empty (procibattle.homes fur
 `spots` say where people stand or sit and
 what's to be had there: Spot(kind, at, yaw, what), kinds: stand, sit, counter (someone behind one, serving
 `what`), console, bed.
+solid.loose says which of it isn't fixed to the ship (cups, chairs, what's on the shelves: kinds in LOOSE), for games
+whose players have hands (geo.Solid.lay).
 STYLES are hulls.STYLES' names.
 """
 import math
@@ -56,6 +58,14 @@ ROOMS = ("hall", "corridor", "bridge", "cockpit", "engine", "quarters", "bar", "
          "home")
 GOODS = [(0.75, 0.30, 0.14), (0.20, 0.45, 0.55), (0.62, 0.58, 0.30), (0.30, 0.48, 0.26), (0.50, 0.26, 0.46),
          (0.70, 0.70, 0.72)]
+# what can be picked up: its name, what it weighs (kg, or if below zero, that many for each cubic metre of the box round
+# it), and its shape: a "box", a "can", or "fit" for something with legs
+LOOSE = {
+    "cup": ("cup", 0.3, "can"), "bottle": ("bottle", 0.9, "can"), "tin": ("tin", -160.0, "can"),
+    "box": ("box", -130.0, "box"), "crate": ("crate", -110.0, "box"), "pillow": ("pillow", 0.6, "box"),
+    "chair": ("chair", 9.0, "fit"), "stool": ("stool", 6.0, "fit"), "pad": ("pad", 0.4, "box"),
+    "tool": ("tool", 1.2, "fit"), "pistol": ("pistol", 1.1, "fit"), "rifle": ("rifle", 3.4, "fit"),
+}
 
 
 @dataclass
@@ -99,6 +109,7 @@ class Interior:
         self.rooms, self.doors, self.solid = [], [], Solid()
         self.screens = False  # its windows are screens, for rooms with no outside wall
         self.lamps, self.spots, self.blocks = [], [], []
+        self.dials = []                                  # the pilot's two screens: see _dials()
         # the light there is everywhere in it: from above, and off the floor
         dim = 0.62 if style in ("grown", "engine", "patched") else 0.80
         self.sky, self.ground = (tuple(dim * q * c for c in self.kit["light"]) for q in (1.0, 0.55))
@@ -198,17 +209,21 @@ class Interior:
         for r in self.rooms:
             if r.kind != "bay":
                 self._shell(r)
+        self._dimmed = set()
         for d in self.doors:
             self._door(d)
+            self._dimmer(d)
         for r in self.rooms:
             f = getattr(self, "_" + r.kind, None)
             if f:
                 f(r)
         return self
 
-    def put(self, solid, at, yaw=0.0, block=None):
-        """A thing on the floor, and what it keeps clear (half sizes x, z)."""
-        self.solid.merge(solid, place(at, yaw=yaw))
+    def put(self, solid, at, yaw=0.0, block=None, loose=""):
+        """A thing on the floor, and what it keeps clear (half sizes x, z). loose: its kind, if it's only standing
+        there."""
+        m = place(at, yaw=yaw)
+        self.solid.lay(loose, solid, m) if loose else self.solid.merge(solid, m)
         if block:
             c, s = abs(math.cos(math.radians(yaw))), abs(math.sin(math.radians(yaw)))
             w, d = block[0] * c + block[1] * s, block[0] * s + block[1] * c
@@ -412,8 +427,25 @@ class Interior:
                 s.box((0.05, 0.20, 0.05), k["dark"], 0.01, (x, 0.54, -0.10))
         return s
 
-    def _console(self, w=1.6, screens=2):
-        """A desk of controls; one stands or sits on its +Z side."""
+    @staticmethod
+    def _faces(w, screens, seats=()):
+        """Where a desk's screens are on it: [(the middle of a frame, facing +Z; how wide its picture is)]. With seats
+        (their x), there are two before each, to the left and right of what's steered with."""
+        if seats:
+            wide = min(0.62, (w / len(seats) - 0.16) / 2)
+            return [(place((x + e * (wide / 2 + 0.08), 1.12, -0.18), pitch=-12, yaw=-e * 16), wide)
+                    for x in seats for e in (-1, 1)]
+        xs = [(i + 0.5) / screens * w - w / 2 for i in range(screens)]
+        return [(place((x, 1.12, -0.18), pitch=-12, yaw=(-x / max(w, 0.1)) * 40), w / screens * 0.80) for x in xs]
+
+    def _dials(self, w, seats, at):
+        """Keeps in .dials where the two before the first seat of a desk that stands there are, for a game to put its
+        own pictures on: [(4x4: a picture's middle, facing +Z, just clear of what's painted there; how wide; how
+        high)], the left one first."""
+        self.dials = [(place(at) @ q @ place((0, 0, 0.041)), wide, 0.36) for q, wide in self._faces(w, 2, seats)[:2]]
+
+    def _console(self, w=1.6, screens=2, seats=()):
+        """A desk of controls; one stands or sits on its +Z side. seats: see _faces()."""
         k, s, rng = self.kit, Solid(), self.rng
         s.box((w, 0.72, 0.50), k["wall"], 0.03, (0, 0.36, -0.10), (1, 0.8))
         s.box((w, 0.07, 0.62), k["dark"], 0.02, (0, 0.78, 0.0))
@@ -425,13 +457,11 @@ class Interior:
                 s.box((0.045, 0.015, 0.03), ("lit", c[i], 0.9) if rng.random() < 0.5 else
                       ("composite", (0.4, 0.4, 0.42)), 0.003,
                       ((i + 0.5) / n * w * 0.9 - w * 0.45, -0.035, 0.12 - j * 0.07), matrix=m)
-        for i in range(screens):
-            x = (i + 0.5) / screens * w - w / 2
-            q = place((x, 1.12, -0.18), pitch=-12, yaw=(-x / max(w, 0.1)) * 40)
-            s.box((w / screens * 0.86, 0.42, 0.05), k["dark"], 0.012, matrix=q)
-            s.box((w / screens * 0.80, 0.36, 0.01), ("lit", (0.08, 0.26, 0.38) if i % 2 == 0 else
+        for i, (q, wide) in enumerate(self._faces(w, screens, seats)):
+            s.box((wide + 0.05, 0.42, 0.05), k["dark"], 0.012, matrix=q)
+            s.box((wide, 0.36, 0.01), ("lit", (0.08, 0.26, 0.38) if i % 2 == 0 else
                                                      (0.30, 0.20, 0.08), 0.9), 0, (0, 0, 0.026), matrix=q)
-            ww = w / screens * 0.7
+            ww = wide * 0.87
             pts = np.stack([
                 np.linspace(-ww / 2, ww / 2, 14), 0.10 * np.sin(np.arange(14) * 1.1 + i) * np.cos(np.arange(14) * 0.7),
                 np.full(14, 0.034)
@@ -474,8 +504,9 @@ class Interior:
         s.lathe([(r * 1.005, 0.715), (r * 1.02, 0.725), (r * 1.02, 0.74), (r * 1.005, 0.748)], k["trim"], 28)
         for i in range(int(self.rng.integers(1, 4))):
             t = i * 2.1
-            s.lathe([(0.032, 0.75), (0.038, 0.86), (0.034, 0.86), (0.030, 0.77), (0, 0.77)], ("metal", GOODS[i % 6]),
-                    12, place((math.sin(t) * r * 0.55, 0, math.cos(t) * r * 0.55)))
+            s.lay("cup", _cup(GOODS[i % 6]), place((math.sin(t) * r * 0.55, 0.75, math.cos(t) * r * 0.55)))
+        if r > 0.55:
+            s.lay("pad", _pad(), place((r * 0.42, 0.75, -r * 0.30), yaw=35))
         return s
 
     def _counter(self, w, what):
@@ -493,11 +524,11 @@ class Interior:
                 continue
             c = GOODS[int(rng.integers(6))]
             if what == "bar":
-                s.lathe([(0.04, 1.065), (0.045, 1.22), (0.015, 1.30), (0.015, 1.36), (0, 1.36)], ("glass", c, 0.05), 12,
-                        place((x, 0, -0.18)))
+                s.lay("bottle", _bottle(c), place((x, 1.065, -0.18)))
             else:
                 b = rng.uniform(0.08, 0.22, 3)
-                s.box(b, ("composite", c), 0.012, (x, 1.065 + b[1] / 2, float(rng.uniform(-0.2, 0.15))))
+                at = place((x, 1.065 + b[1] / 2, float(rng.uniform(-0.2, 0.15))))
+                s.lay("box", Solid().box(b, ("composite", c), 0.012), at)
         return s
 
     def _shelf(self, w, high=2.1):
@@ -511,12 +542,98 @@ class Interior:
                 b = rng.uniform((0.10, 0.12, 0.14), (0.30, 0.36, 0.30))
                 c = GOODS[int(rng.integers(6))]
                 if rng.random() < 0.3:
-                    s.lathe([(b[0] * 0.4, 0), (b[0] * 0.4, b[1] * 0.8), (b[0] * 0.3, b[1]), (0, b[1])], ("metal", c),
-                            14, place((x + b[0] / 2, y + 0.02, 0)))
+                    tin = Solid().lathe([(0, 0), (b[0] * 0.4, 0), (b[0] * 0.4, b[1] * 0.8), (b[0] * 0.3, b[1]),
+                                         (0, b[1])], ("metal", c), 14)
+                    s.lay("tin", tin, place((x + b[0] / 2, y + 0.02, 0)))
                 else:
-                    s.box(b, ("composite", c), 0.012, (x + b[0] / 2, y + 0.02 + b[1] / 2, 0))
+                    s.lay("box", Solid().box(b, ("composite", c), 0.012), place((x + b[0] / 2, y + 0.02 + b[1] / 2, 0)))
                 x += b[0] + float(rng.uniform(0.02, 0.15))
         return s
+
+    def _hollow(self, w, h, d, y=0.0, t=0.02):
+        """A cupboard with nothing in it and no front, its back at z = -d / 2."""
+        s, k = Solid(), self.kit
+        s.boxes([(-(w - t) / 2, y + h / 2, 0), ((w - t) / 2, y + h / 2, 0), (0, y + h / 2, -(d - t) / 2)],
+                [(t, h, d), (t, h, d), (w - 2 * t, h, t)], k["wall"], 0.004)
+        s.boxes([(0, y + t / 2, 0), (0, y + h - t / 2, 0)], [(w - 2 * t, t, d - t)] * 2, k["dark"], 0.004)
+        return s
+
+    def _locker(self, w=0.58, h=1.96, d=0.50):
+        """A tall one with a door, a shelf and somebody's things in it. It opens toward +Z."""
+        k, s, rng = self.kit, self._hollow(w, h, d), self.rng
+        s.box((w - 0.04, 0.02, d - 0.05), k["dark"], 0.004, (0, 1.45, 0))
+        s.tube([(-w / 2 + 0.02, 1.36, 0), (w / 2 - 0.02, 1.36, 0)], 0.010, ("metal", (0.7, 0.7, 0.7)), 8)
+        for i in range(2):  # a coat or two
+            s.box((0.15, 0.86, 0.36), ("cloth", GOODS[int(rng.integers(6))]), 0.05, (-0.12 + i * 0.19, 0.92, 0),
+                  (0.55, 0.85))
+        for x, kind in ((-0.17, "box"), (0.02, "bottle"), (0.16, "cup")):
+            if rng.random() < 0.7:
+                if kind == "box":
+                    s.lay("box", Solid().box((0.17, 0.12, 0.24), ("composite", GOODS[int(rng.integers(6))]), 0.012),
+                          place((x, 1.521, 0.0)))
+                elif kind == "bottle":
+                    s.lay("bottle", _bottle(GOODS[int(rng.integers(6))]), place((x, 1.461, 0.02)))
+                else:
+                    s.lay("cup", _cup(GOODS[int(rng.integers(6))]), place((x, 1.461, 0.06)))
+        leaf, high = Solid(), h - 0.05
+        leaf.box((w - 0.03, high, 0.022), k["wall"], 0.006, ((w - 0.03) / 2, high / 2, 0.011))
+        leaf.boxes([((w - 0.03) / 2, high - 0.16 - 0.05 * i, 0.024) for i in range(4)], [(w * 0.5, 0.014, 0.006)] * 4,
+                   k["dark"], 0.002)
+        leaf.box((0.03, 0.22, 0.035), ("metal", (0.7, 0.7, 0.7)), 0.008, (w - 0.09, high * 0.5, 0.036))
+        s.hang("door", leaf, place((-(w - 0.03) / 2, 0.025, d / 2)), (0, 1, 0), (0.0, -1.9))
+        return s
+
+    def _drawers(self, w, h, d, n=3):
+        """A chest of drawers that come out toward +Z."""
+        k, s = self.kit, self._hollow(w, h, d)
+        high = (h - 0.05) / n
+        for i in range(n):
+            q = Solid()
+            deep, wide, tall = d - 0.06, w - 0.07, high * 0.7
+            q.box((w - 0.03, high - 0.012, 0.022), k["wall"], 0.005, (0, high / 2, 0.011))
+            q.box((min(0.16, w * 0.4), 0.018, 0.03), ("metal", (0.7, 0.7, 0.7)), 0.006, (0, high * 0.66, 0.036))
+            q.boxes([(0, 0.022, -deep / 2), (0, 0.02 + tall / 2, -deep), (-wide / 2, 0.02 + tall / 2, -deep / 2),
+                     (wide / 2, 0.02 + tall / 2, -deep / 2)],
+                    [(wide, 0.012, deep), (wide, tall, 0.012), (0.012, tall, deep), (0.012, tall, deep)],
+                    k["dark"], 0.002)
+            y = 0.025 + i * high
+            s.hang("drawer", q, place((0, y, d / 2)), (0, 0, 1), (0.0, d * 0.72), True)
+            if i == n - 1:  # (what's in the top one)
+                s.lay("tin", Solid().lathe([(0, 0), (0.035, 0), (0.035, 0.07), (0, 0.07)],
+                                           ("metal", GOODS[int(self.rng.integers(6))]), 14),
+                      place((wide * 0.2, y + 0.029, d / 2 - deep * 0.5)))
+        return s
+
+    def _dimmer(self, d):
+        """By a door, a lever on the wall of each room that it's a door of: it turns that room's lights down."""
+        for name in d["rooms"]:
+            r = self.room_of(name)
+            if name in self._dimmed or r.kind in ("bay", "corridor", "lift", "hall", "cockpit") or name == "out":
+                continue
+            z = d["axis"] == "z"
+            m, deep, mid = (d["lo"] + d["hi"]) / 2, d["hi"] - d["lo"], r.middle[1 if z else 0]
+            side = {(True, True): "n", (True, False): "s", (False, True): "w", (False, False): "e"}[z, mid > m]
+            if side in r.look:
+                continue
+            lo, hi = (r.x0, r.x1) if z else (r.z0, r.z1)
+            for x in (1, -1):
+                far = x * (d["wide"] / 2 + 0.44)
+                along = d["at"] + far * (1 if z else -1) * (1 if mid > m else -1)
+                if lo + 0.25 < along < hi - 0.25:
+                    break
+            else:
+                continue
+            self._dimmed.add(name)
+            at = (d["at"], r.y + 1.12, m) if z else (m, r.y + 1.12, d["at"])
+            k, s = self.kit, Solid()
+            s.box((0.15, 0.30, 0.20), k["dark"], 0.015, (0, 0, 0.0))
+            s.box((0.035, 0.22, 0.012), ("composite", (0.05, 0.05, 0.05)), 0.003, (0, 0, 0.101))
+            s.box((0.06, 0.012, 0.01), ("lit", k["light"], 1.4), 0.002, (0, 0.128, 0.102))
+            arm = Solid().box((0.018, 0.024, 0.15), ("metal", (0.7, 0.7, 0.72)), 0.004, (0, 0, 0.075))
+            arm.ball(0.026, k["trim"], (0, 0, 0.165), 8, 14)
+            s.hang("lever", arm, place((0, 0, 0.085), pitch=-35), (1, 0, 0), (0.0, 1.22), False, name)
+            self.solid.merge(s, place(at, yaw=(0 if z else 90) + (0 if mid > m else 180)) @
+                             place((far, 0, deep / 2 + 0.09)))
 
     # -- each kind of room
     def _against(self, r, side, along, off):
@@ -583,7 +700,7 @@ class Interior:
             x, z = (x + t, z) if side in "ns" else (x, z + t)
             s = Solid().lathe([(0.20, 0), (0.20, 0.03), (0.035, 0.06), (0.035, 0.68), (0.19, 0.70), (0.20, 0.78),
                                (0, 0.79)], self.kit["seat"], 20)
-            self.put(s, (x, y, z), yaw)
+            self.put(s, (x, y, z), yaw, loose="stool")
         w, d = r.size
         for i in range(max(1, int(w // 3.4))):
             for j in range(max(1, int(d // 3.4))):
@@ -595,7 +712,7 @@ class Interior:
                 for t in (float(self.rng.uniform(0, 60)), float(self.rng.uniform(150, 210))):
                     a = math.radians(t)
                     p = (x + math.sin(a) * 0.95, r.y, z + math.cos(a) * 0.95)
-                    self.put(self._chair(), p, t + 180)
+                    self.put(self._chair(), p, t + 180, loose="chair")
                     self.spot("sit", p, t + 180, "", r.name)
 
     def _office(self, r):
@@ -605,7 +722,7 @@ class Interior:
         for i in (-0.3, 0.3):
             (x, y, z), yaw = self._against(r, self._free(r)[-1], i, 0.55)
             if self._clear(x, z):
-                self.put(self._chair(), (x, y, z), yaw, (0.3, 0.3))
+                self.put(self._chair(), (x, y, z), yaw, (0.3, 0.3), "chair")
                 self.spot("sit", (x, y, z), yaw, "", r.name)
 
     def _chart(self, r, side, w, h):
@@ -647,7 +764,15 @@ class Interior:
                 s = self._console(1.6, 1)
                 s.lathe([(0, 1.0), (0.05, 1.0), (0.05, 1.25), (0.09, 1.27), (0.09, 1.4), (0, 1.4)],
                         ("metal", (0.7, 0.7, 0.72)), 16, place((0.5, 0, 0.05)))
+                # drawers with a tool on them, at the end that's away from the corner
+                mid, m = self._against(r, side, 0.0, 0.55)[0], place((x, y, z), yaw=yaw)
+                e = min((-1.02, 1.02), key=lambda q: math.dist((m @ (q, 0, 0, 1))[:3], mid))
+                s.box((0.40, 0.05, 0.30), self.kit["dark"], 0.012, (e, 0.80, 0.02))
+                s.merge(self._drawers(0.38, 0.77, 0.28), place((e, 0.0, 0.02)))
+                s.lay("tool", tool("tool", self.style if self.style != "genome" else "league"),
+                      place((e - 0.06, 0.852, -0.04), yaw=60, roll=90))
                 self.put(s, (x, y, z), yaw, (0.85, 0.42))
+                self.put(Solid(), (m @ (e, 0, 0.02, 1))[:3], yaw, (0.2, 0.16))
                 self.spot("console", self._against(r, side, 0.25, 1.35)[0], yaw + 180, "crafting", r.name)
 
     def _medbay(self, r):
@@ -658,7 +783,7 @@ class Interior:
             s = Solid()
             s.box((0.95, 0.45, 2.0), self.kit["wall"], 0.05, (0, 0.30, 0))
             s.box((0.86, 0.16, 1.9), ("cloth", (0.75, 0.80, 0.82)), 0.05, (0, 0.60, 0))
-            s.box((0.60, 0.12, 0.36), ("cloth", (0.9, 0.9, 0.9)), 0.05, (0, 0.73, -0.70))
+            s.lay("pillow", Solid().box((0.60, 0.12, 0.36), ("cloth", (0.9, 0.9, 0.9)), 0.05), place((0, 0.73, -0.70)))
             s.box((0.8, 0.5, 0.05), self.kit["dark"], 0.012, (0, 1.6, -1.0))
             s.box((0.74, 0.44, 0.01), ("lit", (0.08, 0.35, 0.22), 0.9), 0, (0, 1.6, -0.97))
             self.put(s, (x, y, z), yaw, (0.5, 1.05))
@@ -678,7 +803,8 @@ class Interior:
                 s.box((2.1, 0.16, 1.0), self.kit["wall"], 0.03, (0, b, 0))
                 s.box((2.0, 0.14, 0.9), ("cloth", (0.30, 0.38, 0.52) if lv == 0 else (0.50, 0.32, 0.26)), 0.05,
                       (0, b + 0.14, 0))
-                s.box((0.40, 0.12, 0.62), ("cloth", (0.85, 0.85, 0.82)), 0.05, (-0.75, b + 0.26, 0))
+                s.lay("pillow", Solid().box((0.40, 0.12, 0.62), ("cloth", (0.85, 0.85, 0.82)), 0.05),
+                      place((-0.75, b + 0.26, 0)))
                 s.box((0.30, 0.03, 0.02), ("lit", self.kit["light"], 1.2), 0.004, (-0.75, b + 0.75, -0.48))
             s.boxes([(x_, r.high * 0.42, z_) for x_ in (-1.08, 1.08) for z_ in (-0.46, 0.46)],
                     [(0.07, r.high * 0.84, 0.07)] * 4, self.kit["dark"], 0.01)
@@ -688,9 +814,8 @@ class Interior:
         (x, y, z), yaw = self._against(r, side, 0.0, 0.32)
         if self._clear(x, z, 0.9):
             s = Solid()
-            s.boxes([((i - 1) * 0.62, 1.0, 0) for i in range(3)], [(0.58, 1.96, 0.5)] * 3, self.kit["wall"], 0.02)
-            s.boxes([((i - 1) * 0.62 + 0.2, 1.0, 0.26) for i in range(3)], [(0.04, 0.22, 0.03)] * 3,
-                    ("metal", (0.7, 0.7, 0.7)), 0.008)
+            for i in range(3):
+                s.merge(self._locker() if i < 2 else self._drawers(0.58, 0.92, 0.50), place(((i - 1) * 0.62, 0.0, 0.0)))
             self.put(s, (x, y, z), yaw, (0.95, 0.27))
         cx, cz = r.middle
         if min(r.size) > 4.4 and self._clear(cx, cz):
@@ -706,6 +831,9 @@ class Interior:
                  (cx, r.y, cz + d * 0.12), 0)
         self.put(s, (cx, r.y + 0.16, cz + d * 0.12), 180, (0.4, 0.4))
         self.spot("console", (cx, r.y + 0.16, cz + d * 0.12), 180, "helm", r.name)
+        at = cx, r.y + 0.02, cz + d * 0.12 - 0.93        # the captain's own desk
+        self.put(self._console(1.5, 2, (0.0, )), at, 0, (0.75, 0.36))
+        self._dials(1.5, (0.0, ), at)
         n = max(1, min(4, int(w / 2.6)))
         for i in range(n):  # the crew's, facing the window (its far side)
             x = r.x0 + (i + 0.5) / n * w
@@ -733,13 +861,14 @@ class Interior:
         cx, _ = r.middle
         w = r.size[0]
         two = w > 2.6
-        for x in (-0.75, 0.75) if two else (0.0, ):
+        seats = (-0.75, 0.75) if two else (0.0, )
+        for x in seats:
             self.put(self._chair(1.1), (cx + x, r.y, r.z0 + 1.55), 180, (0.3, 0.3))
             self.spot("console" if x <= 0 else "sit", (cx + x, r.y, r.z0 + 1.55), 180, "helm" if x <= 0 else "crew",
                       r.name)
-        self.put(self._console(w * 0.86, max(3,
-                                             round(w / 1.1) // 2 * 2 + 1)), (cx, r.y - 0.14, r.z0 + 0.62), 0,
-                 (w * 0.45, 0.42))
+        at = cx, r.y - 0.14, r.z0 + 0.62
+        self.put(self._console(w * 0.86, 2, seats), at, 0, (w * 0.45, 0.42))
+        self._dials(w * 0.86, seats, at)
 
     def _engine(self, r):
         cx, cz = r.middle
@@ -793,6 +922,10 @@ class Interior:
                     self.put(self._crate(size), (x, r.y + y, z), float(rng.uniform(-3, 3)),
                              (0.70, size[2] / 2) if y == 0 else None)
                     y += size[1]
+                if y < 1.9 and y + 0.6 < r.high:  # (something small on top, within reach)
+                    for j, q in enumerate((-0.45, 0.30)[:1 + i % 2]):
+                        one = self._crate((0.46, 0.36, 0.40), GOODS[(i * 2 + j + side) % 6])
+                        self.put(one, (x + 0.12 * side * (j - 1), r.y + y, z + q), 14.0 * (i % 5 - 2), loose="crate")
         if w > 7:
             self.spot("stand", (r.middle[0], r.y, r.middle[1]), 0.0, "", r.name)
 
@@ -802,7 +935,8 @@ class Interior:
         s = Solid()
         s.box((2.6, 1.5, 0.10), self.kit["dark"], 0.02, (0, 1.4, 0))
         for i in range(5):
-            s.merge(tool("rifle" if i % 2 else "pistol", self.style), place(((i - 2) * 0.48, 1.2, 0.14), pitch=-90))
+            kind = "rifle" if i % 2 else "pistol"
+            s.lay(kind, tool(kind, self.style), place(((i - 2) * 0.48, 1.2, 0.14), pitch=-90))
         self.put(s, (x, y, z), yaw)
         self._serve(r, "arms", self._free(r)[1], 2.0, False)
         cx, cz = r.middle
@@ -817,7 +951,7 @@ class Interior:
             side = ("w" if i % 2 else "e") if d > w else ("n" if i % 2 else "s")
             (x, y, z), yaw = self._against(r, side, t, 0.35)
             if min(w, d) > 2.4 and self._clear(x, z, 0.7):
-                self.put(self._crate((0.7, 0.6, 0.5)), (x, y, z), yaw, (0.36, 0.28))
+                self.put(self._crate((0.7, 0.6, 0.5)), (x, y, z), yaw, (0.36, 0.28), "crate")
 
     def _hall(self, r):
         cx, cz = r.middle
@@ -948,7 +1082,8 @@ class Interior:
             for q in (-0.36, 0.36):  # and what's on show in front
                 s.box((big * 0.18, 0.5, 0.7), k["dark"], 0.04, (q * big, 0.25, big / 2 - 0.6))
                 b = rng.uniform(0.25, 0.45, 3)
-                s.box(b, ("paint", GOODS[int(rng.integers(6))]), 0.03, (q * big, 0.5 + b[1] / 2, big / 2 - 0.6))
+                s.lay("box", Solid().box(b, ("paint", GOODS[int(rng.integers(6))]), 0.03),
+                      place((q * big, 0.5 + b[1] / 2, big / 2 - 0.6)))
             self.put(s, (x, r.y, z), yaw)
             m = place((x, r.y, z), yaw=yaw)
             for (a, b), (w, d) in (((0, big * 0.12), (big * 0.28 + 0.05, 0.36)), ((0, -big / 2 + 0.4), (big / 2, 0.3)),
@@ -1034,7 +1169,8 @@ class Interior:
                     for b in (0.42, 1.55):
                         s.box((2.1, 0.14, 0.95), k["wall"], 0.03, (0, b, 0))
                         s.box((2.0, 0.13, 0.86), ("cloth", (0.24, 0.28, 0.24)), 0.05, (0, b + 0.13, 0))
-                        s.box((0.4, 0.12, 0.6), ("cloth", (0.8, 0.8, 0.76)), 0.05, (-0.75, b + 0.24, 0))
+                        s.lay("pillow", Solid().box((0.4, 0.12, 0.6), ("cloth", (0.8, 0.8, 0.76)), 0.05),
+                              place((-0.75, b + 0.24, 0)))
                     s.boxes([(a, 1.15, b) for a in (-1.08, 1.08) for b in (-0.46, 0.46)], [(0.07, 2.3, 0.07)] * 4,
                             k["dark"], 0.01)
                     s.box((0.5, 0.45, 0.6), k["trim"], 0.03, (1.5, 0.225, 0))
@@ -1045,8 +1181,8 @@ class Interior:
                 s = Solid()
                 s.box((5.0, 1.7, 0.12), k["dark"], 0.03, (0, 1.35, 0))
                 for i in range(9):
-                    s.merge(tool("rifle" if i % 3 else "pistol", "aumbrel"),
-                            place(((i - 4) * 0.52, 1.0 + 0.55 * (i % 2), 0.16), pitch=-90))
+                    kind = "rifle" if i % 3 else "pistol"
+                    s.lay(kind, tool(kind, "aumbrel"), place(((i - 4) * 0.52, 1.0 + 0.55 * (i % 2), 0.16), pitch=-90))
                 self.put(s, (x, r.y, r.z0 + 0.3 if z < r.middle[1] else r.z1 - 0.3), 0 if sz > 0 else 180, (2.5, 0.2))
                 c = (x, r.y, z)
                 self.put(self._counter(3.0, "arms"), c, 0 if sz > 0 else 180, (1.55, 0.36))
@@ -1061,7 +1197,7 @@ class Interior:
         cx, cz = r.middle
         self.put(self._table(0.7), (cx, r.y, cz), 0, (0.7, 0.7))
         for q in (-1, 1):
-            self.put(self._chair(), (cx, r.y, cz + q * 1.15), 90 + 90 * q)
+            self.put(self._chair(), (cx, r.y, cz + q * 1.15), 90 + 90 * q, loose="chair")
             self.spot("sit", (cx, r.y, cz + q * 1.15), 90 + 90 * q, "", r.name)
 
     def _lift(self, r):
@@ -1109,8 +1245,24 @@ class Interior:
         """Nothing: whoever lives there sees to it."""
 
 
+def _cup(colour):
+    return Solid().lathe([(0.032, 0), (0.038, 0.11), (0.034, 0.11), (0.030, 0.02), (0, 0.02)], ("metal", colour), 12)
+
+
+def _bottle(colour):
+    return Solid().lathe([(0, 0), (0.04, 0), (0.045, 0.155), (0.015, 0.235), (0.015, 0.295), (0, 0.295)],
+                         ("glass", colour, 0.05), 12)
+
+
+def _pad():
+    """A pad, lying on its back."""
+    s = Solid().box((0.19, 0.014, 0.26), ("composite", (0.15, 0.15, 0.17)), 0.004, (0, 0.007, 0))
+    return s.box((0.17, 0.002, 0.23), ("lit", (0.10, 0.35, 0.45), 1.0), 0, (0, 0.0145, 0))
+
+
 def tool(kind="tool", style="league"):
-    """What a hand holds (a geo.Solid; +Z ahead, +Y up, its grip at (0, 0, 0)): pistol, rifle, tool, pad, cutter."""
+    """What a hand holds (a geo.Solid; +Z ahead, +Y up, its grip at (0, 0, 0)): pistol, rifle, tool, pad, cutter,
+    knife (its blade goes up), grenade, medkit."""
     s, k = Solid(), KITS[style]
     dark, steel, glow = ("composite", (0.15, 0.15, 0.17)), ("metal", (0.55, 0.56, 0.60)), ("lit", {
         "league": (0.35, 0.7, 1.0), "aumbrel": (0.3, 1.0, 0.95), "grown": (0.5, 1.0, 0.35), "cut": (0.8, 0.45, 1.0),
@@ -1119,6 +1271,33 @@ def tool(kind="tool", style="league"):
     if kind == "pad":
         s.box((0.19, 0.26, 0.014), dark, 0.004, (0, 0.05, 0.03))
         s.box((0.17, 0.23, 0.004), ("lit", (0.10, 0.35, 0.45), 1.0), 0, (0, 0.05, 0.022))
+        return s
+    if kind == "grenade":
+        s.lathe([(0.0, -0.044), (0.022, -0.042), (0.031, -0.028), (0.032, 0.022), (0.024, 0.036), (0.012, 0.040),
+                 (0.012, 0.052), (0.0, 0.052)], dark, 24)
+        for y in (-0.024, 0.016):
+            s.lathe([(0.030, y - 0.004), (0.0345, y - 0.003), (0.0345, y + 0.003), (0.030, y + 0.004)], steel, 24)
+        s.lathe([(0.0315, -0.006), (0.0332, -0.005), (0.0332, 0.001), (0.0315, 0.002)], glow, 24)
+        s.box((0.012, 0.060, 0.005), steel, 0.0015, (0, 0.026, -0.034), matrix=place(pitch=7))
+        return s
+    if kind == "medkit":
+        s.box((0.11, 0.075, 0.045), ("paint", (0.86, 0.88, 0.88)), 0.008)
+        s.box((0.112, 0.010, 0.047), dark, 0.002, (0, 0.012, 0))
+        s.box((0.040, 0.008, 0.012), dark, 0.003, (0, 0.042, 0))
+        s.disc(0.014, ("lit", (0.25, 0.95, 0.55), 1.6), (0, -0.014, 0.0232), (0, 0, 1), 20)
+        return s
+    if kind == "knife":
+        s.box((0.024, 0.115, 0.034), dark, 0.009, (0, -0.005, 0))
+        s.boxes([(0, y, 0) for y in (-0.040, -0.018, 0.004, 0.026)], [(0.0255, 0.006, 0.0355)] * 4, k["trim"], 0.002)
+        s.box((0.030, 0.010, 0.058), steel, 0.003, (0, 0.058, 0.002))
+        edge, back, tip = 0.018, -0.013, 0.225                       # (a blade is two flat sides that meet at an edge)
+        side = [(0.0, 0.062, edge), (0.0, 0.172, edge), (0.0, tip, back + 0.004), (0.0, 0.062, back)]
+        for x in (-1.0, 1.0):
+            out = [(x * (0.0028 if z < 0 else 0.0004), y, z) for _, y, z in side]
+            s.quads([out if x > 0 else out[::-1]], ("metal", (0.72, 0.74, 0.78)))
+        s.quads([[(0.0028, 0.062, back), (0.0028, tip, back + 0.004), (-0.0028, tip, back + 0.004),
+                  (-0.0028, 0.062, back)]], steel)
+        s.box((0.0062, 0.10, 0.003), glow, 0, (0, 0.115, back + 0.006))
         return s
     if kind not in ("pistol", "rifle", "tool", "cutter"):
         raise ValueError(f"unknown tool {kind!r}")

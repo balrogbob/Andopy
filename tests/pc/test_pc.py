@@ -356,6 +356,28 @@ def png_size(path):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def test_import(_out=None):
+    """andopy import makes a program of a model, which makes the model again; what's wrong with a file is said."""
+    with tempfile.TemporaryDirectory(prefix="andopy-import-") as d:
+        obj = os.path.join(d, "Crate.obj")
+        with open(obj, "w") as f:
+            f.write("".join(f"v {x} {y} {z}\n" for x in (0, 2) for y in (0, 1) for z in (0, 3))
+                    + "f 1 2 4 3\nf 5 7 8 6\nf 1 5 6 2\nf 3 4 8 7\nf 1 3 7 5\nf 2 6 8 4\n")
+        r = cli("import", obj, "--height", "0.5")
+        made = os.path.join(d, "crate.py")
+        check("import: a program", r.returncode == 0 and "box 1" in r.stdout and os.path.exists(made), r.stdout[-800:])
+        r = cli("run", made, os.path.join(d, "again.glb"))
+        check("import: which builds it", r.returncode == 0 and os.path.exists(os.path.join(d, "again.glb")),
+              r.stdout[-800:])
+        with open(os.path.join(d, "old.fbx"), "wb") as f:
+            f.write(b"Kaydara FBX Binary  \0")
+        r = cli("import", os.path.join(d, "old.fbx"))
+        check("import: .fbx is told what to do", r.returncode != 0 and "Blender" in r.stdout
+              and "Traceback" not in r.stdout, r.stdout[-800:])
+    r = cli("--help")
+    check("import: is in the help", "import" in r.stdout and r.returncode == 0, r.stdout[-800:])
+
+
 def test_info_without_a_display(_out=None):
     """andopy info says what isn't there, on a computer with no screen, and goes on."""
     if not sys.platform.startswith("linux"):
@@ -363,6 +385,22 @@ def test_info_without_a_display(_out=None):
     r = cli("info", env={"DISPLAY": "", "WAYLAND_DISPLAY": ""}, timeout=300)
     check("info: without a display", r.returncode == 0 and "OpenGL: not available" in r.stdout
           and "headset: not available" in r.stdout and "Cython:" in r.stdout, r.stdout[-2000:])
+
+
+def test_shared_modules(_out=None):
+    """Every module of Andopy's that its libraries use is there on a PC, from a checkout and in the wheel."""
+    sys.path.insert(0, PC)
+    import andopy_pc
+    app = os.path.join(ROOT, "app", "src", "main", "python")
+    only = {"andopy_cc", "andopy_missing", "andopy_native", "andopy_runner"}      # the Android app's own
+    mine = {f[:-3] for f in os.listdir(app) if f.startswith("andopy_") and f.endswith(".py")} - only
+    check("pc: every shared module can be imported", mine <= set(andopy_pc.SHARED), mine - set(andopy_pc.SHARED))
+    program = os.path.join(tempfile.mkdtemp(), "space.py")
+    with open(program, "w") as f:
+        f.write("from andopy_gui.maker import cosmos_game, cosmos_make\nimport andopy_noise\n"
+                "print('native noise', andopy_noise.use())\n")
+    r = cli("run", program)
+    check("pc: a space game's libraries", r.returncode == 0 and "native noise True" in r.stdout, r.stdout[-800:])
 
 
 def test_games(out):
@@ -488,7 +526,8 @@ def main():
         failures.append("events/native")
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
-        for t in (test_info_without_a_display, test_games, test_headset, test_maker, test_compile, test_bare_build):
+        for t in (test_info_without_a_display, test_shared_modules, test_import, test_games, test_headset, test_maker,
+                  test_compile, test_bare_build):
             try:
                 t(out)
             except Exception:

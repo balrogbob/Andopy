@@ -162,6 +162,39 @@ success, fail. `play(effect, strength)` scales one, `pulse(seconds, strong, weak
 - `controls.option(ctl)` already shows the player's switch and strength. Without it, call `rumble.option()` in a menu.
 - Tests: `rumble.set_sink(func)` hears each effect in place of the hardware (`None` puts it back).
 
+## Prizes from the hub: `andopy_gui.prizes`
+Players can win a nickel (buys them back from one death) and a rainbow cube (clears a level, 27 times) in the VR hub.
+A game takes them with two calls; it needs an `imgui.Renderer`, which draws the question and the pause menu's button:
+```python
+from andopy_gui import prizes
+if hp <= 0:
+    prizes.death(die, live)        # the end of it: die(), or live() if a nickel's spent; call it each frame if you like
+prizes.levels(lambda: next_level if playing else None)     # once, in a game with levels
+```
+Call `death` at the real end only (the last life), not in games with friends (`not_now=True`). While the player's
+asked, `f.dt` is next to nothing.
+
+## Weapons and charms from the hub: `andopy_gui.carried`
+Opened from the hub, a game has the player's bag. With `controls.Controls` and an `imgui.Renderer` it opens by itself
+(F2, or a button in the pause); to let what's in it be used in a first person game:
+```python
+from andopy_gui import carried
+def shot(at, way, far, harm):                    # it flies: how far off does it hit (and hurt it), or None?
+    d, foe = carried.first(at, way, far, is_wall, [(e, e.middle, 0.6) for e in foes])      # is_wall(point) -> bool
+    if foe is not None:
+        foe.hp -= harm
+    return d
+arms = carried.Arms(view, shot, foe=10.0)        # foe: how much health an ordinary foe has here; burst=... for grenades
+# each frame: if this is True, the game's own weapon isn't fired
+busy = arms.step(f.dt, eye, ahead, ctl.down(1))
+# after the world and before the HUD: if this is True, the game's own weapon isn't drawn
+arms.draw(camera, f)
+speed *= carried.pace(); damage *= carried.strength(); hurt *= carried.soak()        # what the charms do: 1.0 without
+arms.away()                                      # the player chose one of the game's own weapons
+carried.give(carried.charm("pace"))              # something for the bag, to have in other worlds
+```
+Nothing of it does anything when the game isn't opened from the hub.
+
 ## Achievements: `andopy_gui.awards`
 ```python
 cups = awards.Awards("my_game", [

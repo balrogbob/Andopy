@@ -2021,6 +2021,149 @@ AP_API int ap_ray(World* w, const double* p, const double* u, double far_, unsig
     return got;
 }
 
+/* The nearest place on a triangle. */
+static V nearest_on(V p, V a, V b, V c) {
+    V ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+    R d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return a;
+    V bp = sub(p, b);
+    R d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return b;
+    R vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return mad(a, ab, d1 / fmax(d1 - d3, 1e-300));
+    V cp = sub(p, c);
+    R d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return c;
+    R vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return mad(a, ac, d2 / fmax(d2 - d6, 1e-300));
+    R va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 >= d3 && d5 >= d6) return mad(b, sub(c, b), (d4 - d3) / fmax((d4 - d3) + (d5 - d6), 1e-300));
+    R all = va + vb + vc;
+    if (fabs(all) < 1e-300) return a;
+    return mad(mad(a, ab, vb / all), ac, vc / all);
+}
+
+/* Which of a mesh's triangles come within a box of r round a place: up to NEAR of them. */
+enum { NEAR = 1024 };
+static int tris_by(const Tris* t, V p, R r, int* out) {
+    int stack[64], top = 0, n = 0;
+    stack[top++] = 0;
+    while (top) {
+        const Node* o = &t->node[stack[--top]];
+        if (o->lo.x > p.x + r || o->hi.x < p.x - r || o->lo.y > p.y + r || o->hi.y < p.y - r || o->lo.z > p.z + r ||
+            o->hi.z < p.z - r) continue;
+        if (o->left >= 0) {
+            if (top < 62) stack[top++] = o->left, stack[top++] = o->right;
+            continue;
+        }
+        for (int i = o->first; i < o->first + o->count && n < NEAR; i++) {
+            const int* c = &t->tri[3 * t->order[i]];
+            V x = t->corner[c[0]], y = t->corner[c[1]], z = t->corner[c[2]];
+            V lo = least(x, least(y, z)), hi = most(x, most(y, z));
+            if (lo.x > p.x + r || hi.x < p.x - r || lo.y > p.y + r || hi.y < p.y - r || lo.z > p.z + r ||
+                hi.z < p.z - r || len(cross(sub(y, x), sub(z, x))) < 1e-10) continue;
+            out[n++] = t->order[i];
+        }
+    }
+    return n;
+}
+
+typedef struct { V a, b, c, n; } Face;
+
+/* The faces of a body's shapes that come within r of a place in its space. */
+static int faces_by(const Body* b, V p, R r, Face* out) {
+    int n = 0;
+    for (int k = 0; k < b->shapes; k++) {
+        const Shape* s = &b->shape[k];
+        if (s->kind == MESH) {
+            int near_[NEAR];
+            const int many = tris_by(s->tris, p, r, near_);
+            for (int t = 0; t < many && n < NEAR; t++) {
+                const int* c = &s->tris->tri[3 * near_[t]];
+                Face f = { s->tris->corner[c[0]], s->tris->corner[c[1]], s->tris->corner[c[2]], v3(0, 0, 0) };
+                f.n = unit(cross(sub(f.b, f.a), sub(f.c, f.a)));
+                if (len(sub(p, nearest_on(p, f.a, f.b, f.c))) <= r) out[n++] = f;
+            }
+        } else if (s->kind == SOLID) {
+            const Solid* o = s->solid;
+            for (int f = 0; f < o->faces; f++)
+                for (int i = o->start[f] + 1; i + 1 < o->start[f + 1] && n < NEAR; i++) {
+                    Face g = { o->corner[o->around[o->start[f]]], o->corner[o->around[i]],
+                               o->corner[o->around[i + 1]], o->face_n[f] };
+                    if (len(sub(p, nearest_on(p, g.a, g.b, g.c))) <= r) out[n++] = g;
+                }
+        }
+    }
+    return n;
+}
+
+/* Something fingers close over, no farther than r from a place: an edge, a ledge, a rung, a knob, on what's fixed (or
+   moved by the game). What's near is felt all round for so far (span), and there's a hold if it bends away from the
+   hand by at least so much (sharp, radians). Its body, or 0. out: how far, where (3), the way out of what's nearest
+   (3), and how far it bends; if there's none, but something's near, its body's number, below 0, and as much of it. */
+AP_API int ap_hold(World* w, const double* p, double r, double span, double sharp, unsigned layers, double* out) {
+    const V a = v3(p[0], p[1], p[2]);
+    const R all = r + span;
+    Face* face = malloc(sizeof(Face) * NEAR);
+    R best = 1e18;
+    int got = 0, held = 0;
+    for (int i = 1; face && i < w->bodies; i++) {
+        const Body* b = &w->body[i];
+        if ((b->kind != STATIC && b->kind != MOVED) || !(b->layer & layers)) continue;
+        if (b->lo.x > a.x + r || b->hi.x < a.x - r || b->lo.y > a.y + r || b->hi.y < a.y - r || b->lo.z > a.z + r ||
+            b->hi.z < a.z - r) continue;
+        const V q = tmv(&b->rot, sub(a, b->x));
+        const int n = faces_by(b, q, all, face);
+        V on = q, up = v3(0, 1, 0), edge;
+        R far_ = 1e18, bend = 0;
+        for (int k = 0; k < n; k++) {
+            V x = nearest_on(q, face[k].a, face[k].b, face[k].c);
+            R d = len(sub(q, x)), over = dot(face[k].n, sub(q, x));
+            /* (of two as near, the one it's more over) */
+            if (d < far_ - 1e-6 || (d < far_ + 1e-6 && fabs(over) > fabs(dot(up, sub(q, x)))))
+                far_ = d, on = x, up = face[k].n;
+        }
+        edge = on;
+        const R way = dot(up, sub(q, on)) < 0 ? -1 : 1;  /* (a mesh that's inside out) */
+        up = mul(up, way);
+        for (int k = 0; far_ <= r && k < n; k++) {
+            const V m = mul(face[k].n, way), x = nearest_on(on, face[k].a, face[k].b, face[k].c);
+            if (len(sub(x, on)) > span) continue;
+            const R turn = acos(fmax(-1, fmin(1, dot(m, up))));
+            if (turn < sharp || turn > 2.62 || turn <= bend) continue;  /* (nor the back of something thin) */
+            const V corner[3] = { face[k].a, face[k].b, face[k].c };
+            int out_ = 0;
+            for (int j = 0; j < 3; j++) {  /* does it come towards the hand? then it's a corner of the room */
+                const V along = sub(corner[j], x);
+                const V y = mad(x, along, fmin(1, span / fmax(len(along), 1e-9)));
+                out_ |= dot(sub(y, on), up) > 0.004;
+            }
+            if (!out_) bend = turn, edge = x;
+        }
+        for (int k = 0; k < b->shapes; k++) {
+            const Shape* s = &b->shape[k];
+            if ((s->kind != BALL && s->kind != ROD) || s->r > span) continue;
+            V x = s->a, y;
+            if (s->kind == ROD) two_lines(s->a, s->b, q, q, &x, &y);
+            const V v = sub(q, x);
+            const R d = fmax(0, len(v) - s->r);
+            if (d < far_) far_ = d, up = unit(v), on = edge = mad(x, up, s->r), bend = 2.6;
+        }
+        if (far_ > r) continue;
+        const int hold = bend > 0;
+        if (held && !hold) continue;
+        if (far_ >= best && hold == held) continue;
+        best = far_;
+        held = hold;
+        got = hold ? i : -i;
+        const V at = add(b->x, mv(&b->rot, edge)), m = mv(&b->rot, up);
+        const R tell[8] = { far_, at.x, at.y, at.z, m.x, m.y, m.z, bend };
+        memcpy(out, tell, sizeof tell);
+    }
+    free(face);
+    return got;
+}
+
 /* What's nearest to a place, no farther than r: up to `most_` of them, the nearest first. out: for each how far (below
    0: inside it), and its nearest place. */
 AP_API int ap_near(World* w, const double* p, double r, unsigned layers, int* who, double* out, int most_) {
@@ -2046,17 +2189,13 @@ AP_API int ap_near(World* w, const double* p, double r, unsigned layers, int* wh
             } else if (s->kind == SOLID) {
                 if (line_solid(s->solid, q, q, 0, r, &m) && m.count) d = m.d[0], at = mad(q, m.n, -d);
             } else if (s->kind == MESH) {
-                Solid tri;
-                for (int t = 0; t < s->tris->n; t++) {
-                    const int* c = &s->tris->tri[3 * t];
-                    V x = s->tris->corner[c[0]], y = s->tris->corner[c[1]], z = s->tris->corner[c[2]];
-                    V lo = least(x, least(y, z)), hi = most(x, most(y, z));
-                    if (lo.x > q.x + r || hi.x < q.x - r || lo.y > q.y + r || hi.y < q.y - r || lo.z > q.z + r ||
-                        hi.z < q.z - r || len(cross(sub(y, x), sub(z, x))) < 1e-9) continue;
-                    triangle(&tri, x, y, z);
-                    m.count = 0;
-                    if (line_solid(&tri, q, q, 0, r, &m) && m.count && fabs(m.d[0]) < d)
-                        d = fabs(m.d[0]), at = mad(q, m.n, -m.d[0]);
+                int near_[NEAR];
+                const int many = tris_by(s->tris, q, r, near_);
+                for (int t = 0; t < many; t++) {
+                    const int* c = &s->tris->tri[3 * near_[t]];
+                    V x = nearest_on(q, s->tris->corner[c[0]], s->tris->corner[c[1]], s->tris->corner[c[2]]);
+                    R far_ = len(sub(q, x));
+                    if (far_ < d) d = far_, at = x;
                 }
             } else {
                 V x, y;

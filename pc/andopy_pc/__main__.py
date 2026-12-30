@@ -13,8 +13,13 @@
                                      thistledown, lanternhook, stonewake, tamarisk,
                                      kettleford, lowlight, rookery, cuttlewick,
                                      pennywort, marlwick, lostproperty, wintergate,
-                                     tallow)
+                                     tallow, thrumble, underhum)
     andopy play FOLDER               play a game made with the game maker
+    andopy hub [FOLDER] [--vr]       a house with a portal for every program in a folder (default ~/vrworlds), a
+                                     computer to write more on, a mirror and an armoury
+    andopy import MODEL.glb [-o OUT.py] [--height METRES] [--show]
+                                     another program's model (.glb, .gltf or .obj) made into Python that builds it,
+                                     to change and to use in a game (andopy import --help for the rest)
     andopy relay [--port N] [--password WORD] [--cert PEM --key PEM]
                                      a relay, for playing together over the internet (andopy_gui.relay)
 """
@@ -40,6 +45,10 @@ def cmd_run(args):
     script = os.path.abspath(args.script)
     if not os.path.exists(script):
         sys.exit(f"andopy: no such program: {args.script}")
+    if args.vr:
+        from andopy_gui.hub import alone
+        if not alone.immersive(script):                  # (a console's or tkinter's: it has a page that floats)
+            sys.exit(alone.show(script, args.args))
     folder = os.path.dirname(script)
     os.chdir(folder)
     sys.path.insert(0, folder)
@@ -137,6 +146,20 @@ def cmd_play(args):
     maker.play(folder)
 
 
+def cmd_hub(args):
+    _setup()
+    from andopy_gui import hub
+    hub.play(args.folder)
+
+
+def cmd_import(args):
+    from procibattle import convert
+    written = convert.run(args)
+    if args.show:
+        from andopy_gui import bringin
+        bringin.show(bringin.load(written[0]))
+
+
 def cmd_relay(args):
     _setup()
     from andopy_gui import relay
@@ -174,6 +197,19 @@ def main(argv=None):
     pl.add_argument("--vr", action="store_true", help=VR)
     pl.add_argument("folder")
     pl.set_defaults(fn=cmd_play)
+    h = sub.add_parser("hub", help="a house with a portal for every program in a folder")
+    h.add_argument("folder", nargs="?", help="where the programs are (default: vrworlds, in your home)")
+    h.add_argument("--vr", action="store_true", help=VR)
+    h.set_defaults(fn=cmd_hub)
+    if (argv or sys.argv[1:])[:1] == ["import"]:         # (its options are procibattle's)
+        _setup()
+        from procibattle import convert
+        i = sub.add_parser("import", help="make code of another program's model (.glb, .gltf, .obj)")
+        convert.arguments(i)
+        i.add_argument("--show", action="store_true", help="and look at it")
+        i.set_defaults(fn=cmd_import)
+    else:
+        sub.add_parser("import", help="make code of another program's model (.glb, .gltf, .obj)")
     args = p.parse_args(argv)
     if getattr(args, "vr", False):
         os.environ.setdefault("ANDOPY_VR", "1")

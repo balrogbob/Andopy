@@ -76,6 +76,12 @@ jobs:
       - name: GUI toolkit tests (Python, headless)
         run: python tests/gui/test_tk.py
 
+      - name: What a program lacks is offered by the names pip knows (Python)
+        run: python tests/gui/test_missing.py
+
+      - name: Menus on the wrist, as text (Python)
+        run: python tests/gui/test_wristmenu.py
+
       - name: Native library loader test (Python, needs gcc)
         run: python tests/native/test_native.py
 
@@ -105,6 +111,9 @@ jobs:
       - name: Native noise test (Python, builds andopy_noise with gcc)
         run: python tests/noise/test_noise.py
 
+      - name: Pictures and sound for friends test (Python, builds andopy_film with gcc)
+        run: python tests/film/test_film.py
+
       - name: OpenGL ES library test (Python, builds it with gcc, draws offscreen on Mesa)
         run: |
           sudo apt-get update -qq
@@ -120,8 +129,11 @@ jobs:
       - name: Virtual reality test (Python, builds andopy_xr and a stand-in for a headset's program with gcc)
         run: python tests/xr/test_xr.py
 
+      - name: Friends' heads and hands (Python)
+        run: python tests/xr/test_presence.py
+
       - name: Physics test (Python, builds andopy_phys with gcc)
-        run: python tests/physics/test_physics.py
+        run: python tests/physics/test_physics.py && python tests/physics/test_afoot.py
 
       - name: AndoC pip build test (Python, builds andoc with cc)
         run: python tests/andoc/test_andoc_pip.py

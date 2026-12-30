@@ -15,8 +15,9 @@ breaks on it instead of taking an ember, until the ward itself gives way. Six be
 three wisp touches put out your embers.
 
 Left thumb: move. Right thumb: look. FLARE and WARD are on the right. Keys: WASD or arrows, Q/E to turn, space
-to flare, R for the ward. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, a click
-flares and the middle button raises the ward; Esc frees it.
+to flare, R for the ward, C to jump. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, a click
+flares, space jumps and the middle button raises the ward; Esc frees it. In a headset, squeeze a grip on anything
+that juts out to hold on to it, and climb.
 The II button (P or Esc; Start on a gamepad) pauses.
 The menu sets how fierce the wisps are, the pixel size (probe texels), outlines, the eye probe and blocky wisps.
 """
@@ -26,7 +27,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, prizes, procgen, rumble, scene, touch
 from procibattle import shields
 from andopy_gui import hud as hudkit
 
@@ -60,18 +61,22 @@ ui = imgui.Renderer(view)
 pad = touch.layer(view)
 flare_btn = pad.button((0.8, 0.55, 1, 1), name="flare")
 ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
+jump_btn = pad.button((0.8, 0.32, 1, 0.53), name="jump")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
+hums = ears.Hums(cam, reach=22.0, most=5)       # the wisps, and the beacons that burn
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
-ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("@flare", ""), "b": ("@ward", "Ward"),
+ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("c", "Jump"), "b": ("@ward", "Ward"),
                "start": ("@pause", "Pause")})     # a gamepad's buttons
+feet = afoot.Feet(view, lambda: solid())  # jumping; and climbing by hand in a headset
 keys, tapped = ctl.held, ctl.tapped
 
 
 def how_to_play():
-    return ("WASD moves, the mouse looks. A click flares, the middle button (or R) raises the ward. P or Esc pauses."
-            if ctl.mouse else "Left thumb moves, right thumb looks. FLARE and WARD are on the right, II pauses.")
+    return ("WASD moves, the mouse looks. A click flares, Space (or C) jumps, the middle button (or R) raises "
+            "the ward. P or Esc pauses." if ctl.mouse else
+            "Left thumb moves, right thumb looks. FLARE, WARD and JUMP are on the right, II pauses.")
 
 
 pause = pausing.Pause(ctl, how=how_to_play, leave="Leave the hill", awards=CUPS, lost="This vigil will be over.")
@@ -157,11 +162,13 @@ def build(seed):
     start = np.array([0.0, 0.0, 8.5], np.float32)
     start[1] = ground.ground(start[0], start[2]) or 0.0
     game.clear()
+    feet.reset()
     game.update(state="play", scene=s, beacons=beacons, wisps=[], pos=start, yaw=0.0, pitch=-4.0, bob=0.0,
                 embers=HARD[settings["hard"]][0],
                 flare=0.0, flash=0.0, hurt=0.0, time=0.0, spawn=4.0, dawn=0.0, msg="", msg_t=0.0,
                 seed=seed, splatter=new_splatter(s), fx=procgen.Effects(),
                 ward=shields.Shield.spell(WARD, duration=8.0, cooldown=14.0, radii=(0.9, 1.2, 0.9), centre=(0, 1, 0)))
+    feet.way.at(start, (0.0, 0.0, -1.0), open_ground)         # (back to the hub, if this was opened from there)
     say("Kindle the six beacons before the gloom comes up the hill")
     yield 1.0, "Ready"
 
@@ -241,6 +248,29 @@ def spawn_wisp(pos=None):
     return w
 
 
+def solid():
+    """The hill and all that's on it, for hands to climb: (corners, triangles)."""
+    points = game["scene"].bvh().tris.reshape(-1, 3)
+    return points, np.arange(len(points)).reshape(-1, 3)
+
+
+def under(p):
+    """How high the ground is there, or what's on it."""
+    return game["scene"].bvh().ground(p[0], p[2], top=p[1] + 0.45, depth=6.0)
+
+
+def open_ground(p):
+    """How high the ground is there, or None if there's stone or a tree within reach."""
+    bvh, p = game["scene"].bvh(), np.array(p, np.float32)
+    for k in range(8):
+        d = np.array([math.cos(k * math.pi / 4), 0.0, math.sin(k * math.pi / 4)], np.float32)
+        for h in (0.7, 1.3):
+            t, n = bvh.ray(p + (0, h, 0), d, 0.45)
+            if t is not None and abs(n[1]) < 0.7:
+                return None
+    return bvh.ground(p[0], p[2], top=p[1] + 2.4, depth=8.0)
+
+
 def move_player(step_vec):
     """Walks by step_vec, sliding along whatever the rays hit, and stands on the ground."""
     s, bvh = game, game["scene"].bvh()
@@ -286,10 +316,16 @@ def step(dt):
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     speed = SPEED * min(1.0, math.hypot(mx, my))
-    if speed > 0:
-        move_player((scene.normalize(fwd * -my + right * mx) * speed * dt).astype(np.float32))
+    want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
+    at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), under)      # (and up what a hand has hold of, in VR)
+    if feet.jumped or feet.landed:
+        procgen.play("footstep_grass", 0.25 if feet.jumped else 0.5, 1.3 if feet.jumped else 0.8)
+    if at is not None:
+        s["pos"] = at.astype(np.float32)
+    elif speed > 0:
+        move_player((want * dt).astype(np.float32))
         s["bob"] += dt * speed * 2.2
-    if flare_btn.pressed or ctl.tap(1, "space"):
+    if flare_btn.pressed or ctl.tap(1) or not ctl.mouse and ctl.tap("space"):
         flare()
     ward = s["ward"]
     if ward_btn.pressed or ctl.tap(2, "r"):
@@ -298,6 +334,8 @@ def step(dt):
     bubbles.step(dt)
     bubbles.react(ward, scene.translate(*s["pos"]), s["fx"])
     s["fx"].step(dt)
+    hums.update([(id(w), "amb_wind", w, 0.7, 1.9) for w in s["wisps"]] +
+                [(id(b), "amb_fire", b["pos"] + (0, 1.6, 0), 0.9, 1.0) for b in s["beacons"] if b["lit"]], dt)
     # kindling: stand by a cold beacon
     for b in s["beacons"]:
         if b["lit"]:
@@ -349,9 +387,18 @@ def step(dt):
             rumble.play("hurt")
             say("A wisp's touch: an ember goes out" if s["embers"] > 0 else "Your last ember goes out")
     if s["embers"] <= 0:
-        s["state"] = "lost"
-        procgen.play("death_cry", 0.8, 0.7)
-        rumble.play("fail")
+        prizes.death(gone_out, relit)
+
+
+def gone_out():
+    game["state"] = "lost"
+    procgen.play("death_cry", 0.8, 0.7)
+    rumble.play("fail")
+
+
+def relit():
+    # bought back with a nickel (andopy_gui.prizes): the last embers, and nobody near them
+    game["embers"], game["wisps"] = 3, []
 
 
 def step_dawn(dt):
@@ -379,7 +426,7 @@ def step_dawn(dt):
 
 def draw_world(f):
     s = game
-    eye = s["pos"] + (0, EYE + math.sin(s["bob"]) * 0.04, 0)
+    eye = s["pos"] + (0, EYE + feet.lift + math.sin(s["bob"]) * 0.04, 0)
     yaw, pitch = math.radians(s["yaw"]), math.radians(s["pitch"])
     cam.position = eye.astype(np.float32)
     cam.target = eye + np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch),
@@ -404,6 +451,7 @@ def draw_world(f):
             r.begin(cam, f)
             draw_wisps(r)
             r.end()
+    feet.way.draw(cam, f, 0.5)                             # (back to the hub, if this was opened from there)
     # the ward round you (you stand inside it), and the flares where wisps break on it
     r.begin(cam, f)
     bubbles.draw(r, s["ward"], scene.translate(*s["pos"]), visible=0.14)
@@ -434,7 +482,8 @@ def hud(f):
     if ctl.touch:
         ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
         for btn, label, on, col in ((flare_btn, "FLARE", ready, (1, 0.7, 0.3)),
-                                    (ward_btn, ward_label, ward.ready, (0.45, 0.7, 1.0))):
+                                    (ward_btn, ward_label, ward.ready, (0.45, 0.7, 1.0)),
+                                    (jump_btn, "JUMP", True, (1.0, 1.0, 1.0))):
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,
                                  imgui.color_u32(*col, (0.3 if btn.held else 0.18) if on else 0.06))
@@ -516,6 +565,8 @@ def draw(f):
         step(dt)
     elif state == "dawn":
         step_dawn(dt)
+    else:
+        hums.stop()
     if state in ("play", "dawn", "won", "lost"):
         draw_world(f)
     else:

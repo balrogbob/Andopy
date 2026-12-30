@@ -595,22 +595,30 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         foes = [m for m in self.movers.values() if self._foe(m) and size(self.rel(m.ship.at)) < HOLD and m.quarry == 0]
         self.combat = max(0.0, self.combat - dt) if not foes else 6.0
         was = s.at
-        if self.clamped is None:
+        strolls = self.stroll is not None and self.suited
+        if self.clamped is None and not strolls:
             s.step(dt, busy=bool(foes), carry=False, **want)
             if self.space.wall:
                 self._walled()
         moved = self.space.look(was, s.at)
         self.moved = moved
-        if self.clamped is None:
+        if self.clamped is None and not strolls:
             self._bumps(dt)
         if self.docked:
             return
         self._mine_guns(dt, fire, missile, beam)
+        self._demands(dt, fire or missile)
         self._scan(dt, scan)
         self._radar_step(dt)
         self._others(dt)
         if self.clamped is not None:
             self._cling()
+        elif strolls:
+            self._strolled(dt)
+            moved = self.moved = self.space.look(was, s.at)
+            self._bumps(dt)
+            if self.docked:
+                return
         self._points(dt)
         self._flak_step(dt)
         self._tubes(dt)
@@ -651,7 +659,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             if not f.done and size(self.rel(f.at)) < f.near and size(self.ship.vel) < 400 and not self.ship.stride:
                 self._found(f)
         self.trouble -= 0.5
-        if self.trouble <= 0 and not self.suited:  # somebody's lying in wait
+        if self.trouble <= 0 and not self.suited and not self.truce:  # somebody's lying in wait
             self.trouble = self.rng.uniform(260, 700)
             if (self.u.shared is None or self.u.shared.leads()) and \
                     self.rng.random() < self.u.system.danger and not self.combat and self.ship.height > 3.0e5:
@@ -729,7 +737,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     self._knock(p.at, size(s.vel), n)
         for k in self.rocks:
             v = self.rel(k.at)
-            if size(v) < k.size * 0.42 + r:
+            if size(v) < k.size * 0.42 + r and k is not self.hugs:
                 self._knock(k.at, max(0.0, dot(s.vel, unit(v))), unit(v))
         for m in self.movers.values():
             v = self.rel(m.ship.at)
@@ -859,8 +867,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
     # ------------------------------------------------------------------ who's whose foe
     def _foe(self, m):
         """Whether somebody would shoot at you."""
-        return m.side != "you" and not m.empty and (m.angry or m.quarry == 0 or self.u.hostile("you", m.side)
-                                                     or m.law and self.u.wanted(m.side))
+        if m.side == "you" or m.empty or m.side in self.truce:
+            return False
+        return m.angry or m.quarry == 0 or self.u.hostile("you", m.side) or m.law and self.u.wanted(m.side)
 
     def _foes(self, a, b):
         if a.side == b.side or a.empty or b.empty:
@@ -934,7 +943,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             return
         if beam and not s.stride:
             self._dig(dt)
-        if c.guns[1]:
+        if c.guns[1] and self.demand is None:
             self.turrets -= dt
             if self.turrets <= 0:
                 foes = [
@@ -991,6 +1000,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     # ------------------------------------------------------------------ the others
     def _others(self, dt):
+        waits = self.u.you.more.get("walk") if self.suited else None
         for m in list(self.movers.values()):
             if m.id not in self.movers:
                 continue
@@ -1023,7 +1033,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             want = self._drone_fly(m, d) if m.host >= 0 and m.mode != "fight" else self._fly(m, d, p, far)
             if m.id not in self.movers:
                 continue
-            if m.mode not in ("fight", "land", "empty") and m.host < 0 and m.long < 200 and not self.docked:
+            if m.craft and m.craft == waits:
+                want = m.pilot.hold()  # (she waits for whoever's outside, quite still)
+            elif m.mode not in ("fight", "land", "empty") and m.host < 0 and m.long < 200 and not self.docked and \
+                    not self.suited:
                 # (it keeps out of your way)
                 v = sub(m.ship.vel, self.ship.vel)
                 t = max(0.0, min(5.0, -dot(p, v) / max(1.0, dot(v, v))))
@@ -1185,6 +1198,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         """Its guns, while it fights."""
         m.wait -= dt
         m.turrets -= dt
+        if self.demand is not None and m.quarry == 0:  # (they've asked for your ship, and wait to hear)
+            return
         s, spec = m.ship, (0, 0, *m.guns)
         o = self if m.quarry == 0 else self.movers.get(m.quarry)
         if o is None:
@@ -1285,6 +1300,12 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self.hurt(hit, b.hurt, b.side, b.by)
         self.shots = keep[-700:]
 
+    doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
+
+    def _reprieved(self):
+        """Not yet, after all: she holds together."""
+        self.hull, self.shield = 0.5, 1.0
+
     away = False  # (whether you've left her in orbit, and are on the ground)
 
     def hurt_you(self, n, by=0, shield=True):
@@ -1293,7 +1314,6 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             return
         s = self.ship.spec
         if shield and 0 in self.safe:
-            self.events.append(("shield", 0.0))
             return
         self.calm = 0.0 if shield else self.calm
         if shield:
@@ -1315,9 +1335,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self.hull = max(self.hull, 0.12)
         if self.hull <= 0:
             self.hull = 0.0
-            if self.bail(True, m.name if m else ""):
+            if self.doomed or self.bail(True, m.name if m else ""):
                 return
-            self._perish(m.name if m else "")
+            self.u.end(lambda: self._perish(m.name if m else ""), self._reprieved, self)
 
     def _perish(self, by):
         """Your ship's gone, and you with her, as far as anybody can tell: you wake in a harbour."""
@@ -1345,6 +1365,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         m.shield -= t
         self._leeched(by, t)
         yours = side == "you"
+        if yours and by == 0 and m.side in self.truce:  # (so much for that)
+            self.u.you.more.pop("truce")
         rest = self._engines(m, n - t) if n > t else 0.0
         floor = boarding.HELD if yours and (self._raided(m) or m.fort and self.low) or \
             self.clamped is not None and self.clamped[0] == m.id else 0.0

@@ -27,6 +27,8 @@ class Packed:
             k: (np.clip(np.round(v * 127), -127, 127) if k == "nor" else v).astype(self.KINDS.get(k, v.dtype))
             for k, v in solid.arrays().items()
         }
+        self.loose = list(getattr(solid, "loose", ()))   # (what in it can be picked up)
+        self.hung = list(getattr(solid, "hung", ()))     # (and what has hinges)
 
     def arrays(self):
         out = dict(self.a)
@@ -92,7 +94,8 @@ def build(key):
         return ball(space.planet(kind, seed=seed, radius_km=true / 1000.0), width)
     if what == "sky":
         preset, seed, width = a
-        return space.SpaceSky(preset, seed).panorama(width)
+        sky = space.SpaceSky(preset, seed)
+        return sky.panorama(width, False), sky.points(2048, 2.5)
     if what == "ship":
         return hulls.make(*a)
     if what == "aboard":

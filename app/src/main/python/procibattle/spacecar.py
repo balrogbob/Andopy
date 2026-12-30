@@ -33,9 +33,11 @@ class Hover:
         self.up = unit(self.p)
         self.ahead = self._flat(self.ahead)
         self.hips = self._flat(self.hips or self.ahead)
+        if self.by_legs is not None:                        # (a wheel says, not where you look)
+            self.ahead = ds.qturn(ds.qabout(self.up, -s.turn * 0.6 * dt * max(-1.0, min(1.0, self.by_legs))), self.hips)
         side = cross(self.hips, self.up)
         a = math.atan2(-dot(self.ahead, side), dot(self.ahead, self.hips))
-        turn = max(-s.turn * dt, min(s.turn * dt, a * min(1.0, dt * 7.0)))
+        turn = max(-s.turn * dt, min(s.turn * dt, a * (min(1.0, dt * 7.0) if self.by_legs is None else 1.0)))
         self.hips = unit(ds.qturn(ds.qabout(self.up, turn), self.hips))
         self.twist, self.tilt = a - turn, getattr(self, "tilt", 0.0) * max(0.0, 1.0 - 5.0 * dt) + turn * 0.6
         self._guard_step(q, dt)

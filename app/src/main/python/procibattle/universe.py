@@ -623,6 +623,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
     """See the module doc. size: how many systems."""
     _watched = 0.0
     heard = None  # a game's own: called with whatever's noted, (kind, key, how many)
+    ask = None  # ask(die, live): when you'd die, a game may offer a way out of it (else die() is called at once)
     shared = None  # the procibattle.convoy.Convoy, when friends are in it too
     _public = False  # whether what's said is everybody's news
 
@@ -2067,6 +2068,22 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         self.live.clear()
         self._know(to)
         return self.gate(to, came)
+
+    def end(self, die, live, where):
+        """You'd die here. die(): what happens then; live(): what does if ask() finds a way out of it. where: whoever
+        says so, whose doomed is True for as long as it's not settled."""
+        if where.doomed:
+            return
+        if self.ask is None:
+            die()
+            return
+
+        def settled(what):
+            where.doomed = False
+            what()
+
+        where.doomed = True
+        self.ask(lambda: settled(die), lambda: settled(live))
 
     def die(self):
         """Your ship is gone, and what was in her; you're picked up, with less money than you had. You wake where the

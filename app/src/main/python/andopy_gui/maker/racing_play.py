@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene, talk
+from andopy_gui import ears, imgui, procgen, scene, talk
 from andopy_gui.maker import racing, stages
 
 VIEWS = ("chase", "far", "bumper", "cockpit")
@@ -52,7 +52,8 @@ class Racing(stages.Stages):
 
     KIND = "track"
     PAD = {"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b": ("@brake", ""),
-           "y": ("@view", "View"), "x": ("@reset", "Reset"), "select": ("p", "Pause"), "start": ("@menu", "Menu")}
+           "y": ("@view", "View"), "x": ("@reset", "Reset"), "select": ("p", "Pause"), "start": ("@menu", "Menu"),
+           "ls": ("space", "Handbrake"), "rs": ("space", "")}
     BACK = (0.05, 0.06, 0.08, 1)
 
     def settings(self):
@@ -74,8 +75,9 @@ class Racing(stages.Stages):
         self.season, self.races = {}, 0                # season: {track: {driver: points}}
         self.meet, self.view_k, self.wheel = None, 0, 0.0
         self.voices, self.intro, self.sky, self.weather = {}, None, None, None
+        self.others = None                               # (their engines: an ears.Hums)
         self.radio, self.engineer = talk.Radio(gap=5.0, priority=PIT_PRIORITY), None
-        self.pedals = (0.0, 0.0, 0.0)
+        self.pedals, self.hand = (0.0, 0.0, 0.0), 0.0
 
     def _touch(self, finger):
         self.touched = True
@@ -161,8 +163,8 @@ class Racing(stages.Stages):
         self.sent = -1.0
         if not self.editor and not self.together:               # the flyover first, then the lights
             self.intro = procgen.Cutscene(cutscene.track_intro(t, int(spec["seed"]), self.about), sounds=False)
-        self.voices = {"engine": self._loop("engine_race", 0.6), "squeal": self._loop("tyre_squeal", 1.0),
-                       "rival": self._loop("engine_race", 0.7, seed=1)}
+        self.voices = {"engine": self._loop("engine_race", 0.6), "squeal": self._loop("tyre_squeal", 1.0)}
+        self.others = ears.Hums(self.cam, reach=80.0, most=3)
         if spec["style"] in ("circuit", "street", "oval"):
             self.voices["crowd"] = self._loop("amb_crowd", 1.0, 0.25)
         self.radio.mode = "speak" if self.st.get("engineer", True) else "off"
@@ -187,6 +189,8 @@ class Racing(stages.Stages):
             if v is not None:
                 v.stop()
         self.voices = {}
+        if self.others is not None:
+            self.others.stop()
         self.radio.stop()
 
     @property
@@ -223,7 +227,7 @@ class Racing(stages.Stages):
             m.race.time += (behind - 1.0) if m.started else 0.0
             behind = 1.0
         while behind > 0.0 and not m.over:
-            m.step(min(behind, 1 / 30), *pedals)
+            m.step(min(behind, 1 / 30), *pedals, 0.0 if self.menu_open else self.hand)
             behind -= 1 / 30
         if m.started and m.race.time - self.sent > 1 / 15:
             self.sent = m.race.time
@@ -273,20 +277,24 @@ class Racing(stages.Stages):
         want = max(-1.0, min(1.0, want))
         rate = (5.0 if want else 7.0) * dt
         self.wheel += max(-rate, min(rate, want - self.wheel))
+        if VIEWS[self.view_k] == "cockpit":                     # (a headset's player has it in their hands)
+            self.wheel = self.cab.by_hand(self.view).get("steer", self.wheel)
         self.pedals = (1.0 if k.down("w", "up") else self.gas.amount,
                        1.0 if k.down("s", "down") else self.stop_btn.amount, self.wheel)
+        self.hand = float(k.down("space"))
 
     def step(self, dt):
         if self.intro is not None and self.intro.done:
             self.intro, self.cam.fov = None, 68
             self.cam.up = np.array((0.0, 1.0, 0.0), np.float32)      # (it may have been leaning)
+            self.cam.rides = False
             self.touched = False
         m = self.meet
         if not self.held:
             if self.together:
                 self._drive(dt)
             else:
-                m.step(dt, *self.pedals)
+                m.step(dt, *self.pedals, self.hand)
             for r, rig in zip(m.racers, self.rigs):
                 r.spin = (r.spin + float(r.forward @ r.vel) / max(0.25, rig.model.meta["wheel_radius"]) * dt) % math.tau
                 self._tyres(r, dt)
@@ -301,7 +309,7 @@ class Racing(stages.Stages):
                 self._ended()
         if self.weather is not None:
             self.weather.step(dt, np.asarray(self.cam.position, dtype=np.float32))
-        self._engines()
+        self._engines(dt)
 
     def _tyres(self, r, dt):
         """Smoke, dust and skid marks from sliding tyres."""
@@ -320,7 +328,7 @@ class Racing(stages.Stages):
             self.fx.spawn("smoke", back + (0, 0.3, 0), 1.2, color=(0.85, 0.85, 0.88, 0.55))
             self.marks.add("tyre_tracks", back[0], back[2], back[1] + 0.03, size=1.4, yaw=-math.degrees(r.yaw))
 
-    def _engines(self):
+    def _engines(self, dt):
         """The loops' volume and pitch, by speed, gear and slide."""
         me, v = self.meet.me, self.voices
         quiet = self.held or self.over
@@ -336,12 +344,9 @@ class Racing(stages.Stages):
         if v.get("squeal") is not None:
             on = not quiet and me.on not in SOFT
             v["squeal"].volume = min(0.6, max(0.0, (me.slip - 3.0) / 8.0)) if on else 0.0
-        near = min((r for r in self.meet.racers if r is not me),
-                   key=lambda r: float(np.linalg.norm(r.pos - me.pos)), default=None)
-        if v.get("rival") is not None and near is not None:
-            d = float(np.linalg.norm(near.pos - me.pos))
-            v["rival"].volume = 0.0 if quiet else 0.3 * max(0.0, 1.0 - d / 60.0) ** 1.5
-            v["rival"].pitch = 0.6 + 0.9 * min(1.0, near.speed / near.spec["vmax"])
+        self.others.update(() if quiet else [
+            (id(r), "engine_race", r, 0.4, 0.6 + 0.9 * min(1.0, r.speed / r.spec["vmax"]))
+            for r in self.meet.racers if r is not me], dt)
 
     # ---- what happened
     def _on_lamp(self, d):

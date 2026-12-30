@@ -125,17 +125,17 @@ class Toil:
             mine = any(c.name == e[1] and c.dock for c in self.u.you.ships)
             if mine:
                 self.note(f"The wreck of the {ds.called(e[2])} is in the {e[1]}'s dock: the Dock page has what's next")
-            self.sound("lever", 0.45 if mine else 0.2, 0.6, self._pan(e[3]))
+            self.sound("lever", 0.45 if mine else 0.2, 0.6, at=self.afar(e[3]))
         elif k == "raised":
             self.note(f"The {e[1]}, {ds.called(e[2])}, is out of the dock")
             self.sound("build_complete", 0.5)
             self.did("rebuilt")
             self.save()
         elif k == "unclamped":
-            self.sound("lever", max(0.08, 0.3 - size(e[1]) / 20000), 1.3, self._pan(e[1]))
+            self.sound("lever", max(0.08, 0.3 - size(e[1]) / 20000), 1.3, at=self.afar(e[1]))
         elif k == "caught":
             self.note(f"The {e[2]} has a pirate's {ds.called(e[3])} in her clamps")
-            self.sound("lever", 0.3, 0.8, self._pan(e[1]))
+            self.sound("lever", 0.3, 0.8, at=self.afar(e[1]))
         elif k == "bribed":
             self.note(f"The {e[1]}, {ds.called(e[2])}, is yours. She needs a yard")
             self.sound("coin", 0.5)

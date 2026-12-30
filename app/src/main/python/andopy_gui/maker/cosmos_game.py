@@ -23,16 +23,18 @@ import time
 
 import numpy as np
 
-from andopy_gui import awards, controls, hud, imgui, procgen, rumble, scene, talk, touch
+from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, rumble, scene, talk, touch
+from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import cosmos_helm, cosmos_race, cosmos_radar
-from andopy_gui.maker import cosmos_work, texel_screen
+from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
+                              cosmos_stuff, cosmos_touch, cosmos_walk)
+from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
-from procibattle import citycars, citylife, colossus, cybercity, genomeships, mechs, prototypes, skirmish, strongholds
-from procibattle import prometheus, voices
+from procibattle import citycars, citylife, colossus, cybercity, cybernetics, genomeships, mechs, prototypes
+from procibattle import prometheus, skirmish, strongholds, voices
 from procibattle.convoy import Told
 from procibattle.hifi.geo import place
 from procibattle.universe import GOODS
@@ -47,6 +49,10 @@ BUTTONS = {
     "i": (0.42, 0.62, 0.58, 0.80), "j": (0.90, 0.31, 1.0, 0.47), "k": (0.60, 0.65, 0.73, 0.81),
     "l": (0.74, 0.38, 0.87, 0.56), "m": (0.55, 0.0, 0.68, 0.23)
 }
+LOW, TOP = 0.09, (0.12, 0.10)                            # and how far in from the sides what's in corners is, of 1
+                                                         # (a lens blurs what's far out): the low one; the top one, and
+                                                         # how far down that is
+LINE = 0.68                                              # in a headset: how far down what a key would do is, of 1
 NAMES = {
     "fly": {
         "a": "FIRE", "b": "BEAM", "c": "UP", "d": "DOWN", "e": "DRIVE", "f": "TARGET", "g": "AUTO", "h": "VIEW",
@@ -58,8 +64,8 @@ NAMES = {
         "a": "FIRE", "b": "SECOND", "c": "JETS", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "BLOW", "h": "VIEW",
         "i": "USE", "k": "SHIP", "menu": "MENU"
     }, "race": {"a": "GO", "b": "BRAKE", "c": "HOP", "d": "BOOST", "h": "VIEW", "menu": "MENU"},
-    "deck": {"a": "HUNT", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
-        "a": "FIRE", "b": "HEAL", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
+    "deck": {"a": "HUNT", "c": "JUMP", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
+        "a": "FIRE", "b": "HEAL", "c": "JUMP", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
     }
 }
 PADS = {
@@ -72,7 +78,7 @@ PADS = {
         "rt": ("@a", "Fire"), "lt": ("@b", "Cut and dig"), "a": ("space", "Jump, jets"), "x": ("e", "Use"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
         "lb": ("r", "Turn a piece"), "up": ("v", "View"), "down": ("l", "Torch"), "select": ("tab", "Pack"),
-        "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
+        "left": ("t", "Your ship fires there"), "right": ("g", "Grenade"), "start": ("Escape", "Menu")
     }, "mech": {
         "rt": ("@a", "Fire"), "lt": ("@b", "Shoulders"), "a": ("space", "Jets"), "x": ("e", "Climb out"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "What to build"), "rb": ("r", "Strike"),
@@ -80,12 +86,18 @@ PADS = {
         "left": ("t", "Your ship fires there"), "start": ("Escape", "Menu")
     }, "race": {
         "rt": ("@a", "Go"), "lt": ("@b", "Brake"), "a": ("space", "Hop"), "x": ("@d", "Boost"), "rb": ("@d", "Boost"),
-        "up": ("v", "View"), "start": ("Escape", "Menu")
+        "ls": ("@d", ""), "rs": ("@d", ""), "up": ("v", "View"), "start": ("Escape", "Menu")
     }, "raid": {
-        "rt": ("@a", "Fire"), "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "rb": ("x", "Next gun"),
+        "rt": ("@a", "Fire"), "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"),
+        "rb": ("x", "Next gun"), "right": ("g", "Grenade"),
         "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
     }, "deck": {
-        "a": ("e", "Use"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"), "select": ("tab", "Pages"),
+        "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"),
+        "select": ("tab", "Pages"), "start": ("Escape", "Menu")
+    }, "suit": {
+        "rt": ("@c", "Up"), "lt": ("@d", "Down"), "a": ("space", "Kick off a hull"), "x": ("f", "Go aboard, or call"),
+        "ls": ("shift_l", "Faster"), "y": ("x", "Jets hold you"), "left": ("q", "Roll left"),
+        "right": ("e", "Roll right"), "down": ("t", "Target"), "up": ("v", "View"), "select": ("tab", "Pages"),
         "start": ("Escape", "Menu")
     }
 }
@@ -93,11 +105,12 @@ HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
             ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("H", "scan"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
-    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Left button", "fire"), ("X", "next gun"), ("H", "medkit"),
-             ("E", "use")),
+    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Space", "jump"), ("Left button", "fire"),
+             ("X", "next gun"), ("G", "grenade"), ("H", "medkit"), ("E", "use")),
     "pod": (("W A S D R C", "thrust"), ("Mouse", "steer"), ("N", "let it find the way"), ("F", "back aboard")),
-    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("Q", "scan"), ("E", "use"),
-             ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
+    "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("G", "grenade"),
+             ("Q", "scan"),
+             ("E", "use"), ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
     "mech": (("W A S D", "walk"), ("Space", "jets"), ("Left button", "arms"), ("Right button", "shoulders"),
              ("Right button", "great beam"), ("Right button", "arm cannon"), ("R", "strike"), ("B", "build"),
              ("T", "your ship fires"), ("E", "climb out"), ("Tab", "pages")),
@@ -107,11 +120,12 @@ HELP = {
                ("Tab", "map")),
     "hover": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "climb"), ("E", "get out"), ("V", "view"),
               ("Tab", "map")),
-    "deck": (("W A S D", "walk"), ("E", "use"), ("Tab", "pages")),
+    "deck": (("W A S D", "walk"), ("Space", "jump"), ("E", "use"), ("Tab", "pages")),
     "race": (("W S", "go, brake"), ("Mouse or A D", "steer"), ("R C", "up, down"), ("Shift", "boost"),
-             ("Space", "hop"), ("V", "view")),
+             ("Space", "hop"), ("Space", "handbrake"), ("V", "view")),
     "gun": (("Mouse", "aim"), ("Left button", "fire"), ("Y", "get up")),
-    "suit": (("W A S D R C", "jets"), ("Mouse", "turn"), ("F", "go aboard, or call for help"))
+    "suit": (("W A S D R C", "jets"), ("Shift", "faster"), ("Mouse", "look"), ("Q E", "roll"),
+             ("Space", "kick off a hull"), ("X", "jets hold you"), ("F", "go aboard, or call for help"), ("V", "view"))
 }
 WHITE, DIM, GOLD, RED, BLUE = (238, 244, 248), (160, 182, 196), (255, 214, 120), (255, 110, 84), (130, 200, 255)
 GREEN = (140, 240, 170)
@@ -133,10 +147,15 @@ def far_words(m):
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
              cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_cyber.Chrome,
              cosmos_hollow.Worldly, cosmos_prometheus.Captain,
-             cosmos_race.Starter, cosmos_menu.Pages):
+             cosmos_race.Starter, cosmos_menu.Pages, cosmos_ears.Ears):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
+    facing = 0  # who you talk to on foot (an outland.Mob's id)
+    takes_afar = 4.0  # metres: how far off a player in a headset may choose to take loose things (andopy_gui.afar)
+    takes_hold = True  # and whether they may choose to touch people and creatures, and hold them (andopy_gui.handson)
     mates = None  # a maker/cosmos_company.Company, while friends are in it too
+    wrist_menu = ""  # a menu on the player's arm in a headset, and on Backspace (andopy_gui.wristmenu has how it's written)
+    wrist_does, wrist_fills = {}, {}  # (what its buttons do and what fills it, besides maker/onarm.py's own)
 
     def __init__(self, view, ctl, tale=None, detail=1.0, own=None, picture=None):
         self.gl, self.ctl, own = view, ctl, own or (lambda region: region)
@@ -152,6 +171,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.u = self.sc = self.land = self.deck = self.house = None
         self.state = "title"
         self.helm = cosmos_helm.Helm(self)  # (what hands take hold of, in a headset)
+        self.reins = cosmos_reins.Reins(self)  # (what drives on the ground, or races)
+        self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
+        self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
+        self.walk = cosmos_walk.Walk(self)  # (and, outside in a suit, what they pull you along)
+        self.kit = cosmos_belt.Kit(self)  # (and what you wear)
+        self.reach = cosmos_touch.Reach(self)  # (and whom they touch)
+        self.arm = onarm.SpaceArm(self)  # (and what's on your arm)
         self.tune, self.loops, self.barks = None, {}, {}
         self.clear()
 
@@ -167,6 +193,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.asset, self.seat, self.trip = None, None, None
         self._calm()
         self.slow, self.saved, self.steps, self.acts, self.shake = 0.0, 0.0, 0.0, {}, 0.0
+        self.way, self.way_deck = wayback.Way(self.gl), None  # the portal to the hub, and the hangar it stands in
         self.eye_at, self.lag, self.wait, self.reading, self.then = ZERO, None, "", None, None
         self.grounds, self.lines, self.heard, self.bound = {}, [], 0, ""
 
@@ -193,6 +220,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if start == "settler":
             self._settle()
         self.sc = skirmish.Scene(u)
+        u.ask = lambda die, live: prizes.death(die, live, u.shared is not None)
         self.sc.ground, self.sc.solid = self._ground, self._solid
         self.pic.arrive(self.sc)
         if u.you.place or kept.get("landed"):
@@ -269,6 +297,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def stop_sounds(self):
         self.radio.stop()
+        self.hush()
         rumble.stop()
         for s in (self.tune, *self.loops.values()):
             if s is not None:
@@ -282,9 +311,6 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def note(self, text, good=True):
         self.news = [q for q in self.news if q[0] != text][-5:] + [[text, 6.0, good]]
 
-    def sound(self, name, volume=0.5, pitch=1.0, pan=0.0):
-        procgen.play(name, volume, pitch, pan)
-
     def said(self, who, text, seconds=None):
         """Somebody says something: it's written, and spoken in a voice of theirs."""
         if not text:
@@ -295,13 +321,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.speak and who:
             v = self.tale.data.get("voices", {}).get(who)
             kind, seed = v or (("man", "woman", "elder")[sum(map(ord, who)) % 3], sum(map(ord, who)) % 40)
-            b = self.barks.get(who)
+            at = self.mouth(who) if self.ear() is not None else None
+            b = self.barks.get((who, at is None))
             if b is None:
-                b = self.barks[who] = voices.Barks(voices.voice(kind, seed), voices.Language(seed % 7), {}, True)
+                b = self.barks[who, at is None] = voices.Barks(voices.voice(kind, seed), voices.Language(seed % 7), {},
+                                                               at is None)
             b.lines["now"] = [text]
             b._last.pop("now", None)
             self.radio.mode = "speak"
-            self.radio.say(b, "now", who, answer=True)
+            self.radio.say(b, "now", who, answer=True,
+                           spot={"at": at, "camera": self.ear(), "reach": 40.0} if at is not None else None)
 
     def tale_said(self, who, text, stage):
         """A stage of the story begins."""
@@ -423,7 +452,23 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             s.tall = s.spec["long"] * 0.5
         elif made is not None and made.foot:
             s.tall = -float(made.foot) + 0.02
-        return getattr(s, "tall", s.spec["long"] * 0.13 + 0.8)
+        if hasattr(s, "tall"):
+            return s.tall
+        s.guess = s.spec["long"] * 0.13 + 0.8  # (till her hull's been made: see _settles)
+        return s.guess
+
+    def _settles(self):
+        """She was stood where she is before anybody knew how long her legs are: now they do."""
+        s = self.sc.ship
+        was = getattr(s, "guess", None)
+        if was is None or not getattr(self.hull_of(), "foot", None):
+            return
+        s.guess, p = None, self.u.places.get(self.u.you.place)
+        if self.parked and p is not None and p.dock and s.spec["size"] in "SM" or s.landed:
+            s.at = self.sc.space.move(s.at, mul(s.top, self._tall() - was))
+            s.sense()
+            if s.landed:
+                self.u.you.at = s.at
 
     # ------------------------------------------------------------------ parked, and getting about
     def _pad(self, land, p):
@@ -567,6 +612,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                         break
             self.deck = O.Deck(m.interior, p.owner, p.seed + int(u.time // 900), at=at, yaw=math.pi)
             self.mode, self.house = "deck", None
+            if not self.arc_level:
+                self._way_back()
         else:
             kept = u.you.more.get("ship_way")
             way = tuple(kept[2:])
@@ -585,6 +632,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._pin()
         self.near = None
         return True
+
+    def _way_back(self):
+        """The portal to the hub, if this was opened from there: by where you step out into a station's hangar."""
+        d = self.way_deck = self.deck
+
+        def floor(p):
+            at = float(p[0]), float(p[2])
+            return None if self._in_ship(at) else d.inn.floor(*at, 0.3)
+
+        self.way.at((d.at[0], d.y, d.at[1]), (math.sin(d.yaw), 0.0, math.cos(d.yaw)), floor)
 
     def _hull_wall(self, p, r):
         """Whether your own parked ship is in the way, on foot."""
@@ -663,13 +720,25 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.view = "eyes"  # (there's no room behind you in most)
         self.mode, self.near = "aboard", None
 
+    weightless = False                                   # whether your ship's gravity has been put off
+
+    @property
+    def adrift(self):
+        """Whether nothing weighs anything where you are: in your own ship, out in space, from your own eyes."""
+        return self.weightless and self.mode == "aboard" and self.view == "eyes" and self.seat is None and \
+            not self.parked and self.sc is not None and not self.sc.docked and not self.sc.ship.landed
+
     # ------------------------------------------------------------------ where things are, for the picture
     def looks(self):
         if self.mode == "foot" and self.land is not None and self.land.armoured:
             return self._remade(dict(self.u.you.looks, role="armour"))
+        if self.mode == "fly" and self.sc is not None and self.sc.suited:
+            return self._remade(dict(self.u.you.looks, role="suit"))
         return self._remade(self.u.you.looks)
 
     def in_hand(self):
+        if not self.kit.armed and not self.building and not self.acts.get("dig") and self.mode in ("foot", "raid"):
+            return self.kit.hand
         if self.mode == "raid":
             return "pistol" if O.foot(self.u)["gun"] == "pistol" else "rifle"
         if self.building:
@@ -851,8 +920,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return got
         x, y, z = cosmos_view.quat_axes(s.q)
         yaw, pitch = self.free
-        if sc.suited:
-            self.view = "chase"
+        if sc.suited and self.view not in ("eyes", "chase"):
+            self.view = "eyes"
+        if self.walk.climber is not None and self.walk.out:
+            E, ahead, top = self.walk.eye()
+            self.eye_at = sc.space.move(s.at, E)
+            return E, ahead, top, 70.0
         if sc.manned:  # behind the gun
             made, ahead = self.hull_of(), unit(sc.gun)
             n = list(prometheus.SEATS).index(sc.seat) if sc.seat else -1
@@ -867,8 +940,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.view == "cockpit":
             made = self.hull_of()
             e = made.eye if made is not None else (0.0, 1.0, s.spec["long"] * 0.2)
-            if s.spec["long"] > 180:  # (its bridge is deep in it)
-                c = self.u.ship
+            c = self.u.ship
+            if cosmos_view.in_a_room(c):  # (in a chair of it, not in the middle of the hull)
                 m = self.pic.store.models.get(("aboard", c.kind, c.style))
                 e = m.interior.eye if m is not None else e
             E = ds.qturn(s.q, tuple(map(float, e)))
@@ -911,6 +984,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.hits = {n for n, b in self.btn.items() if b.pressed}
         self.acts = {}
         self.helm.step(dt)
+        self.kit.step(dt)
         if self.then is not None:
             self.black = min(1.0, self.black + dt * 5)
             if self.black >= 1.0:
@@ -942,10 +1016,18 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.tune is not None:
             self.tune.update()
         self._noises()
+        self.hear(dt, self.state == "play" and self.sc is not None)
+        self.reach.step(dt)
+        self.stuff.step(dt)
+        self.climb.step(dt)
+        self.walk.after(dt)
+        self.climb.hold_yourself()
         self.pic.step(self, dt)
 
     def bind(self):
         kind = "deck" if self.mode in ("deck", "aboard") else "mech" if self.mech_on() is not None else self.mode
+        if self.walk.out:
+            kind = "suit"
         if self.bound != kind:
             self.bound = kind
             self.ctl.pads.bind(PADS[kind])
@@ -968,7 +1050,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if "v" in tap or "h" in self.hits:
             if self.sc.manned:
                 self.trick()
-            elif self.mode in ("fly", "race"):
+            elif self.mode in ("fly", "race") and not self.sc.suited:
                 self.view = "chase" if self.view == "cockpit" else "cockpit"
             else:
                 self.view = "chase" if self.view == "eyes" else "eyes"
@@ -1015,12 +1097,20 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 return
             if rise > 0 or c.tap("space"):
                 self._dim(self._leave)
-            elif c.tap("f", "u", "e") or "i" in self.hits:
+            elif c.tap("u"):
+                self._aboard()
+            elif c.tap("f", "e") or "i" in self.hits:
                 if self.sea_over() > 2.5:
                     self.say("Too deep to step out")
                     self.sound("ui_error", 0.3)
                     return
                 self._dim(self._out, "The lock")
+            return
+        if self.walk.out:
+            self.stride = False
+            self.walk.hands(dx, dy, x, rise, z, c.axis(("q", ), ("e", )) * dt * 1.6, c.down("shift_l", "shift_r"),
+                            c.tap("space"))
+            self._floating()
             return
         if sc.manned:  # (the mouse is the gun's, and her keys are hers)
             self._gunning(dx, dy)
@@ -1037,11 +1127,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         k = 0.0 if n < 0.04 else ((n - 0.04) / 0.96)**1.35 / n
         roll = c.axis(("q", ), ("e", ))
         a = self.acts
-        a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, self.aim[0] * k, roll),
+        # (a ship's own +X is to the left of whoever sits in it: what's right to them is less than nothing to her)
+        a.update(thrust=(-x, rise, z), turn=(-self.aim[1] * k, -self.aim[0] * k, -roll),
                  boost=c.down("shift_l", "shift_r"), fire=self._shoots("a", 1), beam=self._shoots("b", 3),
                  scan=self._scope_step(dt) or c.down("h"), missile=c.tap("g") or "j" in self.hits)
         self.helm.feed(a)
-        if a["missile"] and a["scan"] and c.pads.active:  # (a pad's out of buttons: the two together)
+        if a["missile"] and a["scan"] and (c.pads.active or self.helm.fly):  # (out of buttons: both)
             a["missile"] = a["scan"] = False
             self.trick()
         with_them = c.tap("p") or c.pads.active and a["scan"] and c.tap("f")
@@ -1164,11 +1255,32 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.say("Not under water: come up first")
             self.sound("ui_error", 0.3)
             return False
-        if self.sc.bail():
+        why = self.sc.may_walk()
+        if not why and self.sc.bail():
             self.shut()
             return True
-        self.say("Not while she's striding" if self.sc.ship.stride else "Not here")
+        self.say(why or "Not here")
         self.sound("ui_error", 0.3)
+        return False
+
+    def go_outside(self):
+        """A spacewalk, from a ship of any size: whether you're out."""
+        why = self.sc.may_walk()
+        if why or not self.sc.walk_out():
+            self.say(why or "Not here")
+            self.sound("ui_error", 0.3)
+            return False
+        self.shut()
+        return True
+
+    def _answer(self):
+        """Somebody wants your ship or your life. She's handed over if you ask for it twice."""
+        if self.t < self.sure:
+            self.sure = 0.0
+            return self.sc.give_up()
+        self.sure = self.t + 4.0
+        self.say("Again, to hand her over")
+        self.sound("alarm", 0.3, 0.8)
         return False
 
     def _claim(self, m):
@@ -1214,6 +1326,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _ask(self):
         """Dock at what's near, or land."""
         sc = self.sc
+        if sc.demand is not None:
+            return self._answer()
         m = sc.boards()
         if m is not None:
             self._claim(m)
@@ -1370,6 +1484,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if "d" in self.hits:
             self.running = not self.running
         run = c.down("shift_l", "shift_r") or self.running and c.touch
+        self.climb.outside(dt, (x, z), run, c.down("space") or self.btn["c"].held)
+        if self.climb.held:  # (your hands are full)
+            self.acts.update(move=(0.0, 0.0), run=False, jump=False, look=(dx, -dy), scan=False, fire=False, dig=False)
+            return
         a = self.acts
         if self.building:
             fire = c.tap(1) and c.locked or "a" in self.hits
@@ -1384,7 +1502,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self._unbuild()
             a.update(fire=False, dig=False)
         else:
-            a.update(fire=self._shoots("a", 1), dig=self._shoots("b", 3) and not L.riding)
+            if c.tap("g"):
+                self.kit.throw()
+            a.update(fire=self.kit.armed and self._shoots("a", 1), dig=self._shoots("b", 3) and not L.riding)
             if c.wheel or c.tap("x") or "g" in self.hits:
                 self._gun(1 if c.wheel <= 0 else -1)
             for i, k in enumerate("1234"):
@@ -1429,7 +1549,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return
         if t.kind == "folk":
             self._suspect(t)
-            m = L.mobs.get(t.more.get("mob"))
+            self.facing = t.more.get("mob", 0)
+            m = L.mobs.get(self.facing)
             p = u.places.get(t.more.get("town"))
             owner = p.owner if p else t.site.owner if t.site else "league"
             if m is not None:
@@ -1556,14 +1677,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         d.pitch = max(-1.3, min(1.3, d.pitch - dy))
         run = c.down("shift_l", "shift_r") or self.running and c.touch
         if self.seat is not None:
-            if x or z or c.tap("e", "f", "space") or "i" in self.hits:
+            if x or z or c.tap("e", "f", "space") or "i" in self.hits or "c" in self.hits:
                 self.stand()
             self.near = None
             return
         self._map_key()
         busy = self._arc_hands()
         was = d.at
-        d.walk((x, z), dt, run)
+        self._stride((x, z), dt, run)
+        if d is self.way_deck and self.way.step((d.at[0], d.y, d.at[1]), (math.sin(d.yaw), 0.0, math.cos(d.yaw))):
+            return
         if self.mode == "deck" and not self.house and self._in_ship(d.at) and not self._in_ship(was):
             d.at = was
         if busy:
@@ -1573,6 +1696,17 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.hunt() or self.storm_in()
         elif c.tap("e", "f") or "i" in self.hits:
             self._use_inside(self.near)
+
+    def _stride(self, move, dt, run):
+        """On your feet indoors: walking, jumping, or up something by your hands."""
+        d = self.deck
+        jump = self.ctl.tap("space") or "c" in self.hits
+        if self.climb.indoors(dt, move, run, jump):
+            return
+        was = d.lift
+        d.walk(move, dt, run, cybernetics.body(self.u)["jump"] if jump and self.trip is None else 0.0)
+        if was and not d.lift:
+            self.sound("footstep_wood", 0.4, 0.8)
 
     def _report(self, h):
         """What one of your crew has to say."""
@@ -1613,7 +1747,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return t
         if self.mode == "aboard":
             way = d.inn.way_out
-            return "out" if self.parked and math.dist(d.at, way) < 2.2 else self._flag_near() or \
+            if math.dist(d.at, way) < 2.2 and (self.parked or not self.sc.may_walk()):
+                return "out" if self.parked else "space"
+            return self._flag_near() or \
                 (self._arc_near() if self.flag_here() else None)
         if self.door is not None:
             return self._to_use_city()
@@ -1639,6 +1775,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self._dim(self._board, "Aboard")
         elif t == "out":
             self._dim(self._outdoors if self.house else self._out)
+        elif t == "space":
+            self._dim(lambda: self.go_outside() and None, "The lock")
         elif getattr(t, "what", "") == "helm":
             self.mode, self.deck, self.near = "fly", None, None
             self.view = "cockpit" if self.view == "eyes" else self.view
@@ -1679,6 +1817,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _live(self, dt):
         a, sc, u = self.acts, self.sc, self.u
         self.slow += dt
+        self._settles()
         if self.mode == "foot":
             sc.step(dt)
             L = self.land
@@ -1721,6 +1860,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     sc.auto = "land", p.id, self._pad(self.land, p)
             s = sc.ship
             self._near_ground()
+            self.walk.step(dt)
             sc.step(dt, stride=self.stride, **hands)
             if self.stride and (s.held or sc.auto):
                 if s.held and not sc.auto:
@@ -1752,7 +1892,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.steps += dt * speed / (1.5 if speed < 4 else 2.3)
         if self.steps > 1.0:
             self.steps -= 1.0
-            self.sound(name, 0.16, random.uniform(0.9, 1.1))
+            self.sound(name, 0.16 * posture.quiet(self.gl), random.uniform(0.9, 1.1))
 
     def _near_ground(self):
         """The land under you is made as you come down to it."""
@@ -1838,10 +1978,6 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return f"near {s.body.name}" if s.body is not None and not s.body.star else u.system.name
 
     # ------------------------------------------------------------------ what's happened
-    def _pan(self, p):
-        v = unit(tuple(p))
-        return max(-0.8, min(0.8, -dot(v, self.sc.ship.right)))
-
     def _space_events(self):
         sc, u, pic = self.sc, self.u, self.pic
         for e in sc.take():
@@ -1854,29 +1990,29 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 far = size(e[1])
                 if far < 3000 and self.mode != "foot":
                     self.sound("plasma_bolt" if e[2] in ("L", "XL", "XXL") else "laser", 0.22 / (1 + far / 500),
-                               random.uniform(0.9, 1.1), self._pan(e[1]))
+                               random.uniform(0.9, 1.1), at=self.afar(e[1]))
             elif k == "zap":
                 pic.zap(e[1], e[2], e[3])
                 if size(e[1]) < 1500 and random.random() < 0.5:
-                    self.sound("laser", 0.12, random.uniform(1.6, 1.9), self._pan(e[1]))
+                    self.sound("laser", 0.12, random.uniform(1.6, 1.9), at=self.afar(e[1]))
             elif k == "beams":  # (a suit of Genome Corp's)
                 pic.ray(e[1], e[2], (1.6, 0.45, 0.85), 0.16, 0.10)
                 if e[3]:
                     pic.hit(e[2], 1.0)
                 if random.random() < 0.6:
-                    self.sound("laser", 0.12, random.uniform(0.62, 0.72), self._pan(e[1]))
+                    self.sound("laser", 0.12, random.uniform(0.62, 0.72), at=self.afar(e[1]))
             elif k == "clue":
                 self.note(f"In its log: {e[1][0].lower()}{e[1][1:]}")
                 self.did("clue")
             elif k == "launch":
-                self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, self._pan(e[1]))
+                self.sound("warp_in", max(0.12, 0.3 - size(e[1]) / 3000), 1.4, at=self.afar(e[1]))
             elif self._toil_event(e):
                 pass
             elif k == "landed-on":
                 self.note(f"The {e[1]} is aboard the {e[2]}")
             elif k == "pop":
                 pic.boom(e[1], e[2])
-                self.sound("explosion", min(0.3, 300 / (300 + size(e[1]))), 1.5, self._pan(e[1]))
+                self.sound("explosion", min(0.3, 300 / (300 + size(e[1]))), 1.5, at=self.afar(e[1]))
             elif k == "drone":
                 if e[1] == "lost":
                     self.note(f"A {e[2]} is lost", False)
@@ -1890,7 +2026,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 if e[1] == "sell" and e[4]:
                     self.did("sold", e[4])
             elif k == "mine":
-                self.sound("lever", 0.3, 0.6, self._pan(e[1]))
+                self.sound("lever", 0.3, 0.6, at=self.afar(e[1]))
             elif k == "missile":
                 self.sound("missile_launch", 0.4)
             elif k == "hit":
@@ -1900,7 +2036,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     pic.quiet[sc.target] = pic.time + 0.25
             elif k == "boom":
                 pic.boom(e[1], e[2])
-                self.sound("explosion", min(0.7, 900 / (300 + size(e[1]))), 1.0 if e[2] < 60 else 0.7, self._pan(e[1]))
+                self.sound("explosion", min(0.7, 900 / (300 + size(e[1]))), 1.0 if e[2] < 60 else 0.7,
+                           at=self.afar(e[1]))
                 self.shake = max(self.shake, min(1.0, 120 / (20 + size(e[1]))))
                 if type(e) is Told or len(e) > 3:  # (a friend's doing, or something in their program)
                     continue
@@ -1930,7 +2067,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     self.note(f"The {m.name}: {t.lower()}", m.side == "you")
                 self.sound({"veil": "ward_cast", "decoy": "ward_cast", "blink": "warp_in", "lance": "ray",
                             "salvo": "missile_launch", "bubble": "shield_up", "pulse": "thunder"}.get(e[2], "lever"),
-                           0.45 if e[1] == 0 else 0.2)
+                           0.45 if e[1] == 0 else 0.2, at=None if e[1] == 0 or m is None else self.afar(m))
             elif k == "veil":
                 pic.ring(e[1], e[2] * 1.3, (0.6, 0.4, 1.2), 0.8)
             elif k == "blink":
@@ -1946,7 +2083,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "arc":
                 pic.arc(e[1], e[2])
                 if size(e[1]) < 4000:
-                    self.sound("arc_weld", 0.2, random.uniform(0.9, 1.3), self._pan(e[1]))
+                    self.sound("arc_weld", 0.2, random.uniform(0.9, 1.3), at=self.afar(e[1]))
             elif k == "held":
                 self.note("Something's holding her: the drives won't start", False)
                 self.stride = False
@@ -1958,7 +2095,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 pic.ring(e[1], e[2] * 2.0, (0.4, 0.6, 1.3), 1.4)
                 pic.flash.append([e[1], e[2] * 3.0, (0.6, 0.8, 1.3), 0.8, 0.8])
                 self.note(f"The {e[3]} has jumped away", False)
-                self.sound("warp_in", 0.4, 0.7)
+                self.sound("warp_in", 0.4, 0.7, at=self.afar(e[1]))
             elif k == "rammed":
                 pic.hit(e[1], 3.0, True)
                 self.shake = 1.0
@@ -2023,6 +2160,19 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.did("ruin")
             elif k == "bailed":
                 self._bailed(e)
+            elif k == "walk":
+                self._walks(e[1])
+            elif k == "demand":
+                self.sure = 0.0
+                self.sound("alarm", 0.45, 0.7)
+                self.note(f"{self.press('f', 'F', 'USE')} twice: hand the {u.ship.name} over, and you all go free. "
+                          "Shoot, or wait: it goes on", False)
+            elif k == "refused":
+                self.sound("alarm", 0.35)
+            elif k == "given up":
+                self.note(f"The {e[1]} is theirs. They'll leave you be till you dock, or board another "
+                          "ship" if e[3] else "They want the yacht as well. Run!", e[3])
+                self.did("give up")
             elif k == "abandoned":
                 self.note(f"They've left the {e[2]}: she's anybody's")
                 self.sound("ui_confirm", 0.35)
@@ -2140,14 +2290,31 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.shut()
         crew = f" {n} of your people make for {home}: they'll sign on again there." if n else ""
         if kind == "suit":
+            self.view = "eyes"
             self.say(f"The {name} is gone" if lost else f"Out of the {name}", 3.0)
             self.note(f"You're in your suit. {self.press('f', 'F', 'USE')}: go aboard a ship that's near, or call for "
                       f"help.{crew}")
         else:
             self.say(f"The {name} is gone. This is your yacht: run" if lost else "Away in the yacht", 4.0)
+            if not lost:
+                self.note(f"The {name} waits here, with everybody aboard")
             if crew:
                 self.note(crew.strip())
         self.did("bail")
+
+    def _walks(self, name):
+        """Out of the lock in a suit, for a look at her."""
+        self._moved()
+        self.view, m = "eyes", self.sc.walked
+        self.walk.close()
+        self.view = "eyes"
+        if m is not None:
+            self.walk.face(self.sc.rel(m.ship.at))
+        self.sound("lever", 0.4, 0.7)
+        self.say(f"Outside the {name}", 3.0)
+        self.note("Squeeze a grip by her hull to hold on, and pull yourself along" if self.helm.stage is not None else
+                  f"Your jets hold you by her. {self.press('space', 'A', 'BOOST')}: kick off from her hull")
+        self.did("walk")
 
     def _home(self, words):
         """You've lost the ship, and wake in a harbour."""
@@ -2178,8 +2345,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 pic.dirt.burst(b, 6, 3.0, (1.0, 0.8, 0.5), 0.05, 0.35)
                 far = math.dist(a, L.p)
                 self.sound({"scatter": "gunshot", "lance": "plasma_bolt", "marksman": "gunshot"}.get(what, "laser"),
-                           0.3 / (1 + far / 30),
-                           1.2 if what == "pistol" else 1.0)
+                           0.3 / (1 + far / 30), 1.2 if what == "pistol" else 1.0,
+                           at=None if mine else self.ashore(a))
                 if mine and e[4]:
                     pic.quiet["mob", e[4]] = pic.time + 0.12
             elif k == "hit":
@@ -2207,7 +2374,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     self.note("Your pack is full", False)
             elif k == "broke":
                 pic.dirt.burst(e[1].p, 18, 4.0, (0.4, 0.36, 0.3), 0.12, 0.7)
-                self.sound("rock_break", 0.4)
+                self.sound("rock_break", 0.4, at=self.ashore(e[1].p))
             elif k == "empty":
                 self.sound("ui_error", 0.25)
                 self.say("No cells left: make some at a bench, or buy them", 1.6)
@@ -2247,7 +2414,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.sound("quest_complete", 0.4)
             elif k == "dug":
                 pic.dirt.burst(e[1], 14, 3.5, (0.4, 0.36, 0.3), 0.10, 0.6)
-                self.sound("dig", 0.35, random.uniform(0.9, 1.1))
+                self.sound("dig", 0.35, random.uniform(0.9, 1.1), at=self.ashore(e[1]))
             elif k == "through":
                 self.say("It opens out below. There's a way down: diggings of your own", 4.0)
                 self.sound("rock_break", 0.5, 0.7)
@@ -2264,7 +2431,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "beaten":
                 self.note(f"{e[1]} has crept off to lick its wounds. It'll be back", False)
             elif k == "growl":
-                self.sound("growl", 0.35)
+                m = L.mobs.get(e[1])
+                self.sound("growl", 0.5, at=None if m is None else self.ashore(m))
             elif k == "alarm":
                 self.sound("alarm", 0.25, 1.5)
 
@@ -2313,28 +2481,40 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def spot(self, f, p):
         """Where a place (from the eye) is on the screen: (x, y, whether it's ahead)."""
-        look = self.pic.look
-        v = look.view[:3, :3] @ np.asarray(p, float)
-        t = math.tan(math.radians(look.fov / 2))
-        z = max(1e-6, abs(v[2]))
-        x, y = v[0] / z / t / f.width * f.height, v[1] / z / t
-        return (0.5 + x / 2) * f.width, (0.5 - y / 2) * f.height, v[2] < 0
+        return self.sights(f).spot(self.pic.look.view[:3, :3] @ np.asarray(p, float))
+
+    def sights(self, f):
+        return scene.sights(f, self.pic.look.fov)
 
     def pointer(self, dl, f, p, label, colour, k, edge=True, sizes=7.0):
         """A mark over a place (from the eye), at the edge of the screen if it's out of view."""
         x, y, ok = self.spot(f, p)
-        w, h = f.width, f.height
-        m = 46 * k
-        out = not ok or not (m < x < w - m and m < y < h - m)
-        if out:
+        S = self.sights(f)
+        if not S.seen(x, y, ok, 46 * k):
             if not edge:
                 return
-            dx, dy = x - w / 2, y - h / 2
-            n = max(abs(dx) / (w / 2 - m), abs(dy) / (h / 2 - m), 1e-6)
-            x, y = w / 2 + dx / n, h / 2 + dy / n
+            x, y, _, _ = S.pin(x, y, 46 * k)
         s = sizes * k
         dl.add_quad((x, y - s), (x + s, y), (x, y + s), (x - s, y), hud.col(colour, 0.95), 2.0)
         hud.text(dl, (x, y + s + 9 * k), colour, label, 12 * k, centre=True, alpha=0.9)
+
+    def low(self, k):
+        """Where what's in the picture's lower left corner begins."""
+        return self.shape[0] * 0.38 if self.ctl.touch else 16 * k + (self.shape[0] * LOW if self.helm.stage else 0.0)
+
+    def right(self, k):
+        """The same in the lower right corner: where it ends."""
+        return self.shape[0] - 16 * k - (self.shape[0] * LOW if self.helm.stage is not None else 0.0)
+
+    def over(self, k):
+        """(from the left, from the top): where what's in the upper right corner ends, and where it begins."""
+        w, h = self.shape
+        return (w - 16 * k - w * TOP[0], h * TOP[1]) if self.helm.stage is not None else (w - 16 * k, 0.0)
+
+    def top(self, k):
+        """(from the left, from the top): what's in the upper left corner begins there."""
+        w, h = self.shape
+        return (16 * k + w * TOP[0], h * TOP[1]) if self.helm.stage is not None else (16 * k, 0.0)
 
     def bar(self, dl, x, y, w, v, colour, label, k):
         hud.text(dl, (x, y - 2 * k), DIM, label, 11.5 * k)
@@ -2348,8 +2528,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.shape = f.width, f.height
         dl = imgui.get_background_draw_list()
         self.helm.page(dl)
+        self.arm.frame()
         w, h = f.width, f.height
-        k = max(0.8, min(2.4, min(w, h) / 620))
+        k = max(0.8, min(2.4, min(w, h) / 620)) * (1.12 if self.helm.stage is not None else 1.0)
         if self.black > 0 or self.fade > 0:
             dl.add_rect_filled((0, 0), (w, h), hud.col((2, 4, 8), max(self.black, self.fade)))
             if self.wait and self.black > 0.5:
@@ -2374,6 +2555,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.mates is not None:
             self.mates.hud(dl, f, k)
         self._hud_words(dl, f, k)
+        if self.near is None and (text := self.kit.label()):
+            self.prompt(dl, text, k)
         self._buttons(dl, k)
         if self.helm.stage is None:
             self.ctl.hint(f, "Click to play  -  Esc for the menu")
@@ -2382,26 +2565,29 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         w, h, u = f.width, f.height, self.u
         racing = self.mode == "race"  # (its own things are there)
         j = None if racing else self.tale.job(u) or (u.you.jobs[0] if u.you.jobs else None)
-        y, said = (270 if racing else 54) * k, min(480 * k, w * 0.64) / 2
+        left, down = self.top(k)
+        y, said = down + (270 if racing else 54) * k, min(480 * k, w * 0.64) / 2
+        wide = min(330 * k, w / 2 - (said if self.helm.stage is None else 60 * k) - left - 14 * k)
         if not racing:
-            hud.text(dl, (16 * k, 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
-            hud.text(dl, (16 * k, 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
+            hud.text(dl, (left, down + 12 * k), GOLD, f"{credits(u.you.money)} cr", 16 * k)
+            hud.text(dl, (left, down + 32 * k), DIM, f"{u.system.name}  /  {self.where()}", 12 * k)
         if self.goal and not racing:
-            hud.text(dl, (16 * k, y), GOLD, self.goal, 13 * k)
+            hud.text(dl, (left, y), GOLD, self.goal, 13 * k)
             y += 20 * k
         if j:
             g = j["goal"]
-            hud.text(dl, (16 * k, y), WHITE, j["title"] + (f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""),
+            hud.text(dl, (left, y), WHITE, j["title"] + (f"  {g['got']:.0f}/{g['n']:.0f}" if g["n"] > 1 else ""),
                      14 * k)
-            for s in hud.wrapped(j["text"], min(330 * k, w / 2 - said - 30 * k), 12 * k)[:4]:
+            for s in hud.wrapped(j["text"], wide, 12 * k)[:4]:
                 y += 16 * k
-                hud.text(dl, (16 * k, y), DIM, s, 12 * k)
+                hud.text(dl, (left, y), DIM, s, 12 * k)
             y += 22 * k
         for text, t, good in self.news:
-            hud.text(dl, (16 * k, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
+            hud.text(dl, (left, y), GREEN if good else RED, text, 13 * k, alpha=min(1.0, t))
             y += 17 * k
         if self.msg_t > 0:
-            hud.text(dl, (w / 2, h * 0.27), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
+            high = 0.27 if self.helm.stage is None else 0.05  # (over what's in the corners)
+            hud.text(dl, (w / 2, h * high), GOLD, self.msg, 21 * k, centre=True, alpha=min(1.0, self.msg_t * 2))
         if self.line and self.line[1]:
             who, text, t = self.line
             rows = hud.wrapped(text, min(460 * k, w * 0.6), 14 * k)
@@ -2410,6 +2596,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.ctl.touch:
                 y = max(y, (170 if self.mode == "fly" else 112) * k)
             y = max(y, awards.room(h) + 26 * k)
+            if self.helm.stage is not None:              # (in a headset: under what a key would do, not overhead)
+                y = h * self.line_at() + 42 * k
             dl.add_rect_filled((w / 2 - wide, y - 24 * k), (w / 2 + wide, y + len(rows) * 18 * k + 2 * k),
                                hud.col((6, 12, 20), 0.62 * min(1.0, t)), 8)
             hud.text(dl, (w / 2, y - 11 * k), BLUE, who, 13 * k, centre=True, alpha=min(1.0, t))
@@ -2431,7 +2619,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.ctl.pads.active:
                 tips = "   ".join(f"{b}: {what.lower()}" for b, what in self.ctl.pads.help()[:7])
             tips = self.helm.tips() or tips
-            hud.text(dl, (w / 2, h - 14 * k), DIM, tips, 12 * k, centre=True)
+            hud.text(dl, (w / 2, h - 14 * k if not self.helm.live else h * 0.07), DIM, tips, 12 * k, centre=True)
+
+    def line_at(self):
+        """How far down what a key would do is, in a headset: under what's aimed at, and clear of a ship's screens."""
+        return 0.40 if self.helm.live else LINE
 
     def can_here(self, what):
         """Whether a key's any use, with what the voyage leaves out and the ship you've got: what HELP says it does."""
@@ -2445,24 +2637,37 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         """What a key would do now, along the bottom."""
         size = 15 * k
         tw = imgui.calc_text_size(text)[0] * size / max(1.0, imgui.get_font_size())
-        x, y = self.shape[0] / 2, self.shape[1] * (0.90 if not self.ctl.touch else 0.76)
+        x, y = self.shape[0] / 2, self.shape[1] * (
+            self.line_at() if self.helm.stage else 0.90 if not self.ctl.touch else 0.76)
         dl.add_rect_filled((x - tw / 2 - 12 * k, y - 13 * k), (x + tw / 2 + 12 * k, y + 13 * k),
                            hud.col((6, 12, 20), 0.6), 7)
         hud.text(dl, (x, y), colour, text, size, centre=True)
 
+    def plate(self, dl, x0, y0, x1, y1, k):
+        """In a headset: something dark behind what's read off the glass, for the dash may be bright there."""
+        if self.helm.stage is not None:
+            dl.add_rect_filled((x0 - 8 * k, y0), (x1 + 8 * k, y1), hud.col((6, 12, 20), 0.72), 7 * k)
+
     def _hud_fly(self, dl, f, k):
         w, h, sc, s, E = f.width, f.height, self.sc, self.sc.ship, self.pic.E
         y = h - 78 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         if self.ctl.touch:
             y = h * 0.02 + 6 * k
+        live, gap, b = self.helm.live, 15 * k, k
+        if live:                                         # (on the ship's own screens, in a headset)
+            x0, y0, x1, y1 = live[0]
+            tall = y1 - y0 > 300
+            x, y, gap, b = (x0 + 60, y0 + 226, 32, 1.6) if tall else (x0 + 240, y0 + 26, 32, 1.25)
+        else:
+            self.plate(dl, x, y - 10 * k, x + 176 * k, y + 62 * k, k)
         for label, v, c in (("Shield", sc.shield, BLUE), ("Hull", sc.hull, (120, 230, 190)), ("Guns", sc.energy, GOLD),
                             ("Boost", s.juice, (230, 170, 255))):
-            self.bar(dl, x, y, 120 * k, v, c, label, k)
-            y += 15 * k
+            self.bar(dl, x, y, 120 * k if not live else x1 - x - 52 * b - 16, v, c, label, b)
+            y += gap
         c = self.u.ship
         room = c.room
-        x1 = w - 16 * k
+        x1 = self.right(k)
         speed = s.stride or size(s.vel)
         lines = [(f"{far_words(speed)}/s", 22 * k, WHITE)]
         if sc.space.wall:
@@ -2518,8 +2723,18 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         y = h - (27 + 17 * len(lines)) * k if not self.ctl.touch else 18 * k
         if self.ctl.touch:  # (clear of the buttons)
             x1 = self.btn["h"].rect()[0] - 10 * k
-        for text, sz, col in lines:
-            tw = imgui.calc_text_size(text)[0] * sz / max(1.0, imgui.get_font_size())
+        broad = [imgui.calc_text_size(text)[0] * sz / max(1.0, imgui.get_font_size()) for text, sz, _ in lines]
+        if live:
+            x0, y0, x1, y1 = live[1]
+            z = min(2.2, (y1 - y0 - 20) / (17 * len(lines) + 12), (x1 - x0 - 36) / (max(broad) / k))
+            y = y0 + (y1 - y0 - (17 * len(lines) - 6) * z) / 2 + 10 * z
+            for (text, sz, col), tw in zip(lines, broad):    # (to the right: the wheel's before the other side)
+                hud.text(dl, (x1 - 18 - tw / k * z, y - (8 * z if sz > 20 * k else 0)), col, text, sz / k * z)
+                y += 17 * z
+            lines = []
+        else:
+            self.plate(dl, x1 - max(broad), y - 22 * k, x1, y + (17 * len(lines) - 4) * k, k)
+        for (text, sz, col), tw in zip(lines, broad):
             hud.text(dl, (x1 - tw, y - (8 * k if sz > 20 * k else 0)), col, text, sz)
             y += 17 * k
         if self.parked:
@@ -2527,6 +2742,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             go, out = self.press("r", "R", "UP"), self.press("f", "F", "USE")
             big = p is not None and p.dock
             leave = f"{out}: get out      " if self.sea_over() <= 2.5 else ""
+            if self.helm.fly:
+                leave += "Stand up: walk about her      "
+            elif not self.ctl.touch and not self.ctl.pads.active:
+                leave += "U: stand up      "
             self.prompt(
                 dl, f"{go}: {'cast off' if big else 'take off'}      {leave}"
                 f"{self._ahead_words()}"
@@ -2559,7 +2778,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return
         near = next((p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000), None)
         carrier, m = sc.lands_on(), sc.boards()
-        if m is not None:
+        if sc.demand is not None:
+            self.prompt(dl, f"Your ship or your life: {sc.demand[1]:.0f} s      {self.press('f', 'F', 'USE')}"
+                        f"{'' if self.t < self.sure else ' twice'}: hand her over", k)
+        elif m is not None:
             what = f"{'claim' if m.empty and not sc.suited else 'go aboard'} the {ds.called(m.kind)}"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
         elif sc.boardable(sc.movers.get(sc.target)) == "":
@@ -2654,10 +2876,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         colour = cosmos_radar.COLOURS[sc.stand_of(t)]
         self._toward(dl, f, k, p, colour, 82 * k)
         x, y, ok = self.spot(f, p)
-        if not ok or not (0 < x < f.width and 0 < y < f.height):
+        if not self.sights(f).seen(x, y, ok):
             self.kept = self._tagged(dl, f, k, p, t.name, colour)
             return
-        r = max(14 * k, t.long / far / math.tan(math.radians(self.pic.look.fov / 2)) * f.height * 0.32)
+        r = max(14 * k, t.long / far * self.sights(f).per * 0.64)
         for a in (-1, 1):
             for b in (-1, 1):
                 q = x + a * r, y + b * r
@@ -2682,10 +2904,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def _hud_body(self, dl, f, k):
         """How you are yourself, and what's in your hands."""
-        w, h, L = f.width, f.height, self.land
+        h, L = f.height, self.land
         g = L.f
         y = h - 92 * k if not self.ctl.touch else 6 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         rows = self.body_bars() + [("Suit", g["suit"], GOLD), ("Jets", g["jet"], (230, 170, 255))]
         if cosmos_cyber.Y.airless(self.u):
             rows.pop(-2)
@@ -2695,12 +2917,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         for label, v, c in rows:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
-        name = "Cutter" if self.acts.get("dig") else g["gun"].capitalize()
+        name = "Cutter" if self.acts.get("dig") else (g["gun"] if self.kit.armed else self.kit.hand).capitalize()
         text = f"{name}   {self.u.you.pack.get('cell', 0)} cells" if not self.building else \
             f"{O.PIECES[self.building][0]}:  " + "  ".join(f"{self.u.you.pack.get(i, 0)}/{n} {O.ITEMS[i][0].lower()}"
                                                           for i, n in O.PIECES[self.building][1].items())
         tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
-        right, yy = w - 16 * k, h - 40 * k
+        right, yy = self.right(k), h - 40 * k
         if self.ctl.touch:  # (clear of the buttons)
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)
@@ -2709,10 +2931,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         w, h, L = f.width, f.height, self.land
         self._hud_support(dl, f, k)
         self._hud_city(dl, f, k)
-        right, yy = w - 16 * k, h - 40 * k
+        right, yy = self.right(k), h - 40 * k
         if L.mech is not None:
             self._hud_mech(dl, f, k)
-            right, yy = w - 16 * k, 14 * k
+            right, yy = self.over(k)
+            yy += 14 * k
         else:
             self._hud_body(dl, f, k)
         if self.ctl.touch:  # (clear of the buttons)
@@ -2737,9 +2960,11 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                  "skiff": GREEN}.get(kind, DIM)
             if far > 12 and (far < 9000 or kind in ("job", "ship", "town")):
                 self.pointer(dl, f, q, f"{name[:26]}  {far_words(far)}", c, k, edge=kind in ("job", "ship"), sizes=5)
-        hud.crosshair(dl, (w / 2, h / 2), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
-                      size=6 * k)
-        hud.hit_marker(dl, (w / 2, h / 2), self.hit, self.kill, 11 * k)
+        cx, cy, ok = self.reins.sight(f) or (*scene.middle(w, h), True)
+        if ok:
+            hud.crosshair(dl, (cx, cy), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
+                          size=6 * k)
+            hud.hit_marker(dl, (cx, cy), self.hit, self.kill, 11 * k)
         t = self.near
         if self.building:
             b, q = self._aimed()
@@ -2766,7 +2991,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _hud_deck(self, dl, f, k):
         w, h, t = f.width, f.height, self.near
         if self.view == "eyes":
-            dl.add_circle_filled((w / 2, h / 2), 2 * k, hud.col(WHITE, 0.6))
+            dl.add_circle_filled(scene.middle(w, h), 2 * k, hud.col(WHITE, 0.6))
         if self.seat is not None:
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: get up", k)
             return
@@ -2778,7 +3003,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             d = self.deck
             r = next((r for r in d.inn.rooms if r.x0 <= d.at[0] <= r.x1 and r.z0 <= d.at[1] <= r.z1), None)
             if r is not None:
-                hud.text(dl, (w - 110 * k, h - 24 * k), DIM, r.name.capitalize(), 13 * k)
+                hud.text(dl, (self.right(k) - 94 * k, h - 24 * k), DIM, r.name.capitalize(), 13 * k)
             return
         jobs = {
             "goods": "goods", "missions": "work", "ships": "ships and fittings", "crafting": "the bench",
@@ -2791,6 +3016,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             text = f"board the {self.u.ship.name}"
         elif t == "out":
             text = "go out"
+        elif t == "space":
+            text = "go out for a spacewalk"
         elif isinstance(t, O.Folk):
             text = f"talk to {t.name}" + (f" ({jobs[t.what]})" if t.what in jobs else "")
         else:

@@ -224,7 +224,7 @@ class Captain:
         """One of a Scene's events, if it's about this. Whether it was."""
         if e[0] == "beam":
             self.pic.pocketed(e[1], e[2])
-            self.sound("warp_in", 0.45, 1.5 if e[3] == "out" else 1.1, self._pan(e[1]))
+            self.sound("warp_in", 0.45, 1.5 if e[3] == "out" else 1.1, at=self.afar(e[1]))
             self.did("beam")
             return True
         if e[0] == "prize":
@@ -237,7 +237,7 @@ class Captain:
             self.pic.flak(e[1], e[2], e[3])
             far = size(e[2])
             if far < 5000:
-                self.sound("explosion", 0.20 / (1 + far / 1500), 1.9, self._pan(e[2]))
+                self.sound("explosion", 0.20 / (1 + far / 1500), 1.9, at=self.afar(e[2]))
             return True
         return False
 

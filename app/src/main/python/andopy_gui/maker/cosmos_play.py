@@ -34,8 +34,10 @@ do. game.allow("racing", False) leaves a feature out from then on, and game.allo
 Up to four can be in the one galaxy (maker/cosmos_company.py has what's shared). Everybody runs the hooks for what they
 did themselves, on their own device, and game.pay gives to them alone; game.company.friends says who else there is.
 """
+import json
+
 from andopy_gui import _platform, imgui, rumble
-from andopy_gui.maker import cosmos, cosmos_company, cosmos_game, cosmos_tale, stages
+from andopy_gui.maker import cosmos, cosmos_company, cosmos_game, cosmos_tale, onarm, stages, together
 from procibattle import universe as U
 
 HOOKS = {
@@ -66,6 +68,7 @@ class _Helm(cosmos_game.Voyage):
     def __init__(self, game):
         self.game = game
         super().__init__(game.view, game.keys, own=game._own)
+        self.wrist_menu = onarm.read(game.project) or ""
 
     def save(self):
         self.saved = 0.0
@@ -117,6 +120,7 @@ class Voyages(stages.Stages):
         self.u, self.ended, self.staying, self.was, self.heard = None, None, False, "play", []
         self.light = _platform.on_android()
         self.company, self.deal, self._kept = None, None, False
+        self._own, self._brought = False, {}  # your own voyage (own_voyage()); what guests have brought, by who
         self.helm = _Helm(self)
         self.helm.speak = bool(self.st["talk"])
         look = self.project.data.get("look") or {}
@@ -191,6 +195,7 @@ class Voyages(stages.Stages):
             return self.company is not None and self.company.hosting and self.company.keep()
         if self.ended is None and self.u is not None and self.helm.committed:
             return False
+        self._own = False
         return super().save()
 
     def fits(self, k, state):
@@ -363,13 +368,42 @@ class Voyages(stages.Stages):
             self._kept = d if isinstance(d, dict) and "roll" in d else None
         return self._kept
 
+    def own_voyage(self):
+        """Your own voyage that was saved, as kept_together() has one: {"key", "u", "roll", "yous", "session"}."""
+        if self._own is False:
+            self._own, d = None, self.slot.read() if self.slot is not None else None
+            state = d.get("state") if isinstance(d, dict) else None
+            if isinstance(state, dict) and "u" in state and "key" in state:
+                u = state["u"]
+                self._own = {"key": state["key"], "u": cosmos_company.numbered(json.loads(json.dumps(u)), {}),
+                             "roll": ["you"], "yous": {"you": cosmos_company.pack(u["you"])}, "session": 0}
+        return self._own
+
+    def party_brings(self):
+        """(a guest's) What you have, for the host to let you have there."""
+        own = self.own_voyage()
+        mine = cosmos_company.brings(cosmos_company.unpack(own["yous"]["you"])) if own is not None else None
+        text = cosmos_company.pack({"key": own["key"], "you": mine}) if mine is not None else ""
+        return text if len(text) < cosmos_company.MOST / 4 else None
+
+    def party_wish(self, who, what):
+        if type(what) is dict and type(what.get("brings")) is str and len(what["brings"]) < cosmos_company.MOST / 4:
+            self._brought[who] = what["brings"]
+
     def party_more(self, im, choice, hosting):
         if choice.get("stage") in self.party_stages():
             cosmos_company.chosen(im, self, choice, hosting)
 
     def party_set(self, choice, who):
         people = self.party.room.people
-        return cosmos_company.settle(self, choice, [people[i].name for i in who])
+        some, key = [], cosmos.key(self.list()[choice["stage"]])
+        for i in who:
+            try:                                         # (of this same galaxy, or it's no good here)
+                d = cosmos_company.unpack(self._brought[i])
+                some.append(cosmos_company.pack(d["you"]) if d["key"] == key else None)
+            except together.NONSENSE:
+                some.append(None)
+        return cosmos_company.settle(self, choice, [people[i].name for i in who], some)
 
     def party_check(self, deal):
         cosmos_company.checked(deal, self.list()[deal["stage"]], self.st["peoples"])
@@ -393,7 +427,7 @@ class Voyages(stages.Stages):
 
     def party_out(self, why):
         super().party_out(why)
-        self.u, self.ended, self._kept = None, None, False
+        self.u, self.ended, self._kept, self._own = None, None, False, False
         self.party.choice.pop("again", None)
 
     def party_next(self, k):
@@ -402,6 +436,8 @@ class Voyages(stages.Stages):
 
     def finish(self):
         super().finish()
+        w = self.helm.arm.wrist
+        w.menu, w.open = None, False
         self.helm.pic.close()
         self.helm.pic.store.close()
         if not self.editor:  # (it has them by the names they have in the game)

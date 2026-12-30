@@ -74,6 +74,14 @@ gl.run(view, draw)
   fast feet change speed on it: Blockhaven eases velocity toward the wanted one by `60 * grip * dt` a
   frame (its mobs: `min(8, 60 * grip) * dt`), so on ice you speed up slowly, run a little faster and slide on
   when you let go, and mobs slide and get knocked back further.
+- `smash(x, y, z, push=(0, 0, 0), leave="air")` is `set` with a burst: the block goes, and little cubes with
+  its textures fly out (125 for a full block; `fine=` a side, default 5; `life=` seconds, default 9; `wild=`
+  how hard). Glass, plants, snow layers and glowing blocks each do it their own way. `world.bits` is the cubes
+  (`vx.Bits`, at most 2500, the oldest going first); `draw_world` draws them. Every frame call
+  `world.bits.step(dt, who)`, with who = `[(feet, half width, height)]` of those walking about, who kick them
+  aside, and before the player moves `world.bits.hands(view)`: a headset's grip picks one up and throws it.
+  `bits.burst(cell, block="stone")` makes some without breaking anything; `bits.clear()` when a level starts
+  again. Cubes that lie still cost next to nothing, one block's worth of flying ones about 0.3 ms on a PC.
 - `save(path)` / `World.load(path)` (numpy .npz with block names).
 
 ## Drawing

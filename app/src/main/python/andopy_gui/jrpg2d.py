@@ -36,7 +36,7 @@ import threading
 import time
 
 from andopy_gui import awards as _awards
-from andopy_gui import gamepad, gl, imgui, procgen, rumble, saves, scene, touch
+from andopy_gui import gamepad, gl, imgui, prizes, procgen, rumble, saves, scene, touch
 from procibattle import battle as B
 from procibattle import jrpg, rpg, tiles
 
@@ -902,14 +902,22 @@ class Game(_awards.Host):
             self.act(F["action"], best)
         del b
 
+    def _beaten(self):
+        self.fight, self.mode = None, "over"
+        self.rumble("fail")
+
+    def _spared(self):
+        B.rest(self.party)
+        self.fight, self.mode = None, "map"
+        self.say("The party gets up again, as if nothing had happened.")
+
     def end_battle(self):
         F = self.fight
         result = F["b"].result
-        self.fight = None
         if result == "lost":
-            self.mode = "over"
-            self.rumble("fail")
+            prizes.death(self._beaten, self._spared, self.editor)
             return
+        self.fight = None
         self.mode = "map"
         if F["boss"] is not None:
             self.say(f"{F['boss']['name']} is defeated!")

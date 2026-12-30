@@ -1,7 +1,8 @@
 """How a maker game is played: its controls, camera and HUD buttons, one class per project mode.
 
     first_person   FirstPerson: move with the left thumb (WASD), look with the right (mouse drag, Q/E),
-                   FIRE (space) attacks, USE (F) talks, opens and picks up
+                   FIRE (space) attacks, USE (F) talks, opens and picks up, JUMP (C) jumps; in a headset
+                   a squeezed grip holds on to whatever juts out, and climbs (andopy_gui.afoot)
     third_person   ThirdPerson: the same, with the camera behind your character
     commander      Commander: a camera over the battlefield; tap units to select them, the ground to move
                    them and a foe to attack it; drag to scroll, pinch (mouse wheel) to zoom; train units
@@ -20,7 +21,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import afoot, belt, blows, carried, handling, imgui, physics, posture, procgen, scene, vr
 
 
 def _np(v):
@@ -107,6 +108,7 @@ class Walker(Mode):
     WASD, the locked mouse, the left button and the right)."""
     camera_relative = False
     locks_mouse = True
+    jumps = False
     pad = {"rt": ("@fire", "Attack"), "a": ("@use", "Use"), "x": ("r", "Reload"), "b": ("@ward|g", "Ward"),
            "y": ("b", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", ""), "select": ("m", "Map"),
            "start": ("Escape", ""), "up": ("i", "Skills"), "down": ("g", "Build"), "left": ("t", ""),
@@ -142,7 +144,7 @@ class Walker(Mode):
         if push >= 0.1:
             v = forward(heading) * -my + right_of(heading) * mx
             d = v / float(np.linalg.norm(v))
-            speed = float(g.project.player.get("speed", 4.5)) * push * drag
+            speed = float(g.project.player.get("speed", 4.5)) * push * drag * carried.pace()
             want = (d * speed * (1.3 if grip < 0.3 else 1.0)).astype(np.float32)   # ice: faster once going
         p.vel = (g.climate.slide(p.vel, want, grip, dt) if g.climate is not None else want).astype(np.float32)
         moved = float(np.linalg.norm(p.vel))
@@ -163,7 +165,8 @@ class Walker(Mode):
             if spot is not None and spot.depth > 0.03:
                 g.play("footstep_gravel", 0.35, random.uniform(0.7, 0.8))      # a crunch in the snow
             else:
-                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3, random.uniform(0.9, 1.1))
+                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.3 * p.quiet,
+                       random.uniform(0.9, 1.1))
         return d
 
     def actions(self, dt):
@@ -188,13 +191,27 @@ class Walker(Mode):
         a = g.project.player["attack"]
         self.cool -= dt
         self.swing = max(0.0, self.swing - dt)
-        if (self.fire.held or k.any("space", 1) or k.tap("space", 1)) and self.cool <= 0:
+        space = ("space", ) if not (self.jumps and k.mouse) else ()      # (with the mouse, it jumps)
+        fire = self.fire.held or k.any(1, *space) or k.tap(1, *space)
+        if not self.brought(dt, fire) and self.cool <= 0 and self.pulled(fire):
             self.cool = g.attack_cooldown(float(a.get("rate", 0.5)))
             self.swing = 0.5
             self.attacked()
             g.attack()
         if self.use_btn.pressed or k.tap("f", 3):
             g.use()
+
+    def brought(self, dt, fire):
+        """Whether something from the hub's bag is in the hand, and does what the trigger says."""
+        return False
+
+    def guard(self, by):
+        """How much of a blow of theirs gets through."""
+        return 1.0
+
+    def pulled(self, fire):
+        """Whether there's an attack, for a trigger that is or isn't pulled."""
+        return fire
 
     def attacked(self):
         pass
@@ -225,16 +242,24 @@ class Walker(Mode):
 
 
 class FirstPerson(Walker):
-    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up. "
-            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use. "
+    jumps = True
+    pad = dict(Walker.pad, a=("c", "Jump"), x=("@use", "Use"), rs=("r", "Reload"))
+    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up, JUMP jumps. "
+            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use, C to jump. "
             "If the game gives you a ward, WARD (G) raises it.")
-    mouse_help = ("WASD or the arrows move; the mouse looks. Left click (or space) attacks, right click (or F) "
-                  "talks, opens and picks up, the middle button (or G) raises a ward if you have one. Esc frees "
-                  "the mouse; click to take it back.")
+    mouse_help = ("WASD or the arrows move; the mouse looks. Left click attacks, right click (or F) talks, opens "
+                  "and picks up, space (or C) jumps, the middle button (or G) raises a ward if you have one. Esc "
+                  "frees the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)
         self.hands = None
+        self.jump_btn = self.own(game.pad.button((0.62, 0.46, 0.8, 0.7), name="jump"))
+        self.hop, self.climber, self.safe = afoot.Hop(), None, None
+        self.belt, self.holsters, self.worn = None, belt.Holsters(), {}
+        self.blade = None                                # and what's swung: a blows.Blows
+        self.handled = None                              # what's worked by hand of the weapon: a handling.Works
+        self.arms = carried.Arms(game.view, self.shot, foe=40.0, burst=self.burst)
 
     def enter_level(self):
         if self.game.player.weapon is not None and self.hands is None:
@@ -247,7 +272,59 @@ class FirstPerson(Walker):
             except Exception:  # noqa: BLE001  no weapon in hand, then
                 self.hands = None
 
+    def _foes(self):
+        from andopy_gui.maker import loot
+        for e in loot.foes(self.game):
+            yield e, e.pos + _np((0, 0.9 * e.scale, 0)), 0.7 * e.scale
+
+    def _wall(self, p):
+        lv = self.game.level
+        y = lv.grid.height_at(float(p[0]), float(p[2]), float(p[1]))
+        return y is None or p[1] < y or not lv.can_stand(_np((p[0], y, p[2])))
+
+    def shot(self, at, way, far, harm):
+        """Something from the hub's bag flies: how far off it hits, or None."""
+        world = self.game.things.world
+        if world is None:
+            d, foe = carried.first(at, way, far, self._wall, self._foes(), 0.25)
+        else:                                            # (a hand may be nearer a wall than anybody could stand)
+            on = world.ray(at, way, far, physics.THINGS)
+            d, foe = carried.first(at, way, far if on is None else on[1], lambda p: False, self._foes(), 0.25)
+            d = on[1] if on is not None and foe is None else d
+        if foe is not None:
+            self.game.harm(foe, harm, self.game.player)
+            self.game.effect("sparks", at + way * d, 0.9, color=(1.0, 0.8, 0.5, 1.0))
+        return d
+
+    def burst(self, at, reach, harm):
+        """And a grenade goes off."""
+        self.game.effect("explosion", at, reach * 0.6)
+        self.game.rumble("explosion")
+        for foe, middle, _ in list(self._foes()):
+            d = float(np.linalg.norm(middle - at))
+            if d < reach and self._open(at, foe, middle):
+                self.game.harm(foe, harm * (1.0 - 0.6 * d / reach), self.game.player)
+
+    def _open(self, at, foe, middle):
+        """Whether there's no wall between something that goes off and a foe."""
+        lv, world = self.game.level, self.game.things.world
+        if world is not None:
+            v = middle - at
+            return world.ray(at, v, float(np.linalg.norm(v)), physics.THINGS) is None
+        y = lv.grid.height_at(float(at[0]), float(at[2]), float(at[1]))
+        return lv.clear_line(_np((at[0], foe.pos[1] if y is None else y, at[2])), foe.pos)
+
+    def brought(self, dt, fire):
+        g, p = self.game, self.game.player
+        if not carried.active():
+            return False
+        full = sorted(e.max_health for e in g.entities if e.kind == "enemy")
+        if full:                                             # (an ordinary foe's, here)
+            self.arms.foe = float(full[len(full) // 2])
+        return self.arms.step(dt, p.pos + _np((0, 1.6 + p.lift, 0)) + p.head, forward(p.yaw, p.pitch), fire)
+
     def weapon_changed(self):
+        self.arms.away()
         w = self.game.player.weapon
         try:
             self.hands = procgen.Viewmodel("fps/gear", w["role"], seed=w["seed"], **w["params"])
@@ -258,6 +335,50 @@ class FirstPerson(Walker):
     def reloading(self):
         if self.hands is not None:
             self.hands.play("reload")
+
+    def work(self):
+        """In a headset a gun's slide is pulled, and a bow drawn, by hand."""
+        g, p = self.game, self.game.player
+        w = self.handled = handling.of(g.view) if p.weapon is not None and self.hands is not None else None
+        if w is not None and self.arms.out is None:
+            w.hold(self.hands, 0 if p.reload_t > 0 or w.bow and self.cool > 0 else p.ammo)
+            w.tell(lambda words: g.say(words, 4.0))
+
+    def swung(self):
+        """In a headset a blade hits what it's swung through."""
+        from andopy_gui.maker import loot
+        g, p = self.game, self.game.player
+        b, w, a = blows.of(g.view), p.weapon, g.project.player["attack"]
+        self.blade = None
+        melee = w["role"] == "melee" if w is not None else a.get("kind") == "melee"
+        if b is None or not melee or self.hands is None or self.arms.out is not None or not p.alive:
+            return
+        b.hold(self.hands, rate=1.0 / max(0.1, g.attack_cooldown(float(a.get("rate", 0.5)))))
+        self.blade = b
+        foes = [(e, e.pos, 0.35 * e.scale if e.kind == "enemy" else e.radius, 1.8 * e.scale) for e in loot.foes(g)]
+        for e, place, power in b.hits(foes):
+            g.effect("sparks", place, 0.4)
+            if w is not None:
+                loot.strike(g, e, power)
+            else:
+                g.struck(e, power)
+
+    def guard(self, by):
+        """A blow of theirs lands: how much of it gets through (andopy_gui.blows)."""
+        if self.blade is None or not self.blade.on:
+            return 1.0
+        what = self.blade.guard(np.asarray(by.pos, dtype=np.float32) + (0, 1.2 * getattr(by, "scale", 1.0), 0))
+        if what is not None:
+            self.game.effect("sparks", self.blade.middle, 0.9 if what == "parry" else 0.5)
+        if what == "parry" and hasattr(by, "reel"):
+            by.reel(blows.REELS)
+        return blows.LEFT[what]
+
+    def pulled(self, fire):
+        w = self.handled
+        if w is None or not w.on or self.game.player.reload_t > 0:
+            return fire
+        return w.loosed > 0 if w.bow else fire and w.ready()
 
     def attacked(self):
         if self.game.player.reload_t > 0:
@@ -272,21 +393,155 @@ class FirstPerson(Walker):
         p.yaw -= dx / g.pad.scale * 0.3
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
-        self.walk(p.yaw, dt)
+        p.head, p.quiet = posture.head(g.view).astype(np.float32), posture.quiet(g.view)
+        jump = k.jump(self.jump_btn)
+        self.wear()
+        self.work()
+        self.swung()
+        if not self.climb(dt, jump):
+            riding = g.works is not None and g.works.riding is not None
+            if jump and not riding and not g.level.swimming(p.pos) and self.hop.jump():
+                g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.25, 1.3)
+            p.lift = self.hop.step(dt)
+            if self.hop.landed:
+                self.land(self.hop.fell)
+            self.walk(p.yaw, dt)
+            self._paddle(dt)
         self.actions(dt)
         if self.hands is not None:
             self.hands.update(dt, self.moving > 0)
 
+    def wear(self):
+        """In a headset the first weapons in the bag are in holsters, and there's a clip on the belt."""
+        from andopy_gui.maker import loot
+        g, p = self.game, self.game.player
+        b = self.belt = belt.of(g.view)
+        if b is None:
+            return
+        for e in b.events:
+            if e[0] == "draw":
+                self.holsters.swap(e[2], id(p.weapon) if p.weapon is not None else None)
+                loot.equip(g, e[3].key)
+            elif e[0] == "load":
+                p.ammo, p.reload_t = p.weapon["stats"]["magazine"], 0.0
+                if self.handled is not None:
+                    self.handled.load()
+                g.play("lever", 0.6, 1.5)
+        guns = {id(w): w for w in p.bag}
+        small = {k: w["role"] in ("pistol", "smg", "melee") for k, w in guns.items()}
+        worn = {at: belt.Item(guns[k], guns[k]["name"], "gun") for at, k in self.holsters.lay(small).items()}
+        bow = self.handled is not None and self.handled.bow
+        if p.weapon is not None and p.weapon["stats"].get("magazine") and not bow:
+            worn["pouch_2"] = belt.Item("clip", "Reload", "load")
+        b.wear(**worn)
+
+    def _worn(self, item):
+        """A holstered weapon's model."""
+        if item.kind != "gun":
+            return None
+        key = item.key["role"], item.key["seed"], item.key["rarity"]
+        if key not in self.worn:
+            m = dict(item.key["model"])
+            self.worn[key] = procgen.Static(procgen.build(m["asset"], m.get("variant"), m.get("seed", 0),
+                                                          **m.get("params", {})))
+        return self.worn[key]
+
+    def land(self, fell):
+        g = self.game
+        g.play("footstep_grass" if g.level.outdoor else "footstep_stone", min(0.8, 0.25 + 0.06 * fell), 0.8)
+
+    def climb(self, dt, jump):
+        """In a headset: up whatever a hand has hold of (andopy_gui.afoot). Whether it's this that moves the player."""
+        g, p, world = self.game, self.game.player, self.game.things.world
+        adrift = g.level.weightless
+        if world is None or world.hands is None and not adrift:
+            self.climber = None
+            return False
+        c = self.climber
+        if c is None or c.world is not world:
+            c = self.climber = afoot.Climber(world, self._floor, tall=1.6, gravity=0.0 if adrift else 9.8)
+        mx, my = self.stick()
+        want = (forward(p.yaw) * -my + right_of(p.yaw) * mx) * float(g.project.player.get("speed", 4.5))
+        want /= max(1.0, math.hypot(mx, my))
+        if not c.off:
+            self.safe = p.pos.copy()
+        free = [g.things.use_of(side) is None for side in world.hands.sides] if world.hands is not None else ()
+        if adrift:                                       # (little jets, the way you look)
+            want = (forward(p.yaw, p.pitch) * -my + right_of(p.yaw) * mx) * 1.6
+            stage = vr.stage(g.view)
+            look = forward(p.yaw, p.pitch)
+            if world.hands is not None and stage is not None:
+                look = -(stage.world.origin[:3, :3] @ stage.head.R)[:, 2]
+            at = c.step(dt, p.pos + _np((0, p.lift, 0)), look, want, jump, free)
+            if at is not None:
+                self._drifted(c, at)
+                return True
+        else:
+            at = c.step(dt, p.pos + _np((0, p.lift, 0)), forward(p.yaw), want, jump and c.off, free)
+        if at is None:
+            return False
+        if at[1] < float(g.level.bounds[0][1]) - 4.0:    # (there was nothing under that)
+            c.drop()
+            at = self.safe
+        self.hop = afoot.Hop()
+        p.pos, p.lift, p.vel[:] = _np(at), 0.0, 0.0
+        self.moving = float(np.linalg.norm(want)) if c.on else 0.0
+        self.bob += dt * self.moving * 2.2
+        if c.landed:
+            self.land(c.landed)
+        return True
+
+    def _drifted(self, c, at):
+        """Nothing weighs anything: where that has the player, who doesn't walk, but may bump into a wall."""
+        g, p = self.game, self.game.player
+        lo, hi = (np.asarray(b, float) for b in g.level.bounds[:2])
+        if (at < lo - (6, 6, 6)).any() or (at > hi + (6, 12, 6)).any():      # (out of the level, and nothing to hold)
+            c.drop()
+            at = self.safe
+        p.pos, p.lift, p.vel[:] = _np(at), 0.0, 0.0
+        self.hop, self.moving = afoot.Hop(), 0.0
+        if c.took or c.landed > 0.5:
+            g.play("footstep_stone", min(0.6, 0.2 + 0.1 * c.landed), 0.7 if c.landed else 1.4)
+
+    def _paddle(self, dt):
+        """In a headset, in the water: arms that pull you along."""
+        g, p, stage = self.game, self.game.player, vr.stage(self.game.view)
+        if stage is None or not stage.world.want or not g.level.swimming(p.pos):
+            self.arms_pull = None
+            return
+        a = self.arms_pull = self.arms_pull or afoot.Strokes()
+        turn, top = stage.world.origin[:3, :3], g.level.liquid(float(p.pos[0]), float(p.pos[2]))[1]
+        v = a.step(dt, stage.hands, turn, -(turn @ stage.head.R)[:, 2], lambda q: p.pos[1] + 1.6 + q[1] < top + 0.1)
+        if a.pulled:
+            g.play("swim_stroke", 0.4)
+        if np.abs(v[[0, 2]]).max() > 0.02:
+            p.pos = self.push_out(g.level.walk(p.pos, _np((v[0], 0.0, v[2])) * dt))
+
+    arms_pull = None
+
+    def _floor(self, q):
+        """How high the level's own floor is at q."""
+        grid = self.game.level.grid
+        n = grid.node_at(float(q[0]), float(q[1]), float(q[2]))
+        return None if n is None else float(grid.node_y[n])
+
     def place_camera(self, f):
         p, cam = self.game.player, self.game.cam
         cam.fov, cam.near, cam.far = 72, 0.03, 200
-        eye = p.pos + _np((0, 1.6 + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
+        cam.blinks = not (self.game.level.weightless or self.game.level.swimming(p.pos))
+        eye = p.pos + _np((0, 1.6 + p.lift + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
         cam.position = eye                   # (in a headset the player's own head does the nodding)
         cam.target = eye + forward(p.yaw, p.pitch)
 
     def draw_overlay(self, r):
-        if self.hands is not None:
+        if self.belt is not None:
+            self.belt.draw(r, self._worn)
+        if self.hands is not None and self.arms.out is None:
             self.hands.draw(r)
+
+    def hud(self, f, dl):
+        super().hud(f, dl)
+        self.button(dl, self.jump_btn, "JUMP")
 
 
 class ThirdPerson(Walker):

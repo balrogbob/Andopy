@@ -4,7 +4,7 @@ fonts) and the OpenGL ES renderer."""
 import os
 from ctypes import c_char_p, c_float, c_int, c_void_p
 
-from andopy_gui import awards, gl, scene, touch
+from andopy_gui import awards, carried, friends, gl, prizes, scene, touch
 from andopy_gui.gl import gles
 
 from . import _bindings as b
@@ -207,12 +207,15 @@ class Renderer:
         io = self.io
         stage = getattr(self.view, "_vr", None)          # (in a headset there may be more beside it: vr.Stage.strip)
         self.shown = frame.width, frame.height
-        io.display_size = (frame.width + (stage._strip if stage is not None else 0), frame.height)
+        io.display_size = (frame.width + (stage.beside if stage is not None else 0), frame.height)
         io.display_framebuffer_scale = (1.0, 1.0)
-        io.delta_time = frame.dt if frame.dt > 0 else 1 / 60
+        io.delta_time = frame.dt if frame.dt > 1e-4 else 1 / 60
         lib.aim_renderer_new_frame()
         alive = lib.aim_nav_alive()
         b.new_frame()
+        if scene.through is not None:                    # (marks may be beyond the HUD's edges: World.marks)
+            for dl in (b.get_background_draw_list(), b.get_foreground_draw_list()):
+                dl.push_clip_rect((-9000, -9000), (20000, 20000))
         pads = getattr(self.view, "_gamepad", None)
         if pads is not None and pads.active:    # show what A would press, as soon as a menu opens or changes
             menu = not pads.playing and pads.pointer is None
@@ -226,13 +229,26 @@ class Renderer:
         if pads is not None:
             pads.draw()         # the pointer a gamepad moves
         awards.announce(self.io.delta_time)
+        prizes.ask()                                     # (what was won in the hub's fun hall)
+        carried.show(self.io.delta_time, prizes.playing)
+        friends.show(self.io.delta_time, prizes.playing, self.view)
+        stage = getattr(self.view, "_vr", None)
+        arm = getattr(self.view, "_wrist", None)
+        if arm is not None:
+            arm.draw()          # (what's on the player's arm, and its menu)
+        if stage is not None and stage.asking:
+            stage.ask()         # (the way out of a headset)
+        if stage is not None:
+            stage.board.draw(stage)
+            stage.trial(self.io.delta_time)
         b.render()
         if scene.through is not None:                    # (in a headset: it's for the glasses, not the world)
             scene.through.flat(lib.aim_renderer_draw)
+            scene.through.marks(b.get_draw_data(), lib.aim_renderer_draw)
         else:
             lib.aim_renderer_draw()
         self._check()
-        want = bool(self.io.want_text_input)
+        want = bool(self.io.want_text_input) and (stage is None or not stage.board.open)
         if want != self._keyboard:
             self._show_keyboard(want)
 

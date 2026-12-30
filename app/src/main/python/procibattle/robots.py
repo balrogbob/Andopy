@@ -272,11 +272,16 @@ class Impostors:
         if m.wait > 0 or gap > 55:
             return
         m.wait = r.uniform(0.3, 0.55)
-        a, b = add(m.p, unit(m.p), 1.4), add(at, unit(at), 1.1)
-        if self.hidden(a, b):
+        a, b, easy, clear = add(m.p, unit(m.p), 1.4), add(at, unit(at), 1.1), 1.0, True
+        if you:
+            seen = self.meant(a)
+            if seen is None:
+                return
+            b, easy, clear = seen
+        elif self.hidden(a, b):
             return
-        hit = r.random() < 0.7 * (1 - gap / 80) * (0.55 if you and self.speed > 4 else 1.0)
-        miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.5)
+        hit = r.random() < 0.7 * easy * (1 - gap / 80) * (0.55 if you and self.speed > 4 else 1.0)
+        miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.5) if clear else b
         self.events.append(("shot", a, b if hit else miss, "wolf", (-1 if you else prey.id) if hit else 0))
         if hit and you:
             self.hurt(12.0, m.name)

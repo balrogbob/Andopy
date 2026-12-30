@@ -17,6 +17,7 @@ What moves is one table, meta["drives"]: which value moves which part, how and h
 
 Values (all optional; what a cockpit has is in cockpits.values(m)):
     steer, roll_stick, pitch_stick, pedals    -1..1, right, right, nose up and right are positive
+    strafe, walk                              -1..1, right and ahead: a mech's left stick
     shift_stick                               -1..1, a flight wheel moved sideways: right is positive
     throttle, brake, clutch, collective       0..1 (throttle -1..1 in boats)
     gear                                      -1, 0, 1, 2... (the lever leans)
@@ -26,6 +27,13 @@ Values (all optional; what a cockpit has is in cockpits.values(m)):
     spin                                      radians: a propeller, a rotor
     wipers                                    0..1 across the glass
     warn, low_fuel, gear_down, lock, brake_on, left, right          0 or 1: lamps
+
+meta["grips"] says where hands take hold of what (a headset's player drives with their own):
+    {"kind": "wheel", "part", "values": ["steer"], "r": how far its rim is from its middle, "turn": radians each way}
+    {"kind": "yoke", "part", "values": ["roll_stick", "pitch_stick"], "at": [the hands' places], "turn", "slide"}
+    {"kind": "stick", "part", "values": [aside, ahead or back], "at": [the handle's place], "long", "lean"}
+    {"kind": "lever", "part", "values": [its value], "at": [the knob's place], "bar": whether it lies across}
+Places are in the part's own space; build with hands="none" to leave the painted ones out.
 
 meta["screens"] gives each display's part and corners (top left, top right, bottom right, bottom left as the
 driver sees them, in the part's own space), for a game that draws its own picture there.
@@ -250,7 +258,7 @@ class Cab:
         self.m = Model(f"cockpit_{family}_{variant}_{seed}", {
             "atlas": LAYOUT, "kind": "cockpit", "family": family, "variant": variant, "paint": paint, "hands": hands,
             "eye": [round(float(c), 4) for c in eye], "eye_height": height, "look": look, "fov": fov, "near": near,
-            "drives": [], "joints": [], "screens": {}, "retile_budget": 2500})
+            "drives": [], "joints": [], "screens": {}, "grips": [], "retile_budget": 2500})
         self.shell = self.part("shell", parent=None)
         asm.add_socket(self.m, "eye", eye, (0.0, 0.0, 1.0), part="shell")
 
@@ -264,6 +272,10 @@ class Cab:
                                       "wrap": wrap})
         self.m.meta["joints"].append({"part": part, "axis": axis, "type": kind,
                                       "range": sorted(round(float(c), 5) for c in outs)})
+
+    def grip(self, kind, part, values, at=(), **more):
+        self.m.meta["grips"].append({"kind": kind, "part": part, "values": list(values),
+                                     "at": [[round(float(c), 4) for c in p] for p in at], **more})
 
     def panel(self, name, centre, w, h, mat="dash_black", tilt=0.0, yaw=0.0, depth=0.03, parent="shell", bevel=0.0):
         """A board facing the driver, leaning back by tilt and turned by yaw (positive: to face their right)."""
@@ -309,6 +321,7 @@ class Cab:
         w = self.part("wheel", parent="column")
         _wheel(w, kind, r, rim, spoke, hub)
         self.drive("steer", "wheel", "z", (-1.0, 1.0), (-turn, turn))
+        self.grip("wheel", "wheel", ["steer"], r=r, turn=turn)
         if kind in ("road", "race", "formula", "truck") and column:
             for s in (-1, 1):                                             # stalks behind the wheel
                 col.merge(_rail([(s * 0.04, 0.01, 0.05), (s * 0.15, 0.03, 0.04)], 0.006, "dash_black", 5))
@@ -330,6 +343,8 @@ class Cab:
                           0.013, mat, 7))
         self.drive("roll_stick", f"yoke{tag}", "z", (-1.0, 1.0), (-1.1, 1.1))
         self.drive("pitch_stick", f"yoke_slide{tag}", "z", (-1.0, 1.0), (0.09, -0.09), kind="slide")
+        self.grip("yoke", f"yoke{tag}", ["roll_stick", "pitch_stick"], [(s * 0.14, 0.055, 0.0) for s in (1, -1)],
+                  turn=1.1, slide=0.09)
         if hands and self.hands != "none":
             for s in (-1, 1):
                 self.hand(f"yoke{tag}", (s * 0.14, 0.055, 0.0), s, steady=("roll_stick", 1.1))
@@ -346,7 +361,9 @@ class Cab:
         s.merge(cylinder(0.008, 0.008, 0.012, "lamp_red", 6, "y", (0.0, length + 0.122, 0.0)))
         s.merge(box(0.01, 0.028, 0.016, "gunmetal", center=(0.0, length + 0.06, 0.03)))
         self.drive(values[0], f"stick_roll{tag}", "z", (-1.0, 1.0), (-lean, lean))
-        self.drive(values[1], f"stick{tag}", "x", (-1.0, 1.0), (lean, -lean))
+        back = -lean if values[1] == "walk" else lean                    # (pushed ahead to walk ahead)
+        self.drive(values[1], f"stick{tag}", "x", (-1.0, 1.0), (back, -back))
+        self.grip("stick", f"stick{tag}", values, [(0.0, length + 0.03, 0.0)], long=length, lean=lean)
         if hands:
             self.hand(f"stick{tag}", (0.0, length + 0.03, 0.0), hands, elbow=(0.25 * hands, -0.42, -0.85))
 
@@ -361,6 +378,7 @@ class Cab:
         else:
             lv.merge(sphere(grip, knob, 4, 8, (0.0, length + grip * 0.5, 0.0)))
         self.drive(value, name, "x", ins, (-swing, swing))
+        self.grip("lever", name, [value], [(0.0, length, 0.0)], bar=bool(bar))
         if hands:
             self.hand(name, (0.0, length, 0.0), hands, rot_z(PI / 2 * hands), elbow=(0.3 * hands, -0.5, -0.8))
         return lv

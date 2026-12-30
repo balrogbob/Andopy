@@ -407,6 +407,49 @@ gl.run(view, draw)
   Buy waits for a ship that flies and credits to pay. `yard.extra = fn(f)` adds ImGui windows. See
   `ship_designer.py`; maker games use it for their Ships tab and shipyards (andopy-maker).
 
+## Models from other programs (.glb, .gltf, .obj)
+```python
+from andopy_gui import bringin
+robot = bringin.rig("robot.glb", height=1.8)       # inside draw: a procgen.Rig with its clips
+robot.draw(r, scene.translate(0, 0, -5), clip="walk", time=f.time)
+```
+The file isn't loaded each time: it's made into a program, `robot.py` beside it, that builds the model, and that is what
+the game uses from then on. Edit it freely, delete it to have it made again. Such a file is also how to write a model
+by hand (`procibattle.made`; its docstring has an example):
+```python
+from procibattle.made import Made, show
+COLOURS = {"iron": ("metal", (0.2, 0.2, 0.22)), "flame": ("lit", (1.0, 0.8, 0.3), 1.0)}    # material, colour, glow
+def build():
+    m = Made("lantern", COLOURS, smooth=40)        # edges under 40 degrees are shaded round
+    body = m.part("body")
+    for x, z in ((-0.08, -0.08), (0.08, -0.08), (0.08, 0.08), (-0.08, 0.08)):
+        body.box((0.01, 0.2, 0.01), "iron", at=(x, 0.13, z))        # also cylinder, lathe, ball, prism, flat, mesh
+    body.ball(0.03, "flame", at=(0, 0.12, 0))
+    return m
+if __name__ == "__main__":
+    show(build)                                    # a window to turn it about in
+```
+- `procibattle.made.register("lantern.py")` puts it among the assets as `mine/lantern`, for `procgen.build`.
+
+Round, melted or carved shapes are easier in clay (`procibattle.clay`), a step at a time, where later steps cut into
+earlier ones. It's also what the hub's workshop writes, one `.py` a piece in `vrworlds/pieces`:
+```python
+from procibattle.clay import Piece
+
+p = Piece("mug", {"glaze": ("paint", (0.2, 0.4, 0.7))}, grid=0.004, block=0.01)      # grid: how fine clay is, metres
+body = p.part("body")
+body.can((0, 0.05, 0), (0.035, 0.04, 0.10), "glaze")           # its middle; radius below, above, height
+body.can((0, 0.06, 0), (0.031, 0.036, 0.10), how="cut")        # also how="paint", or "hard" for sharp edges
+body.stroke([(0.038, 0.08, 0), (0.07, 0.05, 0), (0.038, 0.025, 0)], 0.006, "glaze", melt=0.004)
+# also ball, box, blocks (cubes), smooth, pull, mesh
+build = p.made                                                 # so the file's an asset like the others
+```
+- On a PC: `andopy import robot.glb --height 1.8 --show` (`--up z` for one lying on its back, `--colours` for plain
+  colours instead of pictures, `--triangles N`). It says what it found and how near the result is.
+- Boxes, cylinders, lathes, balls and prisms in the model become calls with numbers to change; moulded shapes stay as
+  packed points. Joints, soft skins and clips come along; face morphs, clips that change a part's size, see-through
+  blending and glow pictures don't. .fbx files: open them in Blender and export as .glb first.
+
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.
   `procgen.Static.merge([(model, matrix), ...])` bakes many placed models (a forest, a village) into one.
@@ -485,8 +528,17 @@ raised again with a note naming the step.
 - Sprite sheets are GL textures: make them (and Effects, Decals, Weather draws) inside draw or a Loader step.
 
 ## Sound and music
-`procgen.play("sword_hit", volume, pitch, at=pos, camera=cam)` plays a generated sound, quieter and
-panned the further `at` is from the camera; `loop=True` returns a voice to `.fade(s)` or `.stop()`.
+`procgen.play("sword_hit", volume, pitch, at=pos, camera=cam)` plays a generated sound where `at` is: it
+fades with distance (silent past `reach=35` metres) and stays there while the player turns and walks. In a headset it's
+heard all round, behind and overhead too; on a screen from its side. `at` may be a point, or something that moves: a
+thing with a `.pos`, a dict with `"pos"`, or a function giving a point. `play_samples(data, at=, camera=)` too: a voice.
+`loop=True` returns a voice to `.fade(0.0, seconds)` or `.stop()`.
+
+`from andopy_gui import ears`: `steps = ears.Steps(cam)`, then `steps.step(id(foe), foe.pos, "footstep_stone")` for
+everybody each frame, for footsteps you can hear behind you. `hums = ears.Hums(cam, reach=120)`, then
+`hums.update([(key, "engine_race", car.pos, volume, pitch), ...], dt)` for engines: the nearest four are heard, their
+pitch falling as they go past; `hums.stop()` at the end. A `talk.Voices` with
+`.where = lambda speaker: {"at": place, "camera": cam}` speaks from where people stand.
 Names: footstep_grass/stone/wood/gravel/water, sword_swing, sword_hit, flesh_hit, hurt, death_cry,
 growl, howl, roar, magic_bolt, spell_cast, fireball, explosion, gunshot, coin, pickup, potion_drink,
 chest_open, door_creak, quest_complete, level_up, ui_click, ui_confirm, ui_error, thunder (close: a
@@ -644,7 +696,8 @@ world point's pixel (health bars and names with imgui's draw lists).
   `rookery_lane.py` (a maker farming game), `cuttlewick_sound.py` (a maker submarine game),
   `pennywort_waters.py` (a maker fishing game), `marlwick_line.py` (a maker railway game),
   `lost_property.py` (a maker stealth game), `wintergate.py` (a maker strategy game),
-  `tallow_reach.py` (a maker space simulation),
+  `tallow_reach.py` (a maker space simulation), `thrumble_bells.py` (a maker climbing game, for a VR headset),
+  `underhum.py` (a maker backrooms game: endless rooms on `procibattle.backrooms`),
   `kettleford_watch.py` (a maker tactics game),
   `galactic_dominion.py` (a galactic RTS on `procibattle.dominion`, the rules with no graphics: a
   galaxy, a system and a planet view, four races with their own ships and buildings, AI rivals by
@@ -659,7 +712,12 @@ world point's pixel (health bars and names with imgui's draw lists).
   on `procibattle.story` and `andopy_gui.talk`), and `saltreach_isles.py` (planes, a helicopter and boats on
   `procibattle.craft` among generated islands), and `emberwing_sortie.py` (a scrolling shooter on
   `procibattle.shooter`: hundreds of shots as one batch of flat quads from a sheet made with numpy, land
-  scrolling below in proper perspective, and a camera that fits the field to any window), `larkmoor_links.py`
+  scrolling below in proper perspective, and a camera that fits the field to any window), `mothfall.py`, `hailguard.py`, `ropewalk_rumble.py`,
+  `rindfall.py`, `brolly_brawl.py`, `bookworm_bop.py` and `paper_squadron.py`
+  (small arcade games on `andopy_gui.arcade`, which also run on the cabinets in the hub; `arcade.Go` is a go with
+  lives, points and an end to build one from), `pier_pressure.py` and `shardlight.py` (fighting games on
+  `andopy_gui.bout`, which has the rules, the other one's wits, the rounds and the bars; the second draws people of a
+  few hundred flat facets from `arcade.facets`, turned with numpy and drawn far to near with `Board.facets`), `larkmoor_links.py`
   (golf and minigolf on `procibattle.golf`: a ground shader that paints crisp edges from distance maps, a
   computer player that plans over many frames, turns on one screen), `willowmere_waters.py` (fishing on
   `procibattle.fishing`: clear water over a heightfield bed with sky and tree reflections, skies that fade as

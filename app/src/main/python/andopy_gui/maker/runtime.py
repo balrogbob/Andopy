@@ -33,7 +33,7 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, pausing, procgen, saves, scene
+from andopy_gui import awards, carried, controls, ears, imgui, pausing, prizes, procgen, saves, scene, wayback
 from procibattle import shields
 from andopy_gui.maker import activities as work
 from andopy_gui.maker import climate as clim
@@ -140,9 +140,11 @@ class Player:
         self.name = "you"
         self.warmth, self.chill_t, self.chill_warned = 100.0, 0.0, False   # maker.climate's exposure
         self.vel = np.zeros(3, dtype=np.float32)                            # sliding on ice
+        self.lift = 0.0                                                     # how far off the floor, in a jump
+        self.head, self.quiet = np.zeros(3, dtype=np.float32), 1.0          # in a headset: andopy_gui.posture
 
     def hurt(self, amount, by=None):
-        if not self.alive or self.game.state != "play":
+        if not self.alive or self.game.state != "play" or self.game.time < self.game.spared:
             return
         if self.ward is not None and self.ward.up and getattr(by, "pos", None) is not None:
             amount = self.game.bubbles.strike(self.ward, scene.translate(*self.pos), amount,
@@ -150,6 +152,7 @@ class Player:
             if amount <= 0:
                 self.game.rumble("block")
                 return
+        amount *= carried.soak()
         self.game.rumble("hurt", min(1.0, 0.5 + 2.0 * amount / max(1.0, self.max_health)))
         self.health -= amount
         self.hurt_t = 0.35
@@ -232,7 +235,7 @@ class Game(awards.Host):
 
     def __init__(self, project, view, ui, level=0, editor=False, prepared=None):
         from andopy_gui import touch
-        from andopy_gui.maker import company, map2d, modes, saving
+        from andopy_gui.maker import company, map2d, modes, onarm, saving
         self.project, self.view, self.ui, self.editor = project, view, ui, editor
         if hasattr(self, "map2d"):           # played again: the last play's touches, sounds and splats go
             self.map2d.leave()
@@ -246,6 +249,7 @@ class Game(awards.Host):
         self.pad = touch.layer(view)
         self.keys = keys_for(view)
         self.cam = scene.Camera(fov=70, near=0.05, far=300)
+        self.treads = ears.Steps(self.cam)              # everybody's footsteps
         self.models = Models()
         self.scripts = Scripts(project)
         self.flags = {}
@@ -271,6 +275,10 @@ class Game(awards.Host):
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
         self.map2d = map2d.Map2D(self)       # maker.map2d: the level from above, as sprites (M)
+        self.spared = -1.0                    # till when nothing hurts (bought back with a nickel)
+        if not editor:                        # (nor aboard a titan or a carrier, which play their own)
+            prizes.levels(self._clears)
+        self.way = wayback.Way(view)          # the portal to the hub, by where you begin, if it was opened from there
         self.things = things.Things(self)     # maker.things: in a headset, things to pick up and throw
         self.block_ice = None                # voxel_level.Ice: ice on a cold block world's water
         self.digging = None                  # maker.digging: the player digs a block world's blocks
@@ -278,6 +286,7 @@ class Game(awards.Host):
         self._flow = {}
         self.started = False
         self._texel = None                   # (level, look, maker.texel.TexelView) while the look is texel
+        self.arm = onarm.Arm(self)           # maker.onarm: what's on the player's arm in a headset, and its menu
         self.cups = saving.awards_for(project, editor)   # the achievements
         self.saved = saving.Keeper(self)     # maker.saving: autosaves, and Continue on the title screen
         if getattr(self, "pause", None) is not None:
@@ -286,7 +295,8 @@ class Game(awards.Host):
         if not editor:                       # in the editor and aboard ships, Esc stops it instead
             self.pause = pausing.Pause(
                 self.keys, keys=("escape",), how=self._how, leave="Leave the game", awards=self.cups,
-                lost=lambda: "" if self.saved.slot is not None else "It isn't saved: you'd start from the beginning.")
+                lost=lambda: "" if self.saved.slot is not None else "It isn't saved: you'd start from the beginning.",
+                more=self.company.pausing)
 
     def _how(self):
         return self.mode.mouse_help if self.keys.mouse and self.mode.mouse_help else self.mode.help
@@ -360,6 +370,7 @@ class Game(awards.Host):
         lv.refresh(spec)
         self.level.name = spec["name"]
         self.time, self.bolts, self.flashes, self.shots = 0.0, [], [], []
+        self.spared = -1.0
         self.fx = procgen.Effects()
         self.talking = self.shop = None
         self._flow = {}
@@ -368,6 +379,7 @@ class Game(awards.Host):
         self.player.pos = lv.start[0].copy()
         self.player.yaw = lv.start[1]
         self.player.pitch = 0.0
+        self.way.reset()
         self.entities = [self._make(e) for e in spec["entities"]]
         self.objectives = []
         self.key_names = {}
@@ -418,9 +430,44 @@ class Game(awards.Host):
             self.started = True
             self.scripts.call("on_start", self)
         self.scripts.call("on_level", self, lv)
+        if self.project.mode in ("first_person", "third_person") and not self.editor:
+            a = math.radians(lv.start[1])
+            self.way.at(lv.start[0], (math.sin(a), 0.0, math.cos(a)), self._open_floor(lv.start[0]),
+                        self.project.mode == "third_person")
         self.state = "play"
         self.saved.entered()
         self.company.ready()
+
+    def _ahead(self):
+        a = math.radians(self.player.yaw)
+        return math.sin(a), 0.0, math.cos(a)
+
+    def _open_floor(self, near):
+        """floor(q), for the portal: how high the level's floor is at q, near a place; or None where there's none to
+        stand on, or where it's inside a thing."""
+        things = []
+        for e in self.entities:
+            if not e.solid or not e.visible or not e.model or np.linalg.norm(e.pos - near) > 14.0:
+                continue
+            lo, hi = getattr(self.models.get(e.model, e.team, e.animated), "bounds", (None, None))
+            if lo is not None and e.kind == "prop":      # (what it fills; and a man's width about it)
+                things.append((np.linalg.inv(np.asarray(e.matrix(), float)), lo, hi, 0.4 / max(0.05, e.scale)))
+            else:
+                things.append((np.linalg.inv(np.asarray(e.matrix(), float)), np.array((-1.0, 0.0, -1.0)),
+                               np.array((1.0, 2.0, 1.0)), 0.0))
+
+        def floor(q):
+            n = self.level.grid.node_at(float(q[0]), float(q[1]), float(q[2]))
+            if n is None:
+                return None
+            y = float(self.level.grid.node_y[n])
+            for m, lo, hi, wide in things:
+                a = m @ (q[0], y, q[2], 1.0)
+                if lo[1] < a[1] + 1.8 and a[1] + 0.2 < hi[1] and \
+                        all(lo[k] - wide < a[k] < hi[k] + wide for k in (0, 2)):
+                    return None
+            return y
+        return floor
 
     def _sounds(self, env):
         mood = env.get("music", "auto")
@@ -684,11 +731,30 @@ class Game(awards.Host):
         self.scripts.call("on_won", self)
         self.saved.over()
 
-    def lose(self, text="You died."):
+    def lose(self, text="You died.", spare=True):
+        """spare: whether a nickel can buy the player back."""
         if self.company.on:
             self.company.once("lose", text)
         else:
-            self._lose(text)
+            prizes.death(lambda: self._lose(text), self._spared, self.editor or not spare)
+
+    def _spared(self):
+        """A nickel (andopy_gui.prizes) has bought the player back: up again on the spot, and safe for a moment."""
+        p = self.player
+        p.health, p.alive, p.hurt_t = p.max_health, True, 0.0
+        self.spared = self.time + 3.0
+        self.effect("sparks", p.pos + _np((0, 1.0, 0)), 1.5)
+
+    def _clears(self):
+        """What the rainbow cube would do here: the level's done, if one's being played."""
+        if self.state != "play" or self.level is None or self.company.on:
+            return None
+        return self._cube
+
+    def _cube(self):
+        if self.pause is not None:
+            self.pause.close()
+        self._exit("next")
 
     def _lose(self, text):
         self.state, self.result = "dead", text
@@ -737,7 +803,11 @@ class Game(awards.Host):
         return best
 
     def sees(self, a, b):
-        return self.level.clear_line(a.pos, b.pos) or a.distance(b) < 3.0
+        if self.level.clear_line(a.pos, b.pos) or a.distance(b) < 3.0:
+            return True
+        lean = getattr(b, "head", None)                  # (somebody who looks round a corner can be seen there)
+        return lean is not None and math.hypot(lean[0], lean[2]) > 0.15 and \
+            self.level.clear_line(a.pos, b.pos + lean * _np((1, 0, 1)))
 
     def shoot(self, shooter, target):
         """Commander mode: a shot from shooter at target (hits after a moment)."""
@@ -848,6 +918,9 @@ class Game(awards.Host):
         self.msg_t -= dt
         p = self.player
         self.company.step(dt)
+        voxels = getattr(self.level, "voxels", None)
+        if voxels is not None and voxels._bits:       # (before a hand looks for something to climb by)
+            voxels.bits.hands(self.view)
         p.hurt_t = max(0.0, p.hurt_t - dt)
         busy = self.ships.busy               # a shipyard's menu is open: the game waits
         if self.talking is None and not busy and self.keys.tap("m") and self.map2d.available():
@@ -857,6 +930,7 @@ class Game(awards.Host):
                 self.map2d.step(dt)
             elif p.alive:
                 self.mode.step(dt)
+                self.way.step(p.pos, self._ahead())
         for e in list(self.entities):
             e._tick(dt)
             if (e.alive or e.kind in ("enemy", "unit")) and (not e.puppet or e.kind == "animal"):
@@ -864,6 +938,9 @@ class Game(awards.Host):
                     self._safe(e.update, dt)
             if self.company.guest:
                 self.company.follow(e, dt)
+            if e.alive and e.clip in ("walk", "run") and self.project.mode != "commander":
+                self.treads.step(id(e), e.pos, "footstep_grass" if self.level.outdoor else "footstep_stone",
+                                 max(0.4, getattr(e, "scale", 1.0)))
         self.things.step(dt)
         self._touches()
         if self.talking is None and self.shop is None and not busy:
@@ -903,6 +980,8 @@ class Game(awards.Host):
             if self.project.mode != "commander":
                 self.block_ice.ice_under(p, dt)
                 self.block_ice.expose(p, dt)
+        if voxels is not None:
+            self._safe(self.level.crumbs, dt, self)
         if self.music is not None:
             self.music.update()
         self._objectives()
@@ -927,9 +1006,10 @@ class Game(awards.Host):
             e._inside = inside
 
     def _doors(self):
-        walkers = [p.pos for p in self.company.people()] + [
-            e.pos for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
-        p = self.player
+        p, w = self.player, self.things.world
+        hands = w is not None and w.hands is not None    # (they open doors: andopy_gui.maker.things)
+        walkers = [(q.pos, 0.8 if hands and q is p else 2.6) for q in self.company.people()] + [
+            (e.pos, 2.6) for e in self.entities if e.alive and e.kind in ("enemy", "unit", "npc")]
         for k, it in enumerate(self.level.movers.items):
             if it["kind"] != "door":
                 continue
@@ -944,9 +1024,11 @@ class Game(awards.Host):
                         self.play("gate_rattle", 0.6)
                         self.say(f"Locked. It needs {self.key_name(it['locked'])}.", 2.0)
                 continue
-            near = any(float(np.linalg.norm(it["pos"][[0, 2]] - w[[0, 2]])) < 2.6
-                       and abs(float(it["pos"][1] - w[1])) < 3
-                       for w in walkers)
+            near = any(float(np.linalg.norm(it["pos"][[0, 2]] - q[[0, 2]])) < far
+                       and abs(float(it["pos"][1] - q[1])) < 3
+                       for q, far in walkers)
+            if not near and it.get("by_hand"):
+                continue                     # as they left it
             if near and it["target"] == 0.0:
                 self.play("door_creak", 0.5, random.uniform(0.9, 1.1), at=it["pos"])
             it["target"] = 1.0 if near else 0.0
@@ -1036,7 +1118,7 @@ class Game(awards.Host):
                 self.exit_to("next")
             elif self.project.mode == "commander" and not any(
                     e.alive and e.kind in ("unit", "base") and e.team == TEAM for e in self.entities):
-                self.lose("Your forces are destroyed.")
+                self.lose("Your forces are destroyed.", spare=False)
 
     def attack_cooldown(self, base):
         """Seconds until the player can attack again: their weapon's, else base (the project's rate)."""
@@ -1053,12 +1135,12 @@ class Game(awards.Host):
         if loot.attack(self):
             return
         a = self.project.player["attack"]
-        dmg = float(a.get("damage", 10)) + self.player.bonus
+        dmg = (float(a.get("damage", 10)) + self.player.bonus) * carried.strength()
         if a.get("kind") == "bolt":
             yaw, pitch = math.radians(self.player.yaw), math.radians(self.player.pitch)
             aim = _np((math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)))
             right = _np((-math.cos(yaw), 0, math.sin(yaw)))
-            self.bolts.append({"pos": self.player.pos + _np((0, 1.45, 0)) + right * 0.15 + aim * 0.9,
+            self.bolts.append({"pos": self.player.pos + _np((0, 1.45, 0)) + self.player.head + right * 0.15 + aim * 0.9,
                                "vel": aim * 18.0, "life": 2.0, "damage": dmg})
             self.play("magic_bolt", 0.7, random.uniform(0.95, 1.08))
             self.rumble("tap")
@@ -1073,9 +1155,14 @@ class Game(awards.Host):
             v = e.pos - self.player.pos
             d = float(math.hypot(v[0], v[2]))
             if d < reach + 0.4 * e.scale and (d < 0.6 or float(v[0] * fwd[0] + v[2] * fwd[2]) / d > 0.35):
-                self.harm(e, dmg, self.player)
-                self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
-                self.rumble("strike")
+                self.struck(e)
+
+    def struck(self, e, power=1.0):
+        """A blow of the player's own (the project's attack) lands on e."""
+        a = self.project.player["attack"]
+        self.harm(e, (float(a.get("damage", 10)) + self.player.bonus) * carried.strength() * power, self.player)
+        self.play("sword_hit", 0.7, random.uniform(0.9, 1.1), at=e.pos)
+        self.rumble("strike")
 
     def usable_near(self):
         best, bd = None, None
@@ -1190,6 +1277,7 @@ class Game(awards.Host):
         for e in shown:
             self._safe(e.draw, r)
         self.things.draw(r)
+        self.way.draw(self.cam, f, L, first=self.project.mode == "first_person")
         self._safe(self.works.draw, r)
         self._safe(self.company.draw, r, self.cam.position, far)
         if not (tv is not None and blocky is not None and self.project.mode == "third_person"):
@@ -1217,6 +1305,9 @@ class Game(awards.Host):
             self.weather.draw(r)
         self.mode.draw_overlay(r)
         r.end()
+        arms = getattr(self.mode, "arms", None)              # (what's brought along from the hub)
+        if arms is not None:
+            arms.draw(self.cam, f, L)
 
     # ------------------------------------------------------------------ HUD and screens
     def _centred(self, f, title, width=380):
@@ -1284,6 +1375,8 @@ class Game(awards.Host):
                 imgui.text(f"  frenzy x{p.frenzy}")
         if (w is not None or p.bag) and imgui.button(f"Bag {len(p.bag)}/{loot.BAG} (B)"):
             self.bag_open = not self.bag_open
+        if self.arm.wrist.menu is not None and imgui.button("Menu" + ("" if self.keys.touch else " (Y)")):
+            self.arm.wrist.toggle()
         work.hud_status(self)
         self.works.hud_status()
         self.map2d.hud_status()
@@ -1501,6 +1594,7 @@ class Game(awards.Host):
         if not self.running:
             return False
         self.company.listen()
+        self.company.called()
         self.keys.pads.bind(self.mode.pad, pointer=self.mode.pad_pointer)
         playing = self.state == "play" and self.player.alive
         if self.pause is not None and self.pause.on and not playing:
@@ -1541,6 +1635,7 @@ class Game(awards.Host):
         if self.level is not None and self.state in ("play", "cleared", "dead", "won"):
             self.hud(f)
         self._screens(f)
+        self.arm.frame(playing and not self.busy and not self.halted and self.project.mode != "commander")
         self._pause_window(f)
         self.keys.hint(f)
         self.ui.render()
@@ -1560,6 +1655,7 @@ class Game(awards.Host):
         self.mode.leave()
         self.map2d.leave()
         self.things.close()
+        self.arm.wrist.menu, self.arm.wrist.open = None, False
         self.stop_sounds()
         if self.company.party is not None:
             self.company.party.leave()
@@ -1578,7 +1674,8 @@ STAGED = {"tower": ("tower_play", "Defence"), "racing": ("racing_play", "Racing"
           "tactics": ("tactics_play", "Skirmishes"), "farm": ("farm_play", "Farms"),
           "dive": ("dive_play", "Dives"), "fishing": ("fishing_play", "Outings"),
           "railway": ("railway_play", "Runs"), "stealth": ("stealth_play", "Nights"),
-          "strategy": ("strategy_play", "Battles"), "cosmos": ("cosmos_play", "Voyages")}
+          "strategy": ("strategy_play", "Battles"), "cosmos": ("cosmos_play", "Voyages"),
+          "climb": ("climb_play", "Climbs"), "backrooms": ("backrooms_play", "Wanders")}
 
 
 def play(folder_or_project, title=None):

@@ -808,6 +808,8 @@ class Townsfolk:
         self.ahead = self._flat(self.ahead)
         self.hips = self._flat(self.hips or self.ahead)
         x, z = move
+        if self.by_legs is not None:                     # (a wheel says, not where you look)
+            self.ahead, x = self.hips, max(-1.0, min(1.0, x + self.by_legs))
         rise = dot(self.vel, self.up)
         flat = sub(self.vel, mul(self.up, rise))
         along = dot(flat, self.hips)

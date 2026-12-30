@@ -22,6 +22,7 @@ OpenGL ES. Meshing is stb_voxel_render (Sean Barrett, public domain), terrain no
         r.begin(cam, f, sky=sky.fog, sun=sky.sun, daylight=sky.daylight)
         r.draw_sky(sky)
         r.draw_world(world)                      # meshes dirty chunks a few at a time, nearest first
+        world.bits.step(f.dt)                    # what world.smash(10, 40, 10) broke: little cubes that pile up
         r.end()
 
     gl.run(view, draw)
@@ -50,7 +51,7 @@ from collections import namedtuple
 
 import numpy as np
 
-__all__ = ["VoxelError", "Block", "Blocks", "World", "Hit", "Renderer", "VoxelModel", "default_blocks",
+__all__ = ["VoxelError", "Block", "Blocks", "World", "Bits", "Hit", "Renderer", "VoxelModel", "default_blocks",
            "paint_tile", "FACES", "GENERATE"]
 
 
@@ -106,6 +107,11 @@ def _load():
         "vx_box_solid": (I, [P, F, F, F, F, F, F]), "vx_box_fluids": (I, [P, F, F, F, F, F, F]),
         "vx_move": (I, [P, FP, F, F, FP, F]),
         "vx_shader": (CP, [I]), "vx_uniform": (I, [I, IP, IP, IP, ctypes.POINTER(CP), ctypes.POINTER(FP)]),
+        "vx_bits_new": (P, [P, I]), "vx_bits_free": (None, [P]), "vx_bits_clear": (None, [P]),
+        "vx_bits_count": (I, [P, I]), "vx_bits_wake": (None, [P]),
+        "vx_bits_burst": (I, [P, I, I, I, F, I, FP, F, FP, FP, F]), "vx_bits_step": (I, [P, F, FP, I]),
+        "vx_bits_rows": (I, [P, FP]), "vx_bits_take": (I, [P, FP, F]), "vx_bits_where": (I, [P, I, FP]),
+        "vx_bits_hold": (I, [P, I, FP]), "vx_bits_drop": (None, [P, I, FP, FP]),
         "vx_image_load": (P, [P, I, IP, IP]), "vx_image_free": (None, [P]), "vx_image_error": (CP, []),
         "vxm_new": (P, []), "vxm_free": (None, [P]), "vxm_mesh": (I, [P, P, I, I, I]), "vxm_data": (P, [P]),
         "vxm_transform": (None, [P, FP]), "vxm_shader": (CP, [I]),
@@ -539,6 +545,7 @@ class World:
         self._delta = (ctypes.c_float * 3)()
         self.fluid_rate, self._fluid_t = 10.0, 0.0
         self._daylight = 15.0
+        self._bits = None
 
     def __del__(self):
         if getattr(self, "_w", None) and _lib is not None:
@@ -721,6 +728,20 @@ class World:
         self._sync()
         return _lib.vx_set(self._w, int(x), int(y), int(z), self.blocks.id(block), int(level))
 
+    @property
+    def bits(self):
+        """The little cubes broken blocks burst into (Bits), made when they're first asked for."""
+        if self._bits is None:
+            self._bits = Bits(self)
+        return self._bits
+
+    def smash(self, x, y, z, push=(0.0, 0.0, 0.0), leave="air", **how):
+        """Breaks a block: it bursts into little cubes that tumble and pile up (bits), and leave is there instead.
+        push: which way it's struck (m/s); how: as Bits.burst has it. Returns the old id. Call bits.step(dt) each
+        frame; Renderer.draw_world draws them."""
+        self.bits.burst((x, y, z), push, **how)
+        return self.set(x, y, z, leave)
+
     def fill(self, a, b, block):
         """Fills the box between corners a and b (inclusive)."""
         self._sync()
@@ -856,6 +877,155 @@ class World:
 _WAVES = ((0.55, 1.0, (1.7, 2.3, 1.3)), (0.3, 1.9, (-2.1, 1.1, 2.9)), (0.15, 3.1, (0.7, -2.5, 1.9)))
 
 
+class Bits:
+    """What broken blocks burst into: little cubes with the block's own texture, that fall, tumble, pile up, float in
+    water and burn up in lava, then sink away. world.smash() makes them, and world.bits is where they are. They're
+    andopy_voxel's own physics, made for thousands (andopy_bits.h), and nothing's stopped by them; people and hands
+    push them about, and a hand's grip picks one up.
+
+        world.bits.hands(view)                       # in a headset: before the player's step
+        world.bits.step(dt, [(pos, half, height)])   # each frame, with whoever's walking about (feet, half width)
+
+    fine: n x n x n cubes to a block. life: about how many seconds they lie there. most: how many there can be; more
+    than that take the oldest ones' places."""
+
+    REACH = 0.06                                         # metres from the palm: near enough to pick up
+
+    def __init__(self, world, most=2500, fine=5, life=9.0):
+        self.world, self.most, self.fine, self.life = world, int(most), fine, life
+        self._b = _lib.vx_bits_new(world._w, self.most)
+        if not self._b:
+            raise VoxelError("no memory for a world's little cubes")
+        self._was, self._held, self._hands = [], {}, []
+        self.rows = np.zeros((self.most, 16), np.float32)
+
+    def __del__(self):
+        if getattr(self, "_b", None) and _lib is not None:
+            _lib.vx_bits_free(self._b)
+            self._b = None
+
+    def __len__(self):
+        return _lib.vx_bits_count(self._b, 0)
+
+    @property
+    def awake(self):
+        """How many are moving: the others lie still, and cost next to nothing."""
+        return _lib.vx_bits_count(self._b, 1)
+
+    def burst(self, cell, push=(0.0, 0.0, 0.0), block=None, wild=1.0, fine=None, life=None):
+        """Bursts the block at cell (or a block of another kind there: block) without taking it out of the world:
+        see World.smash. wild: how hard they fly apart. Returns how many there were."""
+        x, y, z = (int(v) for v in cell)
+        w = self.world
+        b = w.block(x, y, z) if block is None else w.blocks[w.blocks.id(block)]
+        if b is None or not b.id or b.fluid or not w.inside(x, y, z):
+            return 0
+        n, high = int(fine or self.fine), 1.0
+        if b.shape == "cross":                           # a plant's hardly there
+            n = min(n, 2)
+        elif b.shape == "layer":
+            high = max(1, w.level(x, y, z)) / 16.0 if block is None else 1.0
+        names = w.blocks.textures()
+        look = np.array([names.index(t) for t in b.faces], np.float32)
+        clear = b.shape == "transparent" and not b.blend  # glass: only its cubes' edges are drawn
+        tint = np.array([2.0 if b.glow else 1.0, 2.0 if clear else 1.0, 1.0], np.float32)
+        return _lib.vx_bits_burst(self._b, x, y, z, high, n, _ptr(np.array(push, np.float32), ctypes.c_float),
+                                  float(wild), _ptr(look, ctypes.c_float), _ptr(tint, ctypes.c_float),
+                                  float(life or self.life))
+
+    def step(self, dt, who=()):
+        """dt seconds more. who: (feet, half width, height) of those walking about, who push them aside."""
+        who = [(np.array(p, np.float32), float(h), float(t)) for p, h, t in who]
+        things = []
+        for k, (p, half, tall) in enumerate(who):
+            v = (p - self._was[k]) / dt if k < len(self._was) and dt > 0 else np.zeros(3)
+            if np.linalg.norm(v) > 20:                   # (somebody else, or somewhere else)
+                v = np.zeros(3)
+            r = min(half, tall / 2)
+            things.append((p[0], p[1] + r, p[2], r, max(0.0, tall - 2 * r), *v))
+        self._was = [p for p, _, _ in who]
+        things += self._hands
+        self._hands = []
+        rows = np.array(things, np.float32).reshape(-1, 8)
+        return _lib.vx_bits_step(self._b, float(dt), _ptr(rows, ctypes.c_float) if len(rows) else None, len(rows))
+
+    def hands(self, view):
+        """A player's hands in a headset (andopy_gui.vr) push them, and a grip picks one up; opened, it's thrown."""
+        from andopy_gui import vr
+        stage = vr.stage(view)
+        if stage is None or not stage.world.on:
+            for i in list(self._held):
+                self.drop(self._held.pop(i)[0])
+            return
+        origin = np.asarray(stage.world.origin, float)
+        for h in stage.hands:
+            got = self._held.get(h.side)
+            if not h.here:
+                if got:
+                    self.drop(self._held.pop(h.side)[0])
+                continue
+            m = np.array(h.grip.matrix, float)
+            m[:3, :3] = h.aim.R
+            m = origin @ m
+            now, p = time_module.perf_counter(), m[:3, 3]
+            if got is None:
+                if "grip" in h.pressed and not h.busy:
+                    i = self.take(p)
+                    if i:
+                        lie = np.linalg.inv(m) @ self.where(i)
+                        lie[:3, 3] *= min(1.0, 0.05 / max(1e-6, float(np.linalg.norm(lie[:3, 3]))))
+                        got = self._held[h.side] = [i, lie, [(now, p)]]
+                        h.buzz(0.3, 0.02)
+                if got is None:
+                    v = getattr(h, "_bits_was", None)
+                    v = (p - v[1]) / max(1e-3, now - v[0]) if v is not None else np.zeros(3)
+                    self._hands.append((*p, 0.05, 0.0, *np.clip(v, -4, 4)))
+                    h._bits_was = now, p
+                    continue
+            got[2] = [(t, q) for t, q in got[2] if now - t < 0.12][-8:] + [(now, p)]
+            h.busy = h.keeps = True
+            h.shape = "hold"
+            if not self.hold(got[0], m @ got[1]):
+                self._held.pop(h.side)
+            elif "grip" not in h.held:
+                (t, q), i = got[2][0], self._held.pop(h.side)[0]
+                self.drop(i, (p - q) / max(0.01, now - t))
+
+    def take(self, p, reach=REACH):
+        """Takes hold of the cube nearest p, if one's within reach: its number, or 0. It goes where hold() says."""
+        return _lib.vx_bits_take(self._b, _ptr(np.array(p, np.float32), ctypes.c_float), float(reach))
+
+    def where(self, i):
+        """The matrix of cube number i, or None if it's gone."""
+        from andopy_gui import physics
+        out = np.zeros(7, np.float32)
+        if not _lib.vx_bits_where(self._b, i, _ptr(out, ctypes.c_float)):
+            return None
+        return physics.matrix(out[:3], out[3:])
+
+    def hold(self, i, matrix):
+        """Where a cube that's been taken should be. False if it's gone."""
+        from andopy_gui import physics
+        m = np.asarray(matrix, float)
+        to = np.array([*m[:3, 3], *physics.quaternion(m[:3, :3])], np.float32)
+        return bool(_lib.vx_bits_hold(self._b, i, _ptr(to, ctypes.c_float)))
+
+    def drop(self, i, speed=(0.0, 0.0, 0.0), turning=(0.0, 0.0, 0.0)):
+        """Lets go of a cube, thrown at speed."""
+        v, w = np.array(speed, np.float32), np.array(turning, np.float32)
+        _lib.vx_bits_drop(self._b, i, _ptr(v, ctypes.c_float), _ptr(w, ctypes.c_float))
+
+    def look(self):
+        """(n, 16) floats, for drawing: middle, half a side; quaternion; texture layer, which part of the block (x, y,
+        z, 0..1); tint, and how much of the block."""
+        return self.rows[:_lib.vx_bits_rows(self._b, _ptr(self.rows, ctypes.c_float))]
+
+    def clear(self):
+        """No more of them: another level, or the same one from the start."""
+        _lib.vx_bits_clear(self._b)
+        self._held, self._was = {}, []
+
+
 def flicker(p, amount, time):
     """How much block light at a point p (x, y, z) is scaled by its flicker (amount 0..1) at a time: three
     slow sine waves in space and time, so neighbouring blocks waver together (the shader does the same)."""
@@ -946,14 +1116,51 @@ void main() {
 """
 
 
-class _LayerProgram:
-    """The program for snow layers: answers _use and _mv like a _Program."""
+# the little cubes of broken blocks (Bits): one mesh, a row of Bits.look() each, shaded like the world's faces
+_BITS_VS = """#version 300 es
+in vec3 corner;
+in vec3 side;
+in vec4 where;
+in vec4 turn;
+in vec4 look;
+in vec4 tint;
+uniform mat4 model_view;
+out vec3 voxelspace_pos;
+out vec3 v_uvl;
+out vec3 v_normal;
+out vec3 v_tint;
+out vec3 v_in;
+vec3 turned(vec3 v) { return v + 2.0 * cross(turn.xyz, cross(turn.xyz, v) + turn.w * v); }
+void main() {
+   voxelspace_pos = (where.xyz + turned(corner) * where.w).xzy;
+   v_normal = turned(side).xzy;
+   vec3 p = look.yzw + (corner * 0.5 + 0.5) * tint.w;
+   v_uvl = vec3(abs(side.x) > 0.5 ? p.zy : abs(side.y) > 0.5 ? p.xz : p.xy, look.x);
+   v_uvl.y = 1.0 - v_uvl.y;
+   v_tint = tint.rgb;
+   v_in = corner;
+   gl_Position = model_view * vec4(voxelspace_pos, 1.0);
+}
+"""
+_BITS_FS = _LAYER_FS.replace("in vec3 v_normal;", "in vec3 v_normal;\nin vec3 v_tint;\nin vec3 v_in;").replace(
+    "   vec3 albedo = texture(tex_array[0], v_uvl).rgb;",
+    "   vec4 t = texture(tex_array[0], v_uvl);\n"          # (what's glass or a gap in the leaves: a plain bit of it)
+    "   vec3 e = step(0.72, abs(v_in));\n"
+    "   if (v_tint.g > 1.5 && t.a < 0.5 && e.x + e.y + e.z < 1.5) discard;\n"
+    "   vec4 all_ = textureLod(tex_array[0], v_uvl, 8.0);\n"
+    "   vec3 albedo = mix(all_.rgb / max(all_.a, 0.05), t.rgb, step(0.5, t.a));").replace(
+    "   vec3 lit = compute_lighting(voxelspace_pos, v_normal, albedo, amb);",
+    "   vec3 lit = v_tint.r > 1.5 ? albedo :\n"
+    "      compute_lighting(voxelspace_pos + vec3(0, 0, 0.35), vec3(0), albedo, amb);")
 
-    def __init__(self):
+
+class _LayerProgram:
+    """The program for snow layers, or little cubes: answers _use and _mv like a _Program."""
+
+    def __init__(self, vs=_LAYER_VS, fs=_LAYER_FS, attributes=("attr_pos", "attr_uvl", "attr_normal")):
         from andopy_gui import gl
         from andopy_gui.gl import gles as g
-        self.program = gl.program(_LAYER_VS, _LAYER_FS + _LIGHTING,
-                                  attributes={"attr_pos": 0, "attr_uvl": 1, "attr_normal": 2})
+        self.program = gl.program(vs, fs + _LIGHTING, attributes={n: i for i, n in enumerate(attributes)})
         self.loc = {n: g.glGetUniformLocation(self.program, n)
                     for n in ("model_view", "transform", "camera_pos", "normal_table", "ambient", "tex_array",
                               "texscale", "color_table", "texgen", "light_tex", "sky_tex", "light_size",
@@ -1049,6 +1256,7 @@ class Renderer:
         self.chunks = {}          # (cx, cz) -> [(vao, vbo, quads) opaque, (...) blended, transform]
         self.layers = {}          # (cx, cz) -> (vao, vbo, quads): snow layers
         self.layer = None         # their program, made when first needed
+        self.cubes = None         # and the little cubes': (program, vertex array, buffer)
         self.world = None
         self._block_meshes = {}
         self._ebo, self._ebo_quads = g.glGenBuffers(1), 0
@@ -1368,6 +1576,8 @@ class Renderer:
             g.glDisable(g.GL_CULL_FACE)
             quads += self._draw_meshes(p, [(self.layers[k][0], self.layers[k][2], None) for k in layered])
             g.glEnable(g.GL_CULL_FACE)
+        if world._bits is not None and len(world._bits):
+            self._draw_bits(world._bits, mv)
         blended = [(d, key) for d, key in vis if self.chunks[key][1][2]]
         if blended:
             p = self.blend
@@ -1384,6 +1594,44 @@ class Renderer:
             g.glEnable(g.GL_CULL_FACE)
         g.glBindVertexArray(0)
         self.stats["chunks"], self.stats["quads"] = len(vis), quads
+
+    def _draw_bits(self, bits, mv):
+        """All the little cubes of broken blocks, in one call."""
+        from andopy_gui.gl import gles as g
+        rows = bits.look()
+        if self.cubes is None:
+            p = _LayerProgram(_BITS_VS, _BITS_FS, ("corner", "side", "where", "turn", "look", "tint"))
+            points = []
+            for k in range(3):
+                for way in (-1.0, 1.0):
+                    n, u, v = np.zeros(3), np.zeros(3), np.zeros(3)
+                    n[k], u[(k + 1) % 3], v[(k + 2) % 3] = way, way, 1.0
+                    for a, b in ((-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)):
+                        points.append((*(n + a * u + b * v), *n))
+            vao, cube, buf = g.glGenVertexArrays(1), g.glGenBuffers(1), g.glGenBuffers(1)
+            g.glBindVertexArray(vao)
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, cube)
+            g.glBufferData(g.GL_ARRAY_BUFFER, np.array(points, np.float32), g.GL_STATIC_DRAW)
+            for k in range(2):
+                g.glEnableVertexAttribArray(k)
+                g.glVertexAttribPointer(k, 3, g.GL_FLOAT, g.GL_FALSE, 24, 12 * k)
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, buf)
+            for k in range(4):
+                g.glEnableVertexAttribArray(2 + k)
+                g.glVertexAttribPointer(2 + k, 4, g.GL_FLOAT, g.GL_FALSE, 64, 16 * k)
+                g.glVertexAttribDivisor(2 + k, 1)
+            self.cubes = p, vao, buf
+        p, vao, buf = self.cubes
+        self._use(p, self.light, lit=True)
+        self._mv(p, mv)
+        g.glBindVertexArray(vao)
+        g.glBindBuffer(g.GL_ARRAY_BUFFER, buf)
+        g.glBufferData(g.GL_ARRAY_BUFFER, np.ascontiguousarray(rows), g.GL_STREAM_DRAW)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glDrawArraysInstanced(g.GL_TRIANGLES, 0, 36, len(rows))
+        g.glEnable(g.GL_CULL_FACE)
+        g.glBindVertexArray(0)
+        self.stats["bits"] = len(rows)
 
     def _draw_meshes(self, p, meshes):
         """Draws [(vao, quads, transform or None)] with program p: in one native call (andopy_gui.gl.batch)

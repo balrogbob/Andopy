@@ -62,6 +62,8 @@ class Bay:
 class Ship:
     """What make() gives (see the module doc)."""
 
+    dials = ()                                           # the pilot's two screens, as rooms.Interior has them
+
     def __init__(self, kind, style, seed, detail):
         self.kind, self.style, self.seed, self.detail = kind, style, seed, detail
         self.long = float(deepspace.spec_of(kind)["long"])
@@ -361,6 +363,7 @@ class Ship:
             s.box((w * 0.93, 0.225, 0.004), ("lit", tuple(glow * 0.07 + 0.012), 0.5), 0,
                   matrix=m @ place((x, 0.02, -0.040)))
             if x:  # bars, as they stand
+                self.dials = ((m @ place((x, 0.02, -0.048), yaw=180), w * 0.93, 0.225), *self.dials)
                 for i in range(6):
                     h = 0.03 + 0.13 * ((i * 7 + (3 if x > 0 else 0)) % 6) / 6
                     s.box((w * 0.09, h, 0.003), ("lit", tuple(glow), 0.6), 0,
@@ -386,6 +389,10 @@ class Ship:
             v.box((0.035, 0.13, 0.045), dark, 0.014, (side * 0.44, -0.43, 0.42), matrix=at)  # stick, and throttle
             v.box((0.05, 0.03, 0.05), self.of("metal"), 0.008, (side * 0.44, -0.50, 0.42), matrix=at)
         s.box((1.2, 0.05, 2.0), dark, 0.01, (0, -1.2, 0.05), matrix=at)
+        s.box((1.2, 0.86, 0.05), trim, 0.01, (0, -0.76, 1.0), matrix=at)  # shut before their feet, and behind the seat:
+        s.box((1.2, 0.90, 0.05), trim, 0.01, (0, -0.76, -0.88), matrix=at)  # past it is the hull from its inside
+        for x in (-0.16, 0.16):  # pedals
+            s.box((0.12, 0.20, 0.03), self.of("metal"), 0.01, matrix=at @ place((x, -1.02, 0.90), pitch=-28))
         s.box((0.50, 0.75, 0.12), dark, 0.05, (0, -0.42, -0.42), matrix=at)
         s.box((0.30, 0.20, 0.10), dark, 0.04, (0, 0.04, -0.40), matrix=at)
         self.parts["tub"], self.parts["levers"] = s, v

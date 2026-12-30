@@ -13,7 +13,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import hud, imgui, rumble
+from andopy_gui import hud, imgui, rumble, scene
 from procibattle import deepspace as ds, outland as O, skirmish, storming as S
 
 WHITE, GOLD, RED, BLUE = (238, 244, 248), (255, 214, 120), (255, 110, 84), (130, 200, 255)
@@ -226,7 +226,7 @@ class Storm:
         if self.mode == "foot" or far > 12000:
             return
         self.sound("blast_muffled" if blast else "blaster_muffled", (0.5 if blast else 0.34) / (1 + far / 2500),
-                   random.uniform(0.85, 1.15), 0.0 if within else self._pan(self.sc.rel(m.ship.at)))
+                   random.uniform(0.85, 1.15), at=None if within else self.afar(m))
         if blast:
             if m is not None:
                 self.pic.shudder(m)
@@ -308,19 +308,21 @@ class Storm:
         d.pitch = max(-1.3, min(1.3, d.pitch - dy))
         run = c.down("shift_l", "shift_r") or self.running and c.touch
         was = d.at
-        d.walk((x, z), dt, run)
+        self._stride((x, z), dt, run)
         if d.shut is not None and d.shut(d.at) and not d.shut(was):
             d.at = was
         g = O.foot(self.u)
-        if c.wheel or c.tap("x") or "g" in self.hits:
+        if c.wheel or c.tap("x") and 1 not in self.climb.took or "g" in self.hits:
             g["gun"] = g["guns"][(g["guns"].index(g["gun"]) + (1 if c.wheel <= 0 else -1)) % len(g["guns"])]
             self.sound("equip", 0.25, 1.4)
         for i, k in enumerate("1234"):
             if c.tap(k) and i < len(g["guns"]):
                 g["gun"] = g["guns"][i]
-        if c.tap("h") or "b" in self.hits:
+        if c.tap("h") and 0 not in self.climb.took or "b" in self.hits:
             self.heal()
-        self.acts["fire"] = self._shoots("a", 1)
+        self.acts["fire"] = self.kit.armed and self._shoots("a", 1)
+        if c.tap("g"):
+            self.kit.throw()
         self.near = d.near()
         if c.tap("e", "f") or "i" in self.hits:
             if self.sc.rampage:
@@ -352,6 +354,8 @@ class Storm:
                 self._shot(*e[1:])
             elif k == "hit":
                 self.hit, self.kill = 1.0, False
+            elif k == "boom":
+                self._bursts(*e[1:])
             elif k == "fell":
                 if e[4]:
                     self.hit, self.kill = 1.0, True
@@ -383,6 +387,18 @@ class Storm:
                 self._slain(e[1])
                 return
 
+    def _bursts(self, at, wide):
+        """A grenade's gone off in there."""
+        for _ in range(26):
+            way = ds.unit([random.gauss(0, 1), abs(random.gauss(0.3, 0.8)), random.gauss(0, 1)])
+            far = wide * random.uniform(0.25, 0.7)
+            self.tracers.append([at, ds.add(at, way, far), (1.0, random.uniform(0.4, 0.7), 0.2),
+                                 random.uniform(0.08, 0.14)])
+        far = math.dist(at, self.deck.eye())
+        self.shake = max(self.shake, 1.2 / (1 + far / 4))
+        rumble.pulse(0.25, min(1.0, 3 / (1 + far)))
+        self.sound("small_explosion", 0.8 / (1 + far / 25), 0.9, at=self.aboard(at))
+
     def _shot(self, a, b, whose, _hit):
         """A shot in there: a streak, a spark and a noise."""
         gun, mine = O.foot(self.u)["gun"], whose == "you"
@@ -395,9 +411,8 @@ class Storm:
         self.tracers = self.tracers[-60:] + [[a, b, (1.0, 0.45, 0.2) if whose == "theirs" else (0.45, 0.8, 1.0), 0.14]]
         far = math.dist(a, d.eye())
         name = {"scatter": "gunshot", "lance": "plasma_bolt"}.get(gun, "laser") if mine else "laser"
-        side = ((a[0] - d.at[0]) * -math.cos(d.yaw) + (a[2] - d.at[1]) * math.sin(d.yaw)) / max(1.0, far)
         self.sound(name, 0.3 / (1 + far / 12), 1.2 if mine and gun == "pistol" else random.uniform(0.85, 1.0),
-                   0.0 if mine else 0.7 * side)
+                   at=None if mine else self.aboard(a))
 
     # ------------------------------------------------------------------ what's written on it
     def _hud_pod(self, dl, f, k):
@@ -439,14 +454,15 @@ class Storm:
         w, h, d = f.width, f.height, self.deck
         g = O.foot(self.u)
         y = h - 62 * k if not self.ctl.touch else 6 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         for label, v, c in self.body_bars():
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
         pack = self.u.you.pack
-        text = f"{g['gun'].capitalize()}   {pack.get('cell', 0)} cells   {pack.get('medkit', 0)} medkits"
+        text = f"{(g['gun'] if self.kit.armed else self.kit.hand).capitalize()}   {pack.get('cell', 0)} cells   " \
+            f"{pack.get('medkit', 0)} medkits   {pack.get('grenade', 0)} grenades"
         tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
-        right, yy = w - 16 * k, h - 40 * k
+        right, yy = self.right(k), h - 40 * k
         if self.ctl.touch:
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         hud.text(dl, (right - tw, yy), WHITE, text, 15 * k)
@@ -480,9 +496,9 @@ class Storm:
                 s = next((s for s in d.spots if s.what == "helm"), None)
                 if s is not None:
                     self.pointer(dl, f, at(s.at[0], d.y + 1.2, s.at[1]), "Helm", GOLD, k, sizes=5)
-        hud.crosshair(dl, (w / 2, h / 2), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
+        hud.crosshair(dl, scene.middle(w, h), "dot" if self.view != "eyes" else "cross", 5 * k + 6 * k * self.kick,
                       size=6 * k)
-        hud.hit_marker(dl, (w / 2, h / 2), self.hit, self.kill, 11 * k)
+        hud.hit_marker(dl, scene.middle(w, h), self.hit, self.kill, 11 * k)
         if g["health"] < 35 and not d.over:
             hud.text(dl, (w / 2, h * 0.62), RED, "You're badly hurt" + (
                 f"   {self.press('h', 'H', 'HEAL')}: medkit" if pack.get("medkit") else ""), 15 * k, centre=True)

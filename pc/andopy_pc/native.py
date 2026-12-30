@@ -22,7 +22,7 @@ IMGUI_SOURCES = ["andopy_imgui.cpp", "cimgui/cimgui.cpp", "imgui/imgui.cpp", "im
                  "imgui/backends/imgui_impl_opengl3.cpp"]
 AUDIO_SOURCES = ["andopy_audio.c"]
 VOXEL_SOURCES = ["andopy_voxel.c", "andopy_voxel_model.c", "andopy_draw.c", "andopy_surface.c", "andopy_belts.c",
-                 "andopy_texel.c", "andopy_noise.c", "andopy_phys.c"]
+                 "andopy_texel.c", "andopy_noise.c", "andopy_phys.c", "andopy_film.c"]
 XR_SOURCES = ["andopy_xr.c"]
 LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "andopy_voxel": VOXEL_SOURCES,
              "andopy_xr": XR_SOURCES}
@@ -30,8 +30,8 @@ LIBRARIES = {"andopy_imgui": IMGUI_SOURCES, "andopy_audio": AUDIO_SOURCES, "ando
 _DEPENDS = {"andopy_imgui": ["andopy_imconfig.h", "andopy_imgui_layout.inc", "imgui/imgui.h",
                              "imgui/backends/imgui_impl_opengl3_loader.h", "cimgui/cimgui.h"],
             "andopy_audio": ["miniaudio.h", "stb_vorbis.c"],
-            "andopy_voxel": ["stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"],
-            "andopy_xr": ["openxr/openxr.h", "openxr/openxr_loader_negotiation.h",
+            "andopy_voxel": ["andopy_bits.h", "stb/stb_voxel_render.h", "stb/stb_perlin.h", "stb/stb_image.h"],
+            "andopy_xr": ["andopy_xr_dx.h", "openxr/openxr.h", "openxr/openxr_loader_negotiation.h",
                           "openxr/openxr_platform_defines.h"]}
 
 

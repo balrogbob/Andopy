@@ -33,7 +33,8 @@ from andopy_gui import gl
 from andopy_gui.gl import gles as g
 
 __all__ = [
-    "perspective", "ortho", "look_at", "translate", "scale", "rotate", "rotate_x", "rotate_y", "rotate_z",
+    "perspective", "middle", "sights", "Sights", "ortho", "look_at", "translate", "scale", "rotate",
+    "rotate_x", "rotate_y", "rotate_z",
     "identity", "normalize", "normal_matrix", "Shader", "Mesh", "Texture", "RenderTarget", "Camera",
     "OrbitCamera", "default_shader", "draw", "clear", "load_obj",
 ]
@@ -65,6 +66,54 @@ def perspective(fovy, aspect, near=0.1, far=100.0):
     m[2, 3] = 2 * far * near / (near - far)
     m[3, 2] = -1
     return m
+
+
+def middle(w, h):
+    """Where on a screen of w by h what's straight ahead is: its middle, but for a headset's (for a crosshair)."""
+    return (w / 2, h / 2) if through is None else through.middle(w, h)
+
+
+class Sights:
+    """Where what's in the world is on the screen, for marks over it: boxes, names, reticles. In a headset those have
+    all the player sees, not only the part the HUD's on, so ask this rather than whether a pixel's within the frame.
+
+        S = scene.sights(frame, camera.fov)
+        x, y, ok = S.spot(camera.view_matrix()[:3] @ (*point, 1))       # its pixel, and whether it's ahead
+        if S.seen(x, y, ok, margin): ...                                # it's in view: draw the mark there
+        else: x, y, dx, dy = S.pin(x, y, margin)                        # where to point to it from, and which way
+
+    middle: straight ahead; per: pixels to one metre's width a metre away; rect: what's seen; pins: the edge."""
+
+    def __init__(self, middle, per, rect, pins, turn=None):
+        self.middle, self.per, self.rect, self.pins, self.turn = middle, per, rect, pins, turn
+
+    def spot(self, v):
+        """v: from the eye, as the camera has it (x right, y up, z back)."""
+        x, y, z = map(float, v if self.turn is None else self.turn @ np.asarray(v, float))
+        far = max(1e-6, abs(z))
+        return self.middle[0] + x / far * self.per, self.middle[1] - y / far * self.per, z < 0
+
+    def seen(self, x, y, ok=True, margin=0.0):
+        a, b, c, d = self.rect
+        return ok and a + margin <= x <= c - margin and b + margin <= y <= d - margin
+
+    def pin(self, x, y, margin=0.0):
+        a, b, c, d = self.pins
+        cx, cy = (a + c) / 2, (b + d) / 2
+        dx, dy = x - cx, y - cy
+        n = math.hypot(dx, dy)
+        if n < 1e-6:
+            dx, dy, n = 0.0, 1.0, 1.0
+        t = min(((c - a) / 2 - margin) / max(abs(dx), 1e-6), ((d - b) / 2 - margin) / max(abs(dy), 1e-6))
+        return cx + dx * t, cy + dy * t, dx / n, dy / n
+
+
+def sights(frame, fov):
+    """The Sights of a frame, seen with so wide a lens (a Camera's fov; a headset has its own)."""
+    if through is not None:
+        return through.sights()
+    w, h = frame.width, frame.height
+    return Sights((w / 2, h / 2), h / 2 / math.tan(math.radians(fov / 2)), (0, 0, w, h), (0, 0, w, h))
 
 
 def ortho(left, right, bottom, top, near=-1.0, far=1.0):
@@ -147,6 +196,7 @@ _SETTERS = {
     g.GL_BOOL: lambda loc, v: g.glUniform1i(loc, int(bool(v))),
     g.GL_SAMPLER_2D: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_UNSIGNED_INT_SAMPLER_2D: lambda loc, v: g.glUniform1i(loc, int(v)),
+    g.GL_SAMPLER_3D: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_SAMPLER_CUBE: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_SAMPLER_2D_ARRAY: lambda loc, v: g.glUniform1i(loc, int(v)),
     g.GL_INT_VEC2: lambda loc, v: g.glUniform2iv(loc, 1, np.asarray(v, dtype=np.int32)),

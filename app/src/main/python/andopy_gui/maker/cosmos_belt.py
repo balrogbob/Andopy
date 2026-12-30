@@ -1,0 +1,188 @@
+"""What's worn in the space game, in a headset (andopy_gui.belt), on your own feet where there's fighting: your guns in
+holsters, a knife at the hip, and medkits and grenades on the belt. Voyage.kit is a Kit: without a headset it has the
+gun in your hand, as ever, and grenades to throw with a key."""
+import numpy as np
+
+from andopy_gui import belt, rumble
+from procibattle import outland as O
+from procibattle.hifi.geo import place
+
+KNIFE = place(pitch=115.0)                               # (it's drawn by its handle: its blade goes down)
+FAST, SLOW = 1.7, 0.9                                    # metres a second: a blow, and the end of one
+
+
+class Kit:
+    """One for a Voyage."""
+
+    def __init__(self, game):
+        self.game, self.belt = game, None
+        self.hand = "gun"                                # what the right one has: "gun", "knife" or "" for nothing
+        self.holsters, self.told = belt.Holsters(), False
+        self.holsters.swap("hip_left", "knife")
+        self.struck, self.pulled = False, False
+
+    where = property(lambda self: self.holsters.where)
+
+    @property
+    def armed(self):
+        """Whether it's a gun that's in your hand."""
+        return self.hand == "gun"
+
+    def _wanted(self):
+        """The belt, if you're somewhere to wear one."""
+        g = self.game
+        if g.helm.stage is None or g.state != "play" or g.view != "eyes" or g.trip is not None or \
+                g.mode not in ("foot", "raid"):
+            return None
+        L = g.land
+        if g.mode == "foot" and (L is None or L.mech is not None or L.riding or L.mount is not None):
+            return None
+        return belt.of(g.gl)
+
+    def step(self, dt):
+        """Each frame, before the game reads its keys."""
+        g = self.game
+        b = self.belt = self._wanted()
+        if b is None:
+            self.hand = "gun"
+            return
+        b.main = 1
+        f = O.foot(g.u)
+        for e in b.events:
+            self._does(e, f)
+        if self.hand != "gun" and (g.ctl.tap("x", "1", "2", "3", "4") or g.ctl.wheel):
+            self.hand = "gun"
+        if self.hand == "knife":
+            self._cuts(b)
+        self._wear(b, f)
+        if not self.told:
+            self.told = True
+            g.say("Your guns, a knife and your belt are on you: reach for one, and squeeze", 5.0)
+
+    def _wear(self, b, f):
+        """What's where: a thing goes back where it was, or where there's room."""
+        out = "knife" if self.hand == "knife" else f["gun"] if self.hand == "gun" else None
+        worn = dict.fromkeys(belt.Holsters.ORDER)
+        for p, n in self.holsters.lay({n: n in ("pistol", "knife") for n in f["guns"] + ["knife"] if n != out}).items():
+            worn[p] = belt.Item(n, n.capitalize(), "gun")
+        pack = self.game.u.you.pack
+        for p, n, kind in (("pouch_1", "medkit", "use"), ("pouch_4", "grenade", "throw")):
+            many = int(pack.get(n, 0))
+            worn[p] = belt.Item(n, f"{O.ITEMS[n][0]}: {many}", kind) if many > 0 else None
+        b.wear(**worn)
+
+    def _does(self, e, f):
+        g, what, place_ = self.game, e[0], e[2]
+        was = "knife" if self.hand == "knife" else f["gun"] if self.hand == "gun" else None
+        if what == "holster":
+            self.holsters.swap(place_, was)
+            self.hand = ""
+            g.sound("equip", 0.2, 0.9)
+        elif what == "draw":
+            n = e[3].key
+            self.holsters.swap(place_, was)
+            if n == "knife":
+                self.hand, self.struck = "knife", True   # (drawing it isn't a blow)
+            else:
+                self.hand, f["gun"] = "gun", n
+            g.sound("equip", 0.25, 1.4)
+        elif what == "use":
+            g.heal()
+        elif what == "throw":
+            at, vel = self._there(e[4]), self._along(e[5]) * 1.35       # (it's lighter than it feels)
+            if g.mode == "foot":
+                vel = vel + np.asarray(g.land.vel, float)
+            self.throw(tuple(map(float, at)), tuple(map(float, vel)))
+
+    def throw(self, at=None, vel=None):
+        """A grenade on its way. Whether there was one."""
+        g = self.game
+        who = g.land if g.mode == "foot" else g.deck if g.mode == "raid" else None
+        if who is None or not hasattr(who, "throw") or not who.throw(at, vel):
+            g.say("No grenades", 1.2)
+            g.sound("ui_error", 0.25)
+            return False
+        g.sound("equip", 0.3, 0.7)
+        return True
+
+    # ------------------------------------------------------------------ the picture's places, and the rules'
+    def _along(self, v):
+        """A way in the picture, in the axes of where you are."""
+        g = self.game
+        turn = g.climb.pic_turn() if g.mode == "foot" else g.stuff.seen[1][:3, :3] if g.stuff.seen is not None else \
+            np.eye(3)
+        return np.asarray(turn).T @ np.asarray(v, float)
+
+    def _there(self, p):
+        g = self.game
+        if g.mode == "foot":
+            on = g.pic.on
+            return self._along(p) / (on[2] if on is not None else 1.0) + np.asarray(g.land.eye(), float)
+        if g.stuff.seen is None:
+            return np.asarray(g.deck.eye(), float)
+        return (np.linalg.inv(g.stuff.seen[1]) @ np.append(np.asarray(p, float), 1.0))[:3]
+
+    def _cuts(self, b):
+        """A swing of the knife, or a pull of its trigger, cuts whoever's in front of the blade: once each."""
+        g, s = self.game, b.stage
+        h = s.hands[1]
+        if not h.here or h.busy:
+            return
+        world = s.world.origin
+        blade = h.aim.R @ np.array([0.0, 0.14, 0.0])
+        fast = float(np.linalg.norm(h.speed + np.cross(h.turning, blade)))
+        pull, was = h.trigger > 0.6, self.pulled
+        self.pulled = pull
+        thrust = pull and not was
+        if fast < SLOW:
+            self.struck = False
+        if not thrust and (self.struck or fast < FAST):
+            return
+        at = self._there((world @ np.append(h.grip.p, 1.0))[:3])
+        who = g.land if g.mode == "foot" else g.deck
+        ways = [-h.aim.R[:, 2], h.aim.R[:, 1]]           # (the way the fist goes, and the blade)
+        if fast > SLOW:
+            ways.append(h.speed / max(1e-6, float(np.linalg.norm(h.speed))))
+        for way in ways:
+            way = self._along(world[:3, :3] @ way)
+            if who.stab(tuple(map(float, at)), tuple(map(float, way)), min(1.6, 0.8 + 0.2 * fast)) is not None:
+                self.struck = True
+                h.buzz(0.8, 0.06)
+                rumble.pulse(0.06, 0.4)
+                g.sound("hurt", 0.25, 0.9)
+                return
+        if thrust:
+            g.sound("equip", 0.15, 1.8)
+
+    # ------------------------------------------------------------------ to see
+    def holds(self, side):
+        """Whether a hand has something from the belt."""
+        return self.belt is not None and self.belt.held[side] is not None
+
+    def rows(self, pic):
+        """[(a model, its matrix)] of what's worn, for the picture."""
+        out = []
+        for item, m, side in self.belt.shown() if self.belt is not None else ():
+            n = item.key
+            tool = n if n in ("pistol", "knife", "grenade", "medkit") else "rifle"
+            t = pic.store.get(("tool", tool, "league"), 2.0)
+            if t is None or "body" not in t.things:
+                continue
+            out.append((t.things["body"], m @ KNIFE if n == "knife" and side is None else m))
+        return out
+
+    def label(self):
+        """What a hand's over, in words, or ""."""
+        b = self.belt
+        at = next((p for p in b.over if p is not None), None) if b is not None else None
+        if at is None:
+            return ""
+        item = b.items.get(at)
+        return item.says if item is not None else "Put it away"
+
+    def flying(self, pic):
+        """Grenades in a ship's rooms: [(a model, its matrix in them)]."""
+        t = pic.store.get(("tool", "grenade", "league"), 2.0) if getattr(self.game.deck, "live", None) else None
+        if t is None or "body" not in t.things:
+            return []
+        return [(t.things["body"], place(q[0]) @ place(pitch=q[2] * 500.0)) for q in self.game.deck.live]

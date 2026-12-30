@@ -368,14 +368,16 @@ class Starter:
         self.acts.update(steer=max(-1.0, min(1.0, x + self.aim[0])), lift=max(-1.0, min(1.0, rise - self.aim[1])),
                          throttle=0.0 if brake else go, brake=1.0 if brake else max(0.0, -z),
                          boost=c.down("shift_l", "shift_r") or self.btn["d"].held,
-                         hop=c.tap("space") or "c" in self.hits)
+                         hop=c.tap("space") or "c" in self.hits, hand=c.down("space") or self.btn["d"].held)
+        self.reins.feed(self.acts, dt)
         if self.race.done and c.tap("e", "space", "return"):
             self.race.done = max(self.race.done, AFTER)
 
     def can_race(self, what):
         """Whether a thing in the help, or a button, does anything on this course."""
         kind = self.race.course.kind if self.race.course is not None else ""
-        only = {"boost": ("reef", "flare", "pipe"), "hop": ("pipe",), "up, down": ("reef", "flare")}
+        only = {"boost": ("reef", "flare", "pipe"), "hop": ("pipe",), "handbrake": ("circuit",),
+                "up, down": ("reef", "flare")}
         return kind in only.get(what, (kind,))
 
     def _race_live(self, dt):
@@ -388,7 +390,7 @@ class Starter:
         while left > 1e-6:
             step = min(left, 1 / 60)
             h.step(step, a.get("steer", 0.0), a.get("lift", 0.0), a.get("throttle", 0.0), a.get("brake", 0.0),
-                   a.get("boost", False), hop)
+                   a.get("boost", False), hop, float(a.get("hand", False)))
             left, hop = left - step, False
         if h.light != was and h.light:
             self.sound("start_beep", 0.45)
@@ -494,18 +496,19 @@ class Starter:
         if heat is None:
             return
         c, me = race.course, heat.me
-        left = 16 * k
+        left, down = self.top(k)
         if race.league is not None:
-            hud.text(dl, (left, 12 * k), WHITE, nth(me.place), 34 * k)
-            hud.text(dl, (left, 50 * k), DIM, f"of {len(heat.racers)}", 13 * k)
-        hud.text(dl, (left, 70 * k), WHITE, f"Lap {min(heat.laps, me.laps + 1)} of {heat.laps}", 16 * k)
+            hud.text(dl, (left, down + 12 * k), WHITE, nth(me.place), 34 * k)
+            hud.text(dl, (left, down + 50 * k), DIM, f"of {len(heat.racers)}", 13 * k)
+        hud.text(dl, (left, down + 70 * k), WHITE, f"Lap {min(heat.laps, me.laps + 1)} of {heat.laps}", 16 * k)
         now = max(0.0, heat.time - me.lap_start)
-        hud.text(dl, (left, 92 * k), GOLD, clock(now), 16 * k)
+        hud.text(dl, (left, down + 92 * k), GOLD, clock(now), 16 * k)
         best = self.u.racing()["best"].get(race.way["id"])
         if me.best_lap or best:
-            hud.text(dl, (left, 113 * k), DIM, f"best {clock(min(v for v in (me.best_lap, best) if v))}", 12.5 * k)
+            hud.text(dl, (left, down + 113 * k), DIM, f"best {clock(min(v for v in (me.best_lap, best) if v))}",
+                     12.5 * k)
         # those round you
-        y = 138 * k
+        y = down + 138 * k
         if race.league is not None:
             order = heat.standings()
             i = order.index(me)
@@ -521,7 +524,7 @@ class Starter:
                 hud.text(dl, (left + 15 * k, y), GOLD if r is me else WHITE, words, 12.5 * k)
                 y += 17 * k
         # how fast, and what's left
-        right = w - 16 * k
+        right = self.right(k)
         if self.ctl.touch:
             right = self.btn["h"].rect()[0] - 10 * k
         yy = h - 60 * k if not self.ctl.touch else 100 * k
@@ -530,7 +533,8 @@ class Starter:
         hud.text(dl, (right - tw, yy), WHITE, text, 26 * k)
         if c.track is None:
             self.bar(dl, right - 190 * k, yy + 34 * k, 138 * k, me.energy, GOLD if me.boosting else BLUE, "Boost", k)
-        self._race_chart(dl, race, (w - 150 * k, 14 * k), 134 * k, k)
+        end, down = self.over(k)
+        self._race_chart(dl, race, (end - 134 * k, down + 14 * k), 134 * k, k)
         if heat.time < 0.8:
             for i in range(4):
                 on = i < heat.light and heat.time < 0

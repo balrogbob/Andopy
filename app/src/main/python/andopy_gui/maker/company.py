@@ -26,7 +26,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import imgui, net, procgen
+from andopy_gui import friends, imgui, net, presence, procgen, vr
 from andopy_gui.maker import together
 from andopy_gui.maker.together import NONSENSE, number
 
@@ -73,6 +73,7 @@ class Friend:
         self.yaw = self.yaw_to = 0.0
         self.clip, self.t = "idle", 0.0
         self.health, self.max_health = 100.0, 100.0
+        self.seen = presence.Seen()                 # their head and hands, if they're in a headset
         self.visit, self.standing = -1, False       # the level they're in (Company.visit), and whether they're up
 
     @property
@@ -104,9 +105,11 @@ class Friend:
         if self.to is None or self.visit != m[1] or float(np.linalg.norm(pos - self.pos)) > 6.0:
             self.pos, self.yaw = pos.copy(), self.yaw_to
         self.to, self.visit, self.standing = pos, m[1], self.health > 0
+        self.seen.heard(m[8] if len(m) > 8 else None)
 
     def step(self, dt):
         self.t += dt
+        self.seen.step(dt)
         if self.to is not None:
             k = min(1.0, dt * 11.0)
             self.pos = self.pos + (self.to - self.pos) * k
@@ -169,8 +172,38 @@ class Company:
     def say(self, text, seconds=4.0):
         self.game.say(text, seconds)
 
+    def called(self):
+        """Each frame: to the lobby, if friends from the hub are waiting there."""
+        g = self.game
+        if self.party is not None and not self.on and g.state in ("title", "play") and \
+                friends.wanted(self.party.lobby, g.state == "play"):
+            self.to_lobby()
+
+    def to_lobby(self):
+        """Out of your own game, which is saved."""
+        self.game.saved.save()
+        self.party_out("")
+
+    def pausing(self):
+        """More for the window while it's paused."""
+        if self.party is not None and not self.on and friends.here() and imgui.button("Play with friends", (
+                -1, 38 * self.game.pad.scale)):
+            self.game.pause.close()
+            self.to_lobby()
+
+    def _own(self):
+        """What was saved of your own game, or None."""
+        d = self.game.saved.slot.read() if self.game.saved.slot is not None else None
+        return d if isinstance(d, dict) and type(d.get("index")) is int and "player" in d and \
+            0 <= d["index"] < len(self.game.project.levels) else None
+
     def party_options(self, im, choice, hosting):
         levels = self.game.project.levels
+        if hosting and "bring" not in choice:
+            own = self._own() if friends.active() else None
+            choice["bring"] = friends.active()
+            choice.setdefault("level", own["index"] if own is not None else 0)
+        _, choice["bring"] = im.checkbox("Everybody brings what they have in their own game", bool(choice.get("bring")))
         k = choice.get("level", 0)
         k = choice["level"] = k if type(k) is int and 0 <= k < len(levels) else 0
         if len(levels) > 1:
@@ -185,13 +218,28 @@ class Company:
         return None
 
     def party_deal(self, choice, who):
-        return {"level": choice.get("level", 0)}
+        deal = {"level": choice.get("level", 0)}
+        if choice.get("bring"):
+            own = self._own()
+            flags = own["flags"] if own is not None and len(json.dumps(own["flags"])) < 60000 else {}
+            deal["bring"] = flags                  # (what has happened so far is as it is in the host's)
+        return deal
 
     def party_take(self, deal):
         k = number(deal["level"], 0, len(self.game.project.levels) - 1, True)
+        flags = deal.get("bring")
+        if flags is not None and type(flags) is not dict:
+            raise ValueError("nothing that has happened")
+        own = self._own() if flags is not None else None
         self.friends = {}
         self.game.again()
         self.game.saved.slot = None                # (a game with friends isn't saved)
+        if own is not None:                        # (you, and what you have on you: the level's a fresh one)
+            own["player"]["health"] = own["player"].get("max_health", 100.0)
+            self.game.saved.pending = dict({k: v for k, v in own.items() if k not in ("level", "key", "scripts")},
+                                           flags=flags)
+        elif flags:
+            self.game.flags.update(flags)
         self.begin(k)
 
     def begin(self, k):
@@ -283,9 +331,10 @@ class Company:
         if self.pose_t <= 0:
             self.pose_t = POSES
             clip, t = g.mode.pose() if p.alive else ("die", DOWN - self.down_t)
-            self.party.say(["me", self.visit, [round(float(v), 3) for v in p.pos], round(float(p.yaw), 1), clip,
-                            round(max(0.0, float(t)), 2), round(float(max(0.0, p.health)), 1), float(p.max_health)],
-                           key="me")
+            row = ["me", self.visit, [round(float(v), 3) for v in p.pos], round(float(p.yaw), 1), clip,
+                   round(max(0.0, float(t)), 2), round(float(max(0.0, p.health)), 1), float(p.max_health)]
+            real = presence.tell(vr.stage(g.view), p.pos) if p.alive else None
+            self.party.say(row + [real] if real is not None else row, key="me")
         if not p.alive:
             self._get_up(dt)
         if self.party.hosting:
@@ -804,7 +853,11 @@ class Company:
             rig = g.models.get(model, "blue", True)
             if f.clip not in rig.clips:
                 rig = activities.worker_rig(g, model)
-            rig.draw(r, procgen.yaw_matrix(*f.pos, f.yaw), clip=f.clip if f.clip in rig.clips else "idle", time=f.t)
+            clip, placed, yaw = f.clip if f.clip in rig.clips else "idle", None, f.yaw
+            if f.seen.here and f.standing:               # (their own arms strike, and work)
+                clip = clip if clip in ("walk", "run") else "idle"
+                placed, yaw = presence.pose(rig, clip, f.t, f.seen), f.seen.facing
+            rig.draw(r, procgen.yaw_matrix(*f.pos, yaw), clip=clip, time=f.t, placed=placed)
 
     def tags(self, f):
         """Their names over their heads."""

@@ -12,6 +12,8 @@
     stream = audio.Stream(rate=22050)       # generated audio: keep writing samples
     stream.write(samples)                   # numpy array, array('f'), list of floats, float32 bytes
 
+    boom.play(place=(2.0, 0.0, -3.0))       # two metres to the right and three ahead, for headphones
+
 Every playing sound is a Voice: change its volume, pan and pitch while it plays, stop it, or wait for it.
 Python never runs on the audio thread, so a busy game loop can't make the sound stutter; a Stream only
 runs dry (plays silence) if you write too little, too late. Sound stops when the program ends.
@@ -27,8 +29,8 @@ import threading
 import time
 import weakref
 
-__all__ = ["AudioError", "Sound", "Voice", "Stream", "play", "tone", "samples", "stop_all", "set_volume",
-           "sample_rate", "shutdown"]
+__all__ = ["AudioError", "Sound", "Voice", "Stream", "Ear", "play", "tone", "samples", "heard", "stop_all",
+           "set_volume", "sample_rate", "shutdown"]
 
 
 class AudioError(RuntimeError):
@@ -62,9 +64,11 @@ def _load():
         "aa_stream_new": (P, [I, I, I, IP]), "aa_stream_write": (I, [P, P, I]),
         "aa_stream_queued": (I, [P]), "aa_stream_clear": (None, [P]),
         "aa_free": (None, [P]), "aa_start": (I, [P]), "aa_stop": (I, [P]),
+        "aa_place": (I, [P, F, F, F, F, I]), "aa_heard": (None, [P, P, I, I, P, I, I]),
         "aa_set": (None, [P, I, F]), "aa_fade": (None, [P, F, F, I]),
         "aa_playing": (I, [P]), "aa_at_end": (I, [P]), "aa_seek": (I, [P, D]),
         "aa_cursor": (D, [P]), "aa_length": (D, [P]),
+        "aa_hear_new": (P, [I, ctypes.c_uint, I, I, IP]), "aa_hear_read": (I, [P, P, I]), "aa_hear_free": (None, [P]),
     }
     for name, (res, args) in sigs.items():
         fn = getattr(lib, name)
@@ -166,6 +170,8 @@ class Voice:
         self._h = handle
         self._volume, self._pan, self._pitch, self._loop = 1.0, 0.0, 1.0, False
         self._length = length
+        self._spot = None                # where it is, once it has a place
+        self._ends = None                # when it has faded away
 
     def _call(self, name, *args):
         ptr = self._h.ptr
@@ -174,6 +180,8 @@ class Voice:
         return getattr(_lib, name)(ptr, *args)
 
     def _busy(self):
+        if self._ends is not None and time.monotonic() > self._ends:
+            return False
         return bool(self._h.ptr) and (self._call("aa_playing") or self._loop and not self._call("aa_at_end"))
 
     def _start(self):
@@ -204,9 +212,18 @@ class Voice:
             _live.discard(self)
 
     def fade(self, volume, seconds):
-        """Fades to a volume over some seconds (fade(0, 1) then stop() for a fade-out)."""
+        """Fades to a volume over some seconds. A loop that's faded to nothing and that nobody holds is over."""
+        self._ends = time.monotonic() + seconds + 0.1 if volume <= 0 else None
         self._call("aa_fade", ctypes.c_float(-1.0), ctypes.c_float(volume), int(seconds * 1000))
         self._volume = volume
+
+    def place(self, x, y, z, gain=1.0, ears=True):
+        """Where it is from the listener's head: metres to the right, up, and behind (z is negative ahead, as a
+        camera has it). Move it as often as it or the head moves. gain goes with its volume: fading with distance is
+        up to you. ears: heard with two ears, for headphones; else only louder on its side, for loudspeakers. It has
+        one channel from now on, and pan does nothing."""
+        self._spot = (float(x), float(y), float(z), float(gain), bool(ears))
+        self._call("aa_place", *(ctypes.c_float(c) for c in self._spot[:4]), int(self._spot[4]))
 
     def wait(self, timeout=None):
         """Waits until it finishes (never for a looping voice). Returns False on timeout."""
@@ -227,7 +244,7 @@ class Voice:
 
     @volume.setter
     def volume(self, v):
-        self._volume = float(v)
+        self._volume, self._ends = float(v), None
         self._call("aa_set", _SET_VOLUME, ctypes.c_float(self._volume))
 
     @property
@@ -278,7 +295,11 @@ class Voice:
             _live.discard(self)
         self._h.free()
 
-    def _apply(self, volume, pan, pitch, loop):
+    def _apply(self, volume, pan, pitch, loop, place=None):
+        if place is not None:
+            self.place(*place)
+        elif self._spot is not None:
+            self.place(0.0, 0.0, 0.0, 1.0, False)
         if volume != 1.0:
             self.volume = volume
         if pan:
@@ -347,14 +368,15 @@ class Sound:
             self._copies.add(h)
             return Voice(h, self.length)
 
-    def play(self, volume=1.0, pan=0.0, pitch=1.0, loop=False):
-        """Starts a new Voice of this sound (a streamed sound restarts its one voice)."""
+    def play(self, volume=1.0, pan=0.0, pitch=1.0, loop=False, place=None):
+        """Starts a new Voice of this sound (a streamed sound restarts its one voice). place: what Voice.place()
+        takes, for a sound that's somewhere: (x, y, z) or more."""
         _reap()
         v = self.voice()
         if self.streamed:
             v._call("aa_stop")
             v._call("aa_seek", 0.0)
-        v._apply(volume, pan, pitch, loop)
+        v._apply(volume, pan, pitch, loop, place)
         return v._start()
 
     def close(self):
@@ -434,6 +456,7 @@ class Stream:
             _lib.aa_stream_clear(self._h.ptr)
         self._started = False
 
+    voice = property(lambda self: self._voice, doc="Its Voice: to give it a place, say.")
     volume = property(lambda self: self._voice.volume, lambda self, v: setattr(self._voice, "volume", v))
     pan = property(lambda self: self._voice.pan, lambda self, v: setattr(self._voice, "pan", v))
 
@@ -445,6 +468,42 @@ class Stream:
 
     def __exit__(self, *exc):
         self.close()
+
+
+class Ear:
+    """Listens: to the microphone, or with pid to what that program plays, and those it has started (Windows 10 from
+    version 2004 on, or 11; AudioError elsewhere). read() has what's come in since: float32 bytes, one channel. Half a
+    second waits for you; then the rest is lost. close() it: a microphone that's open is somebody's room."""
+
+    def __init__(self, pid=None, rate=24000):
+        lib, self.rate = _load(), int(rate)
+        null = os.environ.get("ANDOPY_AUDIO_BACKEND", "") == "null"
+        self._ptr = None
+        self._ptr = _make(lib.aa_hear_new, 0 if pid is None else 1, int(pid or 0), self.rate, int(null))
+        self._room = (ctypes.c_float * self.rate)()
+
+    def read(self):
+        if self._ptr is None:
+            return b""
+        n = _lib.aa_hear_read(self._ptr, self._room, len(self._room))
+        return ctypes.string_at(self._room, n * 4)
+
+    def close(self):
+        ptr, self._ptr = self._ptr, None
+        if ptr is not None:
+            _lib.aa_hear_free(ptr)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except (AttributeError, TypeError):              # (Python's on its way out)
+            pass
 
 
 def play(source, volume=1.0, pan=0.0, pitch=1.0, loop=False, rate=44100, channels=1, stream=None):
@@ -493,6 +552,21 @@ def tone(freq=880, duration=0.15, volume=0.5, wave="sine", pan=0.0):
     """Plays a beep: wave is sine, square, saw, triangle or noise. Returns its Voice."""
     rate = 22050
     return play(samples(freq, duration, wave, rate, volume), pan=pan, rate=rate)
+
+
+def heard(data, path, rate=44100, ears=True):
+    """What a listener hears of mono samples: array('f') of two channels, left and right by turns. path: where the
+    sound is, as Voice.place() has it, or a list of such places that it passes through evenly from start to end."""
+    lib = _load()
+    ptr, keep, frames = _floats(data, 1)
+    spots = [path] if not hasattr(path[0], "__len__") else path
+    where = array.array("f", (float(c) for p in spots for c in p[:3]))
+    out = array.array("f", bytes(8 * frames))
+    if frames:
+        a, b = ((ctypes.c_float * len(x)).from_buffer(x) for x in (where, out))
+        lib.aa_heard(ptr, b, frames, int(rate), a, len(spots), int(ears))
+    del keep
+    return out
 
 
 def stop_all():

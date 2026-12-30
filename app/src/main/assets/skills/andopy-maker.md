@@ -1,6 +1,6 @@
 ---
 name: andopy-maker
-summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth and strategy games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making or changing one.
+summary: Andopy's game maker (andopy_gui.maker): 3D, 2D RPG, space, space simulation, tower defence, racing, platform, card and board, titan, planes-and-boats, tactics, farming, submarine, fishing, railway, stealth, strategy, backrooms and VR climbing games as a folder with game.json (play mode, player, levels, things) and Python scripts that subclass maker.Prop, Npc, Enemy... Read before making one.
 ---
 # The game maker: `andopy_gui.maker`
 
@@ -16,7 +16,7 @@ p = project.new("games/mine", preset="crypt")     # presets: crypt, village, ski
                                                   # hollowstar, farhaul, starling, larkspur, thistledown, lanternhook,
                                                   # stonewake, tamarisk, kettleford, lowlight,
                                                   # rookery, cuttlewick, pennywort, marlwick,
-                                                  # lostproperty, wintergate, tallow
+                                                  # lostproperty, wintergate, tallow, thrumble, underhum
 p = project.load("games/mine")
 lv = p.levels[0]
 p.add_entity(lv, "chest", (2, 0, 3), name="Old chest", gold=40, key="")
@@ -34,6 +34,42 @@ keyboard and mouse the on-screen thumbs go; first and third person lock the mous
 left button attacks, right button or F uses; Esc frees it); the commander selects with the left button,
 orders with the right and zooms with the wheel; in space the left button fires and the right uses.
 `game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
+
+Models from other programs: put a `.glb`, `.gltf` or `.obj` in the game's `models` folder, then, in any model's asset
+list ("..."), "Bring in a model". It becomes `models/<name>.py`, code that builds it and that you can edit, and the
+asset `mine/<name>`. In code: `project.bring_model(p.folder, "robot.glb", height=1.8)` returns (asset id, report). Every
+`models/*.py` with a `build()` is an asset when the game is loaded, ones written by hand too (see the andopy-procgen
+skill); an exported game takes them along. What the player has made in the hub's workshop is under *From
+the hub's workshop* there (`project.pieces()`, `project.bring_piece(p.folder, "blue mug")`). Clips called idle, walk, run, attack, hit and die are used by foes and people.
+
+First person jumps (`JUMP`, C, or space with the mouse; A on a gamepad, where X uses), block worlds too. In a headset
+the grips climb: whatever juts out of a level, its models, building or blocks, can be held on to. Nothing in a level
+has to be marked for it.
+
+First person in a headset: the player's weapons hang in holsters, with a fresh clip on the
+belt; doors, and the doors and drawers of furniture (desks, dressers, cabinets, wardrobes), go with the hand that has
+hold of them. A door that's locked stays shut to a hand too.
+
+On the arm there's a display with health, what's to be done and a radar (space simulations and the Backrooms have one
+too). A **menu on the wrist** is an option, for first and third person and space simulations: a text file `wrist.menu`
+beside `game.json`, made under *Menu on the wrist* in the Game tab or written by hand (its lines are in the andopy-vr
+skill). On a screen the same menu opens with Y (Backspace in a space simulation). Buttons do `save`, `bag`, `map`, `say WORDS`,
+or any function of the scripts; `<- weapons`, `<- goals`, `<- keys`, or a script's function, fill pages; the values are
+`gold`, `health`, `max_health`, `ammo`, `level` and `foes`, and any other name is one of `game.flags`:
+```
+Gold: {gold}
+Bag:
+    <- weapons
+    Drink some ale -> drink ale
+Lamp = lamp
+Save the game -> save
+```
+```python
+def drink(game, what): game.say(f"You drink the {what}.")      # in one of the scripts
+```
+A space simulation's: `save`, `open Pack` (or another page of its menu), `heal`, `say`; `goals` and `pack`; `money`,
+`place`, `ship` and `goal`. A `cosmos_game.Voyage` of your own has it in `wrist_menu` (the text), with `wrist_does` and
+`wrist_fills` for functions of its own. What's misspelt is among the script errors.
 
 A gamepad plays every maker game too (`andopy_gui.gamepad`, see the andopy-gl skill), with no choice to make: the
 left stick walks and the right one looks (first and third person), or the left stick moves a pointer
@@ -87,6 +123,11 @@ Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`
   water (`climate.water_cells`) and leave out open water, and are made again as the ice forms or thaws.
   Thin ice gives way under foes and units as well (`climate.foes_on_ice`): sooner under big ones, at
   once under tanks, and icy water below 15 C hurts them each second until they climb out.
+- `environment["afar"]`: `True` in a first-person level, and players in a headset may choose to take things from afar:
+  point, squeeze the grip, and it comes. (A space game has it in its rooms: `Voyage.takes_afar`, metres, or `None`; and
+  `Voyage.takes_hold`: whether they may choose to touch and hold people and creatures.)
+- `environment["gravity"]`: `"none"` in a first-person level, and the player and what's loose drift: hands pull along by
+  what they hold, the stick is little jets, JUMP kicks off from what's near.
 - `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
   cold (more in wind and blizzards) and in great heat, and comes back under roofs, by warm lights
   (`light` entities and level lamps whose colour is warmer than blue) and in mild air; at 0 it costs
@@ -246,7 +287,8 @@ In a block world (`voxel/world`) the player digs and mines the blocks themselves
 first person). Ore blocks need a pickaxe and their `work.SOURCES` vein's mining level and give its ore
 and xp; stone gives stone; dirt, sand, gravel and snow dig quicker with a shovel; bedrock, water and
 lava won't budge. The walk grid follows the holes, and a block world kept between plays gets its blocks
-back. Copper and tin run through the stone, and a few 3 x 3 ore seams crop out near the start
+back. What's dug bursts into little cubes that people kick about (`game.level.voxels.bits`, see andopy-voxel).
+Copper and tin run through the stone, and a few 3 x 3 ore seams crop out near the start
 (`params["seams"]`, default on): ore in a column's top two blocks is ground for drills, which mine
 it without using it up. Greyvein Claim (`claim`) is the preset.
 
@@ -949,7 +991,10 @@ Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drone
 hired in harbours: `game.u.hire_many("gunner", 5)`, `game.u.ship.crew`, `ship.skill("gunner")`, `game.u.promote(hand)`.
 Ships that follow (`procibattle.fleets`) are told what to do with `game.order_all("protect")` or
 `game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
-A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter; `game.sc.bail()` does it on purpose,
+A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter. `game.sc.walk_out()` is a spacewalk from
+any ship (`game.sc.may_walk()`: why not, or ""), `game.sc.walk_in()` the way back; `game.sc.bail()` does that, or takes a big
+one's yacht: she stays yours, her crew aboard. Whoever's beating you may ask for your ship (`game.sc.demand`,
+`game.sc.give_up()`, `game.sc.refuse()`), unless `"demands"` is in `off`; they leave you be after that (`game.sc.truce`).
 `game.sc.abandon(mover)` has somebody else leave theirs, and an empty ship (`mover.empty`) can be claimed.
 Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`. The player can go
 with them (P twice): `game.helm.go_along(True)`, or `game.helm.storm_in(True)` from a hangar in the Marauder (the kind
@@ -1050,13 +1095,80 @@ Reavers' colony `prototypes.COLONY`. `PROTOTYPES[kind]` has her name and gift, `
 To put such a galaxy in a game of your own, use `andopy_gui.maker.cosmos_game.Voyage`: its docstring shows
 the calls.
 
+## Climbing
+
+Mode `"climb"` (`andopy_gui.maker.climb_play.Climbs`; the rules, without a window, are `andopy_gui.maker.climb`, on
+`procibattle.crag`), kept in `"climb"`. It's played in a VR headset only: a flat screen shows the cliff, and says so.
+
+```python
+from andopy_gui.maker import climb, project
+p = project.new("games/crags", preset="thrumble")
+st = project.climb_settings(p.data)        # p.data["climb"], with what's missing filled in
+spec = dict(project.DEFAULTS_CLIMB_CLIMB, name="The Chimney", rock="basalt", grade=3, tall=16.0, seed=8, hour="dusk")
+c = climb.wall(spec)                       # its procibattle.crag.Crag: c.holds, c.ledges, c.crystals, c.grip(p)
+spec.update({k: c.plan()[k] for k in ("holds", "crystals")})              # laid out by hand from here on
+spec["holds"].append([1.2, 3.4, "jug"])    # x (right, from the middle), y (up) of where fingers go, in metres
+climb.check(spec)                          # what's wrong with it, or that there's no way up past so high: always look
+st["climbs"].append(spec)
+```
+
+- `rock`: granite, sandstone, limestone, basalt or ice. `grade` 1 (gentle) to 5 (fierce): how far apart the holds
+  are, which kinds, and how the wall leans, unless `lean` says (metres out for each up; less than 0 is easier).
+- `wide` (4 to 16) and `tall` (4 to 48), in metres. `hour`: dawn, day, dusk, overcast or night.
+- `holds` [[x, y, kind]], of `crag.HOLDS`: jug, rail, horn, pocket, crack, or crimp, the small edge that tires hands
+  (`tires`: how fast, 0 never). The next hold must be within about 0.95 m. `ledges` [y], `bumps` [[x, y, across the
+  half, out]] (in, if less than 0), `crystals` [[x, y]]. None leaves any of them to the seed.
+- `need` crystals before the bell counts, `falls` allowed (0: any), `limit` seconds (0: any). Stars: the bell, within
+  `par` seconds (0: by the wall), and every crystal (or no falls, where there are none).
+- `st["skin"]` (`""` is gloves) and `st["sleeve"]` are the hands.
+
+Scripts get `on_climb(game, spec)`, `on_grip(game, hand, seconds)`, `on_slip(game, hand)`, `on_ledge(game, n)`,
+`on_crystal(game, n)`, `on_fall(game, metres)`, `on_climb_won(game, stars)`, `on_lost(game)`, `on_update(game, dt)`,
+`on_won(game)`, and `on_save`/`on_load`. `game.run` is the `climb.Run` (took, falls, got, ledge, high), `game.crag` the
+wall, `game.say(text)` speaks.
+
+## Backrooms
+
+Mode `"backrooms"` (`andopy_gui.maker.backrooms_play.Wanders`; the rules, without a window, are
+`andopy_gui.maker.backrooms`, on `procibattle.backrooms`), kept in `"backrooms"`. Seen from the eyes, on a screen or in
+a headset.
+
+```python
+from andopy_gui.maker import backrooms, backrooms_play, project
+p = project.new("games/below", preset="underhum")
+st = project.backrooms_settings(p.data)    # p.data["backrooms"], with what's missing filled in
+spec = dict(project.DEFAULTS_BACKROOMS_WANDER, name="Two Floors", seed=8, levels=["garage", "hotel"], size=2)
+backrooms.problems(spec)                   # what's wrong with it, in words
+st["wanders"].append(spec)
+run = backrooms.Run(spec, clock=lambda: 1000.0)     # played with no window: run.step(dt, (dx, dz)), run.events
+backrooms_play.play(p)                     # start="funrooms" (or ANDOPY_START=funrooms): in by the playrooms
+```
+
+- `levels`, in turn: yellow, garage, tunnels, bricks, offices, hotel ([]: all six). `goal`: "escape", "find" (`count`
+  lost things) or "survive" (`minutes`). `size`: how many chunks of 19 m off the way on is. `chances` before it's lost.
+- `light`, `items`, `outages`, `batteries`; `creatures` at a time and how `sharp` they are; `fear`; `notes` of your own.
+- `hours` till a level shifts, by the clock in UTC and not by time played; `luck`: of a hundred chunks, how many have a
+  hidden way to a place without a number, `pools` or `playrooms` (`funrooms` False: never the playrooms).
+- `anchors`: how often a reality anchor's found; `anchor_reach` chunks round it stay; `anchor_most`; `anchor_first`.
+  Nothing else of a level is saved but which shift it was made in.
+- `st["who"]` is who you are, as the hub's mirror has them; `game.who` in the game.
+
+`game.clock` is one function that gives hours since 1970: give every player the host's, and they walk through the same
+rooms. `game.funrooms()` is called once, when the player goes down the slide in the playrooms: on a computer that lets
+them out in the hub's fun hall, as who they were. Override it to have something else at the bottom. Scripts get `on_wander(game, spec)`, `on_level(game, name)`, `on_took(game, kind)`, `on_note(game, text)`,
+`on_worked(game, kind, n)`, `on_lamps(game, on)`, `on_lurker(game, kind, state)`, `on_caught(game, kind)`,
+`on_anchor(game, at)`, `on_funrooms(game)`, `on_out(game, stars)`, `on_lost(game)`, `on_update(game, dt)`,
+`on_won(game)`, and `on_save`/`on_load`. `game.run` is the `backrooms.Run`: bag, nerves, battery, level, world.
+A level of your own is a class: `procibattle.backrooms.Level`'s module shows one.
+
 ## game.json
 
 - `mode`: `"first_person"`, `"third_person"`, `"commander"` (top-down; you order units about),
   `"rpg2d"` (a 2D RPG), `"space"` (a space game), `"tower"` (tower defence), `"racing"`, `"platformer"`,
   `"table"` (cards and board games), `"titan"` (titan missions), `"voyage"` (planes and boats),
   `"tactics"` (turn-based battles), `"farm"` (farming), `"dive"` (submarines), `"fishing"`,
-  `"railway"`, `"stealth"`, `"strategy"` or `"cosmos"` (a space simulation): see above.
+  `"railway"`, `"stealth"`, `"strategy"`, `"cosmos"` (a space simulation), `"climb"`
+  (cliffs climbed by hand, in a headset only) or `"backrooms"` (endless rooms that shift): see above.
 - `player`: `{"model": {asset, variant, seed}, "health", "speed", "attack": {"kind": "bolt"|"melee",
   "damage", "rate", "range"}, "viewmodel", "ward"}`. `ward` (first and third person, optional):
   `{"capacity": 45, "duration": 8.0, "cooldown": 12.0}`, a shield spell cast with G, the middle mouse

@@ -31,9 +31,9 @@ from dataclasses import dataclass, field
 
 from . import boarding, deepspace as ds
 from .names import Names
-from . import cybernetics
+from . import cybernetics, touching
 from .deepspace import add, mul, size, sub, unit
-from .outland import GUNS, Deck, Folk, foot, spend
+from .outland import GRENADE, GUNS, KNIFE, Deck, Folk, foot, spend
 from .robots import chromed, kind_of, strength
 
 ZERO = (0.0, 0.0, 0.0)
@@ -87,6 +87,7 @@ class Melee(Deck):
         """at: where you come in (a pod's door, otherwise); shut(at): whether something stands there that isn't the
         Interior's; chief: the name of whoever commands the place, if that's who you're after."""
         super().__init__(inn, "league", raid.id, 0.0)
+        self.live = []  # grenades on their way: [place, how fast, how long till they burst]
         self.scene, self.raid, self.u = scene, raid, scene.u
         self.faction = faction
         from .universe import FACTIONS
@@ -297,7 +298,13 @@ class Melee(Deck):
 
     # ------------------------------------------------------------------ you
     def eye(self):
-        return self.at[0], self.y + 1.62, self.at[1]
+        return self.at[0] + self.lean[0], self.y + 1.62 - self.low, self.at[1] + self.lean[1]
+
+    def spied(self, a):
+        """What somebody at a sees of you: 2 if you're there to be seen, 1 for a head round a corner, or 0."""
+        if self.sees(a, self.at):
+            return 2
+        return int(math.hypot(*self.lean) > 0.15 and self.sees(a, (self.eye()[0], self.eye()[2])))
 
     def aim(self):
         c = math.cos(self.pitch)
@@ -357,10 +364,81 @@ class Melee(Deck):
             self.events.append(("hit", met))
         return True
 
+    def throw(self, at=None, vel=None):
+        """A grenade out of your pack: from a place, that fast (else as far as an arm throws, the way you look).
+        Whether you had one."""
+        if self.over == "lost" or not spend(self.u, {"grenade": 1}):
+            return False
+        way = self.aim()
+        if at is None:
+            at = add(self.eye(), way, 0.4)
+        if vel is None:
+            vel = add((0.0, 2.5, 0.0), way, 11.0)
+        self.live.append([tuple(at), tuple(vel), GRENADE[2]])
+        return True
+
+    def _grenades(self, dt):
+        """They bounce about, and burst."""
+        for q in self.live:
+            (x, y, z), (a, b, c), q[2] = q[0], q[1], q[2] - dt
+            b -= 9.8 * dt
+            if not self.clear(x + a * dt, z):
+                a *= -0.4
+            if not self.clear(x + a * dt, z + c * dt):
+                c *= -0.4
+            if y + b * dt < self.y + 0.05:
+                a, b, c = a * 0.6, -b * 0.35 if b < -1.0 else 0.0, c * 0.6
+                y = self.y + 0.05 - b * dt
+            q[0], q[1] = (x + a * dt, y + b * dt, z + c * dt), (a, b, c)
+            if any(f.side == "theirs" and f.down < 0 and not f.given and math.dist(f.at, (x, z)) < 0.45 and
+                   0 < y - f.y < 1.9 for f in self.folk):
+                q[2] = 0.0
+        for at, _, left in self.live:
+            if left <= 0:
+                self.burst(at)
+        self.live = [q for q in self.live if q[2] > 0]
+
+    def burst(self, at, hurt=GRENADE[0], wide=GRENADE[1]):
+        """Something goes off: whoever's near and in sight of it is hurt, and so are you."""
+        self.events.append(("boom", tuple(at), wide))
+        for f in self.up("theirs"):
+            f.holds = False
+            d = math.dist(f.at, (at[0], at[2]))
+            if d < wide and self.sees((at[0], at[2]), f.at):
+                f.wound += hurt * (1.0 - 0.7 * d / wide)
+                while f.wound >= LIFE and f.down < 0:
+                    f.wound -= LIFE
+                    self._hit(f, True)
+                self.events.append(("hit", f.id))
+        d = math.dist(self.at, (at[0], at[2]))
+        if d < wide and self.sees((at[0], at[2]), self.at):
+            self.hurt(hurt * 0.6 * (1.0 - d / wide), "your own grenade")
+
+    def stab(self, at, way, hard=1.0):
+        """A blow with a knife, from a hand at a place: the Fighter it meets, or None. hard: how hard, 1 as a rule."""
+        _, f = self._ray(add(at, way, -0.3), way, KNIFE[1] + 0.3)
+        if f is not None and self.over != "lost":
+            f.wound += KNIFE[0] * hard * (1 + 0.25 * foot(self.u)["gear"].get("gun", 0)) * \
+                cybernetics.body(self.u)["hurt"]
+            while f.wound >= LIFE and f.down < 0:
+                f.wound -= LIFE
+                self._hit(f, True)
+            self.events.append(("hit", f.id))
+        return f
+
+    doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
+
+    def _killed(self, by):
+        self.over = "lost"
+        self.events.append(("slain", by))
+
+    def _reprieved(self):
+        foot(self.u)["health"] = 100.0
+
     def hurt(self, n, by=""):
         """You're hit."""
         f = foot(self.u)
-        if self.over or n <= 0:
+        if self.over or self.doomed or n <= 0:
             return
         self.calm = 0.0
         n = cybernetics.soak(self.u, n, self.rng)
@@ -372,8 +450,7 @@ class Melee(Deck):
             self.events.append(("spared", ))
         elif f["health"] <= 0:
             f["health"] = 0.0
-            self.over = "lost"
-            self.events.append(("slain", by))
+            self.u.end(lambda: self._killed(by), self._reprieved, self)
 
     # ------------------------------------------------------------------ and everybody else
     def _hit(self, f, yours=False):
@@ -428,6 +505,7 @@ class Melee(Deck):
             return
         self.t += dt
         self.calm += dt
+        self._grenades(dt)
         g = foot(self.u)
         most, b = cybernetics.shield(self.u), cybernetics.body(self.u)
         g["shield"] = min(most, g["shield"] + dt * 12.0 * b["regen"] * (self.calm > 5.0))
@@ -441,6 +519,10 @@ class Melee(Deck):
                     self.u.you.pack["cell"] = self.u.you.pack.get("cell", 0) + f.left
                     self.events.append(("got", "cell", f.left))
                     f.left = 0
+                f.grip = None
+            elif (f.grip is not None or f.given or self.over) and self._in_hand(
+                    f, dt, touching.LOOSE * QUICK.get(f.make, 1.0) if f.side == "theirs" and not f.given else 5.0):
+                pass
             elif not self.over and not f.given:
                 self._turn(f, dt)
             elif f.speed:
@@ -480,7 +562,7 @@ class Melee(Deck):
             foes = self._foes(f)
             f.foe = -1
             for d, i, at in foes[:5]:
-                if d < SEE and self.sees(f.at, at):
+                if d < SEE and (self.sees(f.at, at) if i else self.spied(f.at)):
                     f.foe, f.goal, f.holds = i, at, False
                     break
             if f.foe < 0:
@@ -561,12 +643,20 @@ class Melee(Deck):
         r, you = self.rng, foe is self
         k = (boarding.HIT[0] + boarding.HIT[1] * (f.level - 1)) * max(0.25, min(1.0, 1.15 - d / 38.0))
         if you:
-            k *= 0.36 if self.speed > 3.5 else 0.52
+            k *= (0.36 if self.speed > 3.5 else 0.52) * (1.0 - 0.45 * min(1.0, self.low / 0.6))
+            head = self.spied(f.at) == 1
+            k *= 0.5 if head else 1.0
         else:
             k *= 0.30
         hit = r.random() < k
         a = f.at[0] + math.sin(f.yaw) * 0.6, f.y + 1.35, f.at[1] + math.cos(f.yaw) * 0.6
         b = foe.at[0], foe.y + 1.15, foe.at[1]
+        if you:
+            b = add(self.eye(), (0.0, -0.05, 0.0)) if head else (b[0], b[1] - 0.8 * min(1.0, self.low), b[2])
+            stop = self.cover(a, b) if self.cover is not None else None
+            if stop is not None:  # (into what you're behind)
+                self.events.append(("shot", a, tuple(stop), f.side, 0))
+                return
         if not hit:
             b = b[0] + r.choice((-1, 1)) * r.uniform(0.4, 0.9), b[1] + r.uniform(-0.3, 0.6), b[2] + r.uniform(-0.5, 0.5)
         self.events.append(("shot", a, b, f.side, 0))
@@ -675,7 +765,9 @@ class Stormers:
 
     def _meets(self, o):
         """Whether your pod's meant to touch this (a Mover or a Place), and slowly enough."""
-        r = self.raid
+        r, h = self.raid, self.hugs if self.suited else None
+        if h is not None and (o is h or getattr(o, "fort", "") and o.fort == getattr(h, "id", "")):
+            return True  # (the game sees to that)
         m = self.movers.get(r.id) if self.podded and r is not None and (r.you or r.joining) else None
         if m is None or o is not m and m.fort != o.id:
             return False

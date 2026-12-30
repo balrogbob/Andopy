@@ -11,7 +11,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import hud, imgui, rumble
+from andopy_gui import hud, imgui, rumble, scene
 from andopy_gui.maker import cosmos_menu
 from procibattle import barrage as B
 from procibattle import citycars
@@ -371,6 +371,12 @@ class Machinery:
                     M[:3, :3] *= wide
                     self.outs.append((m.things["body"], M))
         for q in land.shells:
+            if q.what == "grenade":
+                m = self.store.get(("tool", "grenade", "league"), 2.0)
+                if m is not None and "body" in m.things:
+                    self.outs.append((m.things["body"], stand(q.p, unit(q.vel)) @ place(pitch=q.left * 500.0)))
+                self.glow.dot(seen(q.p), 0.10, (0.2, 0.5, 0.7))
+                continue
             c, r = LIGHT.get(q.what, LIGHT["cannon"])
             v = unit(q.vel)
             a, long = seen(q.p), min(60.0, size(q.vel) * 0.03)
@@ -463,6 +469,7 @@ class Drivers:
             self.torch = not self.torch
         a.update(move=(x, z), run=run, jump=c.down("space") or self.btn["c"].held, look=(dx * k, -dy * k), fire=fire,
                  dig=second, scan=c.tap("q") or "e" in self.hits)
+        self.reins.feed(a, dt)
         self.near = None
         if c.tap("e", "f") or "i" in self.hits:
             if L.on and q.get("craft") and L.speed < 6:
@@ -687,7 +694,7 @@ class Drivers:
         s = R.spec(q["kind"], q["who"])
         ours = q["who"] == "genome"
         y = h - (78 if not ours or q["kind"] == "light" else 93) * k if not self.ctl.touch else 6 * k
-        x = 16 * k if not self.ctl.touch else w * 0.38
+        x = self.low(k)
         hud.text(dl, (x, y - 18 * k if not self.ctl.touch else y + 46 * k), GOLD,
                  f"{q['name']}, {KIND[q['kind']].lower()}"
                   if q["kind"] not in citycars.CARS else KIND[q["kind"]], 13 * k)
@@ -707,7 +714,7 @@ class Drivers:
         for label, v, c in rows:
             self.bar(dl, x, y, 130 * k, v, c, label, k)
             y += 15 * k
-        right, yy = w - 16 * k, h - 38 * k
+        right, yy = self.right(k), h - 38 * k
         if self.ctl.touch:
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k + 16 * k * (len(q["arms"]) - 1)
 
@@ -759,10 +766,12 @@ class Drivers:
                  yy - (len(q["arms"]) + 0.6 + (s.gift == "leap") + 2 * (q["kind"] in R.MIGHT)) * 16 * k)
             if q["kind"] == "light" and off > L.edge() * 0.85:
                 self.did("edge")
+        self._hud_marked(dl, f, k)
         # which way its legs go
-        c, r = (w / 2, h / 2), 26 * k
+        x, y, ok = self.reins.sight(f) or (*scene.middle(w, h), True)
+        c, r = (x, y), 26 * k
         a = L.twist
-        if abs(a) > 0.12:
+        if abs(a) > 0.12 and ok:
             p = c[0] + math.sin(a) * r, c[1] - math.cos(a) * r
             dl.add_line((c[0] + math.sin(a) * r * 0.62, c[1] - math.cos(a) * r * 0.62), p, hud.col(WHITE, 0.55), 2.5)
         if self.raise_kind:
@@ -775,6 +784,29 @@ class Drivers:
             more = {"builder": "what to build", "colossus": "make a base of it"}.get(q["kind"])
             self.prompt(dl, f"{self.press('e', 'E', 'USE')}: climb out" +
                         (f"      {self.press('b', 'B', 'BUILD')}: {more}" if more else ""), k, DIM)
+
+    def _hud_marked(self, dl, f, k):
+        """A frame round whoever's marked."""
+        from andopy_gui.maker.cosmos_game import far_words
+        L, on = self.land, self.pic.on
+        p = L.mark_at()
+        if p is None or on is None:
+            return
+        m, (T, eye, _) = L.mobs[L.marked], on
+        q = T[:3, :3] @ (np.asarray(p, float) - eye)
+        x, y, ok = self.spot(f, q)
+        h, far = f.height, math.dist(p, L.p)
+        label = f"{self.reins.name(m)}  {far_words(far)}"
+        if not self.sights(f).seen(x, y, ok):
+            self.pointer(dl, f, tuple(q), label, RED, k)
+            return
+        tall = m.size / max(1.0, far) * self.sights(f).per
+        r = max(13 * k, min(0.3 * h, 0.6 * tall))
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            e, j = (x + a * r, y + b * r), 0.35 * r
+            dl.add_line(e, (e[0] - a * j, e[1]), hud.col(RED, 0.95), 2.0)
+            dl.add_line(e, (e[0], e[1] - b * j), hud.col(RED, 0.95), 2.0)
+        hud.text(dl, (x, y + r + 9 * k), RED, label, 12 * k, centre=True)
 
     def _hud_overhead(self, dl, f, k):
         """The ships that are up there, for something that can reach them."""
@@ -795,7 +827,7 @@ class Drivers:
                 continue
             q = tuple(map(float, T[:3, :3] @ (np.asarray(p) - eye)))
             x, y, ok = self.spot(f, q)
-            if not ok or not (0 < x < f.width and 0 < y < f.height):
+            if not self.sights(f).seen(x, y, ok):
                 continue
             r = max(3.0, 5.0 if m is hit else 0) * k
             dl.add_circle((x, y), r, hud.col(GOLD if m is hit else c), 0, 2.0)

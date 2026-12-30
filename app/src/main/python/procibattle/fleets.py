@@ -405,7 +405,7 @@ class Fleets:
 
     def _prey(self, m, c, task):
         """Who she goes for, if anybody."""
-        here = tuple(c.to) if task == "hold" and c.to else None
+        here = tuple(c.to) if task == "hold" and c.to else m.ship.at
         best = None
         for o in self.movers.values():
             if o is m or not self._foes(m, o) or o.mode == "drift" or self._spared(o):

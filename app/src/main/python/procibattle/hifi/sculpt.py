@@ -175,8 +175,9 @@ class Field:
         return bones, weights
 
 
-def nets(v, origin, step):
-    """The surface where a grid of numbers is 0, as (points, triangles): a point to a cell that it goes through."""
+def nets(v, origin, step, piece=False):
+    """The surface where a grid of numbers is 0, as (points, triangles): a point to a cell that it goes through.
+    piece: it's one of many that share two layers of numbers with the next, and nothing's in two of them."""
     s = v < 0
     nx, ny, nz = v.shape
     corner = np.stack([
@@ -202,21 +203,23 @@ def nets(v, origin, step):
     out = []
     for ax in range(3):  # a quad round every edge that crosses it
         lo = [slice(1, -1)] * 3
-        lo[ax] = slice(0, -1)
+        lo[ax] = slice(int(piece), -1)
         hi = list(lo)
-        hi[ax] = slice(1, None)
+        hi[ax] = slice(1 + int(piece), None)
         a, b = s[tuple(lo)], s[tuple(hi)]
         for way in (True, False):
             e = np.argwhere(a & ~b if way else ~a & b)
             if not len(e):
                 continue
             for j in range(3):
-                e[:, j] += 0 if j == ax else 1
+                e[:, j] += int(piece) if j == ax else 1
             u, w = np.eye(3, dtype=int)[(ax + 1) % 3], np.eye(3, dtype=int)[(ax + 2) % 3]
             q = [number[tuple((e - i * u - j * w).T)] for i, j in ((0, 0), (1, 0), (1, 1), (0, 1))]
             if not way:
                 q = q[::-1]
             out += [np.stack(q[:3], 1), np.stack([q[0], q[2], q[3]], 1)]
+    if not out:
+        return pos, np.zeros((0, 3), int)
     idx = np.concatenate(out)
     return pos, idx[(idx >= 0).all(1)]
 

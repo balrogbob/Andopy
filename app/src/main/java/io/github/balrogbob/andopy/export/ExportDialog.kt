@@ -26,6 +26,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import io.github.balrogbob.andopy.Immersive
 import io.github.balrogbob.andopy.R
 import io.github.balrogbob.andopy.Workspace
 import io.github.balrogbob.andopy.gui.Headset
@@ -108,7 +109,8 @@ class ExportDialog(private val activity: AppCompatActivity) {
         }
         val fullscreen = check(R.string.export_fullscreen, saved?.optBoolean("fullscreen") ?: false)
         val screenOn = check(R.string.export_keep_screen_on, saved?.optBoolean("keep_screen_on") ?: false)
-        val headset = check(R.string.export_headset, saved?.optBoolean("headset") ?: Headset.here(activity))
+        val headset = check(R.string.export_headset, saved?.optBoolean("headset")
+            ?: (Headset.here(activity) && Immersive.suits(entry)))
         val site = Workspace.sitePackages(activity)
         val siteSize = folderSize(site)
         val packages = check(R.string.export_packages, saved?.optBoolean("packages", siteSize > 0) ?: (siteSize > 0)).apply {

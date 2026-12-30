@@ -41,7 +41,9 @@ a sea's wrecks and bases (mode "dive", maker/dive_edit.py); a pond's or a river'
 (mode "fishing", maker/fishing_edit.py);
 a railway's stations and works (mode "railway", maker/railway_edit.py); or a building at night, its rooms and the rounds
 in it (mode "stealth", maker/stealth_edit.py); or a battlefield of cliffs, roads, ore and armies (mode "strategy",
-maker/strategy_edit.py); or a galaxy, its systems, worlds and gates (mode "cosmos", maker/cosmos_edit.py).
+maker/strategy_edit.py); or a galaxy, its systems, worlds and gates (mode "cosmos", maker/cosmos_edit.py); or a cliff,
+its holds and ledges (mode "climb", maker/climb_edit.py); or a level of the backrooms from above (mode "backrooms",
+maker/backrooms_edit.py).
 """
 
 import copy
@@ -56,8 +58,8 @@ import traceback
 
 import numpy as np
 
-from andopy_gui import awards, controls, imgui, procgen, scene
-from andopy_gui.maker import export, guide, history, presets, runtime, together, world
+from andopy_gui import awards, controls, imgui, procgen, scene, wristmenu
+from andopy_gui.maker import export, guide, history, onarm, presets, runtime, together, world
 from andopy_gui.maker import project as proj
 from procibattle import icons
 
@@ -152,8 +154,10 @@ class Editor:
         self.exporting = None
         self.asset_filter = ""
         self.errors = []
+        self.bring = {"path": "", "height": 0.0, "z": False, "pictures": True, "report": ""}
         self._cube = None
         self._jump, self._shown_tab = True, None
+        self.wristed, self.wrist_dirty = None, False     # a wristmenu.Editor, once the game has such a menu
         self.view2d = False              # the view: the level in 3D, or from above as sprites (maker.map2d)
         self.preview = None              # map2d.Preview, made the first time the 2D view is shown
         self._designer = None            # rpg2d.Designer, for a 2D RPG
@@ -170,6 +174,8 @@ class Editor:
                                       on_down=self._down, on_move=self._move, on_up=self._up)
         if project.data.get("scripts"):
             self.open_script(project.data["scripts"][0])
+        if project.model_errors:
+            self.say(f"models/{project.model_errors[0][0]}: {project.model_errors[0][1]}", 10.0)
 
     # ------------------------------------------------------------------ helpers
     def mark(self, name):
@@ -264,6 +270,10 @@ class Editor:
         self.script_file, self.script_text, self.script_dirty = rel, self._read(rel), False
 
     def save_script(self):
+        if self.wristed is not None and self.wrist_dirty and self.project.folder:
+            with open(self.project.path(onarm.FILE), "w", encoding="utf-8") as f:
+                f.write(self.wristed.text)
+            self.wrist_dirty = False
         if self.script_file and self.script_dirty:
             path = self.project.path(self.script_file)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -637,6 +647,8 @@ class Editor:
             _, d["friends"] = imgui.checkbox("Friends can play it together", bool(d.get("friends", True)))
         if self.map_side is not None:
             self.map_side.game_fields()
+            if d["mode"] == "cosmos":
+                self.wrist_fields()
             self.award_fields()
             self.export_fields(("andopy",), ["Andopy game (runs on its own)"])
             return
@@ -696,6 +708,7 @@ class Editor:
                                     ["3D (M shows the 2D map)", "2D map of sprites (M shows 3D)"])
         if d["mode"] in ("first_person", "third_person"):
             self.look_fields(d)
+            self.wrist_fields()
         self.award_fields()
         self.export_fields(("andopy",) + export.ENGINES,
                            ["Andopy game (runs on its own)", "glTF + JSON", "Godot", "Unity", "Web page"])
@@ -734,6 +747,40 @@ class Editor:
             imgui.progress_bar(self.exporting.fraction, (-1, 0), self.exporting.label)
         elif imgui.button("Export"):
             self.export()
+
+    def wrist_fields(self):
+        """The menu on the player's arm in a headset, and on a key: the project's wrist.menu."""
+        if self.wristed is None:
+            text = onarm.read(self.project)
+            if text is not None:
+                self._wrist_editor(text)
+        if not imgui.collapsing_header("Menu on the wrist" + (" *" if self.wrist_dirty else "") + "###wrist"):
+            return
+        if self.wristed is None:
+            key = onarm.SPACE_KEY if self.project.mode == "cosmos" else onarm.KEY
+            imgui.text_wrapped("In a headset, a menu that comes up over the arm; on a screen, on "
+                               f"{key.capitalize()}. Without one, there's "
+                               "the pause menu, as ever.")
+            if imgui.button("Make one"):
+                self._wrist_editor(FIRST_MENU if self.project.mode != "cosmos" else FIRST_SPACE_MENU)
+                self.wrist_dirty = True
+            return
+        if self.wristed.draw(300 * self.pad.scale):
+            self.wrist_dirty = True
+        imgui.text_disabled(f"Saved with the game, as {onarm.FILE}")
+        if imgui.button("Do without it"):
+            if os.path.exists(self.project.path(onarm.FILE)):
+                os.remove(self.project.path(onarm.FILE))
+            self.wristed, self.wrist_dirty = None, False
+
+    def _wrist_editor(self, text):
+        names, space = [], self.project.mode == "cosmos"
+        for rel in self.project.data.get("scripts", []):
+            names += re.findall(r"^def (\w+)\(game", self._read(rel), re.M)
+        names = [n for n in names if not n.startswith("on_")]
+        does, fills, values = (onarm.SPACE_DOES, onarm.SPACE_FILLS, onarm.SPACE_VALUES) if space else \
+            (onarm.DOES, onarm.FILLS, onarm.VALUES)
+        self.wristed = wristmenu.Editor(text, [*does, *names], values, [*fills, *names])
 
     def award_fields(self):
         """The game's achievements."""
@@ -788,6 +835,7 @@ class Editor:
             imgui.same_line()
             imgui.text("Asset")
             if imgui.begin_popup("assets"):
+                self.bring_fields(m)
                 _, self.asset_filter = imgui.input_text("Search", self.asset_filter)
                 needle = self.asset_filter.lower()
                 if imgui.begin_child("list", (420 * self.pad.scale, 300 * self.pad.scale)):
@@ -807,6 +855,81 @@ class Editor:
                 _, m["variant"] = _combo("Variant", m.get("variant"), [None] + variants, ["(default)"] + variants)
             _, m["seed"] = imgui.input_int("Seed", int(m.get("seed", 0) or 0))
         imgui.pop_id()
+
+    def bring_fields(self, m):
+        """Another program's model, made into one of the project's own (models/*.py), for the model spec m."""
+        if not imgui.tree_node("Bring in a model (.glb, .gltf, .obj)"):
+            return
+        s = self.bring
+        imgui.push_text_wrap_pos(400 * self.pad.scale)
+        imgui.text("It's made into Python in the game's models folder, which you can change. Put the file in that "
+                   "folder, or give its whole path.")
+        for name in self.bring_files():
+            if imgui.selectable(name, name == s["path"]):
+                s["path"] = name
+        _, s["path"] = imgui.input_text("File", s["path"])
+        _, s["height"] = imgui.input_float("Height (m)", s["height"], 0.1, 1.0, "%.2f")
+        imgui.text_disabled("0: the size it has in the file")
+        _, s["z"] = imgui.checkbox("It lies on its back", s["z"])
+        _, s["pictures"] = imgui.checkbox("Keep its pictures (else plain colours)", s["pictures"])
+        if imgui.button("Bring it in") and s["path"].strip():
+            self.bring_in(m)
+        imgui.same_line()
+        if imgui.button("Read the models folder again"):
+            self.reload_models()
+        for name in s.get("pieces") or ():
+            if imgui.button(f"{name}##piece"):
+                self.bring_piece(name, m)
+        if s.get("pieces") is None and imgui.button("From the hub's workshop..."):
+            s["pieces"] = proj.pieces()
+            s["report"] = "" if s["pieces"] else "Nothing's been made there yet"
+        if s["report"]:
+            imgui.text(s["report"])
+        for name, what in self.project.model_errors:
+            imgui.text_colored((1.0, 0.55, 0.45, 1.0), f"{name}: {what}")
+        imgui.pop_text_wrap_pos()
+        imgui.tree_pop()
+
+    def bring_files(self):
+        """The files in the project's models folder that can be brought in."""
+        from andopy_gui import bringin
+        where = self.project.path("models")
+        if not self.project.folder or not os.path.isdir(where):
+            return []
+        return sorted(n for n in os.listdir(where) if n.lower().endswith(bringin.SOURCES))
+
+    def bring_in(self, m):
+        s = self.bring
+        path = os.path.expanduser(s["path"].strip().strip('"'))
+        if not os.path.isabs(path):
+            path = self.project.path("models", path)
+        try:
+            asset, report = proj.bring_model(self.project.folder, path, height=max(s["height"], 0.0) or None,
+                                             up="z" if s["z"] else "y", pictures=s["pictures"])
+        except (OSError, ValueError) as e:
+            s["report"] = str(e)
+            return
+        s["report"] = str(report)
+        m["asset"], m["variant"], m["seed"] = asset, None, 0
+        self.models = runtime.Models()                   # (it may be a new one of an old name)
+        self.say(f"{asset} is in models/{os.path.basename(report.path)}")
+
+    def bring_piece(self, name, m):
+        """Something of the player's own making, from the hub (andopy_gui.pieces)."""
+        s = self.bring
+        try:
+            asset = proj.bring_piece(self.project.folder, name)
+        except Exception as e:  # noqa: BLE001  (it's a program: anything may be the matter)
+            s["report"] = f"{name}: {e}"
+            return
+        m["asset"], m["variant"], m["seed"] = asset, None, 0
+        self.models = runtime.Models()
+        s["report"] = f"{name} is one of the game's models"
+        self.say(f"{asset} is in models")
+
+    def reload_models(self):
+        self.project.model_errors = proj.load_models(self.project.folder)
+        self.models = runtime.Models()
 
     def level_tab(self):
         levels = self.project.levels
@@ -901,6 +1024,19 @@ class Editor:
                                    ["Auto (when cold or wet)", "Always", "Never"])
         _, env["hazards"] = _combo("Cold and heat", env.get("hazards", "auto"), CLIMATE,
                                    ["Auto (below 4 C, above 42 C)", "Always", "Never"])
+        if self.project.mode == "first_person":
+            _, env["afar"] = imgui.checkbox("Things may be taken from afar", bool(env.get("afar")))
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("In a headset: point at something, squeeze the grip, and it comes to the hand. "
+                                  "It's for the player to choose,\nin the headset's options; whoever hosts has it, "
+                                  "and says whether guests do.")
+            changed, none = imgui.checkbox("Nothing weighs anything", env.get("gravity") == "none")
+            if changed:
+                env["gravity"] = "none" if none else "normal"
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("You drift, and so does what's loose. In a headset your hands pull you along by "
+                                  "whatever they hold;\non a screen you go the way you look, and JUMP kicks off "
+                                  "from what's near.")
         imgui.separator_text("Work")
         res = spec.setdefault("resources", {"rocks": 0, "herbs": 0, "level": 1})
         _, res["rocks"] = imgui.slider_int("Rocks to mine", int(res.get("rocks", 0)), 0, 40)
@@ -1518,6 +1654,26 @@ class Greeter(maker.Npc):
 def on_start(game):
     game.say("Welcome!")
 '''
+
+
+FIRST_MENU = """# What's on the player's wrist: words, -> and what they do
+Gold: {gold}
+Weapons:
+    <- weapons
+To do:
+    <- goals
+Save the game -> save
+"""
+FIRST_SPACE_MENU = """# What's on the player's wrist: words, -> and what they do
+{money} credits, {place}
+Pack:
+    <- pack
+To do:
+    <- goals
+The map -> open Map
+Use a medkit -> heal
+Save the game -> save
+"""
 
 
 def games_dir():

@@ -12,9 +12,11 @@
 #include "openxr/openxr_loader_negotiation.h"
 
 #define OUT __attribute__((visibility("default")))
-enum { CHAINS = 6, IMAGES = 3, PATHS = 200, ACTIONS = 16 };
+enum { CHAINS = 7, IMAGES = 3, PATHS = 200, ACTIONS = 16 };
 
 typedef struct { XrStructureType type; void* next; uint32_t image; } GlImage;
+static int g_no_pictures;
+OUT void fake_no_pictures(int on) { g_no_pictures = on; }
 
 static char g_wrong[4000], g_paths[PATHS][XR_MAX_PATH_LENGTH];
 static int g_path_count, g_known_profile[8], g_profiles;
@@ -87,10 +89,11 @@ OUT unsigned int fake_picture(int e) { return g_chains[e].images[(g_chains[e].ne
 
 static XrResult XRAPI_CALL f_EnumerateInstanceExtensionProperties(const char* layer, uint32_t cap, uint32_t* n,
                                                                  XrExtensionProperties* out) {
-    static const char* names[] = { "XR_KHR_opengl_enable", "XR_FB_display_refresh_rate", "XR_MNDX_egl_enable" };
+    static const char* names[] = { "XR_KHR_opengl_enable", "XR_FB_display_refresh_rate", "XR_MNDX_egl_enable",
+                                   "XR_KHR_visibility_mask" };
     (void)layer;
-    *n = 3;
-    for (uint32_t i = 0; cap && i < 3; i++) {
+    *n = 4;
+    for (uint32_t i = 0; cap && i < 4; i++) {
         TYPE(&out[i], XR_TYPE_EXTENSION_PROPERTIES);
         strcpy(out[i].extensionName, names[i]);
         out[i].extensionVersion = 1;
@@ -147,7 +150,10 @@ static XrResult XRAPI_CALL f_GetSystemProperties(XrInstance i, XrSystemId s, XrS
     return XR_SUCCESS;
 }
 static XrResult XRAPI_CALL f_GetOpenGLGraphicsRequirementsKHR(XrInstance i, XrSystemId s, void* n) {
-    (void)i, (void)s, (void)n;
+    (void)i, (void)s;
+    typedef struct { XrStructureType type; void* next; XrVersion least, most; } Needs;
+    ((Needs*)n)->least = XR_MAKE_VERSION(4, 3, 0);
+    ((Needs*)n)->most = XR_MAKE_VERSION(5, 0, 0);
     g_asked_needs = 1;
     return XR_SUCCESS;
 }
@@ -198,6 +204,10 @@ static XrResult XRAPI_CALL f_BeginFrame(XrSession s, const XrFrameBeginInfo* b) 
     g_begun = 1;
     return XR_SUCCESS;
 }
+static float g_panel[6];
+static int g_no_panel;
+OUT void fake_panel(float* out) { memcpy(out, g_panel, sizeof g_panel); }
+OUT void fake_no_panel(int on) { g_no_panel = on; }
 static int g_shown[2][2];
 OUT int fake_shown(int eye, int which) { return g_shown[eye][which]; }
 static XrResult XRAPI_CALL f_EndFrame(XrSession s, const XrFrameEndInfo* e) {
@@ -207,7 +217,22 @@ static XrResult XRAPI_CALL f_EndFrame(XrSession s, const XrFrameEndInfo* e) {
     g_begun = 0;
     NEED(e->displayTime == g_now, "a frame shown at another time than was said");
     g_layers = (int)e->layerCount;
+    memset(g_panel, 0, sizeof g_panel);
     for (uint32_t k = 0; k < e->layerCount; k++) {
+        const XrCompositionLayerQuad* flat = (const XrCompositionLayerQuad*)e->layers[k];
+        if (flat->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            if (g_no_panel) return XR_ERROR_LAYER_INVALID;
+            int c = (int)(uintptr_t)flat->subImage.swapchain - 100;
+            NEED(k == 0 && e->layerCount == 2, "a panel has to be behind the eyes' pictures");
+            NEED(e->layers[1]->layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT, "it can't be seen");
+            NEED(c >= 0 && c < g_chain_count && !g_chains[c].taken && g_chains[c].next, "a panel without a picture");
+            NEED(flat->subImage.imageRect.extent.width == g_chains[c].w && flat->space, "a panel's part, or space");
+            memcpy(g_panel, &flat->pose.position, 12);
+            g_panel[3] = flat->size.width;
+            g_panel[4] = flat->size.height;
+            g_panel[5] = (float)c;
+            continue;
+        }
         const XrCompositionLayerProjection* p = (const XrCompositionLayerProjection*)e->layers[k];
         TYPE(p, XR_TYPE_COMPOSITION_LAYER_PROJECTION);
         NEED(p->viewCount == 2 && p->space, "a layer needs both eyes and a space");
@@ -348,6 +373,8 @@ static XrResult XRAPI_CALL f_DestroySwapchain(XrSwapchain s) {
 static XrResult XRAPI_CALL f_EnumerateSwapchainImages(XrSwapchain s, uint32_t cap, uint32_t* n,
                                                      XrSwapchainImageBaseHeader* b) {
     GlImage* g = (GlImage*)b;
+    NEED(!cap || cap >= IMAGES, "there wasn't room for the pictures");
+    if (g_no_pictures && cap) return XR_ERROR_RUNTIME_FAILURE;
     *n = IMAGES;
     for (uint32_t i = 0; i < cap && i < IMAGES; i++) {
         TYPE(&g[i], (XrStructureType)1000023004);  /* ..._SWAPCHAIN_IMAGE_OPENGL_KHR */
@@ -516,7 +543,28 @@ static XrResult XRAPI_CALL f_EnumerateDisplayRefreshRatesFB(XrSession s, uint32_
     X(SuggestInteractionProfileBindings) X(AttachSessionActionSets) X(SyncActions) X(GetActionStateFloat)          \
     X(GetActionStateBoolean) X(GetActionStateVector2f) X(GetActionStatePose) X(ApplyHapticFeedback)                \
     X(GetCurrentInteractionProfile) X(GetDisplayRefreshRateFB) X(RequestDisplayRefreshRateFB)                      \
-    X(EnumerateDisplayRefreshRatesFB)
+    X(EnumerateDisplayRefreshRatesFB) X(GetVisibilityMaskKHR)
+
+/* A square off the outer upper corner of each eye. */
+static XrResult XRAPI_CALL f_GetVisibilityMaskKHR(XrSession s, XrViewConfigurationType v, uint32_t eye,
+                                                  XrVisibilityMaskTypeKHR kind, XrVisibilityMaskKHR* m) {
+    (void)s;
+    static const uint32_t order[6] = { 0, 1, 2, 0, 2, 3 };
+    TYPE(m, XR_TYPE_VISIBILITY_MASK_KHR);
+    NEED(v == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO && eye < 2, "the mask of an eye there isn't");
+    NEED(kind == XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR, "another kind of mask");
+    m->vertexCountOutput = 4;
+    m->indexCountOutput = 6;
+    if (!m->vertexCapacityInput && !m->indexCapacityInput) return XR_SUCCESS;
+    NEED(m->vertexCapacityInput >= 4 && m->indexCapacityInput >= 6, "there wasn't room for the mask");
+    float d = eye ? 1.0f : -1.0f;
+    for (int k = 0; k < 4; k++) {
+        m->vertices[k].x = d * (k == 1 || k == 2 ? 9.0f : 0.6f);
+        m->vertices[k].y = k >= 2 ? 9.0f : 0.5f;
+    }
+    memcpy(m->indices, order, sizeof order);
+    return XR_SUCCESS;
+}
 
 static XrResult XRAPI_CALL proc(XrInstance i, const char* name, PFN_xrVoidFunction* out) {
     (void)i;

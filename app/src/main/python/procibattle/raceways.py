@@ -577,7 +577,8 @@ class Heat:
         """How many of the four lamps are lit; 0 once it's begun."""
         return 0 if self.time >= 0 else 1 + int((self.time + LIGHTS) / LIGHTS * 4)
 
-    def step(self, dt, steer=0.0, lift=0.0, throttle=0.0, brake=0.0, boost=False, hop=False):
+    def step(self, dt, steer=0.0, lift=0.0, throttle=0.0, brake=0.0, boost=False, hop=False, hand=0.0):
+        """hand: a car's handbrake, on a circuit."""
         was = self.time
         self.time += dt
         if self.time < 0:
@@ -585,7 +586,7 @@ class Heat:
         if was < 0:
             self.tell("go")
         if self.race is not None:
-            return self._cars(dt, steer, throttle, brake)
+            return self._cars(dt, steer, throttle, brake, hand)
         for i, r in enumerate(self.racers):
             before = r.s
             if r.finished is not None:
@@ -675,10 +676,10 @@ class Heat:
         for i, r in enumerate(left):
             r.place = len(self.finished) + i + 1
 
-    def _cars(self, dt, steer, throttle, brake):
+    def _cars(self, dt, steer, throttle, brake, hand):
         for r in self.racers:
             if r is self.me:
-                r.control(throttle, brake, steer)
+                r.control(throttle, brake, steer, hand)
             else:
                 r.control(*r.driver.drive())
                 r.going = r.speed

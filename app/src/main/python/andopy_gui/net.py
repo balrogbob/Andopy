@@ -25,10 +25,15 @@ of its own, so nothing here ever waits; read what has come once a frame:
     room.people                                         # {number: Person(name, ping, away)}, the host first
     room.now()                                          # seconds on a clock all of them share
     room.lock()                                         # started: no newcomers (lock(False) lets them in again)
+    room.let("afar", True), room.lets                   # what the host lets guests do, and everybody knows of
     room.kick(who), room.close()
 
 What comes from other people's programs can be anything at all: check it before using it (its type, its range, and
 whether it was their turn). Names are cleaned already, and messages are JSON of at most 256 KB, never code.
+
+A game that sends pictures or sound says room.raw = True as soon as it has the room: then a message may be bytes as
+well, and room.send(data, to=who) sends them as they are. Without it, somebody who sends any is hung up on.
+room.waiting(who) says how many bytes haven't gone out to them yet: don't send more than the line takes.
 
 Lobby is a window that does all of this for a game: a name, the games found on this Wi-Fi, an address to type, a
 relay and its codes, who's in, and Start.
@@ -49,9 +54,11 @@ import secrets
 import selectors
 import socket
 import ssl
+import struct
 import sys
 import threading
 import time
+import weakref
 
 from andopy_gui import relay as _relay
 from andopy_gui.relay import ASK, CAME, DATA, DROP, LEFT, Gone, Wire, said, words
@@ -64,6 +71,7 @@ FIND = 47612                # UDP, where rooms answer "who's playing?"
 SPEAKS = 1                  # this protocol's version
 GRACE = 30.0                # seconds a dropped guest may take to come back
 QUIET = 9.0                 # seconds without a word before a connection counts as dropped
+RAW = struct.Struct("!BHB")  # before bytes: a nought (JSON has none), who they're to or from, whether for everybody
 CHATTER = 400.0             # messages a second a guest may send (and twice that at once)
 
 
@@ -168,6 +176,15 @@ class _Seat:
         self.person, self.token, self.link, self.until = person, secrets.token_hex(16), None, 0.0
 
 
+_latest = [lambda: None]                                 # (a weak reference to the last Room made)
+
+
+def current():
+    """The Room this program's in, with others or waiting for them, or None."""
+    room = _latest[0]()
+    return room if room is not None and not room._stop and room.state in ("open", "away") else None
+
+
 class Room:
     """A room, as its host or a guest (see the module). Made by host() and join()."""
 
@@ -177,12 +194,14 @@ class Room:
         self.state, self.why, self.code = "opening", "", ""
         self.me = 0 if hosting else None
         self.people = {0: Person(0, self.name)} if hosting else {}
-        self.addresses, self.locked = [], False
+        self.addresses, self.locked, self.lets = [], False, {}
+        _latest[0] = weakref.ref(self)
         self.target, self.relay, self.password = target, (relay or "").strip(), password
         self._port, self._find = port, find
         self._events, self._todo = queue.SimpleQueue(), collections.deque()
         self._t0, self._ahead, self._best = time.monotonic(), 0.0, None      # the shared clock
         self._stop, self._token = False, None
+        self.raw = False                        # whether bytes may be sent, too
         self._links, self._seats, self._ids = [], {}, 1
         self._relaying = self._wire = None
         self._mark = secrets.token_hex(8)       # (tells rooms of the same name apart, in the list of those found)
@@ -211,6 +230,11 @@ class Room:
         """Says something to everybody else in the room, or to one of them. key: newest only (see the module)."""
         if self.state == "closed":
             return
+        if isinstance(msg, bytes):
+            if len(msg) > _relay.BIGGEST - 64:
+                raise ValueError(f"a message of {len(msg)} bytes is too big")
+            return self._do(("send", RAW.pack(0, 0 if self.hosting or to is None else to,
+                                              to is None and not self.hosting) + msg, to, key))
         payload = {"m": msg}
         if not self.hosting:
             payload.update({} if to is None else {"to": to}, **({} if key is None else {"k": key}))
@@ -219,6 +243,13 @@ class Room:
             raise ValueError(f"a message of {len(payload)} bytes is too big")
         self._do(("send", payload, to, key))
 
+    def waiting(self, who=0):
+        """Bytes that are still to go out to somebody (a guest's all go to the host)."""
+        if not self.hosting:
+            w = self._wire
+            return w.waiting if w is not None else 0
+        return next((q.wire.waiting for q in tuple(self._links) if q.who == who), 0)
+
     def now(self):
         """Seconds on the host's clock, the same for everybody to within a few hundredths."""
         return time.monotonic() - self._t0 + self._ahead
@@ -226,6 +257,11 @@ class Room:
     def lock(self, on=True):
         """No newcomers (on), or let them in again. Those who drop out may come back all the same."""
         self.locked = bool(on)
+
+    def let(self, what, on=True):
+        """The host: whether guests may do something. They hear of it within a second or so."""
+        if self.hosting:
+            self.lets = {**self.lets, str(what): bool(on)}
 
     def kick(self, who, why="The host sent you away."):
         if self.hosting:
@@ -504,6 +540,13 @@ class Room:
         q.at = now
         if kind != DATA or q.credit < 0:
             raise Gone("nonsense")
+        if payload[:1] == b"\0" and q.who is not None and self.raw and len(payload) >= RAW.size:
+            _, to, everybody = RAW.unpack_from(payload)
+            if to == 0:
+                self._tell("msg", q.who, payload[RAW.size:])
+            if to or everybody:
+                self._pass_on(RAW.pack(0, q.who, 0) + payload[RAW.size:], q.who, None if everybody else to, None)
+            return
         d = words(payload)
         if q.who is None:
             self._hello(q, d)
@@ -567,7 +610,7 @@ class Room:
     def _everyone(self):
         for q in self._links:
             if q.who is not None:
-                self._say(q, {"people": self._list()}, key="people")
+                self._say(q, {"people": self._list(), "lets": self.lets}, key="people")
 
     def _pass_on(self, payload, sender, to, key):
         for q in self._links:
@@ -681,7 +724,9 @@ class Room:
                     self._hush()
             for kind, _, payload in w.take():
                 heard = time.monotonic()
-                if kind == DATA:
+                if kind == DATA and payload[:1] == b"\0" and self.raw and len(payload) >= RAW.size:
+                    self._tell("msg", RAW.unpack_from(payload)[1], payload[RAW.size:])
+                elif kind == DATA:
                     self._told(words(payload))
             while self._todo:
                 what = self._todo.popleft()
@@ -710,6 +755,8 @@ class Room:
             if "people" in d:
                 self.people = {int(i): Person(int(i), clean(n), int(ping), bool(away))
                                for i, n, ping, away in d["people"][:64]}
+            if isinstance(d.get("lets"), dict):
+                self.lets = {str(k)[:32]: v is True for k, v in list(d["lets"].items())[:32]}
             if "in" in d:
                 self.me, self._token, self.seats = int(d["in"]), str(d["token"]), int(d["seats"])
                 what = "back" if self.state == "away" else "open"
@@ -842,10 +889,12 @@ class Lobby:
 
     def draw(self, f):
         """The window. "start": the host starts it; "back": they've had enough; None otherwise."""
-        from andopy_gui import imgui, touch
+        from andopy_gui import friends, imgui, touch
         k = max(1.0, touch.layer(f.view).scale) if getattr(f, "view", None) is not None else 1.0
         if self.room is not None and self.room.state == "closed":
             self.error, self.room = self.room.why, None
+        elif self.room is None and friends.active():     # (from the hub, with friends: they needn't look for you)
+            friends.link().enter(self)
         imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
         imgui.set_next_window_size((min(f.width - 16, 470 * k), 0))
         imgui.set_next_window_size_constraints((0, 0), (f.width, f.height - 16))
@@ -857,6 +906,7 @@ class Lobby:
             imgui.end()
 
     def _choose(self, im, k):
+        from andopy_gui import friends
         s = settings()
         if self.finder is None:
             self.finder = Finder(self.game)
@@ -865,6 +915,8 @@ class Lobby:
             im.push_text_wrap_pos(0.0)
             im.text_colored((1.0, 0.55, 0.45, 1.0), self.error)
             im.pop_text_wrap_pos()
+        if friends.active():
+            friends.link().choose(im, self, tall)
         _, s["name"] = im.input_text("your name", s["name"][:40])
         im.separator_text("On this Wi-Fi")
         found = self.finder.look()

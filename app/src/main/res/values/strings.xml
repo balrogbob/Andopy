@@ -71,6 +71,10 @@
     <string name="pip_uninstall">Uninstall</string>
     <string name="pip_list">List</string>
     <string name="pip_enter_package">Enter at least one package name</string>
+    <string name="missing_title">Something it needs isn\'t installed</string>
+    <string name="missing_message">This program uses packages that aren\'t on this device:\n\n%1$s\n\nWould you like to try installing them? The names are guessed from the program: check them before you install.</string>
+    <string name="missing_install">Yes, install…</string>
+    <string name="missing_later">Not now</string>
 
     <string name="error_open">Could not open the file: %1$s</string>
     <string name="error_save">Could not save the file: %1$s</string>

@@ -1266,6 +1266,8 @@ def _clip_frames(kind, m, holds):
         return _people_frames(kind, m, holds)
     if kind in HERO_CLIPS:
         return _hero_frames(kind, m)
+    if kind in BRAWL_CLIPS:
+        return _brawl_frames(kind, m)
     raise ValueError(f"unknown clip {kind!r}: use one of {CLIPS}")
 
 
@@ -2087,6 +2089,81 @@ def _hero_frames(kind, m):
 
 # --------------------------------------------------------------------------- in a wheelchair
 
+# --------------------------------------------------------------------------- fists and feet (side-scrolling brawls)
+
+def _brawl_keys(kind):
+    """[(time, pose, dy)] of a move, and its frames: from the guard, and back to it."""
+    legs = _legs(-0.38, 0.42, 0.30, 0.38)                # the left foot forward, the knees soft
+    fists = {"upper_arm_l": (-0.95, 0.0, -0.05), "lower_arm_l": (-1.75, 0.0, 0.0),
+             "upper_arm_r": (-0.60, 0.0, 0.05), "lower_arm_r": (-2.05, 0.0, 0.0)}
+    guard = dict(legs, **fists, spine=(0.10, 0.25, 0.0), head=(-0.05, -0.22, 0.0))
+    if kind == "jab":
+        out = dict(guard, spine=(0.20, -0.30, 0.0), head=(-0.15, 0.25, 0.0), upper_arm_l=(-1.62, 0.0, 0.0),
+                   lower_arm_l=(-0.04, 0.0, 0.0))
+        return [(0.0, guard, 0.0), (0.35, out, 0.0), (0.6, out, 0.0), (1.0, guard, 0.0)], 6
+    if kind == "cross":
+        back = dict(guard, spine=(0.05, -0.35, 0.0), upper_arm_r=(-0.2, 0.0, -0.1))
+        out = dict(guard, spine=(0.28, 0.75, 0.0), head=(-0.2, -0.65, 0.0), upper_arm_r=(-1.68, 0.0, 0.0),
+                   lower_arm_r=(-0.03, 0.0, 0.0), **_legs(-0.62, 0.75, 0.55, 0.15))
+        return [(0.0, guard, 0.0), (0.22, back, 0.0), (0.5, out, 0.0), (0.68, out, 0.0), (1.0, guard, 0.0)], 7
+    if kind == "uppercut":
+        low = dict(guard, spine=(0.45, 0.45, 0.0), upper_arm_r=(0.35, 0.0, -0.05), lower_arm_r=(-1.5, 0.0, 0.0),
+                   **_legs(-0.95, 1.35, -0.35, 1.25))
+        up = dict(guard, spine=(-0.22, 0.65, 0.0), head=(-0.15, -0.5, 0.0), upper_arm_r=(-2.75, 0.0, 0.0),
+                  lower_arm_r=(-0.35, 0.0, 0.0), **_legs(-0.15, 0.1, 0.22, 0.05))
+        return [(0.0, guard, 0.0), (0.28, low, 0.0), (0.55, up, 0.03), (0.75, up, 0.02), (1.0, guard, 0.0)], 9
+    if kind == "high_kick":
+        lift = dict(guard, spine=(0.0, -0.2, 0.0), **_legs(-0.05, 0.25, -1.25, 1.9))
+        out = dict(guard, spine=(-0.42, -0.45, 0.0), head=(0.25, 0.4, 0.0), upper_arm_r=(0.35, 0.0, -0.3),
+                   lower_arm_r=(-0.6, 0.0, 0.0), **_legs(0.05, 0.15, -1.85, 0.12, False))
+        return [(0.0, guard, 0.0), (0.28, lift, 0.0), (0.5, out, 0.0), (0.68, out, 0.0), (0.84, lift, 0.0),
+                (1.0, guard, 0.0)], 9
+    if kind == "flying_kick":
+        tuck = dict(guard, **_legs(-1.1, 1.9, -1.0, 1.8, False))
+        out = dict(guard, spine=(-0.25, -0.35, 0.0), head=(0.15, 0.3, 0.0), upper_arm_l=(-0.7, 0.0, 0.5),
+                   lower_arm_l=(-0.9, 0.0, 0.0), upper_arm_r=(0.5, 0.0, -0.5), lower_arm_r=(-0.5, 0.0, 0.0),
+                   **_legs(-0.85, 2.05, -1.62, 0.08, False))
+        return [(0.0, tuck, 0.0), (0.5, out, 0.0), (1.0, out, 0.0)], 5
+    if kind == "grab":
+        out = dict(guard, spine=(0.18, 0.0, 0.0), head=(-0.1, 0.0, 0.0), **_both(-1.45, -0.35, 0.18))
+        return [(0.0, guard, 0.0), (0.5, out, 0.0), (1.0, out, 0.0)], 5
+    if kind == "heave":                                  # from the grab: up and over, to throw them behind
+        hold = dict(guard, spine=(0.18, 0.0, 0.0), **_both(-1.45, -0.35, 0.18))
+        low = dict(guard, spine=(0.5, 0.0, 0.0), head=(-0.3, 0.0, 0.0), **_both(-1.3, -0.5, 0.18),
+                   **_legs(-1.0, 1.4, -0.75, 1.4))
+        over = dict(guard, spine=(-0.45, 0.0, 0.0), head=(-0.2, 0.0, 0.0), **_both(-3.0, -0.25, 0.18),
+                    **_legs(-0.2, 0.25, 0.1, 0.3))
+        return [(0.0, hold, 0.0), (0.25, low, 0.0), (0.6, over, 0.0), (0.8, over, 0.0), (1.0, guard, 0.0)], 9
+    if kind == "guard":
+        up = dict(guard, spine=(0.13, 0.25, 0.0), **_legs(-0.46, 0.60, 0.24, 0.56))
+        return [(0.0, guard, 0.0), (0.5, up, 0.0), (1.0, guard, 0.0)], 6
+    raise ValueError(kind)
+
+
+def _brawl_frames(kind, m):
+    """[(rotations, dy, dz)], fps, loop for a move of a fist fight."""
+    H, out = m.meta["height"], []
+    if kind == "advance":                                # a walk with the fists up
+        up = {"upper_arm_l": (-0.95, 0.0, -0.05), "lower_arm_l": (-1.75, 0.0, 0.0),
+              "upper_arm_r": (-0.60, 0.0, 0.05), "lower_arm_r": (-2.05, 0.0, 0.0), "spine": (0.10, 0.20, 0.0),
+              "head": (-0.05, -0.18, 0.0)}
+        for i in range(8):
+            d = dict(_gait(i / 8, 0.50, 0.85, 0.0, 0.0, 0.0, {}), **up)
+            k = 0.06 * math.sin(TAU * i / 8)
+            d["upper_arm_l"], d["upper_arm_r"] = (-0.95 + k, 0.0, -0.05), (-0.60 - k, 0.0, 0.05)
+            out.append((d, _stand(m, d), 0.0))
+        return out, 12, True
+    keys, n = _brawl_keys(kind)
+    air = kind == "flying_kick"
+    loop = kind == "guard"
+    for i in range(n):
+        d, dy = _keyed(keys, i / (n if loop else n - 1))
+        # (a kick stands on the left foot)
+        on = {k: v for k, v in d.items() if not k.endswith("_r")} if kind == "high_kick" else d
+        out.append((d, dy * H if air else _stand(m, on) + dy * H, 0.0))
+    return out, 8 if loop else 18, loop
+
+
 def seat_in(m, chair):
     """Sit figure m in a wheelchair (items/mobility): the chair becomes part of it, and every clip of
     figure.clips then plays seated, walk and run pushing the wheels round."""
@@ -2154,12 +2231,15 @@ _OWN_ARMS |= set(SPORT_CLIPS) | set(PLAY_CLIPS)
 PEOPLE_CLIPS = ["talk", "sit_talk", "phone", "read", "cheer", "clap", "point", "shrug", "think", "dance", "skip"]
 HERO_CLIPS = ["hero_pose", "hover", "fly", "dash", "landing", "blast", "slam"]
 HERO_CONTACT = {"landing": 4, "blast": 6, "slam": 6}    # when the power leaves the hands, or the ground shakes
+# a fist fight, to be seen from the side: each begins and ends in the guard ("floored" is "die"; get up backwards)
+BRAWL_CLIPS = ["guard", "advance", "jab", "cross", "uppercut", "high_kick", "flying_kick", "grab", "heave"]
+BRAWL_CONTACT = {"jab": 2, "cross": 3, "uppercut": 5, "high_kick": 4, "flying_kick": 2, "grab": 2, "heave": 5}
 TRAVEL_SPEED = dict(MOVE_SPEED, skip=1.9, dash=11.0, fly=16.0)
-_OWN_ARMS |= (set(PEOPLE_CLIPS) - {"skip"}) | set(HERO_CLIPS)
-FIGHT_CLIPS = {"attack", "hit", "die", "cast"} | set(HERO_CLIPS)
+_OWN_ARMS |= (set(PEOPLE_CLIPS) - {"skip"}) | set(HERO_CLIPS) | set(BRAWL_CLIPS)
+FIGHT_CLIPS = {"attack", "hit", "die", "cast"} | set(HERO_CLIPS) | set(BRAWL_CLIPS)
 
 CLIPS = (["idle", "walk", "run", "sneak", "attack", "hit", "die", "wave", "cast", "work"] + WORK_CLIPS + PLATFORM_CLIPS
-         + SEATED_CLIPS + MOVE_CLIPS + SPORT_CLIPS + PLAY_CLIPS + PEOPLE_CLIPS + HERO_CLIPS)
+         + SEATED_CLIPS + MOVE_CLIPS + SPORT_CLIPS + PLAY_CLIPS + PEOPLE_CLIPS + HERO_CLIPS + BRAWL_CLIPS)
 BASE_CLIPS = ["idle", "walk", "run", "attack", "hit", "die"]
 
 
@@ -2210,8 +2290,8 @@ def clips(m, kinds=BASE_CLIPS):
             out[kind]["speed"] = round(TRAVEL_SPEED[kind] * m.meta["height"] / 1.75, 3)
         if seated and kind in ("walk", "run"):
             out[kind]["speed"] = round(_WHEEL_TURN * m.meta["wheel_radius"] * fps / len(models), 3)
-        if kind in SPORT_CONTACT or kind in HERO_CONTACT:
-            out[kind]["contact"] = SPORT_CONTACT.get(kind) or HERO_CONTACT[kind]
+        if kind in SPORT_CONTACT or kind in HERO_CONTACT or kind in BRAWL_CONTACT:
+            out[kind]["contact"] = {**SPORT_CONTACT, **HERO_CONTACT, **BRAWL_CONTACT}[kind]
         if kind.startswith("golf"):
             out[kind]["ball"] = [0.0, 0.0, round(GOLF_BALL * m.meta["height"], 3)]
     return out

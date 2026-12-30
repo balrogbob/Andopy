@@ -250,11 +250,13 @@ def _stave(half, bend, r, mat):
     return tube(pts, radii, mat, 5), pts[0], pts[-1]
 
 
-def ranged(variant="pistol", seed=0):
+def ranged(variant="pistol", seed=0, act=None):
     """Bows (held upright, the string towards the archer), a crossbow and
-    guns (the grip in the hand, the barrel along +Z)."""
+    guns (the grip in the hand, the barrel along +Z). act: a Mesh to have what's moved to load it (a slide, a
+    handle, a pump) apart from the model."""
     rng = rng_for("ranged", variant, seed)
     b = Mesh()
+    moves = b if act is None else act
     dark = rng.pick(["gunmetal", "polymer", "iron"])
     wood = rng.pick(["oak", "dark_wood", "wood_light"])
     hold = "aim"
@@ -279,7 +281,9 @@ def ranged(variant="pistol", seed=0):
         b.merge(bar_z(0.009, 0.06, 0.24, dark, y=0.085))
     elif variant in ("pistol", "smart_pistol"):
         b.merge(box(0.03, 0.11, 0.045, "polymer", center=(0.0, 0.0, -0.01), shift=(0.0, -0.025)))
-        b.merge(box(0.032, 0.038, 0.2, dark if variant == "pistol" else "panel_dark", center=(0.0, 0.074, 0.05)))
+        moves.merge(box(0.032, 0.038, 0.2, dark if variant == "pistol" else "panel_dark", center=(0.0, 0.074, 0.05)))
+        if act is not None:                              # (what it slides on)
+            b.merge(box(0.024, 0.028, 0.19, "gunmetal", center=(0.0, 0.074, 0.05)))
         b.merge(box(0.012, 0.025, 0.04, dark, center=(0.0, 0.035, 0.04)))
         if variant == "smart_pistol":
             b.merge(box(0.034, 0.008, 0.16, "neon_cyan", center=(0.0, 0.06, 0.05)))
@@ -295,10 +299,13 @@ def ranged(variant="pistol", seed=0):
             b.merge(box(0.02, 0.05, 0.22, dark, center=(0.0, 0.08, -0.18)))
         else:
             b.merge(box(0.04, 0.09, 0.32, wood, center=(0.0, 0.05, -0.24), top=(1.0, 0.9)))
-            b.merge(box(0.045, 0.035, 0.3, wood, center=(0.0, 0.065, 0.36)))
+            (moves if variant == "shotgun" else b).merge(box(0.045, 0.035, 0.3, wood, center=(0.0, 0.065, 0.36)))
             if variant == "rifle":
                 b.merge(box(0.025, 0.09, 0.045, dark, center=(0.0, 0.01, 0.12)))
                 b.merge(bar_z(0.018, -0.02, 0.16, "gunmetal", y=0.14))
+        if act is not None and variant != "shotgun":
+            act.merge(box(0.03, 0.01, 0.012, "gunmetal", center=(0.036, 0.1, 0.06)))
+            act.merge(sphere(0.009, "gunmetal", 4, 6, center=(0.054, 0.1, 0.06)))
         hold = "rifle"
     m = one(f"ranged_{variant}_{seed}", b, "weapon", hold=hold)
     grip(m)

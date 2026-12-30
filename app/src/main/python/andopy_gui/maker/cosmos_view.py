@@ -17,7 +17,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import scene
+from andopy_gui import presence, scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
@@ -29,6 +29,7 @@ from andopy_gui.maker.cosmos_giant import Giantry
 from andopy_gui.maker.cosmos_mech import Machinery
 from andopy_gui.maker.cosmos_base import Standing
 from andopy_gui.maker.cosmos_work import Racks
+from procibattle import convoy
 from procibattle import deepspace as ds
 from procibattle import citycars, cybercity, hollow, prometheus
 from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
@@ -145,14 +146,18 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.detail = detail
         self.store = store or cosmos_art.Store(detail)
         self.sharp = cosmos_art.Glow()  # what's lit in the rooms you're in
+        self.dimmed = lambda lamps: (lamps, 1.0)  # (cosmos_stuff.Stuff.lit, where there are hands to turn them down)
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self._machines()
         self.system, self.sky, self.sky_key = None, None, None
         self.texels, self.stood = None, None  # (drawn in texels; the matrix of the deck you're on)
         self.walls = None  # (the Cave that's drawn, {chunk: Thing})
+        self.firm, self.cars = [], set()  # what's drawn that could be climbed: (Thing, matrix, whether it's
+        # rough all over, as rock and bark are); and which of outs drive about
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
+        self.gone = {}  # {who: (when, how many strides since they stood)}, of those whose pace changes
         self.zaps, self.rays, self.rings = [], [], []
         self.wrecks, self.quiet, self.grown = [], {}, {}
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
@@ -301,16 +306,27 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     def _stands(cam, game, ahead, top):
         """For a headset: what kind of eyes these are (andopy_gui.stereo)."""
         on_foot = game.mode in ("foot", "deck", "aboard", "raid")
+        if game.walk.climber is not None and game.walk.out:
+            w = game.walk
+            cam.kind, cam.scale, cam.blinks, cam.ground = "inside", 1.0, False, w.axes
+            cam.at = w.climber.p + (0, 1.66, 0)
+            cam.axes = cam.ground
+            return
         if not on_foot or game.mech_on() is not None:
             cam.kind = "riding"
             return
         cam.kind, cam.scale = "inside" if game.view == "eyes" else "outside", 1.0
+        cam.blinks = not game.adrift
         if game.mode != "foot":                          # (a deck turns with its ship: which way it's laid)
             u, f = np.asarray(top, float), np.asarray(ahead, float)
             f = f - u * (f @ u)
             f /= max(1e-9, np.linalg.norm(f))
             side, s, c = np.cross(u, f), math.sin(game.deck.yaw), math.cos(game.deck.yaw)
-            cam.ground = np.column_stack([f * s + side * c, u, f * c - side * s])
+            cam.ground = cam.axes = np.column_stack([f * s + side * c, u, f * c - side * s])
+            cam.at = game.deck.at[0], game.deck.y + 1.66, game.deck.at[1]
+        else:
+            b = game.sc.space.bodies[game.land.body + 1]
+            cam.axes, cam.at = np.column_stack([b.outside(e) for e in np.eye(3).tolist()]), game.land.eye()
 
     def _take(self, look, a, b):
         if self.texels is not None:
@@ -343,7 +359,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def _draw(self, f, game):
         sc, self.game = game.sc, game
-        self._space = sc.space
+        self._space, self.firm = sc.space, []
         for i, v in *self.lands.items(), *((i, b) for i, (_, b) in self.balls.items()):
             v.body = self.body(i)  # (the same system entered again, in another ship, has a space of its own)
         E, ahead, top, fov = game.eye()
@@ -379,7 +395,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if cave is not None:
             return self._under(game, look, cave)
         inside = game.mode in ("deck", "aboard", "raid") or game.mode == "fly" and game.view == "cockpit" or \
-            game.view == "eyes" and game.mech_on() is not None
+            game.view == "eyes" and game.mech_on() is not None or game.reins.on is not None
         outs, shade = self._outside(game, look)
         ins = self._inside(game) if inside else None
         if ins is not None and game.helm.seat:
@@ -418,7 +434,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if a >= 2000.0 or not inside:
                 self.glow.draw(look, a, b)
             else:
-                self._within(look, ins, a, b)
+                self._within(look, ins, a, b, game)
             self._take(look, a, b)
 
         if near is not None and near[1].leaves:
@@ -452,6 +468,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 parts.pop(k).delete()
             if len(a["idx"]):
                 parts[k] = hifi_view.Thing(a)
+                parts[k].of = {n: a[n] for n in ("pos", "idx")}
         m = np.eye(4)
         m[:3, :3] = np.stack(game.land.cave_axes, 1)
         m[:3, 3] = np.asarray(game.land.of_cave(*cave.way_in), float) - m[:3, :3] @ np.asarray(cave.way_in) - eye
@@ -459,6 +476,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         W[:3, :3], W[:3, 3] = T[:3, :3] @ m[:3, :3], T[:3, :3] @ m[:3, 3]
         self._on_ground(game)
         self.outs += [(t, W) for t in parts.values()]
+        self.firm += [(t, W, True) for t in parts.values()]
         glow = game.land.info["seed"] % 3
         hue = ((0.25, 0.9, 0.75), (0.45, 0.55, 1.0), (0.75, 0.95, 0.35))[glow]
         for i, (a, y, b, r, h) in enumerate(cave.rooms):  # (something grows down here that shines a little)
@@ -629,6 +647,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
             return  # (you're in its rooms)
+        if game.walk.climber is not None and game.walk.out:  # (it's what you wear)
+            fast = float(np.linalg.norm(game.walk.climber.v))
+            return self.held(game, None, game.walk.stands(), "idle" if fast < 1.0 else "fall", None, game.walk.pitch)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
         if self.quiet.get("shield", 0) > self.time:
@@ -641,8 +662,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             burn = (0.5, 0.3, 1.0, 0.8)
         low = s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
+        first = len(self.outs)
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
                      swing=sc.swings.get(0))
+        self.firm += [(*q[:2], False) for q in self.outs[first:]]
         self._in_clamps(game, c, M, far)
         self._in_dock(c, M, far)
 
@@ -1160,6 +1183,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return float(np.linalg.norm(np.asarray(p, float) - eye)) < far
 
         t = self.time
+        first, self.cars, rough = len(self.outs), set(), range(0)
         dark = min(1.0, max(0.0, 0.25 - float(np.dot(up, T[:3, :3].T @ self.look.sun))) / 0.25)
         if land.cave is not None:
             dark = 1.0
@@ -1176,15 +1200,18 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 if near(q.p, 1800):
                     self._site(game, q, plot(q.d), dark)
         if high < 260:
+            stones = len(self.outs)
             for n in land.nodes.values():
                 far = float(np.linalg.norm(np.asarray(n.p) - eye))
                 if far < 420:
                     self._node(land, n, stand, far)
-            if land.cave is None and game.mode != "race":  # (nobody'd see it at that speed)
-                self._small(land, eye, up)
+            rough = range(stones, len(self.outs))
         for b in land.bases():
             if near(land.base_at(b), 700):
                 self._base(land, b, turn, eye, scale)
+        self.firm += [(*q[:2], i in rough) for i, q in enumerate(self.outs[first:], first) if i not in self.cars]
+        if high < 260 and land.cave is None and game.mode != "race":  # (nobody'd see it at that speed)
+            self._small(land, eye, up)
         for q in land.things.values():
             if q.kind in ("crate", "relic", "tablet", "clutch") and q.site is not None and near(q.p, 160):
                 m = store.afield(q.kind, "league", q.seed % 3 if q.kind == "tablet" else 0)
@@ -1196,7 +1223,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                             t, 30.0)
         if high < 900:
             for m in land.mobs.values():
-                self._mob(land, m, stand, eye)
+                self._mob(game, land, m, stand, eye)
         k = land.f["skiff"]
         m = store.afield("skiff") if k and k["on"] == land.key else None
         if m is not None and land.cave is None and (not land.riding or land.mount is not None):
@@ -1394,12 +1421,32 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.glow.dot((M @ np.array([0, 4.05, 0, 1.0]))[:3], 1.4, (0.35, 0.7, 1.0))
 
     # ------------------------------------------------------------------ people and creatures
-    def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False):
+    def strides(self, who, clip, speed):
+        """The moment of a clip that has somebody's feet where they've got to. (By the clock alone, each change of pace
+        would put them somewhere else in their stride: the more so, the longer it's been running.)"""
+        if clip not in ("walk", "run") or not speed:
+            self.gone.pop(who, None)
+            return self.time
+        way, speed = math.copysign(1.0, speed), abs(speed)  # (less than nothing: backwards)
+        run = 1.0 if clip == "run" else min(1.0, max(0.0, (speed - 1.8) / 2.6))
+        long = 0.75 + 0.42 * min(speed, 1.8) + 0.55 * run  # (as the clip has it: hifi.people)
+        when, n = self.gone.get(who, (self.time, 0.0))
+        n += min(0.2, max(0.0, self.time - when)) * speed / long * way
+        self.gone[who] = self.time, n
+        return n * long / speed
+
+    def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False,
+               them=None):
+        """them: a friend's presence.Seen, if they're in a headset."""
         kind = people.made(who["people"], who.get("make", ""))
         m = self.store.person(kind, who["role"], who.get("seed", 1), 1.0 if mine else self.much(1.8, far))
         if m is None or "body" not in m.things:
             return None
-        pose = m.made.pose(clip, t, speed=speed, look=look, phase=phase)
+        if them is not None and them.here and clip in ("idle", "walk", "run", "aim", "talk"):
+            pose = presence.person(m.made, "idle" if clip == "aim" else clip, t, them, speed)
+            M = M @ turn_y(math.radians(them.facing), (0.0, 0.0, 0.0))
+        else:
+            pose = m.made.pose(clip, t, speed=speed, look=look, phase=phase)
         row = m.things["body"], M, pose
         self.outs.append(row + ({"burn": burn}, ) if burn else row)
         if tool and far < 60:
@@ -1444,7 +1491,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             q = sub(sc.rel(sc.spot(p, at)), self.E)
             self.ship_at(who.kind, *self._style(who), matrix(sc.turned(p), q), size(q), 0.0, gear=True, glow=False)
 
-    def _mob(self, land, m, stand, eye):
+    def _mob(self, game, land, m, stand, eye):
         far = float(np.linalg.norm(np.asarray(m.p) - eye))
         if m.kind == "mech":
             self._mech_mob(land, m, stand, eye, far)
@@ -1478,9 +1525,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if m.kind == "warden":
             M[:3, :3] *= 1.15
         clip = "down" if m.mode == "down" else m.clip
-        self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
+        t = self.strides(m.id, clip, m.speed) if m.friend else self.time + m.seed
+        self.person(look, M, clip, m.down if clip == "down" else t, far, m.speed or None,
                     tool="rifle" if m.kind in ("raider", "warden", "wolf") or m.friend or m.kind in (
-                        "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn)
+                        "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn,
+                    them=game.mates.seen.get(m.id - convoy.FRIEND) if m.friend and game.mates is not None else None)
 
     def _you(self, game, land, stand):
         """Yourself, or what's in your hands."""
@@ -1506,8 +1555,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         tool = game.in_hand()
         if game.view != "eyes":
             clip = game.clip()
-            self.person(you, stand(land.p, land.ahead), clip, self.time, 1.0, land.speed or None,
-                        (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0), tool, mine=True)
+            self.person(you, stand(land.p, land.ahead), clip, self.strides("you", clip, land.speed), 1.0,
+                        land.speed or None, (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0),
+                        tool, mine=True)
             if land.jetting:
                 p = sub(add(land.p, land.up, 1.0), mul(land.ahead, 0.3))
                 for _ in range(2):
@@ -1522,6 +1572,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def held(self, game, tool, M, clip, speed, pitch, high=1.66):
         """Yourself and what you hold, seen from your own eyes: all of you but your head. M: where you stand."""
+        self.stands = M, self.time                       # (for friends: where your hands are from there)
         if game.view != "eyes":
             return
         if (rows := game.helm.body(self, tool, "sit" if game.seat else clip, speed, None if game.seat else high)):
@@ -1533,7 +1584,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if m is None or "body" not in m.things:
             return
         w = m.made
-        pose = w.pose(clip, self.time, speed=speed)
+        pose = w.pose(clip, self.strides("you", clip, speed), speed=speed)
         cast = pose.copy()
         k = high / w.eye[1]  # (your eyes are where the picture's are)
         M = M @ place((0.0, 0.0, -0.09))
@@ -1568,6 +1619,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     # ------------------------------------------------------------------ indoors
     def _inside(self, game):
         """The rooms you're in: (their matrix, what to draw, the Interior), or what the pilot sits in (None for it)."""
+        if game.reins.on is not None:
+            return game.reins.cab(self)
         if game.mode == "foot":
             return self._mech_cab(game)
         if game.mode == "fly" and not in_a_room(game.u.ship):
@@ -1588,6 +1641,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.mode == "fly":
             self.outs = keep
             return B, out, inn
+        out.extend(game.stuff.draw(m, B))
+        self.dimmed = game.stuff.lit
+        out.extend((t, B @ m_) for t, m_ in game.kit.flying(self))
         eye = np.linalg.inv(B)[:3, 3]
         for i, f in enumerate(game.deck.folk):
             far = math.hypot(f.at[0] - eye[0], f.at[1] - eye[2])
@@ -1607,17 +1663,19 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self._arc_home(game, B, eye)
         if game.house:
             self._city_home(game, B)
-        for look, at, yaw, clip, speed, pitch in game.mates.figures() if game.mates is not None else ():
+        for seat, look, at, yaw, clip, speed, them in game.mates.figures() if game.mates is not None else ():
             far = math.dist(at, eye)
             if far > 0.45:
-                self.person(look, B @ turn_y(yaw, at), clip, self.time + 0.7, far, speed or None)
+                self.person(look, B @ turn_y(yaw, at), clip, self.strides(seat, clip, speed), far, speed or None,
+                            them=them)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
             tool = game.in_hand() if game.mode == "raid" else None
             if tool and clip == "idle":
                 clip = "aim"
-            self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip, self.time, 1.0, d.speed or None,
+            self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip,
+                        self.strides("you", clip, d.speed), 1.0, d.speed or None,
                         (0.0, d.pitch) if clip == "aim" else (0.0, 0.0), tool, mine=True)
         else:
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
@@ -1634,7 +1692,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.outs = keep
         return B, out, inn
 
-    def _within(self, look, ins, a, b):
+    def _within(self, look, ins, a, b, game):
         self.glow.draw(look, a, b)
         if ins is None:
             return
@@ -1649,10 +1707,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if inn is None:
             v.draw(out, a, b)
             return
-        v.begin(look, sky=inn.sky, ground=inn.ground, outside=0.0)
+        lamps, dim = self.dimmed(inn.lamps)
+        v.begin(look, sky=mul(inn.sky, dim), ground=mul(inn.ground, dim), outside=0.0)
         v.counted = n
-        v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in inn.lamps])
+        v.lamps([((B @ np.array([*q, 1.0]))[:3], c, r) for q, c, r in lamps])
         v.draw(out, a, b)
+        if game.mode == "deck" and game.deck is game.way_deck and a < 100.0:  # (the portal to the hub)
+            game.way.draw((look.view, look.projection(a, b)), look, 0.5 * dim, turn=B, first=game.view == "eyes")
         self.sharp.draw(look, a, b)
 
     # ------------------------------------------------------------------ the weather

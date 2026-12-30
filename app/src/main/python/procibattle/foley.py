@@ -30,6 +30,8 @@ and roll, and a far rumble), and ambient loops (dungeon, cave, forest, night,
 rain, rain on a roof, wind, river, tavern, fire, battle, farm, forge, mine, a crowd at a match).
 """
 
+import importlib
+
 import numpy as np
 
 from . import sfx as _sfx
@@ -1608,3 +1610,6 @@ LOOPING = {name for name in SOUNDS if name.startswith("amb_")}
 # reached through sfx.make like the battle sounds
 _sfx.SOUNDS.update(SOUNDS)
 _sfx.LOOPING |= LOOPING
+
+# the backrooms' sounds are built on these, and are added there (again: whichever is imported first)
+importlib.import_module(".backrooms.sounds", __package__)

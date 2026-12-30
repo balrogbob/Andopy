@@ -19,7 +19,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import awards, gamepad, gl, imgui, net, procgen, rumble, scene, touch
+from andopy_gui import awards, friends, gamepad, gl, imgui, net, procgen, rumble, scene, touch
 from andopy_gui.jrpg2d import _cached
 from procibattle import boardgames as B
 from procibattle import cards as K
@@ -1497,6 +1497,8 @@ class Parlour:
             else:
                 self.start(self.want)
         self.listen()
+        if self.room is None and self.state != "lobby" and friends.wanted(self.lobby, self.state == "play"):
+            self.state = "lobby"                                # (a friend from the hub is waiting there)
         scene.clear(FELT)
         ui.new_frame(f)
         dl = imgui.get_background_draw_list()

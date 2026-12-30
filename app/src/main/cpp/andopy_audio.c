@@ -27,7 +27,9 @@
 #undef STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
 
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef _WIN32
 #define AA_API __declspec(dllexport)
@@ -38,12 +40,155 @@
 enum { KIND_FILE = 0, KIND_BUFFER = 1, KIND_STREAM = 2 };
 enum { SET_VOLUME = 0, SET_PAN = 1, SET_PITCH = 2, SET_LOOPING = 3 };
 
+/*
+ * A place for a sound: where it is from the listener's head, heard with two ears. After Brown and Duda's model of a
+ * head ("A structural model for binaural sound synthesis", 1998): what's to one side comes to the other ear later, and
+ * duller, round the head; and, more simply, what's behind is duller, and height moves a notch in the treble. Every
+ * setting glides to where it's told to be, so a head can turn as quickly as it likes without a click.
+ */
+#define EAR_LINE 256                    /* samples: longer than a head is wide, at 192 kHz */
+#define EAR_BASE 2.0f                   /* what both ears wait, for there to be samples on each side */
+
+typedef struct {
+    float wait[2], alpha[2], gain[2];   /* each ear's: samples it waits, how much treble it has, how loud it is */
+    float back, air, notch, deep;       /* treble from behind; and from far off (0 to 1); the notch: Hz, and how deep */
+} ear_set;
+
+typedef struct {
+    float rate;
+    ear_set now, want;
+    float line[EAR_LINE];
+    int at;
+    float low[2], dull, thin;           /* the filters' memories: each ear's shadow, what's behind, the air */
+    float b0, b1, b2, a1, a2, z1, z2;   /* the notch */
+    int count;
+} ear;
+
+static void ear_notch(ear* e) {
+    float w = 6.2831853f * e->now.notch / e->rate, A = powf(10.0f, -e->now.deep / 40.0f);
+    if (w > 2.9f) w = 2.9f;
+    float al = sinf(w) / 5.0f, c = cosf(w), k = 1.0f / (1.0f + al / A);
+    e->b0 = (1.0f + al * A) * k;
+    e->b1 = e->a1 = -2.0f * c * k;
+    e->b2 = (1.0f - al * A) * k;
+    e->a2 = (1.0f - al / A) * k;
+}
+
+/* x, y, z: metres to the right, up, and behind (so -z is ahead). two: heard with both ears; or else only panned, for
+   loudspeakers. */
+static ear_set ear_place(float rate, float x, float y, float z, float gain, int two) {
+    ear_set s;
+    float away = sqrtf(x * x + y * y + z * z);     /* (not "far" or "near": Windows' headers have those) */
+    float r = away > 1e-4f ? x / away : 0.0f, u = away > 1e-4f ? y / away : 0.0f, b = away > 1e-4f ? z / away : 0.0f;
+    float close = away < 0.15f ? away / 0.15f : 1.0f;                  /* (inside the head it's from nowhere) */
+    r *= close;
+    s.back = s.air = 1.0f;
+    s.notch = 8000.0f;
+    s.deep = 0.0f;
+    if (!two) {
+        float pan = 0.8f * r;
+        s.wait[0] = s.wait[1] = EAR_BASE;
+        s.alpha[0] = s.alpha[1] = 1.0f;
+        s.gain[0] = gain * (pan > 0.0f ? 1.0f - pan : 1.0f);
+        s.gain[1] = gain * (pan < 0.0f ? 1.0f + pan : 1.0f);
+        return s;
+    }
+    float later = 0.0875f / 343.0f * (asinf(r) + r) * rate;         /* (Woodworth's formula, for a round head) */
+    s.wait[0] = EAR_BASE + (later > 0.0f ? later : 0.0f);
+    s.wait[1] = EAR_BASE + (later < 0.0f ? -later : 0.0f);
+    for (int i = 0; i < 2; i++) {
+        float from = acosf(i ? r : -r);                             /* the angle from that ear's own way */
+        s.alpha[i] = 1.05f + 0.95f * cosf(from * 1.2f);
+        s.gain[i] = gain * (1.0f + 0.12f * (i ? r : -r));
+    }
+    s.back = (1.0f - 0.62f * (b > 0.0f ? b : 0.0f)) * (1.0f + 0.22f * u) * close + (1.0f - close);
+    s.air = 1.0f / (1.0f + away / 60.0f);
+    s.notch = 8200.0f * powf(2.0f, 0.65f * u);
+    s.deep = 13.0f * close;
+    return s;
+}
+
+static void ear_begin(ear* e, float rate) {
+    memset(e, 0, sizeof(*e));
+    e->rate = rate;
+}
+
+static void ear_there(ear* e) {
+    e->now = e->want;
+    ear_notch(e);
+}
+
+/* in: one channel, `step` apart; out: two, `wide` apart. */
+static void ear_run(ear* e, const float* in, int step, float* out, int wide, int frames) {
+    const float glide = 1.0f - expf(-1.0f / (0.010f * e->rate));
+    const float shadow = 1.0f - expf(-6.2831853f * 1248.0f / e->rate);
+    const float behind = 1.0f - expf(-6.2831853f * 3200.0f / e->rate);
+    const float air = 1.0f - expf(-6.2831853f * 4000.0f / e->rate);
+    const float* want = (const float*)&e->want;
+    float* now = (float*)&e->now;
+    for (int n = 0; n < frames; n++) {
+        for (int k = 0; k < (int)(sizeof(ear_set) / sizeof(float)); k++) now[k] += (want[k] - now[k]) * glide;
+        if ((e->count++ & 31) == 0) ear_notch(e);
+        float x = in[n * step];
+        e->dull += (x - e->dull) * behind;
+        x = e->dull + (x - e->dull) * e->now.back;
+        e->thin += (x - e->thin) * air;
+        x = e->thin + (x - e->thin) * e->now.air;
+        float y = e->b0 * x + e->z1;
+        e->z1 = e->b1 * x - e->a1 * y + e->z2;
+        e->z2 = e->b2 * x - e->a2 * y;
+        e->at = (e->at + 1) & (EAR_LINE - 1);
+        e->line[e->at] = y;
+        for (int i = 0; i < 2; i++) {
+            float w = e->now.wait[i];
+            int whole = (int)w;
+            float part = w - (float)whole;
+            float a = e->line[(e->at - whole) & (EAR_LINE - 1)], b = e->line[(e->at - whole - 1) & (EAR_LINE - 1)];
+            a += (b - a) * part;
+            e->low[i] += (a - e->low[i]) * shadow;
+            out[n * wide + i] = (e->low[i] + (a - e->low[i]) * e->now.alpha[i]) * e->now.gain[i];
+        }
+    }
+    if (fabsf(e->low[0]) + fabsf(e->low[1]) + fabsf(e->z1) + fabsf(e->z2) + fabsf(e->dull) + fabsf(e->thin) < 1e-15f)
+        e->low[0] = e->low[1] = e->z1 = e->z2 = e->dull = e->thin = 0.0f;       /* (silence costs nothing) */
+}
+
+typedef struct {
+    ma_node_base base;                  /* first: miniaudio takes it for its own */
+    ear e;
+    int channels;
+    volatile float told[5];             /* x, y, z, gain, two ears: the program writes, the audio thread reads */
+} ear_node;
+
+static void ear_node_run(ma_node* node, const float** in, ma_uint32* n_in, float** out, ma_uint32* n_out) {
+    ear_node* v = (ear_node*)node;
+    ma_uint32 n = *n_out;
+    float mono[128];
+    if (n_in != NULL && *n_in < n) n = *n_in;
+    v->e.want = ear_place(v->e.rate, v->told[0], v->told[1], v->told[2], v->told[3], v->told[4] != 0.0f);
+    for (ma_uint32 done = 0; done < n;) {
+        int part = (int)(n - done > 128 ? 128 : n - done), c = v->channels;
+        const float* a = in[0] + (size_t)done * c;
+        float* b = out[0] + (size_t)done * c;
+        for (int i = 0; i < part; i++) mono[i] = 0.5f * (a[i * c] + a[i * c + 1]);
+        if (c > 2) memset(b, 0, sizeof(float) * (size_t)part * c);
+        ear_run(&v->e, mono, 1, b, c, part);
+        done += (ma_uint32)part;
+    }
+    *n_out = n;
+    if (n_in != NULL) *n_in = n;
+}
+
+static ma_node_vtable g_ear_kind = { ear_node_run, NULL, 1, 1, 0 };
+
 typedef struct {
     ma_sound sound;
     int kind;
     int streamed;          /* KIND_FILE loaded with MA_SOUND_FLAG_STREAM (can't be copied) */
     ma_audio_buffer buffer; /* KIND_BUFFER */
     ma_pcm_rb rb;          /* KIND_STREAM */
+    ear_node* ears;        /* once it has a place */
+    float volume, gain;    /* gain: its place's, where there's one loudspeaker */
 } aa_voice;
 
 static ma_context g_context;
@@ -106,7 +251,10 @@ static aa_voice* new_voice(int kind, int* result) {
     }
     aa_voice* v = (aa_voice*)calloc(1, sizeof(aa_voice));
     if (v == NULL) *result = MA_OUT_OF_MEMORY;
-    else v->kind = kind;
+    else {
+        v->kind = kind;
+        v->volume = v->gain = 1.0f;
+    }
     return v;
 }
 
@@ -235,6 +383,10 @@ AA_API void aa_free(void* voice) {
     aa_voice* v = (aa_voice*)voice;
     if (v == NULL) return;
     ma_sound_uninit(&v->sound);
+    if (v->ears != NULL) {
+        ma_node_uninit(&v->ears->base, NULL);
+        free(v->ears);
+    }
     if (v->kind == KIND_BUFFER) ma_audio_buffer_uninit(&v->buffer);
     if (v->kind == KIND_STREAM) ma_pcm_rb_uninit(&v->rb);
     free(v);
@@ -248,10 +400,73 @@ AA_API void aa_set(void* voice, int what, float value) {
     aa_voice* v = (aa_voice*)voice;
     if (v == NULL) return;
     switch (what) {
-        case SET_VOLUME: ma_sound_set_volume(&v->sound, value); break;
+        case SET_VOLUME:
+            v->volume = value;
+            ma_sound_set_volume(&v->sound, value * v->gain);
+            break;
         case SET_PAN: ma_sound_set_pan(&v->sound, value); break;
         case SET_PITCH: ma_sound_set_pitch(&v->sound, value > 0.01f ? value : 0.01f); break;
         case SET_LOOPING: ma_sound_set_looping(&v->sound, value != 0.0f); break;
+    }
+}
+
+/*
+ * Where a voice is, from the listener's head: metres to the right, up, and behind (-z is ahead). gain goes with its
+ * volume. ears = 1 for headphones; 0 only pans it. Call it as often as it or the head moves; before aa_start, it's
+ * there from its first sample.
+ */
+AA_API int aa_place(void* voice, float x, float y, float z, float gain, int ears) {
+    aa_voice* v = (aa_voice*)voice;
+    if (v == NULL || !g_ready) return MA_INVALID_ARGS;
+    ma_uint32 channels = ma_engine_get_channels(&g_engine);
+    if (channels < 2) {                                             /* one loudspeaker: there's only how loud */
+        v->gain = gain;
+        ma_sound_set_volume(&v->sound, v->volume * v->gain);
+        return MA_SUCCESS;
+    }
+    int fresh = v->ears == NULL;
+    if (fresh) {
+        ear_node* n = (ear_node*)calloc(1, sizeof(ear_node));
+        if (n == NULL) return MA_OUT_OF_MEMORY;
+        ma_node_config config = ma_node_config_init();
+        config.vtable = &g_ear_kind;
+        config.pInputChannels = config.pOutputChannels = &channels;
+        ma_result r = ma_node_init(ma_engine_get_node_graph(&g_engine), &config, NULL, &n->base);
+        if (r != MA_SUCCESS) {
+            free(n);
+            return r;
+        }
+        n->channels = (int)channels;
+        ear_begin(&n->e, (float)ma_engine_get_sample_rate(&g_engine));
+        v->ears = n;
+    }
+    float told[5] = { x, y, z, gain, ears ? 1.0f : 0.0f };
+    for (int i = 0; i < 5; i++) v->ears->told[i] = told[i];
+    if (fresh) {
+        v->ears->e.want = ear_place(v->ears->e.rate, x, y, z, gain, ears);
+        ear_there(&v->ears->e);
+        ma_node_attach_output_bus(&v->ears->base, 0, ma_engine_get_endpoint(&g_engine), 0);
+        ma_node_attach_output_bus(&v->sound, 0, &v->ears->base, 0);
+    }
+    return MA_SUCCESS;
+}
+
+/* The same, worked out here and now: one channel in, two out. path: places (x, y, z), evenly spread over it. */
+AA_API void aa_heard(const float* in, float* out, int frames, int sample_rate, const float* path, int places,
+                     int ears) {
+    ear e;
+    if (frames <= 0 || places <= 0 || sample_rate <= 0) return;
+    ear_begin(&e, (float)sample_rate);
+    for (int done = 0; done < frames; done += 64) {
+        float t = places > 1 ? (float)done / (float)frames * (float)(places - 1) : 0.0f, p[3];
+        int k = (int)t, n = frames - done < 64 ? frames - done : 64;
+        for (int i = 0; i < 3; i++) {
+            float a = path[k * 3 + i], b = path[(k + 1 < places ? k + 1 : k) * 3 + i];
+            p[i] = a + (b - a) * (t - (float)k);
+        }
+        e.want = ear_place(e.rate, p[0], p[1], p[2], 1.0f, ears);
+        if (done == 0) ear_there(&e);
+        ear_run(&e, in + done, 1, out + done * 2, 2, n);
     }
 }
 
@@ -281,4 +496,97 @@ AA_API double aa_length(void* voice) {
     float t = 0;
     if (v != NULL && v->kind != KIND_STREAM) ma_sound_get_length_in_seconds(&v->sound, &t);
     return t;
+}
+
+/*
+ * Listening: a microphone, or what a program on this computer plays (Windows 10 from 2004 on, or 11), as one channel
+ * of float samples in a ring that Python empties. When nobody does, the newest are lost.
+ */
+enum { HEAR_MICROPHONE = 0, HEAR_PROGRAM = 1 };
+
+typedef struct {
+    ma_device device;
+    ma_pcm_rb rb;
+} aa_ear;
+
+static void ear_filled(ma_device* device, void* out, const void* in, ma_uint32 frames) {
+    aa_ear* e = (aa_ear*)device->pUserData;
+    const float* p = (const float*)in;
+    (void)out;
+    while (p != NULL && frames > 0) {
+        ma_uint32 n = frames;
+        void* to;
+        if (ma_pcm_rb_acquire_write(&e->rb, &n, &to) != MA_SUCCESS || n == 0) return;
+        MA_COPY_MEMORY(to, p, n * sizeof(float));
+        if (ma_pcm_rb_commit_write(&e->rb, n) != MA_SUCCESS) return;
+        p += n;
+        frames -= n;
+    }
+}
+
+/* what: HEAR_...; pid: whose sounds, and those of what it has started; null_backend: silence, for tests. */
+AA_API void* aa_hear_new(int what, unsigned int pid, int sample_rate, int null_backend, int* result) {
+    if (sample_rate < 8000 || sample_rate > 48000 || (what == HEAR_PROGRAM && pid == 0)) {
+        *result = MA_INVALID_ARGS;
+        return NULL;
+    }
+#ifndef _WIN32
+    if (what == HEAR_PROGRAM && !null_backend) {
+        *result = MA_DEVICE_TYPE_NOT_SUPPORTED;
+        return NULL;
+    }
+#endif
+    aa_ear* e = (aa_ear*)calloc(1, sizeof(aa_ear));
+    if (e == NULL) {
+        *result = MA_OUT_OF_MEMORY;
+        return NULL;
+    }
+    *result = ma_pcm_rb_init(ma_format_f32, 1, (ma_uint32)sample_rate / 2, NULL, NULL, &e->rb);
+    if (*result != MA_SUCCESS) {
+        free(e);
+        return NULL;
+    }
+    ma_device_config config = ma_device_config_init(
+        what == HEAR_PROGRAM && !null_backend ? ma_device_type_loopback : ma_device_type_capture);
+    config.capture.format = ma_format_f32;
+    config.capture.channels = 1;
+    config.sampleRate = (ma_uint32)sample_rate;
+    config.periodSizeInMilliseconds = 20;
+    config.dataCallback = ear_filled;
+    config.pUserData = e;
+    if (what == HEAR_PROGRAM) config.wasapi.loopbackProcessID = pid;
+    ma_backend nothing[] = { ma_backend_null };
+    *result = null_backend ? ma_device_init_ex(nothing, 1, NULL, &config, &e->device)
+                           : ma_device_init(NULL, &config, &e->device);
+    if (*result == MA_SUCCESS) {
+        *result = ma_device_start(&e->device);
+        if (*result == MA_SUCCESS) return e;
+        ma_device_uninit(&e->device);
+    }
+    ma_pcm_rb_uninit(&e->rb);
+    free(e);
+    return NULL;
+}
+
+/* Up to so many samples that have come in: how many. */
+AA_API int aa_hear_read(void* ear_, float* out, int most) {
+    aa_ear* e = (aa_ear*)ear_;
+    int got = 0;
+    while (e != NULL && got < most) {
+        ma_uint32 n = (ma_uint32)(most - got);
+        void* from;
+        if (ma_pcm_rb_acquire_read(&e->rb, &n, &from) != MA_SUCCESS || n == 0) break;
+        MA_COPY_MEMORY(out + got, from, n * sizeof(float));
+        ma_pcm_rb_commit_read(&e->rb, n);
+        got += (int)n;
+    }
+    return got;
+}
+
+AA_API void aa_hear_free(void* ear_) {
+    aa_ear* e = (aa_ear*)ear_;
+    if (e == NULL) return;
+    ma_device_uninit(&e->device);
+    ma_pcm_rb_uninit(&e->rb);
+    free(e);
 }

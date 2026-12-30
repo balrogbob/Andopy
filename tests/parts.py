@@ -21,7 +21,14 @@ SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "t
            "test_voyage_cyber_city": 92, "test_voyage_hollow_world": 90, "test_voyage_giants": 83,
            "test_voyage_base_of_a_colossus": 79, "test_voyage_working_ships": 55, "test_tallow_reach": 46,
            "test_voyage_cybernetics": 44, "test_voyage_prometheus": 37, "test_voyage_radar": 28,
-           "test_voyage_sea": 33, "test_voyage_in_a_headset": 47, "test_voyage_headset_on_foot": 50}
+           "test_voyage_sea": 33, "test_voyage_in_a_headset": 47, "test_voyage_headset_on_foot": 50,
+           "test_voyage_headset_picking_up": 55, "test_voyage_climbing": 60,
+           "test_voyage_climbing_rocks": 50, "test_voyage_headset_mech": 127, "test_voyage_headset_driving": 153,
+           "test_voyage_belt": 120, "test_voyage_way_back": 37, "test_way_back": 60,
+           "test_climbing_game": 60, "test_voyage_lockers": 100, "test_blocks_crawl": 30,
+            "test_sneaking_crypt": 20, "test_prizes_cabinets": 17, "test_voyage_ears": 45,
+            "test_backrooms_game": 150, "test_backrooms_pools": 180, "test_backrooms_play": 90,
+            "test_backrooms_aside": 200, "test_editor_backrooms": 45, "test_underhum": 70}
 USUAL = 10
 
 

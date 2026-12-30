@@ -542,9 +542,8 @@ def _aboard(ship):
     front = ship.eye[2] + 1.5 if not big else float(lo[2] + hi[2]) / 2 + long_in / 2
     inn.frame = place((0, y, front), yaw=180)
     helm = next(q for q in inn.spots if q.what == "helm").at
-    inn.eye = ship.eye
-    if big:
-        inn.eye = tuple(float(v) for v in (inn.frame @ (helm[0], helm[1] + 1.42, helm[2], 1.0))[:3])
+    # (in the pilot's own seat: of two, the left one)
+    inn.eye = tuple(float(v) for v in (inn.frame @ (helm[0], helm[1] + 1.42, helm[2], 1.0))[:3])
     return inn
 
 

@@ -75,6 +75,8 @@ def clips(model, kinds=None):
     more); for anything with joints (doors, chests, turrets), the asset's own clips if it was built
     from the registry. {name: {"models": [frame models], "fps": n, "loop": bool}}."""
     pb = _pb()
+    if getattr(model, "made", None) is not None:  # one of procibattle.made's, from another program's file
+        return model.made.clips()
     if "hold" in model.meta:  # a figure (characters, humanoid and undead creatures)
         from procibattle import figure
         return figure.clips(model, kinds or figure.BASE_CLIPS)
@@ -172,7 +174,8 @@ def texture(layout="rts", tile=64, style="textured", team="blue", scheme="woodla
 
 
 def _arrays(tris, layout):
-    """Flat-shaded vertex arrays of procibattle triangles: positions, normals, atlas uvs (GL's v up)
+    """Vertex arrays of procibattle triangles, flat-shaded unless a made model asks for less: positions, normals,
+    atlas uvs (GL's v up)
     and a per-vertex light flag in the color's alpha (0 for glowing materials)."""
     from procibattle import atlas
     lay = atlas.layout(layout)
@@ -193,9 +196,13 @@ def _arrays(tris, layout):
     uvs = np.stack([u, 1.0 - v], axis=-1)  # atlas v runs down the image; GL's runs up
     nrm = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+    nrm = np.repeat(nrm, 3, axis=0)
+    if getattr(lay, "smooth", 0):             # a model of one's own (procibattle.made) can be round to look at
+        from procibattle.made import crease_normals
+        nrm = crease_normals(p, lay.smooth).reshape(-1, 3)
     colors = np.ones((n, 3, 4), dtype=np.float32)
     colors[:, :, 3] = np.where(glow[mat], 0.0, 1.0)[:, None]
-    return {"positions": p.reshape(-1, 3), "normals": np.repeat(nrm, 3, axis=0).astype(np.float32),
+    return {"positions": p.reshape(-1, 3), "normals": nrm.astype(np.float32),
             "uvs": uvs.reshape(-1, 2).astype(np.float32), "colors": colors.reshape(-1, 4)}
 
 
@@ -299,7 +306,10 @@ class Rig:
         self._index = {n: k for k, n in enumerate(self.names)}
         self._parts, self._hidden = None, {}
         self._whole = []                      # [(a mesh, the first of its parts, the end of them), ...]
-        for k in range(0, len(made), PLACES):
+        self._back = None                     # a skin's: what takes its bones back from where they're built
+        if model.meta.get("soft") and len(model.parts) <= PLACES:
+            self._skin(model)
+        for k in range(0, len(made) if self._back is None else 0, PLACES):
             some = [made[n] for n in self.names[k:k + PLACES]]
             mesh = _gpu({q: np.concatenate([a[q] for a in some]) for q in some[0]})
             mesh.attribute(4, np.repeat(np.arange(len(some), dtype=np.float32), [len(a["positions"]) for a in some]), 1)
@@ -311,11 +321,36 @@ class Rig:
         self._middle = np.array([*(self.bounds[0] + self.bounds[1]) / 2, 1.0], np.float32)    # a clip's stretches
         self._still = {}                      # {id of a clip's frame: (the frame, its parts' places)}
 
+    def _skin(self, model):
+        """One mesh in the model's space for a model with a skin that bends (procibattle.made): each corner follows one
+        part, or two."""
+        self.names = list(model.parts)
+        self._index = {n: k for k, n in enumerate(self.names)}
+        at = self.matrices()
+        tris, follow = [], []
+        for name, part in model.parts.items():
+            m = at[name].astype(float)
+            t = part.mesh.tris if part.mesh is not None else []
+            if not t:
+                continue
+            p = np.array([q[:3] for q in t], float) @ m[:3, :3].T + m[:3, 3]
+            tris += [(*map(tuple, c), *q[3:]) for c, q in zip(p.tolist(), t)]
+            for f in getattr(part.mesh, "soft", None) or [((name, name, 0.0),) * 3] * len(t):
+                follow += [(self._index[a], self._index[b] + 1 + 0.99 * w if w > 0 else 0.0) for a, b, w in f]
+        arrays = _arrays(tris, self.layout)
+        if arrays is None:
+            return
+        self._back = np.array([np.linalg.inv(at[n].astype(float)) for n in self.names])
+        mesh = _gpu(arrays)
+        mesh.attribute(4, np.array(follow, np.float32), 2)
+        self._whole.append((mesh, 0, len(self.names)))
+
     @property
     def parts(self):
         if self._parts is None:
             tris = self.model.parts
-            self._parts = {n: _gpu(_arrays(tris[n].mesh.tris, self.layout)) for n in self.names}
+            arrays = {n: _arrays(tris[n].mesh.tris, self.layout) for n in self.names if tris[n].mesh is not None}
+            self._parts = {n: _gpu(a) for n, a in arrays.items() if a is not None}
         return self._parts
 
     def delete(self):
@@ -376,7 +411,7 @@ class Rig:
         return len(c["models"]) / c.get("fps", 8)
 
     def draw(self, r, matrix=None, pose=None, clip=None, time=0.0, tint=(1, 1, 1, 1), hide=(), joints=None,
-             turn=None):
+             turn=None, placed=None):
         """Draws the model placed by matrix: as built, in a pose, at a time of a clip, with parts moved
         along joints or turned (see matrices); parts whose names start with an entry of hide are left out.
         Nothing is drawn of a model that's out of the renderer's view."""
@@ -388,7 +423,9 @@ class Rig:
                 return
         if clip is not None:
             pose = self.frame(clip, time)
-        if clip is not None and not joints and not turn:
+        if placed is not None:                # {part: 4x4 matrix}, worked out already (presence.pose)
+            places = self._places(placed)
+        elif clip is not None and not joints and not turn:
             places = self._posed(pose)
         else:
             places = self._places(self.matrices(pose, joints, turn))
@@ -402,12 +439,17 @@ class Rig:
                 places[gone] = 0.0
         tex = texture(self.layout, style=self.style, team=self.team)
         if getattr(r, "whole", False):
+            if self._back is not None:
+                whole = np.zeros((len(places), 4, 4))
+                whole[:, :3], whole[:, 3, 3] = places, 1.0
+                places = (whole @ self._back)[:, :3].astype(np.float32)
+                places[~whole[:, :3].any((1, 2))] = 0.0
             for mesh, a, b in self._whole:
                 r.draw_parts(mesh, places[a:b], base, tex, tint)
             return
         parts = self.parts                    # a renderer that draws its own way: a part at a time
         for k, name in enumerate(self.names):
-            if places[k].any():
+            if name in parts and places[k].any():
                 m = np.eye(4, dtype=np.float32)
                 m[:3] = places[k]
                 r.draw(parts[name], base @ m, tex, tint)
@@ -434,14 +476,21 @@ class Rig:
 PLACES = 60          # how many parts are drawn in one go: 180 of the 256 vectors every OpenGL ES 3 has
 
 #  For a Renderer's vertex shader: placed() is where to put a vertex, for model alone or for one part of a Rig.
-PLACED = f"""layout(location = 4) in float part;
+#  part: which of them, and for a skin 1 and the second it follows, and how much (0 to 0.99): 0 for none.
+PLACED = f"""layout(location = 4) in highp vec2 part;
 uniform mat4 model;
 uniform bool in_parts;
 uniform highp vec4 places[{3 * PLACES}];      // the top three rows of each part's matrix
 mat4 placed() {{
     if (!in_parts) return model;
-    int k = int(part + 0.5) * 3;
-    return model * transpose(mat4(places[k], places[k + 1], places[k + 2], vec4(0.0, 0.0, 0.0, 1.0)));
+    int k = int(part.x + 0.5) * 3;
+    vec4 a = places[k], b = places[k + 1], c = places[k + 2];
+    if (part.y > 0.5) {{
+        k = (int(part.y) - 1) * 3;
+        float w = fract(part.y) / 0.99;
+        a = mix(a, places[k], w), b = mix(b, places[k + 1], w), c = mix(c, places[k + 2], w);
+    }}
+    return model * transpose(mat4(a, b, c, vec4(0.0, 0.0, 0.0, 1.0)));
 }}
 """
 
@@ -789,7 +838,11 @@ def screen_ray(camera, frame, x, y):
 
 
 def project(camera, frame, point):
-    """A world point's pixel (x, y) on the frame, or None behind the camera."""
+    """A world point's pixel (x, y) on the frame, or None behind the camera. (In a headset it may be seen beyond the
+    frame's edges: scene.sights tells.)"""
+    if scene.through is not None:
+        x, y, ok = scene.sights(frame, camera.fov).spot((camera.view_matrix() @ np.array([*point, 1.0]))[:3])
+        return (x, y) if ok else None
     p = camera.projection_matrix(frame.aspect) @ camera.view_matrix() @ np.array([*point, 1.0], dtype=np.float32)
     if p[3] <= 1e-6:
         return None
@@ -1095,29 +1148,35 @@ def sound(name, seed=0):
 
 def play(name, volume=1.0, pitch=1.0, pan=0.0, loop=False, seed=0, at=None, camera=None, reach=35.0):
     """Plays a procibattle sound (see samples() for names) and returns its Voice, or None without audio.
-    With at (a world point) and camera, it fades with distance (silent past reach metres) and pans to
-    the side it's on."""
+    With at (a world point) and camera it's there: it fades with distance (silent past reach metres), and is heard
+    from its side, or in a headset from all round, however the player moves and turns meanwhile (see
+    andopy_gui.ears). at may be something that moves: anything with a .pos, or a function giving a point."""
     snd = sound(name, seed)
     if snd is None:
         return None
     if at is not None and camera is not None:
-        d = np.asarray(at, dtype=np.float32) - np.asarray(camera.position, dtype=np.float32)
-        dist = float(np.linalg.norm(d))
-        if dist >= reach:
-            return None
-        volume *= (1.0 - dist / reach) ** 1.5
-        right = np.asarray(camera.view_matrix(), dtype=np.float32)[0, :3]
-        pan = float(np.clip(d @ right / max(dist, 1e-3), -1, 1)) * 0.8
+        return _placed(snd, volume, pitch, loop, at, camera, reach)
     return snd.play(volume=volume, pan=pan, pitch=pitch, loop=loop)
 
 
-def play_samples(data, volume=1.0, pan=0.0, pitch=1.0, rate=22050):
+def _placed(snd, volume, pitch, loop, at, camera, reach):
+    from andopy_gui import ears
+    place = ears.Place(at, camera, reach)
+    now = place.now()
+    if now[3] <= 0.0 and not loop:
+        return None
+    return ears.follow(snd.play(volume=volume, pitch=pitch, loop=loop, place=now), place)
+
+
+def play_samples(data, volume=1.0, pan=0.0, pitch=1.0, rate=22050, at=None, camera=None, reach=35.0):
     """Plays generated mono float32 samples once (a voices.speak() line, an emote, any procibattle sound
-    made by hand) and returns its Voice, or None without audio."""
+    made by hand) and returns its Voice, or None without audio. at, camera, reach: as play() has them."""
     a = audio()
     if a is None or data is None or not len(data):
         return None
     snd = a.Sound.from_samples(np.asarray(data, dtype=np.float32), rate=rate, channels=1)
+    if at is not None and camera is not None:
+        return _placed(snd, volume, pitch, False, at, camera, reach)
     return snd.play(volume=volume, pan=pan, pitch=pitch)
 
 
@@ -1803,9 +1862,10 @@ class Sky:
     sun, clouds or stars, and the light to match. apply(r.lights) before begin(), draw(r) first
     after it; clear_colour is its horizon."""
 
-    def __init__(self, preset="day", seed=0, width=512, cover=None):
+    def __init__(self, preset="day", seed=0, width=512, cover=None, sun=None):
+        """sun: where it is, if not where the preset has it: degrees (up, round)."""
         from procibattle import sky
-        s = sky.make(preset, seed, cover)
+        s = sky.make(preset, seed, cover, sun)
         self.preset, self.pixels, self.lighting = preset, s.panorama(width), s.lighting()
         self.clear_colour = tuple(self.lighting["clear_colour"]) + (1.0,)
         self._gpu = None
@@ -1909,7 +1969,7 @@ class Viewmodel:
         self.fov, self.near = self.model.meta.get("fov", 65.0), self.model.meta.get("near", 0.03)
         self.clip = "draw" if "draw" in self.rig.clips else "idle"
         self.t = 0.0
-        self._grip = None
+        self._grip = self._fists = None
 
     def _in_hand(self):
         """In a headset the weapon is in the player's own hand: (where to draw it, what of it isn't), or None."""
@@ -1927,18 +1987,36 @@ class Viewmodel:
                 back[:3, 3] = -(np.asarray(rest[hand], float) @ np.array([*at, 1.0]))[:3]
             if muzzle is not None:                       # what shoots points where the hand does
                 way = np.asarray(rest[muzzle["part"]], float)[:3, :3] @ np.asarray(muzzle["normal"], float)
-                z = -way / np.linalg.norm(way)
-                x = np.cross((0.0, 1.0, 0.0), z)
-                x /= np.linalg.norm(x)
                 turn = np.eye(4)
-                turn[:3, :3] = np.stack([x, np.cross(z, x), z])
+                turn[:3, :3] = self._ahead(way)
                 back = turn @ back
-            swings = muzzle is None and self.model.meta.get("asset", "").split("/")[-1] in ("melee", "fists", "tool")
-            others = ("arm_", "hand_l" if hand == "hand_r" else "hand_r")
+            if "string" in self.model.meta:              # (nor does a bow point any other way)
+                turn = np.eye(4)
+                turn[:3, :3] = self._ahead(np.asarray(rest["weapon"], float)[:3, 2])
+                back = turn @ back
+            meta = self.model.meta
+            swings = muzzle is None and (meta.get("asset", "").split("/")[-1] in ("melee", "fists", "tool") or
+                                         meta.get("variant") == "melee")
+            fists = {k: np.asarray(v, float) for k, v in self.model.meta.get("fists", {}).items()}
+            fists = {k: v if v.shape == (4, 4) else np.vstack([v, (0, 0, 0, 1)]) for k, v in fists.items()}
+            others = ("arm_", "hand_l" if hand == "hand_r" else "hand_r", *([hand] if hand in fists else ()))
+            pair = self.model.meta.get("family") not in ("bow", "fists")         # (those aren't held with both)
+            self._fists = fists.get(hand), fists.get(others[1]) if pair else None, hand, others[1]
+            self._string, self._still = fists.get(others[1]), rest
             self._grip = int(hand == "hand_r"), swings, back, others
+            if "skin" in self.model.meta:                # (the player's other hand is like the ones on it)
+                world.stage.dress(like=(self.model.meta["skin"], self.model.meta.get("sleeve", "")))
         side, swings, back, others = self._grip
         m = world.carry(side, swings)
         return None if m is None else ((m @ back).astype(np.float32), others, swings)
+
+    @staticmethod
+    def _ahead(way):
+        """What turns that way to -z, and keeps it level."""
+        z = -way / np.linalg.norm(way)
+        x = np.cross((0.0, 1.0, 0.0), z)
+        x /= np.linalg.norm(x)
+        return np.stack([x, np.cross(z, x), z])
 
     @property
     def busy(self):
@@ -1969,7 +2047,25 @@ class Viewmodel:
         if held is not None:
             clip, t = ("idle", 0.0) if held[2] or self.clip == "walk" else (self.clip, self.t)
             self._at = held[0], clip, t
-            self.rig.draw(r, held[0], clip=clip, time=t, tint=tint, hide=held[1])
+            one, two, a, b = self._fists
+            mats, back, works = self.rig.matrices(self.rig.frame(clip, t)), self._grip[2], scene.through.stage.works
+            mine, hide = works.seen(self, back @ self._still["weapon"]), held[1]
+            if held[2]:
+                scene.through.stage.blows.seen(self, back @ self._still["weapon"], (back @ self._still[a])[:3, 3])
+            if mine and works.bow:                       # drawn by hand (andopy_gui.handling)
+                clip, t = "idle", 0.0
+                mats = self.rig.matrices(self.rig.frame(clip, t))
+                two, hide = self._string, (*hide, "string")
+            elif mine and works.each and clip == "fire":
+                was = mats["weapon"] @ np.linalg.inv(self._still["weapon"])
+                mats.update({k: was @ self._still[k] for k in ("action", b) if k in mats})
+            for name, m in works.moves().items() if mine else ():
+                mats[name] = mats[name] @ m
+            if one is not None:                          # finer hands than its own, where those are
+                scene.through.fits(back @ mats[a] @ one, None if two is None else back @ mats[b] @ two)
+            self.rig.draw(r, held[0], placed=mats, tint=tint, hide=hide)
+            if mine and works.bow:
+                works.string(r, held[0] @ mats["weapon"])
             return
         self._at = None
         if any(h.keeps for h in getattr(getattr(scene.through, "stage", None), "hands", ())):    # (it's put away)
@@ -1997,6 +2093,7 @@ class Cockpit:
         ...draw the world, without the vehicle itself...
         cab.draw(r, speed=41.0, steer=0.3)          # last, before r.end(): over all else
         cab.leave(camera)                           # when the view changes: the camera's own lens again
+        got = cab.by_hand(view)                     # {"steer": 0.4}: what the player holds, in a headset
 
     matrix is the vehicle's, standing on the ground (or the water) and facing +z, as its model is drawn.
     The values are procibattle.kits.cockpits' (cab.values lists what this one shows); a cab passes over
@@ -2012,20 +2109,22 @@ class Cockpit:
             name, variant, own = found
             params = {**own, **params}
         self.kit, self.model = cockpits, build(name, variant, seed, **params)
+        self._made, self._team = (name, variant, seed, params), team
+        self._bare = self._holds = self._sticks = None          # (without painted hands; what's to be taken hold of)
         meta = self.model.meta
         self.values = cockpits.values(self.model)
         self.scales = cockpits.scales(self.model)
         self.eye = np.array(meta["eye"], dtype=np.float32)
         self.height = float(meta["eye_height"])
-        self.rig = Rig(self._still_as_one(), team=team, clips={})
+        self.rig = Rig(self._still_as_one(self.model), team=team, clips={})
         self._screens = {}
         self._lens = None
         self._turn = np.eye(3, dtype=np.float32)
 
-    def _still_as_one(self):
-        """The model with everything that never moves joined into one part, to draw it at one go."""
+    @staticmethod
+    def _still_as_one(m):
+        """A model with everything that never moves joined into one part, to draw it at one go."""
         from procibattle.mesh import Mesh, Model
-        m = self.model
         moving = {d["part"] for d in m.meta["drives"]}
 
         def still(name):
@@ -2054,6 +2153,11 @@ class Cockpit:
         eye = (m @ np.array([*place[:3], 1.0], dtype=np.float32))[:3]
         if self._lens is None:
             self._lens = (camera.fov, np.array(camera.up, dtype=np.float32))
+        camera.kind, camera.scale, camera.hands = "riding", 1.0, self._bare is not None
+        if scene.through is not None and scene.through.want:         # (their own head does the looking)
+            camera.position, camera.target, camera.up = eye, eye + axes[:, 2] * 10.0, axes[:, 1].copy()
+            self._turn = axes
+            return
         nod = max(-1.4, min(1.4, nod + self.model.meta["look"]))
         ahead = np.array([-math.sin(turn) * math.cos(nod), math.sin(nod), math.cos(turn) * math.cos(nod)], np.float32)
         camera.position = eye
@@ -2066,7 +2170,102 @@ class Cockpit:
         """Gives the camera back the lens it had before seat(); does nothing if it was not in the seat."""
         if self._lens is not None:
             camera.fov, camera.up = self._lens
+            camera.kind = camera.scale = camera.hands = None
+            camera.rides = False
             self._lens = None
+        if self._holds is not None:
+            self._holds.drop()
+
+    def _controls(self, stays):
+        """Its wheels, sticks and levers, as andopy_gui.holds has them."""
+        from andopy_gui import holds
+        out, m = [], self.model
+        joints = {d["part"]: 0.0 for d in m.meta["drives"]}         # (with everything in its middle)
+        mats, off = self.rig.matrices(joints=joints), np.eye(4)
+        off[:3, 3] = -self.eye
+        done = set()
+        for e in m.meta.get("grips", []):
+            name = e["part"]
+            if any(v in done for v in e["values"]):         # (the other seat's)
+                continue
+            done |= set(e["values"])
+            at = off @ np.asarray(mats[name], float)
+            if e["kind"] == "wheel":
+                c = holds.Wheel(name, at, e["r"], e["turn"])
+            elif e["kind"] == "yoke":
+                c = holds.Yoke(name, at, e["at"], e["turn"], e["slide"])
+            elif e["kind"] == "stick":
+                keeps = [k for k, v in zip(("aside", "ahead"), e["values"]) if v in stays]
+                c = holds.Stick(name, at, e["at"][0][1], e["lean"], keeps)
+            else:
+                d = next(d for d in m.meta["drives"] if d["part"] == name)
+                c = holds.Lever(name, at, e["at"][0][1], max(abs(v) for v in d["out"]), e["bar"])
+            c.values, c.drive = e["values"], [d for d in m.meta["drives"] if d["value"] in e["values"]]
+            out.append(c)
+        return out
+
+    def by_hand(self, view, stays=()):
+        """In a headset, the player's own hands take hold of its wheel, sticks and levers (andopy_gui.holds): what
+        they do with them, {value: how much}, as draw() has them; only what's held. Call it each frame they're in the
+        seat, before draw(). stays: values of a stick that keeps where it's put ("walk")."""
+        from andopy_gui import holds, vr
+        if vr.stage(view) is None:
+            return {}
+        if self._holds is None:
+            self._holds = holds.Holds(self._controls(stays))
+        if not self._holds.keep(view):
+            return {}
+        if self._bare is None:
+            name, variant, seed, params = self._made
+            self._bare = Rig(self._still_as_one(build(name, variant, seed, **{**params, "hands": "none"})),
+                             team=self._team, clips={})
+        out = {}
+        for c in self._holds.controls:
+            if c.hands:
+                got = c.value if isinstance(c.value, tuple) else (c.value, )
+                for name, v in zip(c.values, got):
+                    out[name] = self._worth(c, name, v)
+        return out
+
+    def mech_sticks(self, view, t):
+        """by_hand(), for a mech's seat: what its two sticks and their buttons say (andopy_gui.holds.MechSticks), or
+        None without a headset. t: the game's time in seconds. A hand that has a stick is no gamepad meanwhile."""
+        from andopy_gui import holds
+        self.by_hand(view)
+        if self._holds is None or self._holds.stage is None:
+            return None
+        if self._sticks is None:
+            name = {v: c.name for c in self._holds.controls for v in c.values}
+            if "walk" not in name or "pitch_stick" not in name:
+                return None
+            self._holds.quiet = "held"
+            self._sticks = holds.MechSticks(self._holds, name["walk"], name["pitch_stick"])
+        self._sticks.step(t)
+        return self._sticks
+
+    def _worth(self, c, name, v):
+        """What a value is, when what it drives has gone v of its way (-1 to 1: to the right, or ahead)."""
+        if hasattr(c, "across"):
+            d = next(d for d in c.drive if d["value"] == name)
+            (i0, i1), (o0, o1) = d["in"], d["out"]
+            return min(max(i0 + (v * c.lean - o0) / (o1 - o0) * (i1 - i0), min(i0, i1)), max(i0, i1))
+        return -v if name == "pitch_stick" else v        # (back is nose up)
+
+    def _by_hand(self, joints):
+        """The parts that hands have moved, as they are."""
+        from andopy_gui import holds
+        for c in self._holds.controls:
+            if isinstance(c, holds.Stick):
+                moved = {c.values[0]: c.aside, c.values[1]: c.ahead}
+            elif isinstance(c, holds.Yoke):
+                moved = {c.values[0]: c.angle, c.values[1]: c.push}
+            else:
+                moved = {c.values[0]: c.ahead if isinstance(c, holds.Lever) else c.angle}
+            if c.hands or not isinstance(c, holds.Lever) and any(abs(v) > 1e-3 for v in moved.values()):
+                for d in c.drive:
+                    if d["part"].startswith("arm_"):
+                        continue
+                    joints[d["part"]] = moved[d["value"]]
 
     def _screen(self, name):
         if name not in self._screens:
@@ -2083,11 +2282,21 @@ class Cockpit:
         """Draws the cab over what is on the screen, its parts moved by the values."""
         g.glClear(g.GL_DEPTH_BUFFER_BIT)
         joints = self.kit.state(self.model, values, **more)
+        head = scene.through if self._bare is not None else None
+        rig = self._bare if head is not None else self.rig
+        if head is not None and self._holds is not None:
+            self._by_hand(joints)
         cam, s = r.camera, r.shader.use()
         # drawn round the origin rather than out in the world, so a cab a kilometre away does not tremble
         view = np.array(r._view, dtype=np.float32)
         view[:3, 3] = 0.0
-        r.look(view, scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0))
+        if scene.through is not None:                    # (but the player's head may be anywhere about the seat)
+            v = np.asarray(r._view, float)
+            view[:3, 3] = v[:3, 3] + v[:3, :3] @ np.asarray(cam.position, float)
+        lens = scene.perspective(cam.fov, r.aspect, self.model.meta["near"], 60.0)
+        if scene.through is not None:
+            scene.through.lens = lens                    # (what's drawn next, hands and all, is in there too)
+        r.look(view, lens)
         s.set("eye", (0.0, 0.0, 0.0))
         s.set("n_points", 0)
         base = np.eye(4, dtype=np.float32)
@@ -2095,9 +2304,9 @@ class Cockpit:
         base[:3, 3] = -self._turn @ self.eye
         shown = {n: t for n, t in (pictures or {}).items() if n in self.model.meta["screens"]}
         hide = [self.model.meta["screens"][n]["part"] for n in shown]
-        self.rig.draw(r, base, joints=joints, tint=tint, hide=hide)
+        rig.draw(r, base, joints=joints, tint=tint, hide=hide)
         if shown:
-            mats = self.rig.matrices(joints=joints)
+            mats = rig.matrices(joints=joints)
             for n, tex in shown.items():
                 mesh, part = self._screen(n)
                 r.draw(mesh, base @ mats[part], tex)

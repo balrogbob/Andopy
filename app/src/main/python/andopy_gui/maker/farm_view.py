@@ -1464,6 +1464,9 @@ class FarmView:
             if self.ctl.touch:                                       # clear of the buttons
                 x, y = min(x, 0.70 if f.width > f.height else 0.92), max(y, 0.34)
         sx, sy = (x * 0.5 + 0.5) * f.width, (0.5 - y * 0.5) * f.height
+        if scene.through is not None:                                # (a headset has room beyond the HUD's edges)
+            S, (at, behind) = scene.sights(f, self.cam.fov), hud.project(self.cam, f, at)
+            sx, sy = at if S.seen(*at, not behind) else S.pin(*at, 40 * k)[:2]
         s = 9 * k
         dl.add_triangle_filled((sx - s, sy - s), (sx + s, sy - s), (sx, sy + s * 0.7), hud.col((255, 214, 90), 0.9))
         hud.text(dl, (sx, sy - s * 2.1), (255, 236, 170), f"{far:.0f} m", 13 * k, centre=True)

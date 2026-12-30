@@ -4,7 +4,9 @@ compiler and playing into miniaudio's null device (no sound card needed).
 Run: python tests/audio/test_audio.py  (exits nonzero on failure)
 """
 import array
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -139,6 +141,72 @@ def test_stream():
         pass
 
 
+def test_places():
+    """A sound with a place, heard with two ears (aa_heard), and a voice that moves about while it plays."""
+    v = audio.Sound.from_samples(audio.samples(220, 1.0, rate=8000), rate=8000)
+    a = v.play(place=(1.0, 0.0, -2.0))
+    check("it plays there", a.playing)
+    for i in range(12):
+        a.place(math.cos(i), 0.2, math.sin(i), 0.7, ears=i % 3 > 0)
+        time.sleep(0.004)
+    check("and as it moves", a.playing)
+    a.close()
+    b = v.play(loop=True)
+    b.fade(0.0, 0.02)
+    time.sleep(0.2)
+    audio.tone(200, 0.01)
+    check("a loop that has faded away is let go", b not in audio._live)
+    v.close()
+    if np is None:
+        return
+    rate, noise = 44100, np.random.default_rng(3).normal(size=22050).astype(np.float32) * 0.1
+
+    def heard(p, ears=True):
+        return np.frombuffer(audio.heard(noise, p, rate, ears), np.float32).reshape(-1, 2)[1000:]
+
+    def later(y):
+        """How much later the right ear hears it: ms."""
+        k = [np.dot(y[80:-80, 0], np.roll(y[:, 1], -n)[80:-80]) for n in range(-60, 61)]
+        return (int(np.argmax(k)) - 60) / rate * 1000
+
+    def treble(y):
+        f = np.abs(np.fft.rfft(y)) ** 2                  # (over 4 kHz, against under 1 kHz)
+        return float(f[len(f) * 4 // 22:].mean() / f[:len(f) // 22].mean())
+    right, left, ahead, back = (heard(p) for p in ((2, 0, 0), (-2, 0, 0), (0, 0, -2), (0, 0, 2)))
+    check(f"the near ear hears it first {later(right)}", -0.75 < later(right) < -0.55 and 0.55 < later(left) < 0.75)
+    check("and louder", right[:, 1].std() > 2.5 * right[:, 0].std() and left[:, 0].std() > 2.5 * left[:, 1].std())
+    check("the far one duller", treble(right[:, 0]) < 0.2 * treble(right[:, 1]))
+    check("ahead is the same in both", abs(later(ahead)) < 0.03 and np.allclose(ahead[:, 0], ahead[:, 1]))
+    check("behind is duller than ahead", treble(back[:, 0]) < 0.6 * treble(ahead[:, 0]))
+    flat = heard((2, 0, 0), False)
+    check("for loudspeakers it's only louder on its side", later(flat) == 0 and flat[:, 1].std() > 3 * flat[:, 0].std())
+    tone = (np.sin(np.arange(rate) * 2 * np.pi * 300 / rate) * 0.3).astype(np.float32)
+    ring = [(2 * math.sin(k / 8), 0.0, -2 * math.cos(k / 8)) for k in range(51)]
+    y = np.frombuffer(audio.heard(tone, ring, rate), np.float32).reshape(-1, 2)
+    check("round the head without a click", np.abs(np.diff(y, axis=0)).max() < 0.3 * 2 * np.pi * 300 / rate * 1.3)
+
+
+def test_names_windows_has():
+    """Windows' headers define these words away, so nothing in the source can be called by them."""
+    with open(os.path.join(ROOT, "app/src/main/cpp/andopy_audio.c"), encoding="utf-8") as f:
+        text = re.sub(r"/\*.*?\*/|//[^\n]*|\"[^\"\n]*\"", "", f.read(), flags=re.S)
+    check("no name Windows' headers have", not re.findall(r"\b(?:near|far|small|interface|hyper)\b", text))
+
+
+def test_ear():
+    with audio.Ear(rate=16000) as e:
+        n = [0]
+        check("a microphone", wait_until(lambda: n.__setitem__(0, n[0] + len(e.read())) or n[0] > 4000))
+    check("closed", e.read() == b"")
+    with audio.Ear(pid=os.getpid()) as e:
+        check("a program", wait_until(lambda: len(e.read()) > 0))
+    try:
+        audio.Ear(pid=0)
+        check("nobody's program", False)
+    except audio.AudioError:
+        pass
+
+
 def test_stop_all_and_shutdown():
     s = audio.Sound.from_samples(audio.samples(220, 1.0, rate=8000), rate=8000)
     voices = [s.play() for _ in range(3)]
@@ -154,7 +222,8 @@ def test_stop_all_and_shutdown():
     audio.shutdown()
 
 
-for test in [test_tone_plays_and_ends, test_files, test_streamed_file_and_loop, test_stream, test_stop_all_and_shutdown]:
+for test in [test_tone_plays_and_ends, test_files, test_streamed_file_and_loop, test_stream, test_places,
+             test_names_windows_has, test_ear, test_stop_all_and_shutdown]:
     try:
         test()
         print("ok  ", test.__name__)

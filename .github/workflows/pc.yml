@@ -42,6 +42,18 @@ jobs:
           python -c "import andopy_pc, os; lib = andopy_pc.native_dirs()[0]; print(sorted(os.listdir(lib))); assert len(os.listdir(lib)) >= 2"
           python -c "import andopy_pc; andopy_pc.setup(); from andopy_pc import cython as cy; n = cy.compiled_shared(); print(n); assert n"
 
+      - name: Other programs' windows (Windows' own capture)
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --quiet numpy glfw
+          python tests/pc/test_programs.py
+
+      - name: A program's terminal, and its windows
+        shell: bash
+        run: |
+          python -m pip install --quiet numpy glfw
+          python tests/pc/test_terminal.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: andopy-pc-${{ matrix.os }}-py${{ matrix.python }}
@@ -61,8 +73,18 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 libegl-mesa0 libgles2 libglx-mesa0 > /dev/null
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 libegl-mesa0 libgles2 libglx-mesa0 libxtst6 libxcomposite1 > /dev/null
           python -m pip install --quiet numpy glfw cython setuptools
 
       - name: Desktop backend tests
         run: xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_pc.py
+
+      - name: Other programs' windows
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_programs.py
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/pc/test_terminal.py
+
+      - name: Hub tests (a headset that isn't there, and a stand-in for the assistant's server)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_hub.py
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_assistant.py

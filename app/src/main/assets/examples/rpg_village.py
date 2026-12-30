@@ -39,7 +39,8 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, companion, controls, gl, imgui, pausing, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import awards, companion, controls, gl, imgui, pausing, prizes, procgen, rumble, saves, scene
+from andopy_gui import ears, talk, touch, wayback
 import andopy_texel as tx
 from procibattle import encounters, rpg, shields, story, voices, work
 
@@ -229,6 +230,7 @@ ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.1, 1, 1))
 cam = scene.Camera(fov=60, near=0.2, far=300)
+treads = ears.Steps(cam)                         # everybody's footsteps
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse turns the camera, locked in play)
 ctl.pads.bind({"rt": ("@attack", "Attack"), "x": ("@attack", ""), "a": ("@talk", "Talk"), "b": ("@ward", "Ward"),
                "y": ("i", "Bag"), "select": ("j", "Journal"), "start": ("@pause", "Pause")})     # a gamepad's buttons
@@ -241,6 +243,7 @@ pause = pausing.Pause(
                  "Left thumb moves, right thumb looks. ATTACK, TALK and WARD are on the right; Bag and Journal are "
                  "at the top, II pauses.") + " The game is saved as you go.")
 gpu = {}
+way = wayback.Way(view)      # the portal by the square, if this was opened from the hub (andopy_gui.hub)
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
 game = {"state": "menu", "choice": 0, "voices": 0, "look": 0, "blocky": False, "time": 0.0, "npcs": [], "bandits": [],
         "wolves": [], "carrying": False, "inside": None}  # inside: None (the village), "tavern" or "crypt"
@@ -592,6 +595,7 @@ def new_game(cls):
                        for src, x, z in QUARRY + HERBS],
                 ward=shields.Shield.spell(50, duration=10.0, cooldown=14.0, radii=(0.9, 1.2, 0.9),
                                           centre=(0.0, 1.0, 0.0)))
+    way.at(game["pos"], (0.0, 0.0, -1.0), wayback.clear(push_out, lambda p: height(p[0], p[2])), aside=True)
     stock_crypt()
     rng = random.Random(5)
     for k in range(5):
@@ -626,6 +630,8 @@ def new_game(cls):
     st.journal.take_news()  # both quests opening is no news
     mode = VOICES[game["voices"]]
     tongue = talk.Voices(TONGUE, voice_cast(), mode) if mode != "off" else None
+    if tongue is not None:
+        tongue.where = mouth
     game.update(st=st, box=talk.Dialogue(speed=70, voices=tongue), talks={
         "Guard Hal": story.parse(GUARD_TALK, "guard", "Guard Hal"),
         "Father Olin": story.parse(PRIEST_TALK, "priest", "Father Olin"),
@@ -765,11 +771,24 @@ def sound(name, at=None, volume=0.8, pitch=1.0):
     return procgen.play(name, volume, pitch * random.uniform(0.94, 1.06), at=at, camera=cam, reach=30)
 
 
+def tread(who):
+    """The footsteps of anybody who's walking."""
+    treads.step(id(who), who["pos"], f"footstep_{ground_kind(who['pos'])}")
+
+
+def mouth(speaker):
+    """Where a speaker is, for their voice to come from (talk.Voices)."""
+    for npc in people():
+        if npc["name"] == speaker:
+            return {"at": npc["pos"] + (0, 1.5, 0), "camera": cam, "reach": 40.0}
+    return None
+
+
 def loop_sound(slot, name, volume=0.3):
     """Keeps one looping sound per slot (the air, the weather), fading the old one out."""
     old = sounds.pop(slot, None)
     if old is not None:
-        old.fade(1.5)
+        old.fade(0.0, 1.5)
     if name:
         sounds[slot] = procgen.play(name, volume, loop=True)
 
@@ -1119,6 +1138,7 @@ def step_foes(dt):
             continue
         to = s["pos"] - b["pos"]
         d = flat(to)
+        tread(b)
         if b["state"] == "idle" and not crypt and d < b["sight"]:
             b["state"] = "chase"
             if b["kind"] in BEASTS:
@@ -1490,6 +1510,7 @@ def step(dt):
     # villagers: Tam strolls and Wren skips about; everyone faces you when you're near
     for npc in people():
         npc["t"] += dt
+        tread(npc)
         v = s["pos"] - npc["pos"]
         if npc["kind"] in STROLL and flat(v) > 4:
             clip, turn, pace = STROLL[npc["kind"]]
@@ -1552,21 +1573,32 @@ def step(dt):
         s["journal"] = not s["journal"]
     if "escape" in tapped:
         s["bag"] = s["journal"] = s["shop"] = False
-    if s["hp"] <= 0:  # wake up at the chapel, a little poorer
-        lost = s["gold"] // 2
-        sound("death_cry")
-        rumble.play("fail")
-        if s["inside"]:
-            go_inside(None)
-        if s["mode"] == "ride":
-            dismount()
-        set_mode(None)
-        s.update(hp=s["max_hp"] // 2, gold=s["gold"] - lost, pos=np.array([2.0, 0.0, 14.0]), attack=None)
-        say(f"You wake in the chapel. Father Olin found you, but {lost} gold didn't make it.")
-        for b in s["bandits"] + s["wolves"] + s["crypt_foes"]:
-            if b["state"] != "dead":
-                b["state"] = "home"
-        s["awake"].clear()
+    if s["hp"] <= 0:
+        prizes.death(brought_in, risen)
+
+
+def risen():
+    # bought back with a nickel (andopy_gui.prizes): up again, where you fell
+    game["hp"] = game["max_hp"]
+
+
+def brought_in():
+    # you wake up at the chapel, a little poorer
+    s = game
+    lost = s["gold"] // 2
+    sound("death_cry")
+    rumble.play("fail")
+    if s["inside"]:
+        go_inside(None)
+    if s["mode"] == "ride":
+        dismount()
+    set_mode(None)
+    s.update(hp=s["max_hp"] // 2, gold=s["gold"] - lost, pos=np.array([2.0, 0.0, 14.0]), attack=None)
+    say(f"You wake in the chapel. Father Olin found you, but {lost} gold didn't make it.")
+    for b in s["bandits"] + s["wolves"] + s["crypt_foes"]:
+        if b["state"] != "dead":
+            b["state"] = "home"
+    s["awake"].clear()
 
 
 def near_in_crypt():
@@ -2105,6 +2137,7 @@ def draw_world(f, hero):
     characters(lk, r, lambda r: (draw_people(r, s["npcs"]), draw_foes(r, s["bandits"] + s["wolves"]),
                                  draw_animals(r), draw_hero(r, hero)))
     if s["state"] != "menu":
+        way.draw(cam, f, L, first=False)
         bubbles.draw(r, s["ward"], scene.translate(*s["pos"]))
     gpu["fx"].draw(r)
     w.draw(r)
@@ -2239,6 +2272,8 @@ def draw(f):
     else:
         if not pause.step(free):
             step(dt)
+            if not s["inside"]:
+                way.step(s["pos"])
         if auto.due(dt):
             save_game()
         if s["attack"] is not None:

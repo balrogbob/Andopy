@@ -65,6 +65,12 @@ no person plays. Start on a time, not on a message: the host sends `{"start": ro
 ("laps: 2"), not changes ("another lap"), so that a lost connection does no harm. For cars this is ready-made:
 `procibattle.racetrack.FarRacer` and `take_over` (`Paddock` in `examples/apexridge_racing.py`).
 
+Somebody in a headset has a head and hands to show, and `andopy_gui.presence` shows them: `presence.tell(stage, feet)`
+is a short list to send with the rest (None without a headset), and at the other end a `presence.Seen()` for each
+friend takes it (`heard(row)`, which raises ValueError for nonsense, and `step(dt)` each frame) and `presence.pose(rig,
+clip, t, seen)` gives a figure's parts for `rig.draw(r, m, placed=...)`, arms, head and bent knees and all.
+`andopy_gui/maker/company.py` does it so.
+
 A world that belongs to the host, where friends come and go: the host has the real one and sends what has changed (a
 few cells five times a second, not the whole field); a guest has a copy that only shows it, moves its own machine at
 once and asks for everything else (`andopy_gui/maker/farm_together.py`, for `examples/bramblecombe_farm.py`). When the
@@ -84,6 +90,20 @@ battle has gone another way is sent the host's.
 `python relay.py --password "..."` anywhere. It listens on TCP 47610, which others must be able to reach. Players type its
 address and password, and find each other by a room's code. `--cert` and `--key` encrypt it (then `tls://` before the
 address); without them say so, and never send anything private.
+
+## Opened from the VR hub, with friends there
+
+`andopy_gui.friends` brings friends from the hub into one game by itself: the host's `Lobby` opens a room, and a
+guest's goes into it. All a game does is go to its lobby when it's asked to:
+
+```python
+if lobby.room is None and state != "lobby" and friends.wanted(lobby, playing=state == "play"):
+    save()                               # a guest's own game is left for the host's, a few seconds after they're told
+    state = "lobby"
+```
+
+It's False in a game that wasn't opened so. `friends.here()` has the names of those in this world, and
+`friends.say("Over here")` is heard by all of them, whatever they're playing; words are shown over your game by themselves.
 
 ## One device
 

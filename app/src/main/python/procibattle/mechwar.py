@@ -215,6 +215,7 @@ class Unit:
         self.yaw = self.look = self.face = float(yaw)
         self.pitch, self.v, self.vy, self.up, self.phase, self.stride = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
         self.heat, self.shut, self.fuel, self.crouch = 0.0, 0.0, 1.0, 0.0
+        self.aside = 0.0                                        # how fast it steps to its right
         self.dead, self.gone, self.hurt_at = False, 0.0, -99.0
         self.raise_ = dict(right=0.0, left=0.0, back=0.0)
         self.guns, self.lock, self.target = {}, 0.0, None
@@ -409,6 +410,7 @@ class Battle:
         self.t, self.over, self.won, self.reason = 0.0, False, False, ""
         self.units, self.shots, self.items, self.events, self.goals = [], [], [], [], []
         self._swings = []
+        self.swung, self.marked = 0.0, None                     # (step()'s legs, and mark_next())
         self.flushes = 3
         self.kills, self.taken, self.salvage, self.lost_mech = {}, [], [], False
         self.carrying = None
@@ -705,20 +707,24 @@ class Battle:
     # -- a moment
 
     def step(self, dt, move=(0.0, 0.0), look=None, fire=(False, False, False), jump=False, use=False, flush=False,
-             assist=0.0, aim_from=None, order=False):
+             assist=0.0, aim_from=None, order=False, legs=None):
         """Goes on by dt seconds (0.05 at most is best). move: (to the right, ahead) of where you look, -1..1;
         look: (yaw, pitch) you want to face; fire: right arm, left arm, back; jump: jets, held; use: held, to climb
         in or out, throw a switch, pick up or board; flush: lets out coolant; assist: how far off (radians) your aim
         may be and still be helped; aim_from: where the picture is seen from, if not your eyes; order: your wing goes
-        for what you're looking at, or on foot, your mech comes to you."""
+        for what you're looking at, or on foot, your mech comes to you. legs: for a mech with a stick for its legs and
+        one for its body, how hard all of it turns, -1 to 1 (right): move goes by its legs then, to step aside and to
+        walk, and they don't come round after its body. `swung` is how far that has turned your look."""
         if self.over:
             return
         self.t += dt
         self._paths = 0
+        if self.marked is not None and self.marked.dead:
+            self.marked = None
         self.assist = assist
         you = self.you
         yaw, pitch = look if look is not None else (you.look, you.pitch)
-        self.origin = aim_from
+        self.origin, self.swung = aim_from, 0.0
         for u in list(self.units):
             if u.dead:
                 u.gone += dt
@@ -728,7 +734,15 @@ class Battle:
                 right, fore = move
                 n = max(1.0, math.hypot(right, fore))
                 way = ((s * fore - c * right) / n, (c * fore + s * right) / n)
-                self._drive(u, dt, way, yaw, pitch, jump)
+                if legs is not None and u.kind == "mech":
+                    if u.shut <= 0:
+                        turn = -_clamp(legs, -1.0, 1.0) * u.spec.get("turn", 7.0) * dt
+                        u.yaw, u.face = _turn(u.yaw + turn), _turn(u.face + turn)
+                        most = u.yaw + _clamp(_turn(yaw + turn - u.yaw), -2.0, 2.0)
+                        self.swung, yaw = _turn(most - yaw), _turn(most)
+                    self._drive(u, dt, (0.0, 0.0), yaw, pitch, jump, (right / n, fore / n))
+                else:
+                    self._drive(u, dt, way, yaw, pitch, jump)
                 self._sight(u, dt)
                 self._shoot_yours(u, fire)
             elif u.role == "convoy":
@@ -761,8 +775,8 @@ class Battle:
 
     # -- moving about
 
-    def _drive(self, u, dt, way, look, pitch, jump=False):
-        """Legs, torso, jets and heat, for one moment."""
+    def _drive(self, u, dt, way, look, pitch, jump=False, legs=None):
+        """Legs, torso, jets and heat, for one moment. legs: (aside, ahead), by them; in place of way."""
         f, spec, mech = self.field, u.spec, u.kind == "mech"
         suit = u.kind == "suit"
         if u.shut > 0:
@@ -775,7 +789,11 @@ class Battle:
         top, go = u.top_speed, min(1.0, math.hypot(*way))
         turn = spec.get("turn", 7.0) if not suit else 8.0
         back = False
-        if go > 0.05 and top > 0:
+        aside = 0.0
+        if legs is not None:
+            aside, goal = (0.0, 0.0) if u.shut > 0 else (legs[0] * top * 0.5, legs[1] * top)
+            goal *= 1.0 if goal > 0 else 0.65
+        elif go > 0.05 and top > 0:
             want = math.atan2(way[0], way[1])
             if u.kind in ("tank", "truck"):
                 back = False
@@ -820,6 +838,13 @@ class Battle:
             x, z = u.x + px * abs(step), u.z + pz * abs(step)
             x, z = f.push(x, z, u.r, u.y, (u.x, u.z))
             u.x, u.z = x, z
+        u.aside += _clamp(aside - u.aside, -top * dt / 0.5, top * dt / 0.5)
+        if abs(u.aside) > 0.02:                                 # a step to the side
+            px, pz = -sz * math.copysign(1.0, u.aside), sx * math.copysign(1.0, u.aside)
+            if aloft or f.grade(u.x, u.z, px, pz) <= mechfield.STEEP and \
+                    f.depth(u.x + px * 2, u.z + pz * 2) <= max(DEEP_FOR[suit], f.depth(u.x, u.z)):
+                x, z = u.x + px * abs(u.aside) * dt, u.z + pz * abs(u.aside) * dt
+                u.x, u.z = f.push(x, z, u.r, u.y, (u.x, u.z))
         floor = f.ground(u.x, u.z)
         # jets
         can = spec.get("jets") or suit
@@ -847,12 +872,13 @@ class Battle:
         u.up = max(0.0, u.y - floor)
         # the walk
         if mech or suit:
-            k = abs(u.v) / max(top, 0.1)
-            u.stride += ((sign * (0.45 + 1.1 * k) if abs(u.v) > 0.25 else 0.0) - u.stride) * min(1.0, dt * 7)
+            pace = u.v if abs(u.v) >= abs(u.aside) else abs(u.aside)
+            k = abs(pace) / max(top, 0.1)
+            u.stride += ((sign * (0.45 + 1.1 * k) if abs(pace) > 0.25 else 0.0) - u.stride) * min(1.0, dt * 7)
             before = u.phase
-            if abs(u.v) > 0.05:
-                u.phase = (u.phase + u.v * dt / (2 * STRIDE.get(u.name, 0.42) * max(0.4, abs(u.stride)))) % 1.0
-            if abs(u.v) > 0.5 and u.up < 0.1 and int(before * 2) != int(u.phase * 2):
+            if abs(pace) > 0.05:
+                u.phase = (u.phase + pace * dt / (2 * STRIDE.get(u.name, 0.42) * max(0.4, abs(u.stride)))) % 1.0
+            if abs(pace) > 0.5 and u.up < 0.1 and int(before * 2) != int(u.phase * 2):
                 self.events.append(("step", u))
         else:
             u.phase = (u.phase + u.v * dt) % 1000.0
@@ -942,6 +968,8 @@ class Battle:
             off -= math.atan2(q.h * 0.3, far)
             if q is u.target:
                 off -= 0.03
+            if q is self.marked and u is self.you:
+                off -= 0.05
             if off < best and self.field.sees(eye, m):
                 best, who = off, q
         if who is not u.target:
@@ -983,6 +1011,23 @@ class Battle:
             return m
         t = math.dist(m, u.eye()) / v
         return (m[0] + math.sin(q.yaw) * q.v * t, m[1], m[2] + math.cos(q.yaw) * q.v * t)
+
+    def mark_next(self):
+        """Marks whoever's next of the other side in sight, from the nearest to your sight on: it goes to them sooner,
+        and is slower to leave them. The one it is, or None."""
+        you = self.you
+        eye, some = you.eye(), []
+        for q in self.units:
+            if q.side != you.side and not q.dead and self.field.sees(eye, q.middle()):
+                off = _turn(math.atan2(q.x - you.x, q.z - you.z) - you.look)
+                some.append((-off, q.id, q))                    # (from the left to the right)
+        if not some:
+            self.marked = None
+            return None
+        some.sort(key=lambda e: e[:2])
+        at = next((i for i, e in enumerate(some) if e[2] is self.marked), None)
+        self.marked = min(some, key=lambda e: abs(e[0]))[2] if at is None else some[(at + 1) % len(some)][2]
+        return self.marked
 
     def _shoot_yours(self, u, fire):
         u.guarding = False

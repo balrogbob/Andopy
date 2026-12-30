@@ -16,7 +16,7 @@ Maker's strategy games share.
 """
 import random
 
-from andopy_gui import awards, controls, gl, imgui, saves
+from andopy_gui import awards, controls, friends, gl, imgui, saves
 from andopy_gui.maker import war_match
 from procibattle import warfield, warfront, warstory
 from procibattle.warfront import FACTIONS
@@ -327,6 +327,11 @@ class Game(war_match.Match):
     def draw(self, f):
         dt = min(f.dt, 0.1)
         ctl.update(playing=self.state == "play")
+        if self.party.room is None and self.page != "lobby" and self.state in ("", "play") and friends.wanted(
+                self.party.lobby, self.state == "play"):
+            if self.state:
+                self.quit("left")                      # (it's kept, to go on with)
+            self.page = "lobby"                        # (a friend from the hub is waiting there)
         if self.state:
             self.each(f, ui, dt)
             if self.auto.due(dt):

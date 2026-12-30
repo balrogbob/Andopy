@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import citylife, citywork, cybercity, cybernetics, features, robots
+from . import citylife, citywork, cybercity, cybernetics, features, robots, touching
 from . import deepspace as ds
 from . import genome
 from . import landing as L
@@ -55,12 +55,13 @@ ITEMS = {
     "crystal": ("Crystal", 45, 50), "scrap": ("Scrap", 12, 50), "metal": ("Metal", 24, 50), "glass": ("Glass", 20, 50),
     "circuit": ("Circuit", 60, 20), "meat": ("Meat", 11, 20), "pelt": ("Pelt", 30, 20), "meal": ("Meal", 26, 10),
     "medkit": ("Medkit", 90, 10), "filter": ("Filter", 55, 10), "cell": ("Cell", 2, 200), "relic": ("Relic", 420, 5),
-    "parcel": ("Parcel", 0, 1)
+    "parcel": ("Parcel", 0, 1), "grenade": ("Grenade", 70, 10)
 }
 RECIPES = {  # {what: (how many, what it takes)}
     "metal": (1, {"ore": 3}), "glass": (1, {"silica": 3}), "meal": (1, {"meat": 1, "fibre": 2}),
     "cell": (20, {"ore": 2, "resin": 1}), "filter": (1, {"fibre": 6, "resin": 1}),
-    "medkit": (1, {"fibre": 4, "resin": 2}), "circuit": (1, {"metal": 1, "glass": 1, "crystal": 1})
+    "medkit": (1, {"fibre": 4, "resin": 2}), "circuit": (1, {"metal": 1, "glass": 1, "crystal": 1}),
+    "grenade": (2, {"metal": 1, "resin": 1})
 }
 GEAR = {  # tracks of upgrades: name, what a step does
     "suit": ("Suit", "+35 shield, and lasts longer out there"), "pack": ("Pack", "+4 slots"),
@@ -78,6 +79,8 @@ GUNS = {  # damage, shots a second, how far, spread, cells a shot, pellets, pric
 GUN_NAMES = {"pistol": "Pistol", "rifle": "Rifle", "scatter": "Scatter gun", "lance": "Lance", "needler": "Needler",
              "marksman": "Marksman's rifle", "thumper": "Thumper"}
 BURST = 5.0
+GRENADE = (110, 5.5, 2.2)  # what one does, how many metres wide, and how long it takes when it doesn't hit anybody
+KNIFE = (34, 1.1)  # what a blow does, and how far a knife reaches from the hand
 SKIFF = 2600
 PIECES = {  # a base's: name, what it takes. They stand on a grid of 4 m, 3.2 m a floor
     "floor": ("Floor", {"stone": 6}), "wall": ("Wall", {"stone": 5}), "window": ("Window", {"stone": 3, "glass": 1}),
@@ -212,16 +215,18 @@ class Mob:
     prey: int = 0  # whom it's after, for you
     whose: int = -1  # whose program has it: a friend's seat (procibattle.caravan), or this one
     friend: int = 0  # it is a friend: their seat + 1
+    aside: tuple = ()  # it's going round something: (which way, for how long so far)
+    grip: object = None  # a hand has it (procibattle.touching.Hold)
 
 
 def foot(u):
     """How you are on foot (kept in the universe's save)."""
     f = u.you.more.setdefault("foot", {})
     for k, v in dict(health=100.0, shield=60.0, suit=1.0, jet=1.0, gear={}, guns=["pistol"], gun="pistol", taken={},
-                     known=[], skiff=None, bases=[], bed=None, at=None, slots=16, errands=[]).items():
+                     known=[], skiff=None, bases=[], bed=None, at=None, slots=17, errands=[]).items():
         f.setdefault(k, v)
     if not u.you.pack and not f.get("begun"):
-        u.you.pack.update(cell=120, medkit=2, filter=2, meal=2)
+        u.you.pack.update(cell=120, medkit=2, filter=2, meal=2, grenade=2)
     f["begun"] = True
     return f
 
@@ -302,7 +307,8 @@ def price(item, side="buy", like=0.0):
 
 FOR_SALE = {  # what counters have for somebody on foot
     "goods": ("medkit", "filter", "meal", "cell", "metal", "glass", "circuit", "timber", "stone"), "bar": ("meal", ),
-    "arms": ("cell", "medkit"), "healing": ("medkit", "filter"), "crafting": ("metal", "glass", "circuit", "resin")
+    "arms": ("cell", "medkit", "grenade"), "healing": ("medkit", "filter"),
+    "crafting": ("metal", "glass", "circuit", "resin")
 }
 
 
@@ -370,7 +376,7 @@ def species_of(u, system, body):
 
 
 class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk,
-              robots.Impostors):
+              robots.Impostors, touching.Handled):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -395,6 +401,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self.towns = [p for p in u.spots(self.system) if p.kind == "town" and p.body == body]
         self.vel, self.pitch, self.on, self.riding, self.water = ZERO, 0.0, True, False, 0.0
         self.calm, self.wait, self.kick, self.scan_t, self.dig_t, self.slow = 9.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        self._stand_in = {}  # (where buildings are, for whoever goes round them)
         self.sheltered, self.walls, self.beam, self.clip, self.speed, self.dead = False, None, None, "idle", 0.0, False
         self.town_layouts, self.town_mobs, self.jetting = {}, {}, False
         self._city_start()
@@ -847,8 +854,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         for i in range((4 + 5 * p.size) * bool(doors)):
             x, z = r.choice(doors)
             m = self._mob(
-                "folk", self.put(p.way, x + r.uniform(-3, 3),
-                                 z + r.uniform(-3, 3)), r.randrange(1, 9), 80.0, site=p.id, name=names.word(),
+                "folk", self._outside(self.put(p.way, x + r.uniform(-3, 3), z + r.uniform(-3, 3)), 0.6),
+                r.randrange(1, 9), 80.0, site=p.id, name=names.word(),
                 look=dict(people=FACTIONS[p.owner]["people"],
                           role=r.choice(["civilian", "civilian", "engineer", "trader", "guard",
                                          "crew"]), style=p.looks))
@@ -864,7 +871,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def step(self, dt, move=(0.0, 0.0), run=False, jump=False, look=(0.0, 0.0), fire=False, dig=False, scan=False):
         """dt seconds. move: right and ahead, -1 to 1; look: how far you've turned right and up (radians)."""
         self._turn(look)
-        self._go(dt, move, run, jump)
+        if self.hung is not None and self.mech is None and not self.riding:
+            self._hang(dt, *self.hung)
+        else:
+            self._go(dt, move, run, jump)
         self.slow += dt
         if self.slow > 0.5:
             self.slow = 0.0
@@ -894,6 +904,32 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         tall = EYE if self.mount is None else 0.55 + self.mount.size * 0.95
         return add(self.p, self.up, tall + (0.35 if self.riding and self.mount is None else 0.0))
 
+    # How you hold yourself, if the game can tell (in a headset): how far your eyes are below where they'd be if you
+    # stood up straight, how far to a side your head is (in the planet's axes), and what it knows to hide behind:
+    # cover(a, b) says where a shot from a to b would be stopped, or None.
+    low, lean, cover = 0.0, ZERO, None
+
+    def sights(self):
+        """Where your eyes really are."""
+        return add(add(self.eye(), self.lean), self.up, -self.low) if self.low or self.lean != ZERO else self.eye()
+
+    def meant(self, a):
+        """What somebody at a can shoot at of you: (a place, how easy that is, whether it's in the open), or None if
+        you're out of sight: your chest, or your head if that's all there is round a corner."""
+        b, easy = add(self.p, self.up, 1.1 - 0.8 * min(1.0, self.low)), 1.0 - 0.45 * min(1.0, self.low / 0.6)
+        if self.hidden(a, b):
+            if size(self.lean) < 0.15:
+                return None
+            b, easy = add(self.sights(), self.up, -0.05), 0.5 * easy
+            if self.hidden(a, b):
+                return None
+        stop = self.cover(a, b) if self.cover is not None else None
+        return (b, easy, True) if stop is None else (stop, 0.0, False)
+
+    def _hushed(self):
+        """How much nearer they must be to notice you: less than 1, down low."""
+        return 0.6 if self.low > 0.35 and self.mech is None and not self.riding else 1.0
+
     def aim(self):
         """Where you look."""
         return unit(add(mul(self.ahead, math.cos(self.pitch)), self.up, math.sin(self.pitch)))
@@ -906,6 +942,21 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     def right(self):
         return cross(self.ahead, self.up)
+
+    pull = ZERO  # m/s that your own arms add, in water, if the game says (swimming)
+    hung = None  # (p, vel, whether you stand): where your own hands or feet have you, if the game says (climbing)
+
+    def _hang(self, dt, p, vel, on):
+        """Your hands have you: up a rock, or on a roof."""
+        f = self.f
+        self.p, self.vel, self.on, self.jetting = tuple(p), tuple(vel), on, False
+        self.up = unit(self.p)
+        self.ahead = self._flat(self.ahead)
+        self.water = max(0.0, self.R - size(self.p)) if self.sea and self.cave is None else 0.0
+        self.speed = size(sub(self.vel, mul(self.up, dot(self.vel, self.up)))) if on else 0.0
+        f["jet"] = min(1.0, f["jet"] + dt / 1.8)
+        self.clip = "idle" if self.speed < 0.3 or not on else "run" if self.speed > 4.4 else "walk"
+        f["at"] = [self.system, self.body, *self.up]
 
     def _go(self, dt, move, run, jump):
         f = self.f
@@ -930,6 +981,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if self.water > 1.1 and not skiff:
             top = 2.4
         want = add(mul(self.right(), x * top), self.ahead, z * top)
+        pull = self.pull if self.water > 0.9 and not self.riding else ZERO
+        deep = dot(pull, self.up)
+        want = add(want, sub(pull, mul(self.up, deep)))
         rise = dot(self.vel, self.up)
         flat = sub(self.vel, mul(self.up, rise))
         grip = (1.8 if skiff else 5.0 if self.riding else 10.0) if off < 0.3 or skiff else 2.5
@@ -950,7 +1004,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         elif self.mount is not None and jump and off < 0.15 and self.on:
             rise = 6.0 if self.gravity < 14 else 7.5
         elif self.water > 1.1:
-            rise += (self.gravity + (self.water - 1.35) * 5.0 - rise * 3.0) * dt
+            light = (self.water - 1.35) * 5.0
+            light = min(light, 0.5) if size(pull) > 0.3 else light  # (you stay down while you mean to)
+            rise += (self.gravity + light - (rise - deep) * 3.0) * dt
         self.jetting = jet
         if off < 0.1 and not jet:
             f["jet"] = min(1.0, f["jet"] + dt / 1.8)
@@ -1021,6 +1077,83 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 step = self._walls_of(b, p, step, r)
         return self._works_clear(p, step, r) if self.works_here() else step
 
+    # (how wide and deep buildings are, of how far round each is taken; and so far round on a site of its own)
+    WIDE = {"hall": (0.52, 0.87), "home": (0.72, 0.69), "power": (0.65, 0.38), "silo": (0.82, 0.38),
+            "tower": (0.65, 0.67), "dome": (0.74, 0.74), "mast": (0.6, 0.6), "wall": (0.0, 0.0)}
+    ROOM = {"home": 6.8, "silo": 10.0, "power": 8.4, "mast": 3.8, "dome": 15.2}
+
+    def _houses(self):
+        """The buildings of the towns and sites about you: [(which way it is, how far round, [(where on it, how far
+        round that is taken, half its width and depth, the cosine and sine of how it's turned)])]."""
+        for t in self.towns:
+            if t.id in self.town_mobs and not cybercity.is_one(t):
+                town = self.town_layouts[t.id]
+                key = t.id, len(town.places)
+                if key not in self._stand_in:
+                    self._stand_in[key] = [self._box(b.kind, b.at, b.yaw, b.r) for b in town.places
+                                           if not b.kind.startswith(("pad", "giant"))]
+                yield t.way, town.radius, self._stand_in[key]
+        for s in self.sites.values():
+            if s.buildings and s.key in self.marks:
+                if s.key not in self._stand_in:
+                    self._stand_in[s.key] = [self._box(kind, at, yaw, self.ROOM.get(kind, 7.0))
+                                             for kind, _, at, yaw in s.buildings if kind != "pad"]
+                yield s.d, 60.0, self._stand_in[s.key]
+
+    def _box(self, kind, at, yaw, r):
+        (a, c), yaw = self.WIDE.get(kind, (0.63, 0.76)), math.radians(yaw)
+        return *at, r, a * r, c * r, math.cos(yaw), math.sin(yaw)
+
+    def _outside(self, q, r=0.4):
+        """A place on the ground, or the nearest to it that's not in a building."""
+        for way, far, some in self._houses():
+            k = dot(q, way)
+            if k <= 0.0:
+                continue
+            e, k = unit((way[2], 0.0, -way[0]), (1.0, 0.0, 0.0)), self.R / k
+            x, z = dot(q, e) * k, -dot(q, cross(way, e)) * k
+            if x * x + z * z > (far + 5.0)**2:
+                continue
+            moved = False
+            for i, j, most, wide, deep, c, s in some:
+                dx, dz = x - i, z - j
+                if dx * dx + dz * dz > (most + r)**2:
+                    continue
+                a, b, wide, deep = dx * c - dz * s, dx * s + dz * c, wide + r, deep + r  # (its front's towards +b)
+                if abs(a) < wide and abs(b) < deep:
+                    if wide - abs(a) < deep - abs(b):
+                        a = math.copysign(wide, a)
+                    else:
+                        b = math.copysign(deep, b)
+                    x, z, moved = i + a * c + b * s, j - a * s + b * c, True
+            if moved:
+                q = mul(self.put_flat(way, x, z), size(q))
+        return q
+
+    def _goes(self, m, step, dt):
+        """A step of somebody's, kept out of buildings: they go round what's in their way."""
+        def kept(v):
+            return self._city_clear(m.p, v, 0.35) if self.city is not None else \
+                sub(self._outside(add(m.p, v)), m.p)
+
+        n, got = size(step), kept(step)
+        if n < 1e-6:
+            return got
+        if size(sub(got, step)) < 0.05 * n:  # nothing in the way
+            m.aside = ()
+            return got
+        side, t = m.aside or (1 if m.id % 2 else -1, 0.0)
+        if not m.aside:
+            slid = dot(got, cross(unit(m.p), unit(step)))
+            side = side if abs(slid) < 0.05 * n else 1 if slid > 0 else -1
+        m.aside = (side, t + dt) if t < 9.0 else (-side, 0.0)  # (no way round there: the other, then)
+        v = mul(cross(unit(m.p), unit(step)), side * n)
+        got = kept(v)
+        if size(got) > 1.5 * n:  # (it was in there to begin with: out, at a run and no faster)
+            got = mul(got, 1.5 * n / size(got))
+        m.way = unit(add(m.way, unit(got, m.way), min(1.0, dt * 8.0)), m.way)
+        return got
+
     def put_flat(self, d, east, south):
         e = unit((d[2], 0.0, -d[0]), (1.0, 0.0, 0.0))
         return unit(add(add(d, e, east / self.R), cross(d, e), -south / self.R))
@@ -1057,7 +1190,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if f["suit"] <= 0.0 and self.harsh() * hard > 0:
                 f["health"] -= dt * 2.5
                 if f["health"] <= 0:
-                    self._die("the weather")
+                    self.u.end(lambda: self._die("the weather"), self._reprieved, self)
         well = 40.0 if b["heal"] <= 1 else cybernetics.most(self.u) * min(1.0, 0.3 + 0.35 * b["heal"])
         if self.calm > 12.0 and f["health"] < well:
             f["health"] = min(well, f["health"] + dt * 1.2 * b["heal"])
@@ -1119,7 +1252,13 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if f["health"] <= 0 and cybernetics.spared(self.u):
             self.events.append(("spared", ))
         elif f["health"] <= 0:
-            self._die(by)
+            self.u.end(lambda: self._die(by), self._reprieved, self)
+
+    doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
+
+    def _reprieved(self):
+        f = self.f
+        f["health"], f["suit"] = 100.0, 1.0
 
     def _die(self, by):
         """You wake where you last slept, or in the nearest town, with what you wore and most of what you had."""
@@ -1175,7 +1314,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         cut = (1 + 0.5 * gear.get("cutter", 0)) * b["hurt"]
         self.wait -= dt
         self.beam = None
-        eye, aim = self.eye(), self.aim()
+        eye, aim = self.sights(), self.aim()
         if self.mech is not None:
             self._act_mech(dt, fire, dig)
         if dig and not self.riding:
@@ -1245,13 +1384,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                     if m.kind == "beast" and m.species.bold < 0.6 and not m.pet and m.mode != "fight" and \
                             math.dist(m.p, self.p) < 90:
                         m.mode, m.t = "flee", 6.0
-        if scan:
+        if scan or self.scan_t > 0:                      # (asked for once, it goes on to its end)
             self.scan_t += dt / 1.2
             if self.scan_t >= 1.0:
                 self.scan_t = 0.0
                 self._scan(eye, aim)
-        else:
-            self.scan_t = 0.0
 
     def _tidy(self):
         t = self.f["taken"]
@@ -1318,6 +1455,27 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                         else max(0.4, m.size * 0.45)) and abs(y) < tall * 0.55:
                     stop, best = t, m
         return best, stop
+
+    def throw(self, at=None, vel=None):
+        """A grenade out of your pack: from a place, that fast (else as far as an arm throws, the way you look).
+        Whether you had one."""
+        if self.riding or self.mech is not None or not spend(self.u, {"grenade": 1}):
+            return False
+        if at is None:
+            at = add(self.sights(), self.aim(), 0.6)
+        if vel is None:
+            vel = add(add(self.vel, self.aim(), 15.0), self.up, 3.0)
+        self._shell(mechs.Shell(tuple(at), tuple(vel), "grenade", GRENADE[0], GRENADE[1], "you", 0, 6.0,
+                                heavy=self.gravity))
+        return True
+
+    def stab(self, at, way, hard=1.0):
+        """A blow with a knife, from a hand at a place: the mob it meets, or None. hard: how hard, 1 as a rule."""
+        m, _ = self.ray(add(at, way, -0.3), way, KNIFE[1] + 0.3)
+        if m is not None:
+            better = (1 + 0.25 * self.f["gear"].get("gun", 0)) * cybernetics.body(self.u)["hurt"]
+            self.strike(m, KNIFE[0] * hard * better)
+        return m
 
     def strike(self, m, n, pet=False, by=None, whose="you"):
         """You've hit a mob (or a creature of yours has, or by: another mob, or whose: somebody's guns)."""
@@ -1728,6 +1886,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if m.whose >= 0:
                 self.shared.goes(m, dt)
                 continue
+            if m.grip is not None:
+                self._in_hand(m, dt)
+                continue
             if m.mode == "down":
                 m.down += dt
                 continue
@@ -1746,7 +1907,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             with self.shared.about(friend):
                 does(m, dt, d)
         # nobody stands in anybody
-        near = [m for m in self.mobs.values() if m.mode != "down" and m.whose < 0 and
+        near = [m for m in self.mobs.values() if m.mode != "down" and m.whose < 0 and m.grip is None and
                 math.dist(m.p, self.p) < (300 if m.kind == "mech" else 40)]
         for i, a in enumerate(near):
             for b in near[i + 1:]:
@@ -1780,8 +1941,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 return far
             m.p, m.speed = mul(d, self.R + h), s
             return far
-        if self.city is not None and not m.lift:
-            d = unit(add(m.p, self._city_clear(m.p, mul(m.way, s * dt), 0.35)))
+        if not m.lift:
+            d = unit(add(m.p, self._goes(m, mul(want if far > 0.1 else m.way, s * dt) if m.aside else
+                                         mul(m.way, s * dt), dt)))
         h = self.high(d)
         if self.sea and h < -0.4 and not m.lift:
             m.speed, m.t = 0.0, 0.0  # (not into the sea)
@@ -1803,10 +1965,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             m.t, m.mode, m.goal = r.uniform(1.0, 2.0), "roam", add(self.p, unit(sub(m.p, self.p), self.ahead), 1.6)
         if m.t <= 0:
             m.t = r.uniform(2.5, 8.0)
-            if m.mode != "fight" and s.bold > 0.55 and d < 26 + 10 * s.bold and not self.in_shelter():
+            if m.mode != "fight" and s.bold > 0.55 and not self.in_shelter() and \
+                    d < (26 + 10 * s.bold) * self._hushed():
                 m.mode, m.t = "fight", 12.0
                 self.events.append(("growl", m.id))
-            elif s.bold < 0.35 and d < 12 + 14 * (0.35 - s.bold) + (6 if self.speed > 4 else 0):
+            elif s.bold < 0.35 and d < (12 + 14 * (0.35 - s.bold) + (6 if self.speed > 4 else 0)) * self._hushed():
                 m.mode, m.t = "flee", r.uniform(3, 6)
             else:
                 m.mode = r.choice(["idle", "idle", "roam", "roam", "eat"])
@@ -1852,7 +2015,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         """Raiders and wardens: they keep a camp, and shoot."""
         r = self.rng
         if m.mode != "fight":
-            if d < 48 and not self.dead or m.health < m.most:
+            if d < 48 * self._hushed() and not self.dead or m.health < m.most:
                 for o in self.mobs.values():
                     if o.site == m.site and o.mode not in ("down", "fight"):
                         o.mode, o.t = "fight", 0.0
@@ -1885,12 +2048,15 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             self._face_you(m, dt)
         if m.wait <= 0 and d < far:
             m.wait = r.uniform(0.35, 0.9) if m.kind != "warden" else r.uniform(1.0, 1.7)
-            a, b = add(m.p, unit(m.p), 1.4), add(self.p, self.up, 1.1)
-            if self.hidden(a, b):
+            a = add(m.p, unit(m.p), 1.4)
+            seen = self.meant(a)
+            if seen is None:
                 return
-            odds = 0.62 * (1 - d / (far * 1.3)) * (0.55 if self.speed > 4 else 1.0) * (0.8 if not self.on else 1.0)
+            b, easy, clear = seen
+            odds = 0.62 * easy * (1 - d / (far * 1.3)) * (0.55 if self.speed > 4 else 1.0) * \
+                (0.8 if not self.on else 1.0)
             hit = r.random() < odds
-            miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.6)
+            miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.6) if clear else b
             self.events.append(("shot", a, b if hit else miss, m.kind, -1 if hit else 0))
             self._face_you(m, 1.0)
             made = m.look.get("make")
@@ -1943,12 +2109,12 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             town = self.u.places.get(m.site)
             if doors and town:
                 x, z = r.choice(doors)
-                m.goal = self.put(town.way, x + r.uniform(-2, 2), z + r.uniform(-2, 2))
+                m.goal = self._outside(self.put(town.way, x + r.uniform(-2, 2), z + r.uniform(-2, 2)), 0.6)
                 back = self.put(town.way, r.uniform(-9, 9), r.uniform(-9, 9))
                 if math.dist(m.p, back) > 14:  # by way of the square
                     m.look["then"], m.goal = m.goal, back
             else:
-                m.goal = self.put(unit(m.home), r.uniform(-9, 9), r.uniform(-9, 9))
+                m.goal = self._outside(self.put(unit(m.home), r.uniform(-9, 9), r.uniform(-9, 9)), 0.6)
         if m.mode == "roam" and m.goal:
             m.t = max(m.t, 0.5)
             m.clip = "walk"
@@ -2368,11 +2534,17 @@ class Folk:
     stays: bool = True
     hand: int = 0  # one of your own crew (procibattle.crew.Hand)
     make: str = ""  # and what they're made of (procibattle.robots)
+    grip: object = None  # a hand has them (procibattle.touching.Hold)
+    heed: float = 0.0  # seconds they've still eyes for you, who touched them
 
 
-class Deck:
+HOP = 3.6  # m/s, a jump indoors: about 0.66 m
+
+
+class Deck(touching.Greeted):
     """The people in an Interior, and you among them. style: a faction's; crowd: how full it is; crew: who they are
     (procibattle.crew.Hands), if it's a ship of yours: nobody else is aboard."""
+    low, lean, cover = 0.0, (0.0, 0.0), None  # how you hold yourself, as Outland's (lean: x, z)
 
     def __init__(self, inn, faction="league", seed=0, crowd=1.0, at=None, yaw=0.0, crew=None):
         self.inn, self.faction = inn, faction
@@ -2413,7 +2585,8 @@ class Deck:
             self._muster(crew)
         self.at = at or self._door()
         self.yaw, self.pitch, self.speed = yaw, 0.0, 0.0
-        self.y = inn.floor(*self.at) or 0.0
+        self.y = self.under = inn.floor(*self.at) or 0.0  # your feet; the floor under them
+        self.lift = self.rise = 0.0  # how far off it you've jumped, and how fast you're going up
 
     def _muster(self, crew):
         """The crew at their places, as many as are up and about: the best of each job first."""
@@ -2456,9 +2629,13 @@ class Deck:
         way = getattr(self.inn, "way_out", None)
         return tuple(way) if way else self.inn.rooms[0].middle
 
-    def walk(self, move, dt, run=False):
-        """You: move is right and ahead, as Outland's."""
+    def walk(self, move, dt, run=False, jump=0.0):
+        """You: move is right and ahead, as Outland's; jump: off the floor, as hard as that (1: most people)."""
         x, z = move
+        if abs(self.y - self.lift - self.under) > 1e-6:  # (something else has put your feet there)
+            self.under, self.lift, self.rise = self.y, 0.0, 0.0
+        if jump and not self.lift and not self.rise:
+            self.rise = HOP * float(jump)
         n = max(1.0, math.hypot(x, z))
         top = (5.2 if run else 2.9) * dt / n
         s, c = math.sin(self.yaw), math.cos(self.yaw)
@@ -2472,12 +2649,22 @@ class Deck:
         self.speed = math.dist(was, self.at) / max(dt, 1e-6)
         y = self.inn.floor(*self.at)
         if y is not None:
-            self.y += (y - self.y) * min(1.0, dt * 12)
+            self.under += (y - self.under) * min(1.0, dt * 12)
+        if self.lift or self.rise:
+            self.lift += self.rise * dt - 4.9 * dt * dt
+            self.rise -= 9.8 * dt
+            q = self.inn.where(*self.at)
+            top = max(0.0, (q.high if q is not None else 2.35) - 1.85)
+            if self.lift > top:
+                self.lift, self.rise = top, min(0.0, self.rise)
+            if self.lift <= 0 and self.rise <= 0:
+                self.lift = self.rise = 0.0
+        self.y = self.under + self.lift
 
     def step(self, dt):
         r = self.rng
         for f in self.folk:
-            if f.stays:
+            if self._in_hand(f, dt) or f.stays:
                 continue
             f.t -= dt
             if f.path:

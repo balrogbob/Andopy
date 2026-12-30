@@ -29,8 +29,11 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           "railway" (trains, a timetable and a line: see maker/railway.py; its runs are in
                           "railway"), "stealth" (creeping about at night: see maker/stealth.py; its jobs are in
                           "stealth"), "strategy" (bases, armies and fog in two dimensions: see
-                          maker/strategy.py; its battles are in "strategy") or "cosmos" (a galaxy to fly and walk
-                          in: see maker/cosmos.py; its voyages are in "cosmos"): none of these fourteen use levels
+                          maker/strategy.py; its battles are in "strategy"), "cosmos" (a galaxy to fly and walk
+                          in: see maker/cosmos.py; its voyages are in "cosmos"), "climb" (cliffs climbed by hand, in a
+                          headset only: see maker/climb.py; its climbs are in "climb") or "backrooms" (rooms
+                          without end that shift behind your back: see maker/backrooms.py; its wanders are in
+                          "backrooms"): none of these sixteen use levels
     player                {"model": {asset, variant, seed}, "health", "speed", "attack": {...},
                            "viewmodel": {asset, variant} (first person)}
     army                  commander mode: [{"model", "count", "health", "damage", "range", "speed", "cost"}]
@@ -65,9 +68,12 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
         generator         {"asset", "variant", "seed", "params"}: any level asset (LEVEL_ASSETS)
         encounters        {"on", "level", "difficulty", "density"}: foes, loot, keys and locks placed by
                           procibattle.encounters (they become entities when the level is played)
-        environment       {"sky", "weather", "music", "ambient", "dark", "temp", "surface", "hazards"}: "auto"
+        environment       {"sky", "weather", "music", "ambient", "dark", "temp", "surface", "hazards",
+                          "gravity", "afar"}: "auto"
                           picks for the level; temp is the air in C, surface the snow and ice on the ground,
-                          hazards the cold and heat that drain the player's warmth (maker.climate)
+                          hazards the cold and heat that drain the player's warmth (maker.climate); gravity
+                          "none": in first person you drift, and pull yourself along by what's there; afar:
+                          in a headset, the player may choose to take things from a distance (andopy_gui.afar)
         goal              "exit" (reach an exit entity, or the level's far end), "objectives" (the
                           placed objectives: slay the boss, find the relic), "all_foes", "work" (its
                           work_goal is met), "none"
@@ -76,6 +82,8 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
         work_goal         {"gold", "have": {resource: n}, "skills": {skill: level}, "made": {item: n} (by
                           the level's machines), "text"}: for goal "work"
         entities          [entity, ...] placed by hand (see ENTITY_KINDS)
+    (models/)             the project's own models: every .py there with a build() (procibattle.made) is the asset
+                          "mine/<its name>". bring_model() makes them of .glb, .gltf and .obj files
     scripts               Python files (in the project folder) whose classes give entities behaviour
                           and whose on_start(game), on_level(game, level), on_update(game, dt) are called
 
@@ -89,13 +97,15 @@ import copy
 import json
 import os
 import re
+import shutil
+import sys
 
 from andopy_gui import awards
 
 FORMAT = "andopy.game/1"
 MODES = ("first_person", "third_person", "commander", "rpg2d", "space", "tower", "racing", "platformer",
          "table", "titan", "voyage", "tactics", "farm", "dive", "fishing", "railway",
-         "stealth", "strategy", "cosmos")
+         "stealth", "strategy", "cosmos", "climb", "backrooms")
 MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "commander": "Commander (RTS)",
               "rpg2d": "2D RPG (top-down or isometric)",
               "space": "Space (fly a ship between star systems)",
@@ -112,7 +122,9 @@ MODE_NAMES = {"first_person": "First person", "third_person": "Third person", "c
               "railway": "Railway (trains, timetables and shunting)",
               "stealth": "Stealth (creeping about at night)",
               "strategy": "Strategy (2D: bases, armies and fog)",
-              "cosmos": "Space simulation (whole worlds, on foot and in flight)"}
+              "cosmos": "Space simulation (whole worlds, on foot and in flight)",
+              "climb": "Climbing (cliffs, by hand: VR headsets only)",
+              "backrooms": "Backrooms (endless rooms that shift behind you)"}
 STAGED = MODES[5:]                      # the ones that are a list of stages: each has a part of its own by its name
 
 # level assets the maker offers, with a label; any other walkable asset id works in game.json too
@@ -456,6 +468,44 @@ DEFAULTS_FISHING_OUTING = {
     "rods": ["willow"], "lures": {"worm": 20, "bread": 10}, "coins": 20, "shop": True, "hour": 8.0, "weather": "",
     "rest": True, "seconds": 240, "rivals": 4, "skill": 0.5, "intro": "",
 }
+# the climbing mode's (maker/climb.py says what they mean; maker/climb_play.py)
+DEFAULTS_CLIMB = {
+    # skin, sleeve: what the player's hands look like, as a character's do ("": gloves)
+    "climbs": [], "unlock": True, "skin": "tan", "sleeve": "", "seed": 1, "intro": "", "won_text": "",
+}
+DEFAULTS_CLIMB_CLIMB = {
+    # need: crystals wanted before the bell counts; limit, par: seconds (0: any; by the wall); falls: how many there may
+    # be (0: any); tires: how fast a small edge tires a hand (1: as usual, 0: never)
+    "name": "Climb", "seed": 1, "need": 0, "limit": 0, "par": 0, "falls": 0, "tires": 1.0, "hour": "day", "intro": "",
+    # the wall: a plan of procibattle's crag (None: as the seed has it)
+    "rock": "granite", "grade": 2, "wide": 8.0, "tall": 14.0, "lean": None, "ledges": None, "bumps": None,
+    "holds": None, "crystals": None,
+}
+# the backrooms mode's (maker/backrooms.py says what they mean; maker/backrooms_play.py)
+DEFAULTS_BACKROOMS = {
+    # who: whoever's in there, as the hub's mirror has them (andopy_gui.hub.avatar); a headset shows their hands
+    "wanders": [], "unlock": True, "who": {"people": "human", "parts": "", "role": "civilian", "looks": 7}, "seed": 1,
+    "intro": "", "won_text": "",
+}
+DEFAULTS_BACKROOMS_WANDER = {
+    # levels: names from procibattle's backrooms, in turn ([]: all that have a number); goal: "escape" (out of the last
+    # of them), "find" (so many lost things: count) or "survive" (so many minutes); par: minutes (0: by the levels)
+    "name": "Wander", "seed": 1, "levels": [], "goal": "escape", "count": 5, "minutes": 20, "par": 0, "chances": 4,
+    "intro": "",
+    # the place: size: how many chunks off what one needs is; cell: metres (its rooms are bigger with bigger ones);
+    # light, items: how much of them; outages: whether lamps go out for a while; patience: minutes till what can't be
+    # found is put somewhere else
+    "size": 3, "cell": 0.6, "light": 1.0, "items": 1.0, "outages": True, "patience": 5.0,
+    # creatures: how many at a time, and how sharp their eyes and ears are; fear: how fast nerves go; batteries: how
+    # long they last
+    "creatures": 1, "sharp": 1.0, "fear": 1.0, "batteries": 1.0, "notes": [],
+    # hours: how long it is till a level shifts, by the clock; luck: of a hundred chunks, how many have a hidden way out
+    # of the count of levels; funrooms: whether one of those leads to the playrooms
+    "hours": 3.0, "luck": 0.6, "funrooms": True,
+    # reality anchors: how often one's found (1: as usual), how many chunks round it stay (0: its own), how many can be
+    # down at a time, and whether one has one to begin with
+    "anchors": 1.0, "anchor_reach": 1, "anchor_most": 3, "anchor_first": False,
+}
 # the railway mode's (maker/railway.py says what they mean; maker/railway_play.py)
 DEFAULTS_RAILWAY = {
     # guard: who rides at the back; talk: whether they say anything
@@ -611,6 +661,11 @@ def dive_settings(data):
 def fishing_settings(data):
     """A project's (or game.json dict's) "fishing" part, with anything missing filled in (in place)."""
     return _staged(data, "fishing", DEFAULTS_FISHING, "outings", DEFAULTS_FISHING_OUTING, "Outing 1")
+
+
+def climb_settings(data):
+    """A project's (or game.json dict's) "climb" part, with anything missing filled in (in place)."""
+    return _staged(data, "climb", DEFAULTS_CLIMB, "climbs", DEFAULTS_CLIMB_CLIMB, "Climb 1")
 
 
 def _names(part, what, stages):
@@ -820,6 +875,29 @@ def validate_fishing(st):
     return out
 
 
+def validate_climb(st):
+    """Problems with a "climb" dict (a list of strings)."""
+    from andopy_gui.maker import climb
+    out = _names("climb", "climb", st.get("climbs"))
+    for i, m in enumerate(st.get("climbs") or []):
+        out += [f"climb {i + 1}: {p}" for p in climb.problems(dict(DEFAULTS_CLIMB_CLIMB, **m))]
+    return out
+
+
+def backrooms_settings(data):
+    """A project's (or game.json dict's) "backrooms" part, with anything missing filled in (in place)."""
+    return _staged(data, "backrooms", DEFAULTS_BACKROOMS, "wanders", DEFAULTS_BACKROOMS_WANDER, "Wander 1")
+
+
+def validate_backrooms(st):
+    """Problems with a "backrooms" dict (a list of strings)."""
+    from andopy_gui.maker import backrooms
+    out = _names("backrooms", "wander", st.get("wanders"))
+    for i, m in enumerate(st.get("wanders") or []):
+        out += [f"wander {i + 1}: {p}" for p in backrooms.problems(dict(DEFAULTS_BACKROOMS_WANDER, **m))]
+    return out
+
+
 def railway_settings(data):
     """A project's (or game.json dict's) "railway" part, with anything missing filled in (in place)."""
     return _staged(data, "railway", DEFAULTS_RAILWAY, "runs", DEFAULTS_RAILWAY_RUN, "Run 1")
@@ -998,7 +1076,8 @@ def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, param
     return {"name": name, "generator": {"asset": asset, "variant": variant, "seed": seed, "params": dict(params or {})},
             "encounters": {"on": True, "level": 1, "difficulty": "normal", "density": 0.6},
             "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto",
-                            "temp": "auto", "surface": "auto", "hazards": "auto"},
+                            "temp": "auto", "surface": "auto", "hazards": "auto", "gravity": "normal",
+                            "afar": False},
             "goal": "exit", "entities": [], "resources": {"rocks": 0, "herbs": 0, "level": 1},
             "work_goal": {"gold": 0, "have": {}, "skills": {}, "made": {}, "text": ""}}
 
@@ -1043,6 +1122,7 @@ class Project:
     def __init__(self, data=None, folder=None):
         self.data = data if data is not None else default_data()
         self.folder = folder
+        self.model_errors = []                # [(a file in models/, what's wrong with it), ...]
         fill_defaults(self.data)
 
     # shortcuts
@@ -1099,6 +1179,50 @@ class Project:
 
     def script_paths(self):
         return [self.path(s) for s in self.data.get("scripts", [])]
+
+
+def load_models(folder):
+    """Puts a project's own models (models/*.py: other programs', brought in, or written by hand with procibattle.made)
+    among the assets, as "mine/<name>", in place of the last project's. Returns [(file, what's wrong with it), ...]."""
+    where = os.path.join(folder, "models")
+    files = sorted(n for n in os.listdir(where) if n.endswith(".py")) if os.path.isdir(where) else []
+    if not files and "procibattle.made" not in sys.modules:
+        return []
+    from procibattle import made
+    made.forget()
+    wrong = []
+    for n in files:
+        try:
+            made.register(os.path.join(where, n))
+        except Exception as e:  # noqa: BLE001  (it's a program: anything may be the matter)
+            wrong.append((n, f"{type(e).__name__}: {e}"))
+    return wrong
+
+
+def bring_model(folder, path, **options):
+    """Makes models/<name>.py in a project of another program's .glb, .gltf or .obj, for the asset "mine/<name>".
+    options: procibattle.convert.convert's (height, up, pictures...). Returns (the asset's id, a report)."""
+    from procibattle import convert, made
+    report = convert.convert(path, os.path.join(folder, "models", convert.file_name(path)), **options)
+    return made.register(report.path).id, report
+
+
+def pieces():
+    """The names of what's been made by hand in the hub's workshop (andopy_gui.pieces), the newest first."""
+    from andopy_gui import pieces as made_there
+    return made_there.Shelf().names
+
+
+def bring_piece(folder, name):
+    """Puts one of those in a project, as models/<name>.py. Returns the asset's id, "mine/<name>"."""
+    from andopy_gui import pieces as made_there
+    from procibattle import made
+    shelf = made_there.Shelf()
+    shelf.open(name)                                     # (which writes its program, if it's come from a friend)
+    where = os.path.join(folder, "models", os.path.basename(shelf.path(name)))
+    os.makedirs(os.path.dirname(where), exist_ok=True)
+    shutil.copyfile(shelf.path(name), where)
+    return made.register(where).id
 
 
 def fill_defaults(data):
@@ -1222,7 +1346,9 @@ def load(folder):
     problems = validate(fill_defaults(data))
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
-    return Project(data, os.path.dirname(os.path.abspath(path)))
+    p = Project(data, os.path.dirname(os.path.abspath(path)))
+    p.model_errors = load_models(p.folder)
+    return p
 
 
 def slug(text):

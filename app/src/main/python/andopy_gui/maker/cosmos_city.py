@@ -124,6 +124,7 @@ class Skyline:
         m = self.store.best(("traffic", kind, 0 if kind in citycars.LAW else paint % 8), much, 3.4)
         if m is None or "body" not in m.things:
             return
+        self.cars.add(len(self.outs))
         self.outs.append((m.things["body"], M))
         hover = kind in citycars.HOVER
         if lights and (dark > 0.1 or hover) and far < 400:
@@ -252,7 +253,8 @@ class Skyline:
                 continue
             m = self.store.get(("furniture", kind, hues[hue % len(hues)]), 2.0)
             if m is not None and "body" in m.things:
-                self.outs.append((m.things["body"], B @ place((x, 0.0, z), yaw=turn)))
+                moved = game.stuff.place(i)
+                self.outs.append((m.things["body"], B @ (place((x, 0.0, z), yaw=turn) if moved is None else moved)))
         if carried:
             (x, z, turn), why = game.arc_aimed()
             m = self.store.get(("furniture", carried["kind"], hues[carried["colour"]]), 0.5)
@@ -365,7 +367,9 @@ class Citizen:
     def _foresee(self, t):
         """What's behind a door you're standing at is made before you ask."""
         if getattr(t, "kind", "") == "door" and "building" in t.more:
-            p = self.u.places[t.more["town"]]
+            p = self.u.places.get(t.more["town"])
+            if not cybercity.is_one(p):                  # (a small town's houses are there already)
+                return
             for k in self._behind_door(p, self._city_plan(p).doors[t.more["index"]]):
                 self.pic.store.ask(k, 0.2)
 
@@ -584,11 +588,11 @@ class Citizen:
                                                              " There's no bill."), None], "read"
         elif k == "crash":
             self.shake = max(self.shake, min(1.5, e[2] * 0.08))
-            self.sound("explosion" if e[2] > 16 else "blunt_hit", 0.4, 1.3)
+            self.sound("explosion" if e[2] > 16 else "blunt_hit", 0.4, 1.3, at=self.ashore(e[1]))
             rumble.pulse(0.2, min(1.0, e[2] * 0.05))
             pic.dirt.burst(e[1], 14, 7.0, (1.0, 0.75, 0.4), 0.06, 0.5)
         elif k == "honk":
-            self.sound("steam_whistle", 0.12, 0.7)
+            self.sound("steam_whistle", 0.12, 0.7, at=self.ashore(e[1]))
         elif k == "corner":
             self.note(f"That corner's quiet now. The {e[1]} will remember")
             self.sound("quest_complete", 0.3)
@@ -640,7 +644,10 @@ class Citizen:
         if math.hypot(x, z) > w.c.reach + 150:
             return
         r = (62 if self.ctl.touch else 80) * k
-        cx, cy = f.width - r - 14 * k, r + (92 if self.ctl.touch else 48) * k
+        (end, down), n = self.over(k), len(self.mates.friends) if self.mates is not None else 0
+        if self.helm.stage is not None:                  # (in a headset: right under how one's friends are)
+            down += (10 + 21 * n - 48) * k
+        cx, cy = end + 2 * k - r, down + r + (92 if self.ctl.touch else 48) * k
         go = self._route()
         self._street_map(dl, (cx, cy), r, 230.0, k, go)
         yy = cy + r + 15 * k

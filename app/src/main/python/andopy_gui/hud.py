@@ -7,7 +7,7 @@ numbers, cooldown wipes, a message feed, key prompts and status icons.
     ...
     ui.new_frame(f)
     dl = imgui.get_foreground_draw_list()
-    hud.crosshair(dl, (f.width / 2, f.height / 2), "cross_dot", spread=spread.value)
+    hud.crosshair(dl, scene.middle(f.width, f.height), "cross_dot", spread=spread.value)
     hud.compass(dl, (f.width / 2 - 200, 8, f.width / 2 + 200, 40), yaw, things, origin=(x, z))
     hud.bar(dl, (20, f.height - 40, 260, f.height - 20), health.fraction, health.ghost_fraction)
     hud.marker(dl, cam, f, stairs_pos, "STAIRS", distance=12.5)
@@ -24,6 +24,7 @@ import math
 
 import numpy as np
 
+from andopy_gui import scene
 from procibattle.hud import (CROSSHAIRS, STATUS, Cooldown, DamageArcs, DamageNumbers, Feed, GhostBar, Spread,
                              compass_marks, edge_marker, heading_name, radar_blips)
 
@@ -243,6 +244,9 @@ def damage_arcs(dl, centre, radius, arcs, colour=(225, 40, 35), width=60.0):
 
 def project(camera, frame, point):
     """A world point's pixel and whether it is behind the camera: ((x, y), behind)."""
+    if scene.through is not None:                        # (a headset has room for marks beyond the HUD's edges)
+        x, y, ok = scene.sights(frame, camera.fov).spot((camera.view_matrix() @ np.array([*point, 1.0]))[:3])
+        return (x, y), not ok
     p = camera.projection_matrix(frame.aspect) @ camera.view_matrix() @ np.array([*point, 1.0], dtype=np.float32)
     w = float(p[3])
     behind = w <= 1e-6
@@ -254,14 +258,16 @@ def marker(dl, camera, frame, point, label="", colour=(250, 205, 60), distance=N
     """A world point marked on screen: a diamond with its label and distance where it shows; pinned to the
     screen edge with an arrow when it's off screen or behind. Returns (x, y, onscreen)."""
     xy, behind = project(camera, frame, point)
-    x, y, on, angle = edge_marker(xy, behind, frame.width, frame.height, margin)
+    S = scene.sights(frame, camera.fov)
+    x, y = xy
+    on = S.seen(x, y, not behind, margin)
+    if not on:
+        x, y, fx, fy = S.pin(x, max(y, S.middle[1] + 1) if behind else y, margin)
     if on:
         pts = [(x, y - size), (x + size * 0.8, y), (x, y + size), (x - size * 0.8, y)]
         dl.add_convex_poly_filled([(px + 1.5, py + 1.5) for px, py in pts], col(_INK, 0.6))
         dl.add_convex_poly_filled(pts, col(colour))
     else:
-        a = math.radians(angle)
-        fx, fy = math.sin(a), -math.cos(a)
         rx, ry = -fy, fx
         tip = (x + fx * size * 1.3, y + fy * size * 1.3)
         dl.add_triangle_filled(tip, (x - fx * size * 0.5 + rx * size, y - fy * size * 0.5 + ry * size),

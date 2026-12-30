@@ -2,9 +2,9 @@
 
     pip install ./pc                 (or: python -m build pc  ->  a wheel for this platform and Python)
 
-What goes in: Andopy's shared Python packages (app/src/main/python: andopy_gui, andopy_audio, andopy_voxel,
-andopy_surface, andopy_belts, andopy_texel and the bundled procibattle; not its Android tkinter), the andopy_pc
-package with Andopy's example programs, the native libraries built from app/src/main/cpp (Dear ImGui, sound,
+What goes in: Andopy's shared Python packages (app/src/main/python: those in andopy_pc.SHARED, such as andopy_gui
+and the bundled procibattle; not its Android tkinter), the andopy_pc
+package with Andopy's example programs and guides, the native libraries built from app/src/main/cpp (Dear ImGui, sound,
 block worlds), and andopy_pc.cython.SHARED_MODULES compiled with Cython. Set ANDOPY_PC_NO_CYTHON=1 to leave
 every module as Python.
 """
@@ -22,12 +22,14 @@ ROOT = os.path.dirname(PC)
 APP_PY = os.path.join(ROOT, "app", "src", "main", "python")
 CPP = os.path.join(ROOT, "app", "src", "main", "cpp")
 EXAMPLES = os.path.join(ROOT, "app", "src", "main", "assets", "examples")
+SKILLS = os.path.join(ROOT, "app", "src", "main", "assets", "skills")
 STAGE = os.path.join(PC, "build", "stage")
-SHARED = ["andopy_gui", "procibattle"]
-SHARED_FILES = ["andopy_audio.py", "andopy_voxel.py", "andopy_surface.py", "andopy_belts.py", "andopy_texel.py"]
 
 sys.path.insert(0, PC)
-from andopy_pc import __version__, cython as cy, native  # noqa: E402
+from andopy_pc import SHARED as EVERY, __version__, cython as cy, native  # noqa: E402
+
+SHARED = [n for n in EVERY if os.path.isdir(os.path.join(APP_PY, n))]
+SHARED_FILES = [n + ".py" for n in EVERY if n not in SHARED]
 
 
 def _ignore(folder, names):
@@ -50,6 +52,10 @@ def stage():
     for name in os.listdir(EXAMPLES):
         if name.endswith(".py"):
             shutil.copy2(os.path.join(EXAMPLES, name), os.path.join(STAGE, "andopy_pc", "examples"))
+    os.makedirs(os.path.join(STAGE, "andopy_pc", "skills"))         # (the hub's assistant reads them)
+    for name in os.listdir(SKILLS):
+        if name.endswith(".md"):
+            shutil.copy2(os.path.join(SKILLS, name), os.path.join(STAGE, "andopy_pc", "skills"))
     # typed declarations for Cython's pure Python mode: pc/cython/<package>/<module>.pxd
     typed = os.path.join(PC, "cython")
     for folder, _, files in os.walk(typed):
@@ -129,8 +135,9 @@ setup(
     version=__version__,
     package_dir={"": os.path.relpath(STAGE, PC)},
     packages=packages(),
-    py_modules=["andopy_audio", "andopy_voxel", "andopy_surface", "andopy_belts", "andopy_texel"],
-    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_pc": ["examples/*.py", "lib/*"]},
+    py_modules=[f[:-3] for f in SHARED_FILES],
+    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_gui.hub": ["cards/*.png"],
+                  "andopy_pc": ["examples/*.py", "skills/*.md", "lib/*"]},
     ext_modules=extensions(),
     cmdclass={"build_ext": BuildExt},
     distclass=PlatformDistribution,

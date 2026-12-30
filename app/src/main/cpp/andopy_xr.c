@@ -26,6 +26,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define XR_NO_PROTOTYPES 1
@@ -86,7 +87,8 @@ typedef XrResult(XRAPI_PTR* GetNeeds)(XrInstance, XrSystemId, GlNeeds*);
 #define DECLARE(n) PFN_xr##n n;
 static struct { FUNCTIONS(DECLARE) } xr;
 
-enum { MAX_IMAGES = 8, EYES = 2, CHAINS = 6 };  /* the eyes, their motion, and that one's depth */
+enum { MAX_IMAGES = 8, EYES = 2, CHAINS = 6,  /* the eyes, their motion, and that one's depth */
+       QUAD = 6, ALL = 7 };                       /* and what's on the one flat panel the headset shows itself */
 enum { A_GRIP, A_AIM, A_TRIGGER, A_SQUEEZE, A_STICK, A_CLICK, A_FIRST, A_SECOND, A_MENU, A_BUZZ, ACTIONS };
 /* buttons, as bits of AxrHand.buttons */
 enum { B_FIRST = 1, B_SECOND = 2, B_CLICK = 4, B_MENU = 8 };
@@ -118,15 +120,18 @@ static XrSpace g_local, g_view, g_stage, g_grip[2], g_aim[2];
 static XrActionSet g_set;
 static XrAction g_actions[ACTIONS];
 static XrPath g_hands[2];
-static XrSwapchain g_chain[CHAINS];
-static uint32_t g_images[CHAINS][MAX_IMAGES], g_count[CHAINS];
-static int32_t g_wide[CHAINS], g_high[CHAINS];
+static XrSwapchain g_chain[ALL];
+static uint32_t g_images[ALL][MAX_IMAGES], g_count[ALL];
+static int32_t g_wide[ALL], g_high[ALL];
 static float g_part = 1;  /* how much of the eyes' pictures is drawn, each way (axr_part) */
-static int g_taken[CHAINS], g_drawn[CHAINS];
+static int g_taken[ALL], g_drawn[ALL];
+static int64_t g_format;
+static struct { int on, bad; XrPosef at; XrExtent2Df size; } g_quad;
 static XrView g_views[EYES];
 static XrTime g_time;
 static int g_running, g_begun, g_focus, g_over, g_draw, g_recentred, g_srgb;
-static int g_has_gl, g_has_gles, g_has_egl, g_has_rate, g_has_level, g_has_foveation, g_has_warp;
+static int g_has_gl, g_has_gles, g_has_egl, g_has_rate, g_has_level, g_has_foveation, g_has_warp, g_has_dx;
+static int g_has_mask, g_masks = 1;  /* what the lenses hide can be asked for; how often it has changed */
 static char g_error[400], g_runtime[XR_MAX_RUNTIME_NAME_SIZE], g_headset[XR_MAX_SYSTEM_NAME_SIZE];
 static AxrFrame g_last;
 
@@ -239,6 +244,72 @@ static int find_context(void) {
     }
     return 1;
 #endif
+}
+
+/* A function of OpenGL 1.1's (or ES's), by name. */
+static void* gl_symbol(const char* name) {
+#ifdef _WIN32
+    return symbol(open_library("opengl32.dll"), name);
+#elif defined(__ANDROID__)
+    return symbol(open_library("libGLESv3.so"), name);
+#else
+    void* lib = open_library("libGL.so.1");
+    return symbol(lib ? lib : g_egl_lib, name);
+#endif
+}
+
+#ifdef _WIN32
+#define GL_CALL WINAPI
+#else
+#define GL_CALL
+#endif
+
+static XrVersion g_least;  /* the OpenGL the runtime asks for */
+
+/* Says why a session didn't start, with what the player would be asked next: whose runtime, and which OpenGL. */
+static int fail_start(const char* what, XrResult r) {
+    fail(what, r);
+    const char* (GL_CALL* text)(unsigned) = (const char* (GL_CALL*)(unsigned))gl_symbol("glGetString");
+    const char* version = text ? text(0x1F02) : NULL;   /* GL_VERSION, GL_RENDERER */
+    const char* card = text ? text(0x1F01) : NULL;
+    size_t n = strlen(g_error);
+    snprintf(g_error + n, sizeof g_error - n, " (%.80s; it wants OpenGL %d.%d; this is %.80s on %.80s)",
+             g_runtime[0] ? g_runtime : "unknown runtime", (int)XR_VERSION_MAJOR(g_least),
+             (int)XR_VERSION_MINOR(g_least), version ? version : "?", card ? card : "?");
+    return -1;
+}
+
+/* Forgets errors of the program's own, which a runtime might take for its. */
+static void clear_errors(void) {
+    unsigned (GL_CALL* error)(void) = (unsigned (GL_CALL*)(void))gl_symbol("glGetError");
+    for (int i = 0; error && i < 16 && error(); i++) {}
+}
+
+static int g_by_dx;  /* whether the headset's given its pictures by Direct3D (axr_way) */
+#ifdef _WIN32
+#include "andopy_xr_dx.h"
+#endif
+
+/* Which way the next axr_open() goes: 0 by OpenGL, 1 by Direct3D 11 (Windows). Gives back the one that suits this
+   graphics card best (its GL context has to be current). */
+AXR_API int axr_way(int way) {
+#ifdef _WIN32
+    const char* (GL_CALL* text)(unsigned) = (const char* (GL_CALL*)(unsigned))gl_symbol("glGetString");
+    const char* vendor = text ? text(0x1F00) : NULL;  /* GL_VENDOR: Intel's can't be handed a headset's pictures */
+    if (g_instance == XR_NULL_HANDLE) g_by_dx = way;
+    return vendor && strstr(vendor, "Intel") != NULL;
+#else
+    (void)way;
+    return 0;
+#endif
+}
+
+/* How the pictures get to the headset, in words. */
+AXR_API const char* axr_by(void) {
+#ifdef _WIN32
+    if (g_by_dx) return g_dx.way == DX_MEMORY ? "Direct3D, through memory" : "Direct3D";
+#endif
+    return "OpenGL";
 }
 
 /* Some runtimes leave their own context current, or none. */
@@ -364,6 +435,7 @@ AXR_API int axr_open(const char* path, const char* negotiate, const char* progra
     if (XR_FAILED(r)) return fail("the runtime won't say what it can do", r);
     struct { const char* name; int* got; } wants[] = {
         { android ? "XR_KHR_opengl_es_enable" : "XR_KHR_opengl_enable", android ? &g_has_gles : &g_has_gl },
+        { "XR_KHR_D3D11_enable", &g_has_dx },
         { "XR_MNDX_egl_enable", &g_has_egl },
         { XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME, &g_has_rate },
         { XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME, &g_has_level },
@@ -371,6 +443,7 @@ AXR_API int axr_open(const char* path, const char* negotiate, const char* progra
         { XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME, NULL },
         { XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME, NULL },
         { XR_FB_SPACE_WARP_EXTENSION_NAME, &g_has_warp },
+        { "XR_KHR_visibility_mask", &g_has_mask },
         { "XR_KHR_android_create_instance", NULL },
     };
     const char* names[16];
@@ -378,6 +451,7 @@ AXR_API int axr_open(const char* path, const char* negotiate, const char* progra
     int fine = 0;
     for (size_t k = 0; k < sizeof wants / sizeof *wants; k++) {
         if (wants[k].got) *wants[k].got = 0;
+        if (wants[k].got == (g_by_dx ? &g_has_gl : &g_has_dx)) continue;
         for (uint32_t i = 0; i < n; i++) {
             if (strcmp(have[i].extensionName, wants[k].name)) continue;
             names[count++] = wants[k].name;
@@ -387,7 +461,8 @@ AXR_API int axr_open(const char* path, const char* negotiate, const char* progra
         }
     }
     g_has_foveation = g_has_foveation && fine >= 2 && android;
-    if (!g_has_gl && !g_has_gles) return fail("the runtime can't show OpenGL pictures", 0);
+    if (g_by_dx && !g_has_dx) return fail("the runtime can't show Direct3D 11 pictures", 0);
+    if (!g_by_dx && !g_has_gl && !g_has_gles) return fail("the runtime can't show OpenGL pictures", 0);
     XrInstanceCreateInfo info;
     memset(&info, 0, sizeof info);
     info.type = XR_TYPE_INSTANCE_CREATE_INFO;
@@ -577,7 +652,7 @@ static int chain(int e, int64_t format, XrSwapchainUsageFlags use, int foveation
     XrSwapchainCreateInfoFoveationFB fine = { XR_TYPE_SWAPCHAIN_CREATE_INFO_FOVEATION_FB, NULL,
                                               XR_SWAPCHAIN_CREATE_FOVEATION_SCALED_BIN_BIT_FB };
     if (g_has_foveation && foveation > 0) c.next = &fine;
-    c.usageFlags = use | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    c.usageFlags = use | XR_SWAPCHAIN_USAGE_SAMPLED_BIT | (g_by_dx ? XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT : 0);
     c.format = format;
     c.sampleCount = 1;
     c.width = (uint32_t)g_wide[e];
@@ -590,14 +665,35 @@ static int chain(int e, int64_t format, XrSwapchainUsageFlags use, int foveation
         r = xr.CreateSwapchain(g_session, &c, &g_chain[e]);
     }
     keep_context();
-    if (XR_FAILED(r)) return fail("xrCreateSwapchain", r);
+    if (XR_FAILED(r)) return fail_start("xrCreateSwapchain", r);
+#ifdef _WIN32
+    if (g_by_dx) {
+        DxImage pictures[MAX_IMAGES];
+        memset(pictures, 0, sizeof pictures);
+        for (int i = 0; i < MAX_IMAGES; i++) pictures[i].type = XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
+        r = xr.EnumerateSwapchainImages(g_chain[e], 0, &g_count[e], NULL);
+        if (XR_SUCCEEDED(r) && g_count[e] > MAX_IMAGES) r = XR_ERROR_SIZE_INSUFFICIENT;
+        if (XR_SUCCEEDED(r))
+            r = xr.EnumerateSwapchainImages(g_chain[e], g_count[e], &g_count[e],
+                                            (XrSwapchainImageBaseHeader*)pictures);
+        keep_context();
+        if (XR_FAILED(r)) return fail_start("xrEnumerateSwapchainImages", r);
+        for (uint32_t i = 0; i < g_count[e]; i++) g_dx.eye[DX_SLOT(e)].images[i] = pictures[i].texture;
+        g_taken[e] = g_drawn[e] = 0;
+        return 0;
+    }
+#endif
     GlImage images[MAX_IMAGES];
     memset(images, 0, sizeof images);
     for (int i = 0; i < MAX_IMAGES; i++)
         images[i].type = g_has_gles ? XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR : XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR;
-    r = xr.EnumerateSwapchainImages(g_chain[e], MAX_IMAGES, &g_count[e], (XrSwapchainImageBaseHeader*)images);
+    clear_errors();
+    r = xr.EnumerateSwapchainImages(g_chain[e], 0, &g_count[e], NULL);
+    if (XR_SUCCEEDED(r) && g_count[e] > MAX_IMAGES) r = XR_ERROR_SIZE_INSUFFICIENT;
+    if (XR_SUCCEEDED(r))
+        r = xr.EnumerateSwapchainImages(g_chain[e], g_count[e], &g_count[e], (XrSwapchainImageBaseHeader*)images);
     keep_context();
-    if (XR_FAILED(r)) return fail("xrEnumerateSwapchainImages", r);
+    if (XR_FAILED(r)) return fail_start("xrEnumerateSwapchainImages", r);
     for (uint32_t i = 0; i < g_count[e]; i++) g_images[e][i] = images[i].image;
     g_taken[e] = g_drawn[e] = 0;
     return 0;
@@ -609,14 +705,30 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
     if (g_instance == XR_NULL_HANDLE) return fail("axr_open() wasn't called", 0);
     if (g_session != XR_NULL_HANDLE) return 0;
     if (!find_context()) return fail("no GL context is current", 0);
+#ifdef _WIN32
+    BindDx dx = { XR_TYPE_GRAPHICS_BINDING_D3D11_KHR, NULL, NULL };
+    if (g_by_dx) {
+        GetDxNeeds dx_needs = NULL;
+        g_proc(g_instance, "xrGetD3D11GraphicsRequirementsKHR", (PFN_xrVoidFunction*)&dx_needs);
+        DxNeeds got = { XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR };
+        XrResult asked = dx_needs ? dx_needs(g_instance, g_system, &got) : XR_ERROR_FUNCTION_UNSUPPORTED;
+        if (XR_FAILED(asked)) return fail_start("xrGetD3D11GraphicsRequirementsKHR", asked);
+        if (!gl_functions()) return fail_start("this OpenGL is too old", 0);
+        if (!dx_device(got.card, got.least)) return fail_start("no Direct3D 11 on the headset's graphics card", 0);
+        dx.device = g_dx.device;
+    }
+#endif
     GetNeeds needs = NULL;
-    g_proc(g_instance, g_has_gles ? "xrGetOpenGLESGraphicsRequirementsKHR" : "xrGetOpenGLGraphicsRequirementsKHR",
+    if (!g_by_dx)
+        g_proc(g_instance, g_has_gles ? "xrGetOpenGLESGraphicsRequirementsKHR" : "xrGetOpenGLGraphicsRequirementsKHR",
            (PFN_xrVoidFunction*)&needs);
     if (needs) {  /* (it has to be asked, whatever it says) */
         GlNeeds got = { g_has_gles ? XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR
                                    : XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR };
-        needs(g_instance, g_system, &got);
+        g_least = 0;
+        if (XR_SUCCEEDED(needs(g_instance, g_system, &got))) g_least = got.least;
     }
+    clear_errors();
     BindWgl wgl = { XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR, NULL, g_gl.draw, g_gl.context };
     BindGlx glx = { XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR, NULL, g_gl.display, g_gl.visual, g_gl.config,
                     (unsigned long)(uintptr_t)g_gl.draw, g_gl.context };
@@ -627,13 +739,16 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
     info.systemId = g_system;
     info.next = g_gl.kind == WGL ? (void*)&wgl : g_gl.kind == GLX ? (void*)&glx : g_has_gles ? (void*)&gles
                                                                                              : (void*)&egl;
+#ifdef _WIN32
+    if (g_by_dx) info.next = &dx;
+#endif
     if (g_gl.kind == EGL && !g_has_gles && !g_has_egl)
         return fail("the runtime can't use this window's kind of OpenGL (try an X11 session)", 0);
     XrResult r = xr.CreateSession(g_instance, &info, &g_session);
     keep_context();
     if (XR_FAILED(r)) {
         g_session = XR_NULL_HANDLE;
-        return fail("xrCreateSession", r);
+        return fail_start("xrCreateSession", r);
     }
     g_running = g_begun = g_focus = g_over = 0;
     if (!space(XR_REFERENCE_SPACE_TYPE_LOCAL, &g_local)) return fail("no LOCAL space", 0);
@@ -654,12 +769,15 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
     r = xr.EnumerateSwapchainFormats(g_session, 64, &n, formats);
     keep_context();
     if (XR_FAILED(r)) return fail("xrEnumerateSwapchainFormats", r);
-    const int64_t liked[] = { 0x8C43, 0x8058 };  /* GL_SRGB8_ALPHA8, GL_RGBA8 */
+    /* GL_SRGB8_ALPHA8, GL_RGBA8, or the same as DXGI has them */
+    const int64_t liked[] = { g_by_dx ? 29 : 0x8C43, g_by_dx ? 28 : 0x8058 };
     for (int k = 0; k < 2 && !format; k++)
         for (uint32_t i = 0; i < n; i++)
             if (formats[i] == liked[k]) format = liked[k];
     if (!format) return fail("the headset takes no picture of a kind this can draw", 0);
-    g_srgb = format == 0x8C43;
+    g_srgb = format == liked[0];
+    g_format = format;
+    memset(&g_quad, 0, sizeof g_quad);
     for (int e = 0; e < EYES; e++) {
         g_wide[e] = (int32_t)(views[e].recommendedImageRectWidth * scale);
         g_high[e] = (int32_t)(views[e].recommendedImageRectHeight * scale);
@@ -669,8 +787,11 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
         g_views[e].type = XR_TYPE_VIEW;
         g_views[e].next = NULL;
     }
+#ifdef _WIN32
+    if (g_by_dx && !dx_ready()) return fail_start("the pictures don't get from OpenGL to Direct3D", 0);
+#endif
     if (g_has_foveation && foveation > 0) foveate(foveation);
-    if (g_has_warp && warp) {
+    if (g_has_warp && warp && !g_by_dx) {
         XrSystemSpaceWarpPropertiesFB small = { XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB };
         XrSystemProperties sys = { XR_TYPE_SYSTEM_PROPERTIES, &small };
         r = xr.GetSystemProperties(g_instance, g_system, &sys);
@@ -695,7 +816,8 @@ AXR_API int axr_start(float scale, int foveation, int warp) {
 
 /* The size of a chain's pictures (0: there's none). */
 AXR_API void axr_size(int which, int* wide, int* high) {
-    int there = which >= 0 && which < CHAINS && g_chain[which] != XR_NULL_HANDLE && (which < EYES || g_has_warp);
+    int there = which >= 0 && which < ALL && g_chain[which] != XR_NULL_HANDLE &&
+                (which < EYES || which == QUAD || g_has_warp);
     *wide = there ? g_wide[which] : 0;
     *high = there ? g_high[which] : 0;
 }
@@ -731,12 +853,48 @@ static void work_hard(void) {
     set(g_session, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
 }
 
+/* What of an eye's picture its lens hides: triangles, three corners after another, each as (right, up) a metre ahead of
+   the eye. How many numbers that is, 0 where there's nothing hidden; they're written if no more than most. */
+AXR_API int axr_mask(int eye, float* out, int most) {
+    PFN_xrGetVisibilityMaskKHR ask = NULL;
+    if (!g_has_mask || !g_session || eye < 0 || eye >= EYES) return 0;
+    g_proc(g_instance, "xrGetVisibilityMaskKHR", (PFN_xrVoidFunction*)&ask);
+    if (!ask) return 0;
+    XrVisibilityMaskKHR m;
+    memset(&m, 0, sizeof m);
+    m.type = XR_TYPE_VISIBILITY_MASK_KHR;
+    const XrViewConfigurationType both = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    const XrVisibilityMaskTypeKHR hidden = XR_VISIBILITY_MASK_TYPE_HIDDEN_TRIANGLE_MESH_KHR;
+    if (XR_FAILED(ask(g_session, both, (uint32_t)eye, hidden, &m))) return 0;
+    if (!m.vertexCountOutput || !m.indexCountOutput || m.indexCountOutput > 100000) return 0;
+    int n = (int)m.indexCountOutput * 2;
+    if (!out || n > most) return n;
+    m.vertexCapacityInput = m.vertexCountOutput;
+    m.indexCapacityInput = m.indexCountOutput;
+    m.vertices = malloc(m.vertexCapacityInput * sizeof *m.vertices);
+    m.indices = malloc(m.indexCapacityInput * sizeof *m.indices);
+    if (!m.vertices || !m.indices || XR_FAILED(ask(g_session, both, (uint32_t)eye, hidden, &m))) n = 0;
+    for (int i = 0; i < n / 2; i++) {
+        uint32_t k = m.indices[i];
+        if (k >= m.vertexCountOutput) { n = 0; break; }
+        out[2 * i] = m.vertices[k].x;
+        out[2 * i + 1] = m.vertices[k].y;
+    }
+    free(m.vertices);
+    free(m.indices);
+    return n;
+}
+
+/* Another number once what's hidden is another. */
+AXR_API int axr_masks(void) { return g_masks; }
+
 static void events(void) {
     for (;;) {
         XrEventDataBuffer e = { XR_TYPE_EVENT_DATA_BUFFER };
         if (xr.PollEvent(g_instance, &e) != XR_SUCCESS) return;
         if (e.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) g_over = 1;
         if (e.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) g_recentred++;
+        if (e.type == XR_TYPE_EVENT_DATA_VISIBILITY_MASK_CHANGED_KHR) g_masks++;
         if (e.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) continue;
         XrSessionState s = ((const XrEventDataSessionStateChanged*)&e)->state;
         g_focus = s == XR_SESSION_STATE_FOCUSED;
@@ -874,9 +1032,12 @@ AXR_API int axr_frame(AxrFrame* out) {
    GPU that can't keep up. The headset stretches them to fill the eyes as ever. */
 AXR_API void axr_part(float part) { g_part = part < 0.1f ? 0.1f : part > 1 ? 1 : part; }
 
+/* vr.py works them out the same way. */
+static int32_t part_of(int32_t whole) { return (int32_t)((float)whole * g_part + 0.5f); }
+
 /* The texture to draw an eye into, till axr_give(). 0: there's none. */
 AXR_API unsigned axr_take(int eye) {
-    if (!g_begun || !g_draw || eye < 0 || eye >= CHAINS || g_chain[eye] == XR_NULL_HANDLE ||
+    if (!g_begun || !g_draw || eye < 0 || eye >= ALL || g_chain[eye] == XR_NULL_HANDLE ||
         g_taken[eye])
         return 0;
     uint32_t i = 0;
@@ -887,19 +1048,59 @@ AXR_API unsigned axr_take(int eye) {
     keep_context();
     if (XR_FAILED(r)) return fail("xrWaitSwapchainImage", r), 0;
     g_taken[eye] = 1;
+#ifdef _WIN32
+    if (g_by_dx) {
+        g_dx.eye[DX_SLOT(eye)].image = i;
+        return g_dx.eye[DX_SLOT(eye)].drawn;
+    }
+#endif
     return g_images[eye][i];
 }
 
 AXR_API void axr_give(int eye) {
-    if (eye < 0 || eye >= CHAINS || !g_taken[eye]) return;
+    if (eye < 0 || eye >= ALL || !g_taken[eye]) return;
+#ifdef _WIN32
+    if (g_by_dx && eye == QUAD) dx_give(EYES, g_wide[QUAD], g_high[QUAD]);
+    else if (g_by_dx) dx_give(eye, part_of(g_wide[eye]), part_of(g_high[eye]));
+#endif
     xr.ReleaseSwapchainImage(g_chain[eye], NULL);
     keep_context();
     g_taken[eye] = 0;
     g_drawn[eye] = 1;
 }
 
-/* vr.py works them out the same way. */
-static int32_t part_of(int32_t whole) { return (int32_t)((float)whole * g_part + 0.5f); }
+/* Gets a flat panel ready that the headset shows itself, wide by high pixels: what's drawn into chain 6 (axr_take(6),
+   its colours as strong as its alpha). 0, or -1 if it can't be, or if the headset wouldn't have it (axr_error()). */
+AXR_API int axr_panel_start(int wide, int high) {
+    if (g_session == XR_NULL_HANDLE) return fail("axr_start() wasn't called", 0);
+    if (g_quad.bad) return fail("the headset won't show a panel", 0);
+    if (g_chain[QUAD] != XR_NULL_HANDLE && g_wide[QUAD] == wide && g_high[QUAD] == high) return 0;
+    if (g_taken[QUAD]) axr_give(QUAD);
+    if (g_chain[QUAD] != XR_NULL_HANDLE) xr.DestroySwapchain(g_chain[QUAD]);
+    g_chain[QUAD] = XR_NULL_HANDLE;
+    g_wide[QUAD] = wide;
+    g_high[QUAD] = high;
+    int r = chain(QUAD, g_format, XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT, 0);
+#ifdef _WIN32
+    if (!r && g_by_dx && !dx_panel(wide, high)) r = fail("the panel doesn't get from OpenGL to Direct3D", 0);
+#endif
+    if (r) {
+        if (g_chain[QUAD] != XR_NULL_HANDLE) xr.DestroySwapchain(g_chain[QUAD]);
+        g_chain[QUAD] = XR_NULL_HANDLE;
+    }
+    keep_context();
+    return r;
+}
+
+/* Where that panel is in this frame (as AxrHand's grip), and its size in metres: behind the eyes' pictures, seen through
+   them wherever their alpha's below 1. It's shown if it has been drawn too. */
+AXR_API void axr_panel(const float* at, float wide, float high) {
+    memcpy(&g_quad.at.position, at, 3 * sizeof(float));
+    memcpy(&g_quad.at.orientation, at + 3, 4 * sizeof(float));
+    g_quad.size.width = wide;
+    g_quad.size.height = high;
+    g_quad.on = 1;
+}
 
 /* Ends the frame, and shows the eyes if both were drawn. */
 AXR_API int axr_show(float near_to, float far_to) {
@@ -910,12 +1111,14 @@ AXR_API int axr_show(float near_to, float far_to) {
     XrCompositionLayerSpaceWarpInfoFB moved[EYES];
     memset(moved, 0, sizeof moved);
     int got = 0;
-    for (int e = 0; e < CHAINS; e++) {
+    for (int e = 0; e < ALL; e++) {
         if (g_taken[e]) axr_give(e);
         got |= g_drawn[e] << e;
         g_drawn[e] = 0;
     }
-    int whole = (got & 3) == 3;
+    int whole = (got & 3) == 3, panel = whole && (got >> QUAD & 1) && g_quad.on;
+    g_quad.on = 0;
+    got &= 63;
     for (int e = 0; e < EYES; e++) {
         eyes[e].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
         eyes[e].pose = g_views[e].pose;
@@ -937,11 +1140,27 @@ AXR_API int axr_show(float near_to, float far_to) {
         eyes[e].next = m;
     }
     XrCompositionLayerProjection layer = { XR_TYPE_COMPOSITION_LAYER_PROJECTION, NULL, 0, g_local, EYES, eyes };
-    const XrCompositionLayerBaseHeader* layers[] = { (const XrCompositionLayerBaseHeader*)&layer };
-    XrFrameEndInfo end = { XR_TYPE_FRAME_END_INFO, NULL, g_time, XR_ENVIRONMENT_BLEND_MODE_OPAQUE, whole ? 1u : 0u,
-                           layers };
+    XrCompositionLayerQuad quad = { XR_TYPE_COMPOSITION_LAYER_QUAD };
+    const XrCompositionLayerBaseHeader* layers[] = { (const XrCompositionLayerBaseHeader*)&layer, NULL };
+    if (panel) {
+        quad.space = g_local;
+        quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        quad.subImage.swapchain = g_chain[QUAD];
+        quad.subImage.imageRect.extent.width = g_wide[QUAD];
+        quad.subImage.imageRect.extent.height = g_high[QUAD];
+        quad.pose = g_quad.at;
+        quad.size = g_quad.size;
+        layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        layers[0] = (const XrCompositionLayerBaseHeader*)&quad;
+        layers[1] = (const XrCompositionLayerBaseHeader*)&layer;
+    }
+    XrFrameEndInfo end = { XR_TYPE_FRAME_END_INFO, NULL, g_time, XR_ENVIRONMENT_BLEND_MODE_OPAQUE, whole ? 1u + (uint32_t)panel : 0u, layers };
     XrResult r = xr.EndFrame(g_session, &end);
     keep_context();
+    if (XR_FAILED(r) && panel) {  /* (it's done without from here on: axr_panel_start() says so) */
+        g_quad.bad = 1;
+        return 0;
+    }
     return XR_FAILED(r) ? fail("xrEndFrame", r) : 0;
 }
 
@@ -971,11 +1190,14 @@ AXR_API const char* axr_controller(int hand) {
 AXR_API void axr_close(void) {
     if (g_session != XR_NULL_HANDLE) {
         if (g_begun) axr_show(0.1f, 100.0f);
-        for (int e = 0; e < CHAINS; e++)
+        for (int e = 0; e < ALL; e++)
             if (g_chain[e] != XR_NULL_HANDLE) xr.DestroySwapchain(g_chain[e]);
         xr.DestroySession(g_session);
         keep_context();
     }
+#ifdef _WIN32
+    dx_end();
+#endif
     if (g_instance != XR_NULL_HANDLE && xr.DestroyInstance) xr.DestroyInstance(g_instance);
     g_session = XR_NULL_HANDLE;
     g_instance = XR_NULL_HANDLE;

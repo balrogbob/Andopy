@@ -353,10 +353,20 @@ class Pages(Reign, Drafts, Assets):
         if p is None or not (p.dock or p.kind == "town"):
             imgui.text_disabled("Dock somewhere to mend and fit her out.")
             if not self.parked and self.mode in ("fly", "aboard") and not self.sc.suited:
-                if imgui.button("Leave her" if base["size"] in "SM" else "Leave her in the yacht"):
-                    self.get_out()
-                imgui.text_disabled("You go in a suit" if base["size"] in "SM" else "You go in a fighter, and your "
-                                    "crew in the escape pods")
+                if imgui.button("Spacewalk"):
+                    self.go_outside()
+                if base["size"] not in "SM":
+                    imgui.same_line()
+                    if imgui.button("Take the yacht"):
+                        self.get_out()
+                imgui.text_disabled("She waits for you with everybody aboard, and she's still yours. Go into a harbour "
+                                    "without her, and you can give her pilot orders from there")
+            if self.mode == "aboard" and not self.parked:
+                if imgui.button("Gravity on" if self.weightless else "Gravity off"):
+                    self.weightless = not self.weightless
+                    self.sound("lever", 0.5, 0.7 if self.weightless else 1.1)
+                imgui.text_disabled("Jets go the way you look; jump kicks off from what's near. In a headset, pull "
+                                    "yourself along by what you hold")
             self._cargo(c)
             return
         cost = u.mend(c)
@@ -1254,6 +1264,11 @@ class Pages(Reign, Drafts, Assets):
                 imgui.same_line()
                 if imgui.small_button("Use"):
                     self.sound("heal" if O.eat(u, i) else "ui_error", 0.35)
+            if i == "grenade" and self.mode in ("foot", "raid"):
+                imgui.same_line()
+                if imgui.small_button("Throw one"):
+                    self.shut()
+                    self.kit.throw()
             if shop and O.ITEMS[i][1]:
                 imgui.same_line()
                 k = min(n, 10 if n >= 10 else 1)

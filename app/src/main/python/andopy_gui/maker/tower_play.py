@@ -22,7 +22,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import imgui, prizes, procgen, scene
 from andopy_gui.maker import runtime, stages, together, tower
 
 SKY = {"meadow": "day", "desert": "day", "frost": "overcast", "volcano": "dusk"}       # for "auto"
@@ -163,6 +163,8 @@ class Defence(stages.Stages):
     def begin(self, made, state):
         self.level, self.sky, self.weather = made
         self.battle = b = tower.Battle(self.st, self.index)
+        if not self.together and not self.editor:
+            b.ask = prizes.death
         b.muzzle = self.muzzle
         self.corpses, self.beams, self.floats, self.fx = [], [], [], procgen.Effects()
         self.pick = self.spot = self.sel = None

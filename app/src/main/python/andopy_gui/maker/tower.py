@@ -479,8 +479,7 @@ class Battle:
         self.shots = [s for s in self.shots if s["t"] < s["wait"]]
         self.creeps = [c for c in self.creeps if c["hp"] > 0]
         if self.lives <= 0:
-            self.over = "lost"
-            self.events.append(("lost", {}))
+            self.ask(self._fallen, self._spared)
             return
         for w in list(self.open_waves):
             if any(q["wave"] == w for q in self.queue) or any(c["wave"] == w for c in self.creeps):
@@ -495,6 +494,15 @@ class Battle:
             self.events.append(("won", {"stars": self.stars()}))
         elif not self.queue and not self.creeps and self.wave and self.left is None:
             self.left = BREAK
+
+    ask = staticmethod(lambda die, live: die())          # the last of it: andopy_gui.prizes.death may be put here
+
+    def _fallen(self):
+        self.over = "lost"
+        self.events.append(("lost", {}))
+
+    def _spared(self):
+        self.lives = max(1, self.max_lives // 2)
 
     def stars(self):
         """1 to 3, by the lives left (0: it's lost)."""

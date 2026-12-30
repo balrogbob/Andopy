@@ -709,20 +709,22 @@ class Track:
 # --------------------------------------------------------------------------- cars and racing
 
 class Racer:
-    """An arcade car on a track: pos (x, y, z), yaw, velocity (x, z), speed; control(throttle, brake, steer)
-    each frame (0..1, 0..1, -1 left .. 1 right), then the Race steps it. spec: CLASSES[kind]."""
+    """An arcade car on a track: pos (x, y, z), yaw, velocity (x, z), speed; control(throttle, brake, steer, hand)
+    each frame (0..1, 0..1, -1 left .. 1 right, 0..1), then the Race steps it. hand: the handbrake, which locks the
+    back wheels: turned into a bend with it on, the tail comes round. spec: CLASSES[kind]."""
 
     def __init__(self, track, kind="gt", x=0.0, y=0.0, z=0.0, yaw=0.0, name="", colour=None):
         self.track, self.kind, self.spec = track, kind, CLASSES[kind]
         self.pos = np.array([x, y, z], float)
         self.yaw = float(yaw)
         self.vel = np.zeros(2)
-        self.throttle = self.brake = self.steer = 0.0
+        self.throttle = self.brake = self.steer = self.hand = 0.0
         self.name, self.colour = name, colour
         self.index, self.s, self.lateral = track.locate((x, z))
         self.on = track.under(self.s, self.lateral, self.index)
         self.hit = 0.0                      # the last barrier impact's speed (m/s), for sounds
         self.slip = 0.0                     # sideways speed (m/s): tyre squeal, smoke
+        self.drifts = False                 # sliding from its handbrake
         self.wheel = 0.0                    # the front wheels' angle (radians), for drawing
         self.laps, self.lap_start, self.last_lap, self.best_lap = 0, 0.0, None, None
         self.sector, self.finished, self.place = 0, None, 0
@@ -745,10 +747,11 @@ class Racer:
     def forward(self):
         return np.array([math.sin(self.yaw), math.cos(self.yaw)])
 
-    def control(self, throttle=0.0, brake=0.0, steer=0.0):
+    def control(self, throttle=0.0, brake=0.0, steer=0.0, hand=0.0):
         self.throttle = min(1.0, max(0.0, float(throttle)))
         self.brake = min(1.0, max(0.0, float(brake)))
         self.steer = min(1.0, max(-1.0, float(steer)))
+        self.hand = min(1.0, max(0.0, float(hand)))
 
     def step(self, dt):
         sp, t = self.spec, self.track
@@ -761,7 +764,8 @@ class Racer:
                 else grip_s
         grip = sp["grip"] * grip_s * G
         # engine and brakes along the car
-        acc = self.throttle * sp["accel"] * max(0.0, 1.0 - max(0.0, vf) / sp["vmax"])
+        hand = self.hand
+        acc = self.throttle * (1.0 - 0.8 * hand) * sp["accel"] * max(0.0, 1.0 - max(0.0, vf) / sp["vmax"])
         if self.brake > 0:
             if vf > 0.5:
                 acc -= self.brake * sp["brake"] * min(1.0, grip_s + 0.2)
@@ -769,6 +773,8 @@ class Racer:
                 acc -= self.brake * sp["accel"] * 0.5 * (1 + min(0.0, vf) / 10.0)   # reverse, slowly
         acc -= drag * vf + 0.0004 * vf * abs(vf)
         vf += acc * dt
+        if hand:                                                # the back wheels drag, whichever way it rolls
+            vf -= math.copysign(min(abs(vf), hand * 0.35 * grip * dt), vf)
         if self.throttle == 0 and self.brake == 0 and abs(vf) < 0.3:
             vf = 0.0
         # steering: less lock at speed; the yaw rate the tyres can hold is limited by grip
@@ -776,13 +782,22 @@ class Racer:
         self.wheel = self.steer * lock
         rate = -vf / sp["base"] * math.tan(self.wheel)          # steering right turns the yaw down
         cap = grip * 1.15 / max(abs(vf), 1.0)
+        if hand and vf > 3.0:                                   # with them locked the tail comes round
+            swing = hand * max(0.0, 1.0 - math.atan2(max(0.0, vr * self.steer), vf) / 1.1)
+            rate, cap = rate * 1.9 * swing, cap * (1.0 + 1.3 * swing)
         rate = max(-cap, min(cap, rate))
         self.yaw += rate * dt
         # the tyres pull the sideways speed down at up to their grip: past it, the car slides
-        pull = grip * dt
-        vr = vr - max(-pull, min(pull, vr))
-        f = self.forward
+        pull = grip * dt * (1.0 - 0.7 * hand)
+        going, f = f * vf + right * vr, self.forward
         right = np.array([f[1], -f[0]])
+        if hand:                                                # it goes on the way it was going, not where it points
+            vf += (float(going @ f) - vf) * hand
+            vr += (float(going @ right) - vr) * hand
+        was, vr = abs(vr), vr - max(-pull, min(pull, vr))
+        self.drifts = abs(vr) > 0.3 and (hand > 0 or self.drifts)
+        if self.drifts and not hand and vf > 0:                 # out of a slide, the tyres send it where it points
+            vf += (was - abs(vr)) * (0.35 + 0.35 * self.throttle)
         self.vel = f * vf + right * vr
         self.slip = abs(vr)
         self.pos[0] += self.vel[0] * dt

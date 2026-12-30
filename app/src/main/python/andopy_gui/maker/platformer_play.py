@@ -20,7 +20,7 @@ that's saved.
 import math
 import random
 
-from andopy_gui import imgui, procgen, scene
+from andopy_gui import imgui, prizes, procgen, scene
 from andopy_gui.jrpg2d import _cached
 from andopy_gui.maker import platformer, stages, together
 from procibattle import platformer as P
@@ -144,6 +144,8 @@ class Platformer(stages.Stages):
                                  len(self.party.names) - 1)
         else:
             run = platformer.Run(self.st, self.index, bot=self.watch)
+            if not self.editor:
+                run.ask = prizes.death
         out["run"], lv = run, run.level
         yield 0.3, "Painting the tiles"
         out["atlas"] = Atlas(theme, seed)

@@ -39,16 +39,13 @@ class Scope:
 
     def _edge(self, f, x, y, ok, m, k):
         """Where on the edge of the screen something out of view belongs, and which way it is: (x, y, dx, dy)."""
+        S = self.sights(f)
+        x, y, dx, dy = S.pin(x, y, m)
         w, h = f.width, f.height
-        dx, dy = x - w / 2, y - h / 2
-        n = math.hypot(dx, dy)
-        if n < 1e-6:
-            dx, dy, n = 0.0, 1.0, 1.0
-        t = min((w / 2 - m) / max(abs(dx), 1e-6), (h / 2 - m) / max(abs(dy), 1e-6))
-        x, y = w / 2 + dx * t, h / 2 + dy * t
-        if not self.ctl.touch:  # (the corners have the radar and the bars, and the speed and the hold)
+        if not self.ctl.touch and S.pins == (0, 0, w, h):
+            # (the corners have the radar and the bars, and the speed and the hold)
             y = min(y, h - (225 if x < 200 * k else 150 if x > w - 230 * k else 0) * k)
-        return x, y, dx / n, dy / n
+        return x, y, dx, dy
 
     # ------------------------------------------------------------------ round the ships
     def _box(self, dl, x, y, r, colour, k, wide=1.5, alpha=0.9, corners=False):
@@ -65,7 +62,8 @@ class Scope:
         """All the radar sees, but for the target: that has marks of its own. shown: where words are already."""
         from andopy_gui.maker.cosmos_game import far_words
         sc, E = self.sc, self.pic.E
-        big = f.height * 0.32 / math.tan(math.radians(self.pic.look.fov / 2))
+        S = self.sights(f)
+        big = S.per * 0.64
         out, tags = [], 0
         seen = [c for c in self.contacts if not (c.id and c.id == sc.target)]
         seen.sort(key=lambda c: (c.what not in ("ship", "missile"), ORDER.index(c.stand), c.far))
@@ -73,7 +71,7 @@ class Scope:
             p = ds.sub(c.at, E)
             x, y, ok = self.spot(f, p)
             colour = COLOURS[c.stand]
-            if not ok or not (0 < x < f.width and 0 < y < f.height):
+            if not S.seen(x, y, ok):
                 if c.what in ("ship", "missile", "drone") and not (c.what == "drone" and c.stand != "foe"):
                     out.append((c, x, y, ok))
                 continue
@@ -100,6 +98,8 @@ class Scope:
         """Those out of view, along the edge: whoever would stand on another of the same colour is counted with it."""
         from andopy_gui.maker.cosmos_game import far_words
         m, step = 20 * k, 17 * k
+        x0, y0, x1, y1 = self.sights(f).pins
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         # [x, y, dx, dy, colour, how many, nearest], and the target's place
         held = [[*self.kept, 0, 0, None, 0, 0]] if self.kept else []
         for c, x, y, ok in out:
@@ -113,17 +113,17 @@ class Scope:
             for i in range(12):  # (another colour's there: beside it)
                 if all(abs(h[0] - ex) >= step or abs(h[1] - ey) >= step for h in held):
                     break
-                if m + 1 < ex < f.width - m - 1:
-                    ex = max(m, min(f.width - m, ex + step * (1 if ex < f.width / 2 else -1)))
+                if x0 + m + 1 < ex < x1 - m - 1:
+                    ex = max(x0 + m, min(x1 - m, ex + step * (1 if ex < cx else -1)))
                 else:
-                    ey = max(m, min(f.height - m, ey + step * (1 if ey < f.height / 2 else -1)))
+                    ey = max(y0 + m, min(y1 - m, ey + step * (1 if ey < cy else -1)))
             held.append([ex, ey, dx, dy, colour, 1, c.far])
         held = [h for h in held if h[5]]
         for x, y, dx, dy, colour, n, far in held:
             r = 5.5 * k
             self._box(dl, x, y, r, colour, k, 1.6)
             self._head(dl, x + dx * 12 * k, y + dy * 12 * k, dx, dy, 5 * k, colour)
-            side = -1 if x > f.width / 2 else 1
+            side = -1 if x > cx else 1
             words = (f"{n}  " if n > 1 else "") + (far_words(far) if colour == COLOURS["foe"] else "")
             if words:
                 size = 10.5 * k
@@ -140,7 +140,7 @@ class Scope:
     def _toward(self, dl, f, k, p, colour, r):
         """An arrow round the middle of the view, to something that isn't there already."""
         x, y, ok = self.spot(f, p)
-        cx, cy = f.width / 2, f.height / 2
+        cx, cy = self.sights(f).middle
         dx, dy = x - cx, y - cy
         n = math.hypot(dx, dy)
         if ok and n < r * 1.35:
@@ -174,20 +174,25 @@ class Scope:
         """A box and a tag over a place, or at the edge with an arrow's head. Where the box is."""
         from andopy_gui.maker.cosmos_game import far_words
         x, y, ok = self.spot(f, p)
-        w, h, m = f.width, f.height, 34 * k
-        if not ok or not (m < x < w - m and m < y < h - m):
+        S, m = self.sights(f), 34 * k
+        x0, y0, x1, y1 = S.rect
+        if not S.seen(x, y, ok, m):
             x, y, dx, dy = self._edge(f, x, y, ok, m, k)
             self._head(dl, x + dx * 17 * k, y + dy * 17 * k, dx, dy, 6 * k, colour)
         self._box(dl, x, y, 10 * k, colour, k, 2.0)
         words, size = f"{name}  {far_words(ds.size(p))}", 12 * k
         half = imgui.calc_text_size(words)[0] * size / max(1.0, imgui.get_font_size()) / 2
-        hud.text(dl, (max(half + 6 * k, min(w - half - 6 * k, x)), y + (19 if y < h * 0.8 else -19) * k), colour, words,
-                 size, centre=True)
+        under = 19 if y < y0 + (y1 - y0) * 0.8 else -19
+        hud.text(dl, (max(x0 + half + 6 * k, min(x1 - half - 6 * k, x)), y + under * k), colour, words, size,
+                 centre=True)
         return x, y
 
     # ------------------------------------------------------------------ the radar
     def _scope_place(self, f, k):
         """(middle, how wide its disc is, half)."""
+        if self.helm.live:                               # (on the ship's own screen, over the bars or beside them)
+            x0, y0, x1, y1 = self.helm.live[0]
+            return ((x0 + 200, y0 + 118), 150) if y1 - y0 > 300 else ((x0 + 122, y0 + 104), 108)
         if self.ctl.touch:
             x0, y0, x1, y1 = self.btn["m"].rect()
             return ((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.48

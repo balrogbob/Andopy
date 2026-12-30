@@ -17,6 +17,10 @@ one the back, Space jets or jumps, F is held to use, C flushes, V changes the vi
 Z) looks closer, Escape opens the menu.
 A gamepad: the sticks walk and look, RT and LT fire the arms, RB the back, A jets, X is held to use, B flushes, Y
 changes the view, LB gives the order, a press on the right stick looks closer.
+In a headset, from the cab: take hold of the two sticks with the grips. The left one walks and turns all of the mech,
+the right one turns and tilts its body alone; each trigger fires its own arm. The first buttons step aside, and both at
+once are the jets, or an order if it has none; the second ones choose the weapons, and the next target. A press on the
+left stick flushes coolant, one on the right brings the body back to the middle.
 """
 import math
 import random
@@ -487,6 +491,9 @@ def lie(field, u):
         @ scene.rotate_z(math.degrees(roll))
 
 
+GRIPS = "Squeeze the grips by the two sticks"
+
+
 def far_off(m):
     return f"{m / 1000:.1f} km" if m >= 1000 else f"{m:.0f} m"
 
@@ -507,6 +514,7 @@ class Game:
         self.cabs, self.skies, self.last = {}, {}, {}
         self.beams, self.picks, self.smoke, self.fingers = [], [], {}, {}
         self.dist, self.autopilot, self.job = 1.0, None, None
+        self.arms, self.hop, self.mid, self.seated = "arms", 0.0, False, False     # (with the sticks, in a headset)
         self.ready = self.tall = False
 
     # -- the hangar
@@ -704,16 +712,58 @@ class Game:
         args = dict(move=move, look=(self.yaw, self.pitch), fire=fire, jump=jets_btn.held or ctl.down("space"),
                     use=use_btn.held or ctl.down("f", "e"), flush=cool_btn.pressed or "c" in tapped, assist=aid,
                     aim_from=origin, order=order_btn.pressed or "g" in tapped)
+        self.by_hand(you, args, dt)
         if self.autopilot is not None:
             args = self.autopilot.drive(dt)
             self.yaw, self.pitch = args["look"]
         b.step(dt, **args)
+        self.yaw = W._turn(self.yaw + b.swung)
         for e in b.pop_events():
             self.event(e)
         if b.over:
             self.after += dt
             if self.after > (3.2 if b.won else 2.6):
                 self.settle()
+
+    def by_hand(self, you, args, dt):
+        """In the cab, in a headset: its two sticks, in the player's own hands. Changes what play() was to tell it."""
+        k = None
+        if self.opt["view"] == "cab" and you.kind == "mech":
+            k = self.cab(you).mech_sticks(view, self.t)
+        if k is None:
+            self.seated = False
+            return
+        b = self.fight
+        if not self.seated:
+            self.seated = True
+            self.say(GRIPS, 5.0)
+        if self.msg == GRIPS and (k.yaw is not None or k.walk is not None):
+            self.msg_t = 0.0
+        if k.yaw is not None:
+            self.mid = self.mid and abs(k.yaw) + abs(k.nod) < 0.02 or k.middle
+            self.yaw = W._turn(self.yaw - k.yaw * 1.3 * dt)
+            self.pitch = max(-0.85, min(0.85, self.pitch + k.nod * 0.8 * dt))
+        if self.mid:
+            most, off = 2.4 * dt, W._turn(you.yaw - self.yaw)
+            self.yaw = W._turn(self.yaw + max(-most, min(most, off)))
+            self.pitch -= max(-most, min(most, self.pitch))
+            self.mid = abs(off) + abs(self.pitch) > 0.02
+        x, z = args["move"] if k.walk is None else (k.turn, k.walk)
+        if k.weapon and "back" in you.guns:
+            self.arms = {"arms": "back", "back": "all"}.get(self.arms, "arms")
+            self.say({"arms": "Its arms", "back": "What's on its back", "all": "Everything"}[self.arms], 1.2)
+        if k.mark:
+            q = b.mark_next()
+            self.say("Nobody in sight" if q is None else f"Marked: {q.title}", 1.4)
+        self.hop = max(0.0, self.hop - dt)
+        if k.both and you.spec["jets"]:
+            self.hop = 0.4
+        left, right = k.pulls
+        arms, back = self.arms != "back", self.arms != "arms" and any(k.pulls)
+        args.update(move=(k.side, z), legs=x, look=(self.yaw, self.pitch), assist=max(args["assist"], 0.045),
+                    fire=(right and arms, left and arms, back or args["fire"][2]), flush=args["flush"] or k.cool,
+                    jump=args["jump"] or self.hop > 0 or k.lift and bool(you.spec["jets"]),
+                    order=args["order"] or k.both and not you.spec["jets"])
 
     def settle(self):
         b = self.fight
@@ -984,17 +1034,19 @@ class Game:
         self.shake = max(0.0, self.shake - dt * (0.8 + self.shake * 2.5))
         jolt = np.random.uniform(-s, s, 3) if s > 0.004 else np.zeros(3)
         way = np.array(W.ahead(self.yaw, self.pitch))
+        cab = self.cab(u if u.kind == "mech" else None) if self.opt["view"] == "cab" else None
         for c in self.cabs.values():
-            c.leave(cam)
-        if self.opt["view"] == "cab":
-            cab = self.cab(u if u.kind == "mech" else None)
+            if c is not cab:
+                c.leave(cam)
+        if cab is not None:
             look_ = cab.model.meta["look"]
             bob = 0.10 * u.stride * math.cos(u.phase * 12.566) if u.kind == "mech" else 0.03 * u.stride
             ex, ey, ez = u.eye()
             m = procgen.yaw_matrix(ex, ey, ez, math.degrees(u.face))
             cab.seat(cam, m, at=(jolt[0] * 0.4, bob + jolt[1] * 0.4, 0.0), turn=-W._turn(self.yaw - u.face),
                      nod=self.pitch - look_)
-            cam.fov /= self.zoom
+            if scene.through is None:
+                cam.fov /= self.zoom
             return cab
         far, high, side = self.behind(u)
         if self.tall:
@@ -1219,7 +1271,9 @@ class Game:
         if self.flash > 0:
             dl.add_rect_filled((0, 0), (w, h), hud.col((200, 30, 20), self.flash * 0.6))
         # the sight
-        cx, cy = w / 2, h / 2
+        cx, cy = scene.middle(w, h)
+        if self.seated and scene.through is not None:           # (their head's their own: it's where the guns point)
+            (cx, cy), _ = hud.project(self.cam, f, self.cam.position + np.array(W.ahead(u.look, u.pitch)) * 200.0)
         guns = [q for s, q in u.guns.items() if s != "back"]
         aimed = u.target is not None
         col = (255, 120, 90) if aimed else (235, 240, 235)
@@ -1322,8 +1376,7 @@ class Game:
         if behind:
             return
         d = math.dist(q.middle(), self.cam.position)
-        s = max(16 * k, min(f.height * 0.4, q.h * 0.62 / max(1.0, d) * f.height / math.tan(
-            math.radians(self.cam.fov / 2)) / 1.0))
+        s = max(16 * k, min(f.height * 0.4, q.h * 1.24 / max(1.0, d) * scene.sights(f, self.cam.fov).per))
         locked = u.lock >= 1.0
         col = (255, 90, 70) if locked else (255, 200, 110)
         c, n = hud.col(col), s * 0.3

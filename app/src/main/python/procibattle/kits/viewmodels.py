@@ -9,7 +9,11 @@ field of view it was framed for and meta["near"] a near plane that keeps the
 arms whole.
 
 Parts: root (sway and bob) -> weapon -> arm_r, arm_l, mag (guns that have one),
-arrow (bows). Fists have no weapon mesh. Sockets: "muzzle" on guns, where a
+action (what's pulled to load a gun: a slide, a bolt's handle, a pump; meta["action"]
+says which, where a hand takes it, how far it goes back and whether it has to
+after "each" shot), arrow and string (bows; meta["string"]: its ends and middle).
+meta["scope"]: where a gun's scope is (eye, front: points in the weapon's frame) and
+its radius. Fists have no weapon mesh. Sockets: "muzzle" on guns, where a
 flash and the shot start (meta["flash_frames"] are the fire clip's frames to
 show the flash on); "tip" on blades and tools; "focus" on magic, where a
 spell leaves.
@@ -78,6 +82,15 @@ GUN = {
 #  the left hand on long guns: grip point in the weapon's frame
 FOREGRIP = {"smg": (0.0, 0.05, 0.22), "rifle": (0.0, 0.05, 0.36), "shotgun": (0.0, 0.05, 0.36),
             "crossbow": (0.0, 0.03, 0.28)}
+
+
+#  what's pulled to load it: kind, where a hand takes it, how far back it goes, whether after each shot
+ACTION = {
+    "pistol": ("slide", (0.0, 0.085, -0.03), 0.045, False),
+    "smart_pistol": ("slide", (0.0, 0.085, -0.03), 0.045, False),
+    "smg": ("bolt", (0.05, 0.1, 0.06), 0.07, False), "rifle": ("bolt", (0.05, 0.1, 0.06), 0.07, False),
+    "shotgun": ("pump", (0.0, 0.05, 0.36), 0.09, True),
+}
 
 
 def family(variant):
@@ -156,9 +169,9 @@ FOLLOW = 0.35  # how much of the weapon's turn the forearms take (the wrist bend
 
 # --------------------------------------------------------------------------- the model
 
-def _item(variant, seed):
+def _item(variant, seed, act=None):
     if variant in GUNS or variant in BOWS:
-        return I.ranged(variant, seed)
+        return I.ranged(variant, seed, act)
     if variant in BLADES:
         return I.melee(variant, seed)
     if variant in MAGIC:
@@ -170,9 +183,19 @@ def _pick(choice, options, rng):
     return rng.pick(options) if choice == "random" else choice
 
 
-def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None):
+def _untie(body):
+    """A bow's string, taken off its body."""
+    string, rest = Mesh(), []
+    for t in body.tris:
+        thin = t[6] == "cloth_white" and all(p[2] < -0.15 and abs(p[0]) < 0.004 for p in t[:3])
+        (string.tris if thin else rest).append(t)
+    body.tris = rest
+    return string
+
+
+def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None, action=None):
     """Arms holding `variant`, or holding `weapon` (a built model, as gear/weapon's: its "body" and
-    "mag" parts) posed and animated as `variant`."""
+    "mag" parts) posed and animated as `variant`; action: what moves on that one, a Mesh."""
     rng = I.rng_for("viewmodel", variant, seed)
     skin, sleeve = _pick(skin, SKINS[:6], rng), _pick(sleeve, SLEEVES, rng)
     fam = family(variant)
@@ -186,7 +209,8 @@ def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None)
             else:
                 body.merge(weapon.parts["mag"].mesh)
     else:
-        body = Mesh() if fam == "fists" else _item(variant, seed).world_mesh()  # fists: an empty "weapon" to hold
+        action = Mesh()
+        body = Mesh() if fam == "fists" else _item(variant, seed, action).world_mesh()  # fists: nothing to hold
     pos, rot = HIP[_pose_key(variant)]
     m = Model(f"fps_{variant}_{seed}", {"atlas": LAYOUT, "kind": "viewmodel", "family": fam, "variant": variant,
                                         "fov": 65.0, "near": 0.03, "hand": "right", "skin": skin, "sleeve": sleeve})
@@ -206,6 +230,10 @@ def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None)
         arrow.merge(box(0.012, 0.012, 0.05, "iron", center=(0.0, 0.0, half * 0.9 + 0.22), top=(0.1, 0.1)))
         arrow.merge(box(0.002, 0.03, 0.08, "feathers", center=(0.0, 0.0, 0.05)))
         m.add("arrow", arrow, nock, parent="weapon")
+        string = _untie(body)
+        if string.tris:
+            m.add("string", string, parent="weapon")
+            m.meta["string"] = [[0.0, -half, -0.16], [0.0, 0.0, -0.16], [0.0, half, -0.16]]
         m.meta["draw_m"] = 0.32
     elif fam == "fists":
         m.add("weapon_l", Mesh(), (-0.14, -0.14, -0.36), (0.2, PI, 0.0), parent="root")
@@ -224,9 +252,11 @@ def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None)
     turn = rot_y(TWIST) if (fam == "melee" and variant != "spear") or variant in ("pickaxe", "hammer") else None
     if turn:
         m.parts["weapon"].mesh = body.transformed(turn)
-    arms = {}
+    arms, m.meta["fists"] = {}, {}  # fists: how each lies in its part: +Y along the handle, +Z ahead over the knuckles
     for side, holder, offset, at, fist_turn, direction in hands:
         mesh, wrist = _hand(at, fist_turn, glove, 1 if side == "r" else -1)
+        lies = compose(translate(*at), fist_turn)
+        m.meta["fists"][f"hand_{side}"] = [list(map(float, row)) for row in (compose(turn, lies) if turn else lies)]
         if turn:
             mesh, wrist = mesh.transformed(turn), apply(turn, wrist)
         m.add(f"hand_{side}", mesh, offset, parent=holder)
@@ -243,6 +273,12 @@ def build(variant="pistol", seed=0, skin="random", sleeve="random", weapon=None)
         elif mag and weapon is None:
             size, centre = mag
             m.add("mag", box(*size, "gunmetal" if variant != "rifle" else "polymer", center=centre), parent="weapon")
+        if action is not None and action.tris:
+            kind, at, travel, each = ACTION[variant]
+            m.add("action", action, parent="weapon")
+            m.meta["action"] = dict(kind=kind, at=list(at), travel=travel, each=each)
+        if weapon is None and variant == "rifle":
+            m.meta["scope"] = dict(eye=[0.0, 0.14, -0.02], front=[0.0, 0.14, 0.16], r=0.018)
         stats = rpg.RANGED[variant]
         m.meta.update(fire_rate=stats[1], magazine=stats[5], flash_frames=[0, 1], recoil=[kick, climb],
                       sight=[0.0, round(hi[1] - 0.012, 4)])  # just under the top: the sights or scope
@@ -336,9 +372,15 @@ def _gun_clips(m, variant):
     def fire(t):
         k = (1.0 - t) ** 2
         d = {"weapon": ((0.0, 0.008 * k, kick * k), (-climb * k, 0.0, 0.0))}
-        if variant == "shotgun" and 0.3 < t < 0.9:  # rack the pump
-            pump = math.sin((t - 0.3) / 0.6 * PI)
-            d["hand_l"] = ((0.0, 0.0, -0.09 * pump), ZERO[1])
+        act = m.meta.get("action")
+        if act is not None and act["each"]:  # rack the pump, or work the bolt
+            back = math.sin((t - 0.3) / 0.6 * PI) if 0.3 < t < 0.9 else 0.0
+            if variant == "shotgun":
+                d["hand_l"] = ((0.0, 0.0, -0.09 * back), ZERO[1])
+        else:
+            back = max(0.0, 1.0 - 2.5 * t)
+        if act is not None:
+            d["action"] = ((0.0, 0.0, -act["travel"] * back), ZERO[1])
         return d
     out["fire"] = _track(m, frames, fire, loop=False)
     # aim: from the hip to the sights centred on the screen (play reversed to lower)
@@ -458,11 +500,18 @@ def gear_arms(variant="pistol", seed=0, era="modern", rarity="rare", level=1, sk
     gear.view_as() names (meta["pose"]); meta["weapon"] is its gear.roll() dict, and fire_rate and magazine
     are its own."""
     w = G.roll(variant, era, level, rarity, seed)
-    m = build(G.view_as(w), seed, skin, sleeve, weapon=GK.build(w))
+    action = Mesh()
+    m = build(G.view_as(w), seed, skin, sleeve, weapon=GK.build(w, action), action=action)
     m.name = f"fps_gear_{variant}_{w['era']}_{seed}"
     m.meta.update(weapon=w, pose=m.meta["variant"], variant=variant)
     if m.meta["family"] == "gun":
         m.meta.update(fire_rate=w["stats"]["rate"], magazine=w["stats"]["magazine"])
+        if w["role"] == "sniper" and "action" in m.meta:
+            m.meta["action"]["each"] = True
+        got = GK.scope(w)
+        if got is not None:
+            y, eye, front, r = got
+            m.meta["scope"] = dict(eye=[0.0, y, round(eye, 4)], front=[0.0, y, round(front, 4)], r=r)
     return m
 
 

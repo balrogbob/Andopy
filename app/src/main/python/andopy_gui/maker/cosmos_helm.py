@@ -20,6 +20,7 @@ import types
 
 import numpy as np
 
+from andopy_gui import body as bodies
 from andopy_gui import hud, imgui, vr
 from andopy_gui.maker import hifi_view
 from procibattle.hifi import controls, geo, people
@@ -29,15 +30,17 @@ FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # those axes, and a hea
 WHEEL, LEVER = (0.0, -0.40, 0.50), (0.44, -0.445, 0.34)
 PIVOT = np.array(LEVER) + (0.0, -0.075, 0.0)             # what the lever turns about
 BOARD = place((-0.41, -0.40, 0.42), yaw=-30.0) @ place(pitch=48.0)
-SCREEN = place((-0.42, -0.10, 0.62), yaw=-34.0) @ place(pitch=9.0)
+SCREEN = place((-0.66, -0.10, 0.42), yaw=-58.0) @ place(pitch=9.0)
 WIDE, HIGH = 0.50, 0.364                                 # the screen, in metres
 PAGE = (880, 640)                                        # and in pixels, beside what the glasses show
 LABEL = (150, 34)
-STRIP = PAGE[0] + LABEL[0]
+DIAL = 400                                               # the ship's own two screens there, so wide and at most so high
+STRIP = PAGE[0] + LABEL[0] + DIAL
 NEAR = 0.12                                              # how close a hand must be to take hold
 # the board: what each is called, and the key it's pressed for (or, in capitals, a button of the screen's)
 BUTTONS = (("Dock", "f"), ("Autopilot", "n"), ("Scan", "M"), ("Drones", "b"), ("View", "v"), ("Assist", "x"),
            ("Power", "y"), ("Stand up", "u"))
+FORE = place((0.0, -0.045, 0.27), yaw=-35.0) @ place(roll=-100.0)       # where a long gun's other hand goes
 SPOTS = [((0.096 - 0.064 * (i % 4)), 0.042 - 0.070 * (i // 4)) for i in range(8)]
 WEAPONS = ("Guns", "Mining beam")
 WORDS = {"f": "Dock button", "e": "Grip", "r": "Lever ahead", "n": "Autopilot button", "t": "Lever's first button",
@@ -74,17 +77,24 @@ class Helm:
         self.screen = vr.Panel(None, FLIP @ SCREEN @ place((0.0, 0.0, -0.003)) @ FLIP, WIDE, near=True)
         self.labels = [vr.Panel(None, FLIP @ BOARD @ place((x, y - 0.029, -0.002)) @ FLIP, 0.058, touch=False)
                        for x, y in SPOTS]
+        self.dials = [vr.Panel(touch=False) for _ in range(2)]
+        self.steps, self.stepped = bodies.Steps(), 0.0   # those the player takes in their own room, and when
+        self.live = []                                   # where on the canvas those two are, if she has them
 
     # ------------------------------------------------------------------ each frame, before the game's
     def step(self, dt):
         """What the hands do; before the game reads its keys."""
         g = self.game
         stage = vr.stage(g.gl)
+        if stage is not None:
+            going = g.state not in ("title", "loading") and g.u is not None and not g.committed
+            stage.leaving = g.save if going else None
         self.stage = stage if stage is not None and stage.world.on and stage.world.want else None
         if self.stage is None:
             if stage is not None:
                 stage.more, stage.grips = [], True
-            self.fly, self.seat, self.fresh = False, False, None
+            self.fly, self.seat, self.fresh, self.live = False, False, None, []
+            g.reins.step(None, dt)
             return
         if self.fresh is not g.u and g.state == "play":  # (from your own eyes, to begin with)
             self.fresh = g.u
@@ -105,9 +115,10 @@ class Helm:
             w = stage.size[0]
             self.screen.area = w, 0, w + PAGE[0], PAGE[1]
             stage.more = [self.screen]
+        self.live = self._dials(stage) if pilot else []
         if self.fly:
             for i, p in enumerate(self.labels):
-                p.area = w + PAGE[0], i * LABEL[1], w + STRIP, (i + 1) * LABEL[1]
+                p.area = w + PAGE[0], i * LABEL[1], w + PAGE[0] + LABEL[0], (i + 1) * LABEL[1]
             stage.more += self.labels
             self._take(stage, dt)
             self._lever(dt)
@@ -116,11 +127,30 @@ class Helm:
         else:
             self.held, self.over = [None, None], [None, None]
             self._still(dt)
-            if up:
+            if up and g.reins.on is None:                # (there it's a wheel or a stick that's squeezed)
                 self._reaches(stage)
+        g.reins.step(stage, dt)
         if g.kick > self.kick + 0.3 and stage.world.armed is not None:
             stage.hands[stage.world.armed].buzz(0.7, 0.05)
         self.kick = g.kick
+
+    def _dials(self, stage):
+        """The ship's own two screens before the pilot show how she is, in place of what's painted there: puts them up,
+        and gives where on the canvas each is, (left, top, right, bottom); [] for a ship that has none."""
+        g, c = self.game, self.game.u.ship
+        if _roomy(c):
+            m = g.pic.store.models.get(("aboard", c.kind, c.style))
+            made, turn = (m.interior, m.interior.frame) if m is not None else (None, None)
+        else:
+            made, turn = g.hull_of(), np.eye(4)
+        out = []
+        for i, (p, (at, wide, high)) in enumerate(zip(self.dials, getattr(made, "dials", None) or ())):
+            x = stage.size[0] + STRIP - DIAL
+            p.at, p.wide = FLIP @ place(tuple(-np.asarray(made.eye, float))) @ turn @ at, wide
+            p.area = x, i * DIAL, x + DIAL, i * DIAL + min(DIAL, round(DIAL * high / wide))
+            stage.more.append(p)
+            out.append(p.area)
+        return out if stage._strip >= STRIP else []
 
     def _reaches(self, stage):
         """On foot: a squeeze is a hand on what's there to be used."""
@@ -128,7 +158,8 @@ class Helm:
         if g.then is not None or g.near is None and not (g.mode == "foot" and g.land is not None and g.land.riding):
             return
         for h in stage.hands:
-            if h.here and "grip" in h.pressed and stage.world.armed != h.side and g.view == "eyes":
+            if h.here and "grip" in h.pressed and stage.world.armed != h.side and g.view == "eyes" and \
+                    not g.stuff.takes(h) and not g.climb.takes(h) and not g.reach.takes(h):
                 g.hits.add("i")
                 h.buzz(0.4, 0.03)
 
@@ -299,9 +330,9 @@ class Helm:
         if not self.fly:
             return
         s, w = self.stage, self.wheel
-        yaw, roll = _share(w["turn"], 0.95), _share(-w["shift"], 0.045)
+        yaw, roll = -_share(w["turn"], 0.95), _share(-w["shift"], 0.045)        # (her +X is to the left)
         if vr.settings().get("swapped"):
-            yaw, roll = roll, yaw
+            yaw, roll = -roll, yaw
         turn = -_share(w["push"], 0.062), yaw, roll
         a["turn"] = tuple(max(-1.0, min(1.0, u + v)) for u, v in zip(a["turn"], turn))
         x, y, z = a["thrust"]
@@ -309,6 +340,8 @@ class Helm:
         if not (sc.auto and abs(self.lever - self.moved) < 0.08):       # (moved, it takes her back)
             z += _share(self.lever, 0.52, 0.02)
         for h, got in zip(s.hands, self.held):
+            if got is not None and got[0][0] == "wheel" and "stick" in h.held:
+                a["scan"] = True                         # (and a missile with it: the ship's own trick, as on a pad)
             if got is not None and got[0][0] == "throttle":
                 x, y = x + (h.stick[0] if abs(h.stick[0]) > 0.2 else 0.0), y + (h.stick[1] if abs(h.stick[1]) > 0.2
                                                                                else 0.0)
@@ -319,15 +352,17 @@ class Helm:
 
     def words(self, key):
         """What a key's called here, or None."""
+        if self.game.reins.on:
+            return self.game.reins.words(key)
         return WORDS.get(key) if self.fly or key == "e" and self.stage is not None else None
 
     def tips(self):
         """What the hands' buttons do at the wheel, for the bottom of the picture."""
         if not self.fly:
-            return ""
+            return self.game.reins.tips()
         turrets = "turrets" if self.game.u.ship.guns[1] else "target"
-        return f"Wheel: trigger fires, then weapon, {turrets}    " \
-               "Lever: trigger is the stride drive, then target, missile"
+        return f"Wheel: trigger fires, then weapon, {turrets}, stick in: scan    " \
+               "Lever: trigger is the stride drive, then target, missile, stick in: boost"
 
     # ------------------------------------------------------------------ the pages on the screen
     def page(self, dl):
@@ -425,7 +460,17 @@ class Helm:
         if m is None or "body" not in m.things:
             return None
         w, W = m.made, s.world.origin @ FLIP
-        pose = w.pose(clip, pic.time, speed=speed)
+        aside, back = 0.0, False
+        if high:
+            R, climber = s.head.R, g.climb.climber
+            ahead = -R[:, 2] if abs(R[1, 2]) < 0.75 else R[:, 1] * math.copysign(1.0, R[1, 2])
+            self.steps.step(s.head, math.atan2(-ahead[0], -ahead[2]), pic.time - self.stepped)
+            if clip == "idle" and self.steps.pace > 0.25 and (climber is None or not climber.off):
+                clip, speed, aside, back = "walk", self.steps.pace, self.steps.aside, self.steps.back
+        self.stepped = pic.time
+        pose = w.pose(clip, pic.strides("you", clip, -speed if back else speed), speed=speed)
+        if abs(aside) > 0.02:
+            bodies.Body._twist(w, pose, aside)
         eye = w.joint(pose, "head") + (0.0, w.eye[1] - w.joints[people.AT["head"]][1], 0.06)
         w.within(pose, 0.0)
         k = high / w.eye[1] if high else 1.0
@@ -436,32 +481,42 @@ class Helm:
             turn = place(yaw=math.degrees(math.atan2(z[0], z[2])))
         M = W @ place(head) @ turn @ np.diag([k, k, k, 1.0]) @ place(-eye - (0.0, 0.01, 0.10))
         back, out, shapes = np.linalg.inv(M), [], {}
-        gun = self._gun(pic, tool, out) if tool else None
-        bars = self.grips() if self.fly else {}
+        climbs = g.climb.held and g.climb.climber.holds[1] is not None       # (then there's nothing else in it)
+        gun = self._gun(pic, tool, out) if tool and not climbs else None
+        out.extend(g.kit.rows(pic))
+        bars, reins = self.grips() if self.fly else {}, g.reins.bars()
         for h, side in zip(s.hands, "lr"):
             shapes[side] = "open"
             if not h.here:
                 continue
-            got, G = self.held[h.side], None
-            if got is not None:
+            got, G, fist = self.held[h.side], None, False
+            if g.kit.holds(h.side):
+                a = np.eye(4)
+                a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
+                G, shapes[side] = W @ a, "hold"
+            elif h.side in reins:
+                G, shapes[side], fist = W @ reins[h.side], "hold", True
+            elif got is not None:
                 G, shapes[side] = self._on(bars[got[0]], got[0][0], side), "hold"
-            elif gun is not None and side == "r":
+            elif gun is not None and side == "r" and not climbs:
                 G, shapes[side] = gun, "hold"
+            elif gun is not None and s.world.both:
+                G, shapes[side] = gun @ FORE, "hold"
             else:
                 a = np.eye(4)
                 a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
+                there = g.reach.hand(h.side) or g.climb.hand(h.side) or g.stuff.hand(h.side)     # (on what it holds)
+                if there is not None:
+                    a, fist = FLIP @ there[0] @ FLIP, there[1]
+                    shapes[side] = "hold" if fist else "open"
                 G = W @ a
-                if gun is not None and tool != "pistol":
-                    fore = gun @ place((0.0, -0.045, 0.27), yaw=-35.0) @ place(roll=-100.0)
-                    if np.linalg.norm(fore[:3, 3] - G[:3, 3]) < 0.14:
-                        G, shapes[side] = fore, "hold"
                 if shapes[side] == "open":
                     shapes[side] = "fist" if "grip" in h.held else "point" if self._points(h) else "open"
             if got is not None:
                 G = W @ G
             G = back @ G
             G[:3, :3] /= np.linalg.norm(G[:3, 0])
-            (w.grasp if got is not None else w.reach)(pose, side, G)
+            (w.grasp if got is not None or fist else w.reach)(pose, side, G)
             h.shown = False                              # (it's this one that's seen)
         both = self._hands(m, shapes["l"]), self._hands(m, shapes["r"])
         out += [(both[0]["body"], M, pose), (both[0]["l"], M, pose), (both[1]["r"], M, pose)]
@@ -511,6 +566,8 @@ class Helm:
             return None
         G = m @ FLIP
         out.append((t.things["body"], G))
+        if tool not in ("pistol", "knife"):
+            self.stage.world.fits(None, FLIP @ FORE)
         return G
 
 
@@ -521,9 +578,13 @@ def options(game):
         return
     now = vr.settings()
     imgui.text("In the headset:")
-    for name, words, usual in (("helm", "Fly with the wheel and the lever", True),
-                               ("swapped", "Turning the wheel banks, shifting it turns", False)):
+    for name, words, usual in (("helm", "Fly and drive with the wheels, the lever and the sticks", True),
+                               ("swapped", "Turning the wheel banks, shifting it turns", False),
+                               ("nosed", "A mech's right stick pulled back looks up", False)):
         changed, on = imgui.checkbox(words, bool(now.get(name, usual)))
         if changed:
             vr.keep(**{name: on})
-    imgui.text_disabled("Hold Menu and press B for the big screen, or to come back in.")
+    vr.likes()
+    imgui.text_disabled("Hold Menu for a moment for the way out, or with B for the big screen and back.")
+    if imgui.button("Quit" if s.leaving is None else "Save, and quit"):
+        vr.quit(game.gl)

@@ -36,7 +36,7 @@ overrides it, for tests.
 import json
 import os
 
-from andopy_gui import _platform, gamepad, rumble, touch
+from andopy_gui import _platform, carried, ears, friends, gamepad, prizes, rumble, touch
 
 __all__ = ["Controls", "MODES", "LABELS", "preferred", "save", "option"]
 
@@ -138,7 +138,10 @@ class Controls:
     def update(self, playing=True):
         """Call at the start of a frame. playing: the game is being played (no menu or dialog open): in mouse
         mode with lock, the mouse is locked as play starts and freed when it stops."""
-        self.playing = self.pads.playing = bool(playing)
+        carried.keys(self.tapped)
+        friends.keys(self.tapped)
+        self.playing = self.pads.playing = prizes.playing = bool(playing) and not prizes.frozen() and \
+            not friends.showing
         if self.mouse and self.lock_wanted:
             if self.playing and not self._was_playing:
                 self.lock()
@@ -178,6 +181,11 @@ class Controls:
     def tap(self, *names):
         """Whether any of these was pressed this frame (keysyms or mouse buttons)."""
         return any((n in self.clicked) if isinstance(n, int) else (n in self.tapped) for n in names)
+
+    def jump(self, button=None):
+        """Whether a jump was asked for in this frame, in a game seen from the eyes: Space when the mouse looks
+        (its left button fires), C, or an on-screen button (a touch region)."""
+        return self.tap("c") or self.mouse and self.tap("space") or button is not None and button.pressed
 
     def axis(self, minus, plus):
         """-1, 0 or 1 from two groups of keys: axis(("a", "left"), ("d", "right"))."""
@@ -290,4 +298,5 @@ def option(ctl, label="Controls"):
             if flipped or (slid and not imgui.is_any_mouse_down()) or imgui.is_item_deactivated_after_edit():
                 gamepad.save_settings()
     rumble.option()
+    ears.option()
     return changed

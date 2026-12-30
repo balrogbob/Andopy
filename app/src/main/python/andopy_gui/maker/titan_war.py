@@ -17,7 +17,7 @@ on_mark(game, number), on_mission_won(game, stars), on_lost(game), on_update(gam
 is won, and on_save(game) and on_load(game, data). game.say(text) puts up a line, game.flags is a dict that's saved.
 """
 
-from andopy_gui import imgui, talk
+from andopy_gui import imgui, prizes, talk
 from andopy_gui.maker import runtime, stages, titan, titan_play, titan_view
 
 BRIDGE = {  # the bridge crew, over the intercom ({n}: how many are coming, or still to go)
@@ -73,6 +73,8 @@ class TitanWar(stages.Stages):
     def build(self):
         spec = titan.mission(self.st, self.index)
         battle = titan.Battle(spec)
+        if not self.editor:
+            battle.ask = prizes.death
         return titan_view.Field(battle, spec["sky"], spec["weather"], seed=int(spec["seed"])).build()
 
     def begin(self, made, state):
@@ -189,7 +191,7 @@ class TitanWar(stages.Stages):
     def step(self, dt):
         b = self.battle
         if not self.held and not self.aboard:
-            levers = self.levers.read(self.keys) if b.over is None else {}
+            levers = self.levers.read(self.keys, self.field, self.view) if b.over is None else {}
             b.step(dt, **levers)
             for what, d in self.field.step(dt):
                 fn = getattr(self, "_on_" + what, None)

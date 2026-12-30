@@ -41,7 +41,7 @@ import sys
 import time
 import types
 
-from andopy_gui import rumble
+from andopy_gui import ears, rumble
 
 __all__ = ["State", "Gamepad", "BUTTONS", "NAMES", "layer", "current", "read", "every", "set_source", "settings",
            "save_settings"]
@@ -272,6 +272,7 @@ class Gamepad:
         global _current
         _current = self
         rumble.frame()
+        ears.frame()
         now = time.perf_counter()
         dt = min(0.1, max(0.0, now - self._t)) if self._t is not None else 1 / 60
         self._t = now

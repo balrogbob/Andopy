@@ -12,6 +12,7 @@ FEATURES = {  # what: (its name, what goes with it)
     "cities": ("Cyber cities", "Great cities to live in, with their gangs, homes, shops and stories"),
     "cyber": ("Cybernetics and robots", "Implants, being made over altogether, robots for a crew, and those that turn"),
     "racing": ("Racing", "Tubes through asteroids and past stars, and tracks on the ground"),
+    "demands": ("Your ship or your life", "Whoever's beating you asks for your ship, and lets you go for it"),
     "genome": ("Genome Corp's lost machines", "A hidden mech, two ships, a car and a station in each galaxy"),
     "prototypes": ("Prototype ships", "One of each class for each people, and the Reavers' colony ship"),
     "marauder": ("The Marauder", "The one ship that can storm a station from the inside"),

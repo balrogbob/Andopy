@@ -1,11 +1,12 @@
 """What the maker's games in stages share: tower defence maps (maker/tower_play.py), race tracks
 (maker/racing_play.py), platformer levels (maker/platformer_play.py), tables (maker/table_play.py), titan missions
 (maker/titan_war.py), trips by plane and boat (maker/voyage_play.py), battles (maker/tactics_play.py), farms
-(maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py), runs (maker/railway_play.py),
-jobs (maker/stealth_play.py), strategy battles (maker/strategy_play.py) and voyages in a space simulation
-(maker/cosmos_play.py). A game is a list of stages, each opened by the one before and worth up to three stars.
-Stages has the title, the choice of stages, loading, the saved game, the menu, the words on the screen and the script
-hooks; a game says how a stage is built, stepped and drawn.
+(maker/farm_play.py), dives (maker/dive_play.py), outings (maker/fishing_play.py), runs (maker/railway_play.py), jobs
+(maker/stealth_play.py), strategy battles (maker/strategy_play.py), voyages in a space simulation
+(maker/cosmos_play.py), cliffs to climb (maker/climb_play.py) and wanders through the backrooms
+(maker/backrooms_play.py). A game is a list of stages, each opened by the one before and worth up to three stars. Stages
+has the title, the choice of stages, loading, the saved game, the menu, the
+words on the screen and the script hooks; a game says how a stage is built, stepped and drawn.
 
     class Defence(stages.Stages):
         KIND = "map"
@@ -28,7 +29,7 @@ true while they do. Nothing is saved then, there's no pause, and the host choose
 import math
 import random
 
-from andopy_gui import awards, imgui, procgen, rumble, saves, scene, touch
+from andopy_gui import awards, friends, imgui, prizes, procgen, rumble, saves, scene, touch
 from andopy_gui.maker import runtime, saving, together
 
 
@@ -73,6 +74,8 @@ class Stages(awards.Host):
         self.loader, self._resumed, self.frame_, self._top = None, None, None, 0.0
         self.luck = random.Random()             # for scripts: with friends, everybody has the same luck
         self._mine = []                         # what this game put on the touch layer
+        if not editor:
+            prizes.levels(self.clears)
         self.slot = None if editor else saving.slot_for(project)
         self.cups = saving.awards_for(project, editor)
         self.auto = saves.Auto()
@@ -235,6 +238,21 @@ class Stages(awards.Host):
         """A stage's opening words (the game's, on the first), else these."""
         self.say(spec.get("intro") or (self.st.get("intro") if self.index == 0 else "") or otherwise, 7.0)
 
+    def clears(self):
+        """What the rainbow cube (andopy_gui.prizes) would do: this stage is won, if there's one being played."""
+        if self.state != "play" or self.over or self.together:
+            return None
+        return self._cube
+
+    def _cube(self):
+        self.menu_open = self.paused = False
+        self.won(1)
+        if self.index + 1 < len(self.list()):
+            self.save()
+            self.go(self.index + 1)
+        else:
+            self.leave()
+
     def won(self, stars):
         """The stage is won with 1 to 3 stars: kept if it's the best, and the end if it was the last."""
         names = [s["name"] for s in self.list()]
@@ -358,6 +376,12 @@ class Stages(awards.Host):
         self.loader, self.state = None, "lobby"
         self.menu_open = self.paused = self.started = False
 
+    def to_friends(self):
+        """Out of your own game, which is saved, and to the lobby."""
+        if self.state == "play":
+            self.save()
+        self.party_out("")
+
     def party_next(self, k):
         """The host goes on to stage k with everybody."""
         self.party.choice["stage"] = k
@@ -431,6 +455,9 @@ class Stages(awards.Host):
             else:
                 if imgui.button(f"Start this {self.KIND} again", tall):
                     self.go(self.index)
+                if self.party is not None and friends.here() and self.party_stages() and \
+                        imgui.button("Play with friends", tall):
+                    self.to_friends()
                 if imgui.button("Back to the editor" if self.editor else self._choose, tall):
                     self.leave()
             imgui.end()
@@ -532,6 +559,9 @@ class Stages(awards.Host):
         if self.party is not None:
             self.party.listen()
             self.paused = self.paused and not self.together
+            if not self.together and self.state in ("title", "stages", "play") and self.party_stages() and \
+                    friends.wanted(self.party.lobby, self.state == "play"):
+                self.to_friends()
         if self.state == "lobby":
             scene.clear(self.BACK)
             self.ui.new_frame(f)

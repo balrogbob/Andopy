@@ -26,6 +26,9 @@ What the game has to have:
     party_mine(im)                      (if it's there) draws what everybody chooses for themselves in the lobby;
                                         party.wish(what) asks for it, and the host's
     party_wish(who, what)               puts it in party.choice, if it's something they may have
+    party_brings()                      (if it's there) what a guest has in their own game of it, as plain data, that
+                                        the host may let them have in this one: it comes to the host's party_wish(who,
+                                        {"brings": it}) as they come into the room
 
 Only the same game finds the same game: the room's name has a mark made from game.json and the scripts, so nobody ever
 gets a level, a rule or a script from somebody else.
@@ -251,6 +254,10 @@ class Party:
                     self._take(who, msg)
                 except NONSENSE:
                     pass
+            elif what == "open" and not room.hosting and hasattr(self.game, "party_brings"):
+                mine = self.game.party_brings()
+                if mine:
+                    room.send({"wish": {"brings": mine}}, to=0)
             elif what == "came" and room.hosting:
                 room.send({"set": self.choice}, to=who)
             elif what == "back":

@@ -17,7 +17,7 @@ pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar
 Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T to use, E for the bag,
 1-9 for the hotbar. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, the left button
 mines, the right places, the middle uses and the wheel picks from the hotbar. II (P or Esc; Start on a gamepad)
-pauses.
+pauses. In a headset, squeeze a grip on a block's edge that juts out to hold on to it, and climb.
 """
 import io
 import math
@@ -26,7 +26,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import awards, controls, gl, imgui, pausing, procgen, rumble, saves, scene, touch
+from andopy_gui import afoot, awards, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble, vr
+from andopy_gui import saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
 from procibattle import work
@@ -158,11 +159,14 @@ bag_btn = pad.button((0.90, 0.0, 1.0, 0.14), name="bag")
 move = pad.stick((0, 0.3, 0.3, 1), radius=70)
 look = pad.drag((0.3, 0.12, 0.86, 0.84))
 cam = scene.Camera(fov=70, near=0.05, far=90)
+treads = ears.Steps(cam)                         # everybody's footsteps
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump", "Jump"), "x": ("@use", "Use"),
                "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item"),
                "start": ("@pause", "Pause")},
               menus={"y": "e"})         # a gamepad: the sticks move and look
+strokes = afoot.Strokes()                                   # and swimming with your arms
+feet = afoot.Feet(view, lambda: game["world"], tall=EYE, hops=False)   # climbing by hand, in a headset
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -326,11 +330,13 @@ def new_world(seed, saved=None):
     for name in ITEMS:
         icon(name)
     game.clear()
+    feet.reset()
     game.update(state="play", world=world, seed=seed, centre=centre, spawn=np.array(
         [centre[0] + 0.5, centre[1], centre[2] - 4.5], np.float32), clock=0.04, time=0.0, mobs=[], drops=[],
         arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
         spawn_t=0.0, mine=None, swing=0.0, cool=0.0, skills=work.Skills())
     respawn(first=True)
+    feet.way.at(game["spawn"], facing(), floor)          # (back to the hub, if this was opened from there)
     if saved is not None:
         game.update({k: saved[k] for k in KEPT}, skills=work.Skills(saved["skills"]))
         say(f"Welcome back. Day {day()} in Blockhaven.")
@@ -428,6 +434,7 @@ def hurt(amount, why):
     s = game
     if s["state"] != "play" or amount <= 0:
         return
+    amount *= carried.soak()
     s["hp"] -= amount
     s["hurt"] = 0.4
     s["tired"] += 0.1
@@ -435,19 +442,54 @@ def hurt(amount, why):
     rumble.play("hurt")
     if s["hp"] <= 0:
         s["hp"] = 0
-        s["state"] = "dead"
-        s["why"] = why
         s["bag"], s["trade"] = False, None
-        sound("death_cry", 0.9, 0.9)
-        rumble.play("fail")
-        for i, slot in enumerate(s["inv"]):
-            if slot:
-                drop(slot[0], slot[1], s["pos"] + (0, 1, 0), 3.0)
-                s["inv"][i] = None
+        prizes.death(lambda: die(why), risen)
+
+
+def risen():
+    # bought back with a nickel (andopy_gui.prizes); out of the void, too
+    s = game
+    s["hp"] = 20
+    if s["pos"][1] < 0:
+        s["pos"] = np.array(s["spawn"], np.float32)
+        s["vel"] = np.zeros(3, np.float32)
+
+
+def die(why):
+    s = game
+    s["state"] = "dead"
+    s["why"] = why
+    sound("death_cry", 0.9, 0.9)
+    rumble.play("fail")
+    for i, slot in enumerate(s["inv"]):
+        if slot:
+            drop(slot[0], slot[1], s["pos"] + (0, 1, 0), 3.0)
+            s["inv"][i] = None
 
 
 def eye():
     return game["pos"] + np.array([0, EYE, 0], np.float32)
+
+
+def sights():
+    """Where the player looks from: their eye, or in a headset their own head, down low or round a corner."""
+    return eye() + posture.head(view).astype(np.float32)
+
+
+def height():
+    """How tall the player stands: under a block, if they've crouched low enough, till there's room to get up."""
+    s, w = game, game["world"]
+    low = posture.low(view)
+    tall = 0.95 if low > 0.55 else HEIGHT - low
+    x, y, z = (float(c) for c in s["pos"])
+    if tall > s.get("tall", HEIGHT) and w.box_solid((x - HALF, y + 0.05, z - HALF), (x + HALF, y + tall, z + HALF)):
+        tall = s["tall"]
+    if tall < 1.0:
+        roof = w.box_solid((x - HALF, y + 0.05, z - HALF), (x + HALF, y + HEIGHT, z + HALF))
+        if roof:
+            posture.hold(view, EYE - 0.8)
+    s["tall"] = tall
+    return tall
 
 
 def facing():
@@ -469,7 +511,7 @@ def ray_box(o, d, lo, hi):
 
 def aimed_mob():
     """The mob you're looking at within reach, and how far."""
-    o, d = eye(), facing()
+    o, d = sights(), facing()
     best = None
     for m in game["mobs"]:
         if m["state"] == "die":
@@ -509,6 +551,37 @@ def trained(block, got):
     return up
 
 
+def shot(at, way, far, harm):
+    """Something from the hub's bag flies: how far off it hits a block or a creature, or None."""
+    if not np.all(np.isfinite(at)):
+        return None
+    hit = game["world"].raycast(at, way, far)
+    best, who = hit.distance if hit else None, None
+    for m in game["mobs"]:
+        if m["state"] == "die" or m["tame"]:
+            continue
+        vm = gpu["mobs"][m["kind"]]
+        t = ray_box(at, way, m["pos"] - (vm.half, 0, vm.half), m["pos"] + (vm.half, vm.height, vm.half))
+        if t is not None and t <= far and (best is None or t < best):
+            best, who = t, m
+    if who is not None:
+        strike(who, harm, way)
+    return best
+
+
+def burst(at, reach, harm):
+    """And a grenade goes off."""
+    rumble.play("explosion")
+    for m in list(game["mobs"]):
+        to = m["pos"] + (0, 0.7, 0) - at
+        d = float(np.linalg.norm(to))
+        if m["state"] != "die" and not m["tame"] and d < reach:
+            strike(m, harm * (1.0 - 0.6 * d / reach), to / max(d, 0.1))
+
+
+arms = carried.Arms(view, shot, foe=15.0, burst=burst)       # what's brought along from the hub
+
+
 def drops_of(block):
     props = block.props
     if "drop" in props and props["drop"] is None:
@@ -529,6 +602,21 @@ def grip(pos, half, ground):
     return under.props.get("grip", 1.0) if under else 1.0
 
 
+def floor(p):
+    """How high the blocks under feet at p are, if they're near."""
+    x, z = math.floor(p[0]), math.floor(p[2])
+    for y in range(math.floor(p[1] + 0.45), math.floor(p[1] - 1.5), -1):
+        i = game["world"].get(x, y, z)
+        if i > 0 and blocks[i].solid:
+            return y + 1.0 if y + 1.0 <= p[1] + 0.45 else None
+    return None
+
+
+def under(q):
+    """Whether a place (from the eyes', over the feet) is in water."""
+    return game["world"].block(*(int(math.floor(c)) for c in q + (0, EYE, 0))).fluid == "water"
+
+
 def physics(dt):
     s, w = game, game["world"]
     dx, dy = ctl.look(look)
@@ -545,6 +633,7 @@ def physics(dt):
     # on ice, feet hardly grip: you speed up and slow down slowly, and slide on when you stop
     hold = grip(s["pos"], HALF, s["ground"])
     speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if hold < 0.5 else 1.0)
+    speed *= carried.pace()
     amount = min(1.0, math.hypot(mx, my))
     wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
     v = s["vel"]
@@ -561,8 +650,21 @@ def physics(dt):
         if jumping and s["ground"]:
             v[1] = JUMP
             s["tired"] += 0.05
+    stage = vr.stage(view)
+    if wet and stage is not None and stage.world.want:
+        turn = stage.world.origin[:3, :3]
+        pull = strokes.step(dt, stage.hands, turn, -(turn @ stage.head.R)[:, 2], lambda q: under(s["pos"] + q))
+        v += (pull - v) * min(1.0, dt * 6) * (np.abs(pull) > 0.15)
+        if strokes.pulled:
+            sound("swim_stroke", 0.4)
+    else:
+        strokes.stop()
+    at = feet.step(dt, s["pos"], fwd, wish, jumping, floor)      # up what a hand has hold of, in a headset
+    if at is not None:
+        s["pos"], s["vel"], s["ground"], s["top"] = np.asarray(at, s["pos"].dtype), np.zeros(3), True, float(at[1])
+        v = s["vel"]
     was_ground = s["ground"]
-    pos, hits = w.move(s["pos"], v * dt, HALF, HEIGHT)
+    pos, hits = w.move(s["pos"], v * dt, HALF, height())
     moved = float(np.hypot(pos[0] - s["pos"][0], pos[2] - s["pos"][2]))
     s["pos"] = pos
     s["ground"] = "ground" in hits
@@ -585,7 +687,7 @@ def physics(dt):
         s["step_t"] += moved
         if s["step_t"] > 2.0:
             s["step_t"] = 0
-            sound("footstep_stone", 0.25, 1.2)
+            sound("footstep_stone", 0.25 * posture.quiet(view), 1.2)
     # hunger, health, breath, burning
     s["tired"] += dt * 0.025 + moved * 0.012
     while s["tired"] >= 1.0:
@@ -601,7 +703,7 @@ def physics(dt):
         if s["starve_t"] > 4.0:
             s["starve_t"] = 0
             hurt(1, "You starved.")
-    head = w.block(*(int(math.floor(c)) for c in eye()))
+    head = w.block(*(int(math.floor(c)) for c in sights()))
     if head.fluid == "water":
         s["air"] -= dt
         if s["air"] < 0:
@@ -628,21 +730,25 @@ def act(dt):
     for k in range(HOTBAR):
         if str(k + 1) in tapped:
             s["sel"] = k
-    if ctl.wheel:                       # the wheel steps through the hotbar
+            arms.away()
+    if ctl.wheel and not feet.held:                       # the wheel steps through the hotbar
         s["sel"] = (s["sel"] - int(math.copysign(1, ctl.wheel))) % HOTBAR
-    o, d = eye(), facing()
+        arms.away()
+    o, d = sights(), facing()
     hit = w.raycast(o, d, REACH)
     s["target"] = hit
     mob = aimed_mob()
     if mob and hit and hit.distance < mob[1]:
         mob = None
     mining = mine_btn.held or ctl.down(1) or "f" in keys or "f" in tapped
+    if arms.step(dt, o, d, mining):
+        mining = False
     if mob and mob[0]["tame"] and mining:
         mob = None
     if mining and mob and s["cool"] <= 0:
         m = mob[0]
         it = ITEMS[held()] if held() else None
-        strike(m, it["damage"] if it else 1.0, d)
+        strike(m, (it["damage"] if it else 1.0) * carried.strength(), d)
         s["cool"], s["swing"] = 0.45, 1.0
         s["mine"] = None
     elif mining and hit and not mob:
@@ -660,7 +766,8 @@ def act(dt):
                 for name, n in got:
                     drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
                 trained(block, got)
-                w.set(*hit.block, block.props.get("thaws", "air"))  # broken ice leaves water
+                out = (np.array(hit.before, float) - hit.block) * 1.3      # its cubes come out the way you got in
+                w.smash(*hit.block, push=out, leave=block.props.get("thaws", "air"))  # broken ice leaves water
                 rumble.play("tap")
                 CUPS.add("mine")
                 if hit.block[1] <= 2:
@@ -740,7 +847,7 @@ def use(hit, mob):
         say(f"You eat the {ITEMS[name]['label']}.", 2)
         return
     if name == "pail":
-        wet = w.raycast(eye(), facing(), REACH, fluids=True)
+        wet = w.raycast(sights(), facing(), REACH, fluids=True)
         if wet and blocks[wet.id].fluid:
             if w.level(*wet.block) < 8:
                 say("Too shallow to fill a pail.", 2)
@@ -900,15 +1007,17 @@ def mob_step(m, dt):
     want = np.zeros(3, np.float32)
     clip = "idle"
     alive = s["state"] == "play"
-    if dist < spec.get("shy", 0):
+    if dist < spec.get("shy", 0) * posture.quiet(view):
         m["flee"] = max(m["flee"], 1.5)
     if m["tame"]:
         want, clip = dog_wants(m, to, dist)
         dist = 1e9                                          # it may have just turned up beside you
-    elif (spec["kind"] == "hostile" or m["angry"] > 0) and alive and dist < 18:
+    elif (spec["kind"] == "hostile" or m["angry"] > 0) and alive and \
+            dist < 18 * (1.0 if m["state"] == "run" else posture.quiet(view)):
         if spec.get("ranged") and dist < 11:
-            if m["cool"] <= 0 and w.raycast(m["pos"] + (0, 1.5, 0), to + (0, 0.2, 0), dist) is None:
-                d = scene.normalize(to + np.array([0, EYE - 1.5 + dist * 0.06, 0], np.float32))
+            low = posture.low(view)
+            if m["cool"] <= 0 and w.raycast(m["pos"] + (0, 1.5, 0), to + (0, 0.2 - low, 0), dist) is None:
+                d = scene.normalize(to + np.array([0, EYE - 1.5 - low + dist * 0.06, 0], np.float32))
                 s["arrows"].append({"pos": m["pos"] + np.array([0, 1.5, 0], np.float32), "vel": d * 16, "t": 0.0})
                 m["cool"] = 2.0
                 sound("bow_shot", 0.5, at=m["pos"])
@@ -967,6 +1076,8 @@ def mob_step(m, dt):
         v[1] = max(v[1] - GRAVITY * dt, -40)
     pos, hits = w.move(m["pos"], v * dt, vm.half, vm.height)
     m["ground"] = "ground" in hits
+    if m["ground"] and np.any(want):
+        treads.step(id(m), pos, "footstep_grass", vm.height / 1.8)
     if m["ground"]:
         v[1] = 0
         if hop and np.any(want) and random.random() < dt * 2:
@@ -999,7 +1110,8 @@ def arrows_step(dt):
         if a["t"] > 4 or w.block(*(int(math.floor(c)) for c in p)).solid:
             continue
         me = s["pos"]
-        if abs(p[0] - me[0]) < HALF + 0.1 and abs(p[2] - me[2]) < HALF + 0.1 and me[1] < p[1] < me[1] + HEIGHT:
+        if abs(p[0] - me[0]) < HALF + 0.1 and abs(p[2] - me[2]) < HALF + 0.1 and \
+                me[1] < p[1] < me[1] + HEIGHT - posture.low(view):
             hurt(2, "A skeleton shot you.")
             sound("arrow_hit", 0.6)
             continue
@@ -1085,6 +1197,7 @@ def step(dt):
     s["msg_t"] -= dt
     s["hurt"] = max(0.0, s["hurt"] - dt)
     if s["state"] == "play":
+        s["world"].bits.hands(view)                            # in a headset, a grip picks up a little cube
         physics(dt)
         if not s["bag"] and s["trade"] is None:
             act(dt)
@@ -1095,6 +1208,9 @@ def step(dt):
     arrows_step(dt)
     drops_step(dt)
     s["world"].step(dt)
+    who = [(s["pos"], HALF, HEIGHT)] + [(m["pos"], gpu["mobs"][m["kind"]].half, gpu["mobs"][m["kind"]].height)
+                                        for m in s["mobs"] if abs(m["pos"] - s["pos"]).max() < 24]
+    s["world"].bits.step(dt, who)                              # what broken blocks burst into: kicked about
 
 
 # --------------------------------------------------------------------------- drawing
@@ -1184,6 +1300,7 @@ def draw_world(f):
         d = scene.normalize(a_["vel"])
         yaw, pitch = math.degrees(math.atan2(d[0], d[2])), math.degrees(math.asin(max(-1, min(1, d[1]))))
         draw_item(r, "stick", scene.translate(*a_["pos"]) @ scene.rotate_y(yaw) @ scene.rotate_x(90 - pitch), 0.5)
+    feet.way.draw(cam, f, 0.25 + 0.65 * sky.daylight, fog=(sky.fog, 30, 70 * sky.visibility))
     hit = s.get("target")
     if hit and s["state"] == "play":
         mine = s["mine"]
@@ -1191,6 +1308,8 @@ def draw_world(f):
         r.draw_outline(hit.block, (k, 0, 0, 0.55 + 0.45 * k))
     # what you hold, in front of the camera and never inside a wall
     name = held()
+    if s["state"] == "play" and arms.draw(cam, f, 0.25 + 0.65 * sky.daylight):
+        name = None
     if name and s["state"] == "play":
         g.glClear(g.GL_DEPTH_BUFFER_BIT)
         inv_view = np.linalg.inv(np.asarray(cam.view_matrix(), np.float32))
@@ -1236,9 +1355,9 @@ def hud(f):
     dl = pause.draw_list()
     if s["hurt"] > 0:
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.8, 0, 0, s["hurt"] * 0.8))
-    if game["world"].block(*(int(math.floor(c)) for c in eye())).fluid == "water":
+    if game["world"].block(*(int(math.floor(c)) for c in sights())).fluid == "water":
         dl.add_rect_filled((0, 0), (w, h), imgui.color_u32(0.1, 0.25, 0.6, 0.35))
-    cx, cy = w / 2, h / 2
+    cx, cy = scene.middle(w, h)
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.8), 2)
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.8), 2)
     buttons = ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"), (bag_btn, "BAG"))

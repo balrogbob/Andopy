@@ -659,7 +659,7 @@ class Caravan:
 
     def _hear_shell(self, who, m):
         L = self.land
-        if len(L.shells) < 300 and m[5] in mechs.WEAPONS or m[5] in ("cannon", "orbital"):
+        if len(L.shells) < 300 and m[5] in mechs.WEAPONS or m[5] in ("cannon", "orbital", "grenade"):
             L.shells.append(mechs.Shell(three(m[3]), three(m[4]), m[5], 0.0, number(m[8], 0, 500), "", -1,
                                         number(m[6], 0, 30), heavy=number(m[7], 0, 100), sham=True))
 

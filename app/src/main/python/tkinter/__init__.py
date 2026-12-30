@@ -2370,6 +2370,11 @@ class Tk(_Window, Pack, Place, Grid):
         sys.last_value = val
         sys.last_traceback = tb
         traceback.print_exception(exc, val, tb)
+        try:                                             # what's not installed is offered when the program ends
+            import andopy_missing
+            andopy_missing.note(val, getattr(sys.modules.get("__main__"), "__file__", None))
+        except Exception:
+            pass
 
     def destroy(self):
         global _default_root

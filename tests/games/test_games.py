@@ -410,6 +410,46 @@ def test_cockpits():
     check("a canoe has none, and says so", refused and cockpits.suits("boats/boat", "canoe") is None)
 
 
+def test_ears():
+    """Sounds with places, on a screen: what moves is followed, footsteps, and engines that go past."""
+    import hearing
+    from andopy_gui import ears
+    cam = scene.Camera((0.0, 0.0, 0.0), (0.0, 0.0, -1.0))
+
+    class Thing:
+        pos = np.array([5.0, 0.0, 0.0])
+    with hearing.listen() as heard:
+        v = procgen.play("growl", at=Thing, camera=cam, reach=20.0)
+        check("on the right", np.allclose(v.spot[:3], (5, 0, 0), atol=1e-5), v.spot)
+        Thing.pos = np.array([0.0, 0.0, -10.0])
+        ears.frame()
+        check("it's followed", np.allclose(v.spot[:3], (0, 0, -10), atol=1e-5) and 0.3 < v.spot[3] < 0.4, v.spot)
+        cam.target = np.array([-1.0, 0.0, 0.0])
+        ears.frame()
+        check("the camera turns", np.allclose(v.spot[:3], (10, 0, 0), atol=1e-5), v.spot)
+        check("too far off to hear", procgen.play("growl", at=(0, 0, 90), camera=cam) is None)
+        loop = procgen.play("amb_fire", loop=True, at={"pos": (0, 0, 90)}, camera=cam)
+        check("a loop waits till you're near", loop.spot[3] == 0.0)
+        said = procgen.play_samples(np.zeros(100, np.float32), at=(0, 2, 0), camera=cam)
+        check("a voice has a place too", np.allclose(said.spot[:3], (0, 2, 0), atol=1e-5), said.spot)
+        n, steps = len(heard), ears.Steps(cam)
+        for i in range(101):
+            steps.step("a", (i * 0.05, 0, 3), "footstep_stone")
+            steps.step("still", (1, 0, 1))
+            steps.step("far", (i, 0, 80))
+        check("footsteps", 3 <= len(heard) - n <= 5 and all(h.name == "footstep_stone" for h in heard[n:]),
+              len(heard) - n)
+        hums, pitch, n = ears.Hums(cam, reach=100.0, most=2), [], len(heard)
+        for i in range(120):
+            hums.update([("a", "engine_race", (i - 60, 0, 4), 0.5, 1.0), ("b", "engine_race", (90, 0, 0), 0.5, 1.0),
+                         ("c", "engine_race", (95, 0, 0), 0.5, 1.0)], 1 / 30)
+            pitch.append(hums.on["a"][0].pitch)
+        check("the nearest two", set(hums.on) == {"a", "b"} and len(heard) - n == 2, set(hums.on))
+        check("higher as it comes, lower as it goes", pitch[40] > 1.05 and pitch[100] < 0.95, (pitch[40], pitch[100]))
+        hums.stop()
+        check("and quiet", not hums.on and not heard[-1].on)
+
+
 def test_sound_without_audio():
     data = procgen.samples("coin", 1)
     check("sounds are generated as samples", data.ndim >= 1 and len(data) > 1000)
@@ -2623,6 +2663,264 @@ def test_lost_property():
     check("lost property: the frame is drawn", busy(shot("lost_property.png")) > 10)
 
 
+def test_thrumble_bells():
+    """Thrumble Bells: the climbing example saves its maker project, and without a headset shows its cliffs."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-bells-")
+    seen = {}
+
+    def go(view, g):
+        game = g["game"]
+        seen["title"], seen["locked"] = game.state, [game.unlocked(k) for k in range(3)]
+        game.go(0)
+
+    def ready(view, g):
+        game = g["game"]
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def after(view, g):
+        game = g["game"]
+        seen["play"], seen["errors"] = (game.state, game.crag.climb() == game.crag.top), list(game.scripts.errors)
+
+    r = harness.run("thrumble_bells.py", frames=30, size=(960, 540), save={26: shot("thrumble_bells.png")},
+                    script={4: [go], 8: [ready], 28: [after]})
+    os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    folder = os.path.join(ws, "games", "thrumble_bells")
+    check("thrumble bells ran", r.frames == 30)
+    check("thrumble bells: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "thrumble.py")))
+    check("thrumble bells: the first cliff is open, the rest wait", seen.get("title") == "title"
+          and seen.get("locked") == [True, False, False], seen)
+    check("thrumble bells: it's there, and there's a way up", seen.get("play") == ("play", True), seen)
+    check("thrumble bells: no script errors", seen.get("errors") == [], seen)
+    check("thrumble bells: the frame is drawn", busy(shot("thrumble_bells.png")) > 10)
+
+
+def test_feathermoor():
+    """Feathermoor, flat: things come when they're looked at and fetched, and all five feathers from the first spot."""
+    seen = {}
+
+    def play(view, g):
+        yield
+        yield
+        fair = g["state"]["fair"]
+        x0, y0, x1, y1 = g["fetch"].rect()
+        at = (x0 + x1) / 2, (y0 + y1) / 2
+
+        def aim(p):
+            d = np.asarray(p, float) - fair.eye
+            fair.yaw = float(np.degrees(np.arctan2(-d[0], -d[2])))
+            fair.pitch = float(np.degrees(np.arctan2(d[1], np.hypot(d[0], d[2]))))
+
+        def fetch(p, to=None, n=22):
+            aim(p)
+            yield
+            yield
+            harness.touch(view, "down", *at)
+            for _ in range(n):
+                yield
+            if to is not None:
+                aim(to)
+                for _ in range(n):
+                    yield
+            harness.touch(view, "up", *at)
+            yield
+            yield
+
+        for _ in range(20):
+            yield
+        seen["steady"] = sum(t.body.p[1] > 1.15 for t in fair.things if t.kind == "can"), fair.done.copy()
+        seen["here"] = fair.pos.copy()
+        yield from fetch(fair.doors["lever/arm"].matrix[:3] @ (0, 0.4, 0, 1))
+        seen["lever"] = "lever" in fair.done
+        for t in [t for t in fair.things if t.kind == "fruit"]:
+            yield from fetch(t.body.p, (-0.85, 0.62, -0.75))
+        for _ in range(20):
+            yield
+        seen["fruit"] = "fruit" in fair.done, tuple(int(n) for n in fair.count)
+        yield "crate"
+        yield from fetch(fair.doors["dresser/drawer_3"].matrix[:3] @ (0, 0.13, 0.04, 1))
+        yield "drawer"
+        yield from fetch(fair.plume.body.p)
+        seen["drawer"] = "drawer" in fair.done
+        for n, x in (("wardrobe/door_l", 0.45), ("wardrobe/door_r", -0.45)):
+            yield from fetch(fair.doors[n].matrix[:3] @ (x, 1.0, 0.05, 1))
+        yield from fetch(fair.bear.body.p, (0.85, 0.75, -0.75))
+        for _ in range(30):
+            yield
+        seen["teddy"] = "teddy" in fair.done, fair.bear.body.p.tolist()
+        for _ in range(12):
+            up = [t for t in fair.things if t.kind == "can" and t.body.p[1] > 1.1]
+            if not up:
+                break
+            yield from fetch(max(up, key=lambda t: t.body.p[1]).body.p, (1.5, 0.6, 0.5))
+        seen["cans"], seen["all"] = "cans" in fair.done, sorted(fair.done)
+        seen["stood"] = float(np.linalg.norm(fair.pos - seen["here"]))
+        fair.yaw, fair.pitch = 0.0, 5.0
+        yield
+        yield "won"
+        fair.again()
+        yield
+        seen["again"] = not fair.done and fair.count[0] == 0
+
+    _pictures("feathermoor.py", play, "feathermoor", 4000)
+    check("feathermoor: nothing's done, or falls, by itself", seen.get("steady") == (6, set()), seen)
+    check("feathermoor: the lever", seen.get("lever"), seen)
+    check("feathermoor: fruit comes, and goes in the crate", seen.get("fruit") == (True, (6, 6)), seen)
+    check("feathermoor: out of the drawer", seen.get("drawer"), seen)
+    check("feathermoor: the bear's on its stool", seen.get("teddy", (0, ))[0], seen)
+    check("feathermoor: the cans", seen.get("cans"), seen)
+    check("feathermoor: all of it from one spot", len(seen.get("all", ())) == 5 and seen["stood"] < 1e-6, seen)
+    check("feathermoor: and back as it was", seen.get("again"), seen)
+
+
+def test_feathermoor_headset():
+    """Feathermoor in a headset: it's on from the start, fruit flies to the hand, a drawer and a lever go with it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        try:
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            for _ in range(5):
+                yield
+            fair = g["state"]["fair"]
+
+            def point(at, p=(0.2, -0.35, -0.4)):
+                q = (np.linalg.inv(s.world.origin) @ (*at, 1.0))[:3]
+                z = np.asarray(p, float) - q
+                z /= np.linalg.norm(z)
+                x = np.cross((0.0, 1.0, 0.0), z)
+                x /= np.linalg.norm(x)
+                head.grip[1] = head.aim[1] = vr.Pose(p, np.stack([x, np.cross(z, x), z], 1))
+
+            def here():
+                return (s.world.origin @ (*head.grip[1].p, 1.0))[:3]
+
+            t = next(t for t in fair.things if t.kind == "fruit")
+            for _ in range(8):
+                point(t.body.p)
+                yield
+            side = fair.world.hands[1]
+            seen["aimed"] = side.far is not None and side.far[0].i in {q.body.i for q in fair.things}
+            yield "headset"
+            head.squeeze[1] = 1.0
+            for _ in range(30):
+                yield
+            seen["hand"] = side.held is not None and float(np.linalg.norm(side.held.p - here())) < 0.15
+            crate = np.linalg.inv(s.world.origin) @ (-0.85, 0.95, -0.75, 1.0)
+            was = head.grip[1].p.copy()
+            for k in range(20):
+                head.grip[1] = head.aim[1] = vr.Pose(was + (crate[:3] - was) * (k + 1) / 20, head.grip[1].R)
+                yield
+            for _ in range(5):
+                yield
+            head.squeeze[1] = 0.0
+            for _ in range(30):
+                yield
+            seen["fruit"] = fair.count[0]
+            for name, spot, way in (("dresser/drawer_3", (0, 0.13, 0.04, 1), (0, 0, 0.3)),
+                                    ("lever/arm", (0, 0.4, 0, 1), (0, -0.4, 0.15))):
+                leaf = fair.doors[name]
+                for _ in range(4):
+                    point(leaf.matrix[:3] @ spot)
+                    yield
+                head.squeeze[1] = 1.0
+                yield
+                yield
+                was = head.grip[1].p.copy()
+                for k in range(25):
+                    head.grip[1] = head.aim[1] = vr.Pose(was + np.array(way) * (k + 1) / 25, head.grip[1].R)
+                    yield
+                seen[name] = leaf.share
+                head.squeeze[1] = 0.0
+                yield
+                yield
+            for _ in range(20):
+                point(fair.plume.body.p)
+                yield
+            head.squeeze[1] = 1.0
+            for _ in range(30):
+                yield
+            seen["done"] = sorted(fair.done)
+        finally:
+            vr.stop(view)
+
+    _pictures("feathermoor.py", play, "feathermoor", 4000)
+    check("feathermoor, headset: pointed at", seen.get("aimed"), seen)
+    check("feathermoor, headset: in the hand", seen.get("hand"), seen)
+    check("feathermoor, headset: in the crate", seen.get("fruit") == 1, seen)
+    check("feathermoor, headset: the drawer and the lever go with the hand", seen.get("dresser/drawer_3", 0) > 0.8 and
+          seen.get("lever/arm", 0) > 0.8, seen)
+    check("feathermoor, headset: two feathers", seen.get("done") == ["drawer", "lever"], seen)
+
+
+def test_underhum():
+    """Underhum: the backrooms example saves its maker project and is played; started with start="funrooms", it comes
+    in by the playrooms, and out by the slide."""
+    import tempfile
+    os.environ["ANDOPY_WORKSPACE"] = ws = tempfile.mkdtemp(prefix="andopy-underhum-")
+
+    def ready(game):
+        while game.state == "loading" and not game.loader.run():
+            pass
+        if game.state == "loading":
+            game._enter(game.loader.result)
+
+    def once(start, seen, save):
+        def drive(view, g):
+            yield
+            game = g["game"]
+            seen["title"] = game.state
+            if start is None:
+                game.go(0)
+            yield
+            ready(game)
+            for n in range(3, 2500):
+                yield
+                if game.state == "play" and game.dim < 0.02:
+                    break
+            save[n + 2] = shot(seen["picture"])
+            r = game.run
+            seen["level"], seen["who"] = r.level.name, set(game.who)
+            for _ in range(5):
+                yield
+            if start is not None:
+                r.slide()
+                for _ in range(5):
+                    yield
+            seen["state"], seen["errors"] = r.state, list(game.scripts.errors)
+        return drive
+
+    was = os.environ.pop("ANDOPY_START", None)
+    try:
+        for start, picture in ((None, "underhum.png"), ("funrooms", "underhum_playrooms.png")):
+            if start is not None:
+                os.environ["ANDOPY_START"] = start
+            seen, save = {"picture": picture}, {-1: ""}
+            r = harness.run("underhum.py", frames=4000, size=(960, 540), save=save, drive=once(start, seen, save))
+            want = ("yellow", "in") if start is None else ("playrooms", "funrooms")
+            check(f"underhum ran ({start})", r.frames > 10)
+            check(f"underhum: where it begins ({start})", (seen.get("level"), seen.get("state")) == want, seen)
+            check(f"underhum: who's in there ({start})", seen.get("who", set()) >= {"people", "looks"}, seen)
+            check(f"underhum: no script errors ({start})", seen.get("errors") == [], seen)
+            check(f"underhum: {picture} is drawn", busy(shot(picture)) > 8)
+    finally:
+        os.environ.pop("ANDOPY_START", None)
+        if was is not None:
+            os.environ["ANDOPY_START"] = was
+        os.environ["ANDOPY_WORKSPACE"] = harness.WORKSPACE
+    folder = os.path.join(ws, "games", "underhum")
+    check("underhum: saved as a maker project", os.path.exists(os.path.join(folder, "game.json"))
+          and os.path.exists(os.path.join(folder, "scripts", "underhum.py")))
+
+
 def test_cuttlewick_sound():
     """Cuttlewick Sound: the submarine example saves its maker project; the boat puts to sea and drives, and the dive's
     there the next time."""
@@ -3676,6 +3974,192 @@ def test_emberwing_sortie():
     harness.run("emberwing_sortie.py", frames=12, size=(400, 760), save={10: shot("emberwing_tall.png")},
                 script={3: [tall], 9: [up]})
     check("emberwing: a tall screen flies up", seen["tall"][0] is False and seen["ahead"], seen)
+
+
+def test_arcade_games():
+    """Mothfall, Hailguard and Ropewalk Rumble: see _arcade."""
+    _arcade(("mothfall", 25, 200), ("hailguard", 30, 400), ("ropewalk_rumble", 40, 100))
+
+
+def test_arcade_games_upstairs():
+    """And those in the hub's fun hall: Rindfall, Brolly Brawl, Bookworm Bop, Paper Squadron, and the two fights."""
+    _arcade(("rindfall", 30, 100), ("brolly_brawl", 30, 500), ("bookworm_bop", 40, 100), ("paper_squadron", 25, 200),
+            ("pier_pressure", 25, 50), ("shardlight", 25, 50))
+
+
+def _arcade(*games):
+    """Each: the title, a go that a bot plays, a pause, the end, three letters for a good score, and the table of the
+    best, kept."""
+    for name, secs, least in games:
+        seen = {}
+
+        def play(view, g, name=name, secs=secs):
+            b = g["board"]
+            while b.state == "loading":
+                yield
+            seen["title"] = b.state, len(b.best)
+            for _ in range(12):
+                yield
+            harness.key(view, "Return")
+            for _ in range(20):
+                yield
+                if b.state == "play":
+                    break
+            seen["started"] = b.state
+            for _ in range(int(secs * 60)):              # (faster than it's shown)
+                stick, held = b.game.bot()
+                b._now = stick, b._ways(stick, held)
+                b._step()
+                if b.state != "play":
+                    break
+            seen["score"] = b.game.score
+            b._now = (0.0, 0.0), set()
+            for _ in range(4):
+                yield
+            seen["pictures"] = True
+            if b.state == "play":
+                yield from pressed(view, b, "Return")
+                was = b.game.score
+                for _ in range(5):
+                    yield
+                seen["paused"] = b.state, b.game.score == was
+                yield from pressed(view, b, "z")
+                seen["on"] = b.state
+            b.game.score, b.game.over = 987654, True
+            for _ in range(20):
+                yield
+            seen["letters"] = b.state
+            yield from pressed(view, b, "Up")
+            for _ in range(3):
+                yield from pressed(view, b, "z")
+            seen["kept"] = b.state, b.best[0], b.slot.exists()
+            for _ in range(4):
+                yield
+
+        def pressed(view, b, sym):
+            harness.key(view, sym, "down")
+            for _ in range(3):
+                yield
+            harness.key(view, sym, "up")
+            for _ in range(14):
+                yield
+        saves = {n: shot(f"{name}_{n}.png") for n in (3, 30)}
+        harness.run(name + ".py", frames=1200, size=(480, 360), dt=1 / 30, drive=play, save=saves)
+        check(f"{name}: its title, with scores to beat", seen["title"] == ("title", 5), seen)
+        check(f"{name}: Enter starts it", seen["started"] == "play", seen)
+        check(f"{name}: it can be played", seen["score"] >= least, seen)
+        if "paused" in seen:
+            check(f"{name}: it pauses, and goes on", seen["paused"] == ("paused", True) and seen["on"] == "play", seen)
+        check(f"{name}: a good score's letters are asked for", seen["letters"] == "letters", seen)
+        check(f"{name}: and kept", seen["kept"][0] == "scores" and seen["kept"][1][0] == 987654 and
+              len(seen["kept"][1][1]) == 3 and seen["kept"][2], seen)
+
+
+def test_bout_rules():
+    """andopy_gui.bout, without a window: what each blow does, what stops it, the edge, and the rounds."""
+    from unittest import mock
+    from andopy_gui import bout
+
+    class Fight(bout.Bout):
+        WHO = [bout.Fighter(n) for n in ("One", "Two", "Three")]
+
+    class Deep(Fight):
+        DEEP, RING = True, 4.0
+
+    def begin(kind=Fight, apart=0.8):
+        g = kind(mock.MagicMock(size=(320, 240), clock=0.0, state="play", stick=(0.0, 0.0), pressed=()))
+        g.choose(0)
+        g.wits = lambda f, o, level, dt: (g.theirs, ())
+        g.theirs = 0.0, 0.0
+        g.mode, g.t, g.me.x, g.foe.x = "fight", 1.0, 0.0, apart
+        return g
+
+    def does(g, stick=(0.0, 0.0), press=(), secs=0.8):
+        for i in range(int(secs * 60)):
+            g.board.stick, g.board.pressed = stick, press if i == 0 else ()
+            g.step(1 / 60)
+        return 100 - g.foe.life
+
+    plain = does(begin(), press=("a",))
+    check("a jab counts", 3 <= plain <= 8, plain)
+    check("not from far off", does(begin(apart=2.5), press=("a",)) == 0)
+    g = begin()
+    g.theirs = 1.0, 0.0                                  # (away from you)
+    check("a block stops nearly all of it", does(g, press=("a",)) < plain / 2, g.foe.life)
+    g = begin(apart=g.WALL)                              # (their back's to the wall)
+    g.me.x, g.theirs = g.WALL - 0.7, (1.0, 0.0)
+    check("but not a throw", does(g, (0.6, 0.0), ("b",)) > 10, g.foe.life)
+    g = begin(apart=0.75)
+    does(g, (0.0, 1.0), ("a",), 0.45)
+    check("an uppercut lifts them", g.foe.y > 0.1 and g.foe.doing == "air", (g.foe.doing, g.foe.y))
+    g = begin(Deep, 1.0)
+    does(g, (0.0, 1.0), secs=0.5)
+    far = math.hypot(g.foe.x - g.me.x, g.foe.z - g.me.z)
+    check("with depth, down steps round them", abs(g.me.z) > 0.4 and 0.7 < far < 1.4, (g.me.x, g.me.z, far))
+    g = begin(Deep)
+    g.foe.x = 4.2
+    does(g, secs=1.0)
+    check("off the edge is out, and down", g.me.wins == 1 and g.foe.y < -0.5, (g.me.wins, g.foe.y))
+    g = begin()
+    g.me.wins, g.foe.life = 1, 1.0
+    does(g, press=("a",), secs=6.0)
+    check("two rounds, and it's the next one", g.stage == 1 and g.me.wins == 0 and g.foe.who.name == "Three", g.stage)
+
+
+def test_arcade_touch_and_pad():
+    """An arcade board under a thumb, a finger that aims, and a gamepad."""
+    seen = {}
+
+    def ready(view, g):
+        b = g["board"]
+        while b.state == "loading":
+            yield
+        for _ in range(12):
+            yield
+
+    def thumbs(view, g):
+        b = g["board"]
+        yield from ready(view, g)
+        x, y, grow = b._place
+        spot = lambda u, v: (x + u * grow, y + v * grow)  # noqa: E731
+        harness.touch(view, "down", *spot(160, 60), 1)
+        yield
+        harness.touch(view, "up", *spot(160, 60), 1)
+        for _ in range(12):
+            yield
+        seen["state"] = b.state
+        harness.touch(view, "down", *spot(200, 60), 2)
+        for _ in range(4):
+            yield
+        seen["aim"] = b.game.x, b.game.y
+        harness.touch(view, "move", *spot(120, 90), 2)
+        for _ in range(4):
+            yield
+        seen["moved"] = b.game.x, b.game.y
+        harness.touch(view, "up", *spot(120, 90), 2)
+        yield
+    harness.run("hailguard.py", frames=300, size=(960, 540), drive=thumbs)
+    check("hailguard: a touch starts it", seen["state"] == "play", seen)
+    check("hailguard: a finger aims", math.dist(seen["aim"], (200, 60)) < 6 and math.dist(seen["moved"], (120, 90)) < 6,
+          seen)
+
+    def pad(view, g, p):
+        b = g["board"]
+        yield from ready(view, g)
+        yield from p.wake()
+        yield from p.tap("a")
+        for _ in range(10):
+            yield
+        seen["pad"] = b.state
+        at = b.game.x
+        yield from p.hold(25, lx=-1.0)
+        seen["went"] = at - b.game.x
+        yield from p.tap("start")
+        yield
+        seen["pad paused"] = b.state
+    harness.pad_run("mothfall.py", pad)
+    check("mothfall: a gamepad plays it", seen["pad"] == "play" and seen["went"] > 8 and seen["pad paused"] == "paused",
+          seen)
 
 
 def test_gamepad_sortie():
@@ -6638,6 +7122,108 @@ def test_golf_room_trouble():
         check(f"golf room: {name}", seen.get(name), seen)
 
 
+def test_racing_headset():
+    """A race in a headset: the player's hands take the wheel and turn it, the triggers are the pedals, and out of the
+    cockpit it's all as it was."""
+    from andopy_gui import holds, vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        game = g["game"]
+        try:
+            yield
+            game.style, game.laps, game.rivals = "kart", 1, 1
+            game.start(seed=2)
+            yield from _until(lambda: game.state == "intro", 60)
+            yield
+            game.intro.skip()
+            yield from _until(lambda: game.state == "countdown")
+            game.view, game.assist = g["VIEWS"].index("cockpit"), False
+            game.count_t, game.go_at = 6.0, 6.0
+            for _ in range(4):
+                yield
+            me, cab = game.player, game.cab
+            wheel = cab._holds["wheel"]
+            seen["seat"] = game.state, s.world.kind, s.world.on, s.world.hands
+
+            def at(side, a, r=1.0):
+                """A hand on the rim, at an angle: 0 to the left, a quarter turn over the top."""
+                p = wheel.at @ np.array([math.cos(a) * wheel.r * r, math.sin(a) * wheel.r * r, 0.0, 1.0])
+                head.grip[side] = head.aim[side] = vr.Pose(holds.FLIP[:3, :3] @ p[:3], np.eye(3))
+            at(0, 0.0)
+            at(1, math.pi)
+            yield
+            at(0, 0.5)
+            yield
+            yield
+            seen["bumped"] = me.steer, wheel.angle
+            at(0, 0.0)
+            yield
+            head.squeeze[:], head.trigger[:] = [1.0, 1.0], [0.0, 1.0]
+            yield
+            yield
+            seen["held"] = sorted(wheel.hands), [h.at is not None for h in s.hands], game.view, me.throttle
+            for k in range(12):
+                at(0, 0.06 * k)
+                at(1, math.pi + 0.06 * k)
+                yield
+            yield
+            seen["right"] = me.steer, wheel.angle, me.speed
+            wide = np.linalg.norm(s.hands[0].at[:3, 3] - s.hands[0].grip.p)
+            seen["on"] = wide
+            yield "headset_drive"
+            head.squeeze[0] = 0.0                       # one hand's enough, and lets the other one move up
+            at(0, 0.0)
+            yield
+            seen["one"] = sorted(wheel.hands), wheel.angle
+            for k in range(40):
+                at(1, math.pi + 0.66 - 0.08 * k)
+                yield
+            seen["end"] = me.steer, wheel.angle
+            for k in range(4):                          # (it slipped: turned back, it comes at once)
+                at(1, math.pi + 0.66 - 0.08 * 39 + 0.08 * k)
+                yield
+            yield
+            seen["back"] = wheel.angle
+            head.buttons[1] = {"stick"}                 # a thumb on the handbrake
+            yield
+            yield
+            seen["hand"] = me.hand
+            head.buttons[1] = set()
+            yield
+            yield
+            seen["hand off"] = me.hand
+            head.squeeze[1], head.trigger[:] = 0.0, [1.0, 0.0]
+            for _ in range(14):
+                yield
+            seen["let go"] = me.steer, wheel.angle, me.brake, game.view
+            game.view = 0
+            game.cab.leave(game.cam)
+            yield
+            yield
+            seen["behind"] = s.holds is None, s.world.kind, s.world.hands
+        finally:
+            vr.stop(view)
+    _pictures("apexridge_racing.py", play, "racing", 1200, size=(640, 480))
+    check("racing, headset: a stick pressed in is the handbrake", (seen["hand"], seen["hand off"]) == (1.0, 0.0), seen)
+    check("headset racing: in the driver's seat", seen["seat"] == ("race", "riding", True, True), seen)
+    check("headset racing: a wheel that isn't gripped stays", seen["bumped"] == (0.0, 0.0), seen)
+    check("headset racing: both hands on it, and the trigger's the gas", seen["held"][:2] == ([0, 1], [True, True]) and
+          seen["held"][3] > 0.9, seen)
+    check("headset racing: turned right, the car steers right", abs(seen["right"][1] - 0.66) < 0.02 and
+          abs(seen["right"][0] - 0.66 / 1.2) < 0.01 and seen["right"][2] > 1, seen)
+    check("headset racing: the hands are drawn on the rim", seen["on"] < 0.01, seen)
+    check("headset racing: one hand has it", seen["one"][0] == [1] and abs(seen["one"][1] - 0.66) < 0.02, seen)
+    check("headset racing: hard left, to its end, and back from there", seen["end"][0] == -1.0 and
+          seen["back"] > seen["end"][1] + 0.15, seen)
+    check("headset racing: let go, it straightens, and the other trigger brakes", abs(seen["let go"][1]) < 1e-6 and
+          abs(seen["let go"][0]) < 0.05 and seen["let go"][2] > 0.9, seen)
+    check("headset racing: from behind there's no wheel", seen["behind"][0] and seen["behind"][1] == "outside", seen)
+
+
 def test_racing_two():
     """Two at one screen: a gamepad each, then the keyboard's two sides, then a thumb each on an upright phone."""
     seen = {}
@@ -6871,6 +7457,113 @@ def test_racing_room_trouble():
         q.room.close(0)
     for name in ("waits", "nonsense", "told", "asked", "stand in", "lobby"):
         check(f"racing room: {name}", seen.get(name), seen)
+
+
+def test_brackmoor_headset():
+    """The mech company from the cab, in a headset: its two sticks in the player's own hands."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(640, 640))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        game, W = g["game"], g["W"]
+        try:
+            yield
+            yield from _off_to(game, W, "hold", chassis="striker")
+            b, me = game.fight, game.fight.mech
+            b.units[:] = [me]
+            b.goals, b.plot = [], iter(lambda: None, 0)
+            game.opt["view"] = "cab"
+            for _ in range(4):
+                yield
+            cab = game.cab(me)
+            sticks = [cab._holds[n] for n in ("stick_left", "stick_right")]
+            homes = [(c.at @ np.append(c._spot(), 1.0))[:3] for c in sticks]
+
+            def lean(side, right, ahead):
+                x, y, z = homes[side]
+                head.grip[side] = vr.Pose((-x + sticks[side].long * math.sin(right), y,
+                                           -z - sticks[side].long * math.sin(ahead)), np.eye(3))
+
+            def go(frames):
+                for _ in range(frames):
+                    me.heat = 0.0
+                    yield
+            lean(0, 0, 0)
+            lean(1, 0, 0)
+            yield from go(3)
+            head.squeeze[:] = [1.0, 1.0]
+            yield from go(3)
+            seen["held"] = [sorted(c.hands) for c in sticks], [h.at is not None for h in s.hands], s.world.kind
+            yaw = me.yaw
+            lean(0, 0.0, 0.25)
+            lean(1, 0.22, 0.15)
+            yield from go(25)
+            seen["walks"] = me.v, W._turn(me.yaw - yaw), W._turn(me.look - me.yaw), me.pitch
+            yield "headset_cab"
+            lean(1, 0, 0)
+            head.buttons[1] = {"stick"}
+            yield
+            head.buttons[1] = set()
+            yield from go(30)
+            seen["middle"] = W._turn(me.look - me.yaw), me.pitch
+            lean(0, -0.25, 0.0)
+            yaw = me.yaw
+            yield from go(12)
+            seen["turns"] = W._turn(me.yaw - yaw), W._turn(me.look - me.yaw)
+            lean(0, 0, 0)
+            yield from go(30)
+            for side, name in enumerate(("left", "right")):
+                for q in me.guns.values():
+                    q.wait = q.kick = 0.0
+                head.trigger[side] = 1.0
+                shots = set()
+                for _ in range(3):
+                    yield from go(1)
+                    shots |= {k for k, q in me.guns.items() if q.wait > 0}
+                head.trigger[side] = 0.0
+                yield from go(2)
+                seen[name] = sorted(shots)
+            foe = b.add("mech", "raptor", me.x + math.sin(me.yaw) * 60, me.z + math.cos(me.yaw) * 60, 0.0, 1)
+            head.buttons[0] = {"second"}
+            yield from go(2)
+            head.buttons[0] = set()
+            seen["marked"] = b.marked is foe
+            foe.mind = None
+            yield from go(2)
+            yield "headset_target"
+            b.units.remove(foe)
+            head.buttons[1] = {"first"}
+            yield from go(12)
+            seen["aside"] = me.aside
+            me.spec = {**me.spec, "jets": True}
+            head.buttons[0] = {"first"}
+            yield from go(10)
+            seen["jets"] = me.jets_on, me.up
+            head.buttons[:] = [set(), set()]
+            head.squeeze[:] = [0.0, 0.0]
+            yield from go(3)
+            seen["let go"] = [sorted(c.hands) for c in sticks]
+            game.opt["view"] = "behind"
+            yield from go(3)
+            seen["behind"] = game.seated, s.world.kind, s.holds
+        finally:
+            vr.stop(view)
+
+    _pictures("brackmoor_company.py", play, "brackmoor", frames=900, size=(640, 360))
+    check("brackmoor, headset: a stick in each hand", seen.get("held") == ([[0], [1]], [True, True], "riding"), seen)
+    v, turned, twist, up = seen["walks"]
+    check("brackmoor, headset: it walks straight on, and looks to the right", v > 1 and abs(turned) < 1e-6 and
+          twist < -0.1 and up > 0.03, seen["walks"])
+    check("brackmoor, headset: back to the middle", max(map(abs, seen["middle"])) < 0.05, seen["middle"])
+    check("brackmoor, headset: all of it turns", seen["turns"][0] > 0.05 and abs(seen["turns"][1]) < 0.05, seen)
+    check("brackmoor, headset: each trigger its own arm", seen["left"] == ["left"] and seen["right"] == ["right"], seen)
+    check("brackmoor, headset: somebody marked", seen["marked"])
+    check("brackmoor, headset: a step aside, and both are the jets", seen["aside"] > 0.5 and seen["jets"][0], seen)
+    check("brackmoor, headset: let go of, and out of the cab", seen["let go"] == [[], []] and
+          seen["behind"][0] is False and seen["behind"][1] == "outside" and seen["behind"][2] is None, seen)
 
 
 def test_brackmoor_upright():
@@ -8749,6 +9442,194 @@ def test_voxel_beasts():
     check("voxel: a ceratopsian charges only when struck", seen.get("peaceful") and seen.get("charges"))
 
 
+def _through_it(view, g, name, way, pos, face, frames=2):
+    """Looks at a game's portal from where the player began, and walks through it. pos(): their feet; face(d): turns
+    them that way."""
+    m = way.matrix
+    seen = {"stands": m is not None}
+    if m is None:
+        return seen
+    to = m[:3, 3] - np.asarray(pos(), float)
+    seen["near"], seen["level"] = math.hypot(to[0], to[2]), abs(to[1])
+    for _ in range(frames):
+        face(m[:3, 3] - np.asarray(pos(), float))
+        yield
+    seen["frame"] = np.asarray(way.view._wayback is not None)
+    harness.key(view, "w", "down")
+    for k in range(120):
+        if way.gone:
+            break
+        face(m[:3, 3] + m[:3, 2] * -0.6 - np.asarray(pos(), float))
+        yield
+    seen["gone"], seen["after"] = way.gone, k
+    return seen
+
+
+def test_way_back():
+    """The portal back to the hub, in the games that are walked about in: it's by where you begin, if they were opened
+    from the hub and not otherwise, and through it the program's over."""
+    picture = shot("hub_view.png")
+    a = np.zeros((40, 64, 3), np.uint8)
+    a[..., 0], a[..., 1], a[8:30, 10:50, 2] = 200, 120, 250
+    pngio.write_png(picture, a)
+    seen = {}
+
+    def crypt(g):
+        g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, gold=0, hard=0)
+
+    def voxel(g):
+        g["game"]["state"], g["game"]["loader"] = "loading", g["procgen"].Loader(g["new_world"](5), "x")
+
+    def village(g):
+        g["new_game"]("knight" if "knight" in g["CLASSES"] else next(iter(g["CLASSES"])))
+
+    games = {
+        "fps_crypt": (crypt, -1), "ashen_spiral": (lambda g: g["start_run"](), -1),
+        "cinderhill_vigil": (lambda g: g["begin"](7), -1), "voxel_survival": (voxel, 0), "rpg_village": (village, 1)}
+    for name, (begin, kind) in games.items():
+        def play(view, g, name=name, begin=begin, kind=kind):
+            s = g["game"]
+            yield
+            begin(g)
+            while g["game"].get("state") != "play" or "pos" not in g["game"]:
+                yield
+            yield
+            way = g["way"] if "way" in g else g["feet"].way
+            seen[name] = {"on": way.on}
+            if not way.on:
+                seen[name]["stands"] = way.matrix is not None
+                return
+
+            def face(d):
+                s = g["game"]
+                if kind == -1:
+                    s["yaw"], s["pitch"] = math.degrees(math.atan2(-d[0], -d[2])), 0.0
+                elif kind == 1:
+                    s["cam_yaw"] = math.degrees(math.atan2(-d[0], -d[2]))
+                else:
+                    for q in range(0, 360, 3):           # (whichever way its yaw goes)
+                        s["yaw"], s["pitch"] = float(q), 0.0
+                        if np.dot(g["facing"]()[[0, 2]], d[[0, 2]]) > 0.998 * math.hypot(d[0], d[2]):
+                            break
+            for key in ("foes", "mobs", "wolves", "bandits"):
+                if key in s:
+                    s[key] = []
+            got = yield from _through_it(view, g, name, way, lambda: g["game"]["pos"], face)
+            seen[name].update(got)
+            check(f"way back: {name}: the window's closed for it", True)
+            for _ in range(8):
+                if not view.winfo_exists():
+                    seen[name]["closed"] = True
+                    break
+                yield
+        os.environ.update(ANDOPY_HUB="1", ANDOPY_HUB_PICTURE=picture)
+        try:
+            harness.run(name + ".py", frames=700, drive=play, save={})
+        finally:
+            del os.environ["ANDOPY_HUB"], os.environ["ANDOPY_HUB_PICTURE"]
+        q = seen.get(name, {})
+        check(f"way back: {name} has a portal by its start", q.get("stands") and 1.0 < q["near"] < 5.5
+              and q["level"] < 0.8, q)
+        check(f"way back: {name}: through it, and it's over", q.get("gone") and q.get("closed"), q)
+        if name == "fps_crypt":
+            harness.run(name + ".py", frames=300, drive=play)
+            check("way back: there's none without the hub", seen[name] == {"on": False, "stands": False}, seen[name])
+
+
+def test_way_back_by_hand():
+    """The same portal in a headset: walked through with the stick, and stepped through across the room."""
+    from andopy_gui import vr
+    for how in ("stick", "room"):
+        seen = {}
+
+        def play(view, g):
+            yield
+            g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, gold=0, hard=0)
+            while g["game"].get("state") != "play" or "pos" not in g["game"]:
+                yield
+            g["game"]["foes"] = []
+            head = vr.Pretend(size=(320, 320))
+            s, seen["quit"] = vr.start(view, head, samples=1), False
+            s.quit = lambda: seen.update(quit=True)      # (there'd be no more frames)
+            for _ in range(5):
+                yield
+            way, game = g["feet"].way, g["game"]
+            m = way.matrix
+            seen["stands"] = m is not None
+            to = m[:3, 3] - game["pos"]
+            if how == "room":                            # (right up to it first)
+                game["pos"] = m[:3, 3] + m[:3, 2] * 0.5
+                to = -m[:3, 2]
+            game["yaw"], game["pitch"] = math.degrees(math.atan2(-to[0], -to[2])), 0.0
+            for _ in range(4):
+                yield
+            seen["early"] = way.gone
+            was = np.array(game["pos"], float)
+            for k in range(150):
+                if way.gone:
+                    break
+                if how == "stick":
+                    head.stick[0] = (0.0, 1.0)
+                else:
+                    head.head = vr.Pose((0.0, 0.0, -0.02 * k), np.eye(3))
+                yield
+            seen["gone"], seen["moved"] = way.gone, float(np.linalg.norm(game["pos"] - was))
+            vr.stop(view)
+        os.environ["ANDOPY_HUB"] = "1"
+        try:
+            harness.run("fps_crypt.py", frames=500, drive=play)
+        finally:
+            del os.environ["ANDOPY_HUB"]
+        check(f"way back by hand: through it ({how})", seen.get("gone") and not seen["early"] and seen["quit"], seen)
+    check("way back by hand: it was your own steps", seen.get("moved", 9) < 0.7, seen)
+
+
+def test_voyage_way_back():
+    """The portal to the hub in a space game: in the hangar where you step out of your ship, clear of her."""
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        while game._out() is False:
+            yield
+        yield from _made(game)
+        way, d = game.way, game.deck
+        m = way.matrix
+        seen["stands"] = m is not None and game.way_deck is d
+        d.folk = []
+        seen["ship"] = game._in_ship((m[0, 3], m[2, 3]))
+        seen["near"] = math.hypot(m[0, 3] - d.at[0], m[2, 3] - d.at[1])
+
+        def face():
+            d.yaw, d.pitch = math.atan2(m[0, 3] - m[0, 2] - d.at[0], m[2, 3] - m[2, 2] - d.at[1]), 0.0
+        face()
+        for _ in range(3):
+            yield
+        yield "way_back"
+        harness.key(view, "w", "down")
+        for _ in range(200):
+            if way.gone:
+                break
+            face()
+            yield
+        seen["gone"] = way.gone
+        for _ in range(5):
+            if not view.winfo_exists():
+                break
+            yield
+        seen["closed"] = not view.winfo_exists()
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    finally:
+        del os.environ["ANDOPY_HUB"]
+    check("voyage: a portal in the hangar, clear of the ship", seen.get("stands") and not seen["ship"] and
+          seen["near"] < 6.5, seen)
+    check("voyage: through it, and it's over", seen.get("gone") and seen.get("closed"), seen)
+
+
 def test_cinderhill_vigil():
     """Cinderhill Vigil: texel splatting (andopy_texel) draws the hill; walking, beacons, wisps, flares, dawn."""
     seen = {}
@@ -9014,7 +9895,7 @@ def test_gamepad_crypt():
     check("gamepad: the left stick walks, slower part of the way", seen["analog"] is True, seen)
     check("gamepad: the right stick looks right", seen["look"] > 20, seen)
     check("gamepad: RT fires and B raises the ward", seen["fire"] and seen["ward"], seen)
-    check("gamepad: prompts name its button until a finger's down", seen["prompt"] == "A"
+    check("gamepad: prompts name its button until a finger's down", seen["prompt"] == "X"
           and seen["finger"] == (True, "USE") and seen["back"] is False, seen)
     check("gamepad: unplugged, the thumbs are back", seen["gone"] == (False, True), seen)
 
@@ -9071,6 +9952,14 @@ def test_gamepad_race():
         yield
         seen["brake"] = game.controls(0.0)[1]
         p.axes()
+        harness.pad(view, "down", "ls")
+        yield
+        yield
+        seen["hand"] = game.handbrake()
+        harness.pad(view, "up", "ls")
+        yield
+        yield
+        seen["hand off"] = game.handbrake()
         yield from p.tap("start")
         seen["paused"] = game.state
         yield from p.tap("b")
@@ -9082,6 +9971,7 @@ def test_gamepad_race():
           and 0.2 < steer < 0.6, seen)
     check("gamepad: all of them is all of it", seen["full"][0] == 1.0 and seen["full"][2] == -1.0
           and seen["brake"] == 1.0, seen)
+    check("gamepad: a stick pressed in is the handbrake", seen["hand"] and not seen["hand off"], seen)
     check("gamepad: Start pauses the race and B goes on", seen["paused"] == "paused"
           and seen["resumed"] == "countdown", seen)
 
@@ -9309,7 +10199,7 @@ def test_gamepad_tales():
           and seen["tables"] == "menu", seen)
     check("gamepad: Thistlewick: walk, Y the party, B back", seen["saga"] and seen["party"] == "party"
           and seen["party_shut"] == "map", seen)
-    check("gamepad: the spiral's prompts name the gamepad's button", seen["spiral"] == "A", seen)
+    check("gamepad: the spiral's prompts name the gamepad's button", seen["spiral"] == "X", seen)
     check("gamepad: the vigil's flare and ward", seen["vigil"] == (True, True), seen)
 
 
@@ -10116,6 +11006,16 @@ def test_voyage_in_a_headset():
             yield from wait(4)
             sc = game.sc
             seen["seat"] = game.view, helm.fly, helm.seat, s.world.kind, s.grips, s._strip == H.STRIP
+            there, said, put = [p.at.copy() for p in helm.dials], [], game.bar
+            game.bar = lambda dl, x, y, *a: (said.append((x, y)), put(dl, x, y, *a))[1]
+            glass = np.array(s.glasses.at)
+            head.head = vr.Pose((0, 0, 0), vr.turned(30))
+            yield from wait(2)
+            seen["dials"] = [tuple(np.round(m[:3, 3], 2)) for m in there], len(helm.live), \
+                all(p in s.more for p in helm.dials) and np.allclose(there, [p.at for p in helm.dials]), \
+                bool(said) and all(helm.live[0][0] < x < helm.live[0][2] and y < helm.live[0][3] for x, y in said), \
+                np.allclose(glass, s.glasses.at) and not s.glasses.head
+            head.head, game.bar = vr.Pose(), put
             bars = helm.grips()
             right = min((0, 1), key=lambda i: bars["wheel", i][0, 3])       # (+X is to the left)
             wheel, lever = bars["wheel", right][:3, 3], bars["throttle", 0][:3, 3]
@@ -10169,6 +11069,11 @@ def test_voyage_in_a_headset():
             head.buttons[0], game.u.ship.missiles, sc.lock = {"second"}, 3, 0.0
             yield from wait(2)
             seen["missile"], head.buttons[0] = game.u.ship.missiles, set()
+            for side in (1, 0):
+                head.buttons[side] = {"stick"}
+                yield from wait(2)
+                seen[f"stick {side}"], head.buttons[side] = (game.acts["scan"], game.acts["boost"]), set()
+                yield from wait(2)
             head.trigger[0] = 1.0
             yield from wait(2)
             seen["stride"], head.trigger[0] = game.stride or "stride" in game.msg, 0.0
@@ -10235,20 +11140,27 @@ def test_voyage_in_a_headset():
         return tuple(a * k for a in v)
 
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("headset: sticks pressed in: a scan at the wheel, boost at the lever", seen["stick 1"] == (True, False)
+          and seen["stick 0"] == (False, True), (seen["stick 1"], seen["stick 0"]))
     check("headset: at the wheel, the pages on their screen", seen.get("seat") == (
         "cockpit", True, True, "riding", False, True), seen.get("seat"))
+    d = seen.get("dials", ([(0, 0, 0)] * 2, 0, False, False, False))
+    check("headset: her own two screens are live, before the seat", d[1:4] == (2, True, True) and
+          d[0][0][0] < -0.3 and d[0][1][0] > 0.3 and all(-1.2 < p[2] < -0.7 for p in d[0]), d)
+    check("headset: and the glass stays when the head turns", d[4], d)
     check("headset: what's bumped stays", seen.get("bumped") == (0.0, True), seen.get("bumped"))
     check("headset: the grip takes hold, with the player's own hands", seen.get("held") == (
         ["throttle", "wheel"], [False, False]), seen.get("held"))
     check("headset: the lever ahead casts off, and she goes", seen.get("away", [0, 0])[0] == ["throttle", "wheel"] and
           seen["away"][1] > 0.4, seen.get("away"))
     a = seen.get("acts", {})
-    check("headset: turned to the right, she yaws", a.get("turn", (0, 0, 0))[1] > 0.3 and abs(a["turn"][2]) < 0.1, a)
+    check("headset: turned to the right, she yaws right", a.get("turn", (0, 0, 0))[1] < -0.3 and
+          abs(a["turn"][2]) < 0.1, a)
     check("headset: shifted, she banks", a.get("shift", (0, 0, 0))[2] > 0.5 and abs(a["shift"][1]) < 0.1, a)
     check("headset: pulled, her nose comes up; pushed, it goes down",
           a.get("pull", (0, ))[0] > 0.5 and a.get("push", (0, ))[0] < -0.5, a)
     check("headset: let be, she's still", max(map(abs, a.get("still", (1, )))) < 0.05, a)
-    check("headset: or the other way about", seen.get("swapped", (0, 1, 0))[1] == 0 and seen["swapped"][2] > 0.3,
+    check("headset: or the other way about", seen.get("swapped", (0, 1, 0))[1] == 0 and seen["swapped"][2] < -0.3,
           seen.get("swapped"))
     check("headset: the trigger's the guns', or the beam's", seen.get("fire") == (True, False) and
           seen.get("beam") == (False, True), (seen.get("fire"), seen.get("beam")))
@@ -10266,7 +11178,9 @@ def test_voyage_in_a_headset():
 
 def test_voyage_headset_on_foot():
     """On a planet, where up is whichever way it is: what's carried is in the player's hand, and aimed by it."""
-    from andopy_gui import vr
+    from andopy_gui import imgui, vr
+    from andopy_gui.maker import cosmos_game
+    game_hud = cosmos_game.hud
     seen = {}
 
     def play(view, g):
@@ -10280,6 +11194,20 @@ def test_voyage_headset_on_foot():
             yield from _made(game)
             L = game.land
             head.grip[0] = head.aim[0] = vr.Pose((-0.25, -0.35, -0.35), np.eye(3))
+            said, ends = [], []                          # (all that's written, and where: nothing far out)
+            put = game_hud.text
+
+            def text(dl, at, colour, words, size=14, **k):
+                said.append(at)
+                if not k.get("centre"):
+                    ends.append(at[0] + imgui.calc_text_size(words)[0] * size / max(1.0, imgui.get_font_size()))
+                return put(dl, at, colour, words, size, **k)
+            game_hud.text = text
+            yield
+            game_hud.text = put
+            w, h = game.shape
+            seen["words"] = min(x for x, y in said) / w, min(y for x, y in said if x < w * 0.4) / h
+            seen["ends"] = 1 - max(ends) / w
             for yaw, tilt in ((0, -5), (25, 10)):
                 head.grip[1] = head.aim[1] = vr.Pose((0.15, -0.25, -0.45), vr.turned(yaw, tilt))
                 for _ in range(16):
@@ -10290,14 +11218,30 @@ def test_voyage_headset_on_foot():
                 seen[yaw] = s.world.armed, float(aim @ want), float(up @ np.array(L_up(game)))
                 yield f"headset_foot{yaw}"
             seen["kind"], seen["hands"] = s.world.kind, [h.shown for h in s.hands]
-            head.stick[1] = (1.0, 0.0)
-            was = s.world.base
-            for _ in range(3):
+            for steps in (True, False):
+                vr.settings()["steps"] = steps
+                head.stick[1] = (1.0, 0.0)
+                was, turned = s.world.base, []
+                for _ in range(6):
+                    yield
+                    turned.append((was - s.world.base + 180) % 360 - 180)
+                head.stick[1] = (0.0, 0.0)
+                for _ in range(8):
+                    yield
+                seen["step" if steps else "smooth"] = (was - s.world.base + 180) % 360 - 180
+                seen["by"] = turned
+            hand = head.head
+            head.head = vr.Pose((0.25, -0.5, 0.0), hand.R)       # (down low and out to one side: the rules know)
+            for _ in range(4):
                 yield
-            head.stick[1] = (0.0, 0.0)
-            for _ in range(8):
-                yield
-            seen["step"] = (was - s.world.base + 180) % 360 - 180
+            seen["low"] = L.low, float(np.linalg.norm(L.lean)), abs(float(np.dot(L.lean, L.up))), L.cover is not None
+            rock = game.climb.world
+            seen["rock"] = rock is not None and L.cover(up_by(L, 0.6), up_by(L, 9.0)) is None and \
+                L.cover(up_by(L, 9.0), up_by(L, -3.0)) is not None
+            head.head = hand
+            yield
+            yield
+            seen["stood"] = L.low, L.cover
             at = L.p
             head.stick[0] = (0.0, 1.0)
             for _ in range(15):
@@ -10309,18 +11253,1942 @@ def test_voyage_headset_on_foot():
             vr.settings().update(kept)
             vr.stop(view)
 
+    def up_by(L, much):
+        return tuple(p + much * u for p, u in zip(L.p, L.up))
+
     def L_up(game):
         return game.sc.space.bodies[game.land.body + 1].outside(game.land.up)
 
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
     check("headset, on foot: from the player's own eyes", seen.get("kind") == "inside", seen)
+    check("headset, on foot: words are well in from the lens's edge",
+          seen["words"][0] > 0.09 and seen["words"][1] > 0.1, seen["words"])
+    check("headset, on foot: on the right as far in as on the left", 0.09 < seen["ends"] < 0.13, seen["ends"])
     check("headset, on foot: up is the planet's", all(seen.get(k, (0, 0, 0))[2] > 0.9999 for k in (0, 25)), seen)
     check("headset, on foot: the gun's in the hand, and goes where it points",
           all(seen.get(k, (0, 0, 0))[0] == 1 and seen[k][1] > 0.998 for k in (0, 25)), seen)
+    check("headset, on foot: down low, and out to one side", abs(seen["low"][0] - 0.5) < 0.01 and
+          abs(seen["low"][1] - 0.25) < 0.02 and seen["low"][2] < 1e-3 and seen["low"][3] and seen["rock"] and
+          seen["stood"] == (0.0, None), seen)
     check("headset, on foot: with arms of their own", seen.get("hands") == [False, False], seen.get("hands"))
     check("headset, on foot: a push of the stick's a step round", abs(abs(seen.get("step", 0)) - 30) < 1, seen)
+    check("headset, on foot: or smoothly, as long as it's held", seen["smooth"] > 5 and
+          all(0 < b - a < 8 for a, b in zip(seen["by"][1:], seen["by"][2:])), seen)
     check("headset, on foot: ahead's where they look", seen.get("walks", (0, 0))[0] > 0.9 and seen["walks"][1] > 0.3,
           seen.get("walks"))
+
+
+def _by_hand(start, play):
+    """For _pictures: a voyage in a pretend headset; play(game, head, stage) goes on from there. start: a generator."""
+    from andopy_gui import vr
+
+    def run(view, g):
+        head, kept = vr.Pretend(size=(640, 640)), dict(vr.settings())
+        vr.settings().update(inside=True, helm=True, swapped=False, nosed=False)
+        s = vr.start(view, head, samples=1)
+        try:
+            yield from start(g, g["game"])
+            yield from play(g["game"], head, s)
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+    return run
+
+
+def _hold(game, head, side, bar):
+    """The pretend hand goes to a place from the seat (model axes), and takes hold."""
+    from andopy_gui import vr
+    x, y, z = bar
+    head.squeeze[side] = 0.0
+    head.grip[side] = vr.Pose((-x, y, -z), np.eye(3))
+    for _ in range(3):
+        yield
+    head.squeeze[side] = 1.0
+    for _ in range(3):
+        yield
+
+
+def _eyes(head):
+    """What a pretend headset's two eyes were last given: [(height, width, 3) floats], from the bottom row up."""
+    from andopy_gui.gl import gles as g
+    out, fbo = [], g.glGenFramebuffers(1)
+    for t, (w, h) in zip(head.textures, head.sizes):
+        g.glBindFramebuffer(g.GL_FRAMEBUFFER, fbo)
+        g.glFramebufferTexture2D(g.GL_FRAMEBUFFER, g.GL_COLOR_ATTACHMENT0, g.GL_TEXTURE_2D, t.id, 0)
+        a = np.zeros((h, w, 4), np.uint8)
+        g.glReadPixels(0, 0, w, h, g.GL_RGBA, g.GL_UNSIGNED_BYTE, a)
+        out.append(a[:, :, :3].astype(float))
+    g.glBindFramebuffer(g.GL_FRAMEBUFFER, 0)
+    g.glDeleteFramebuffers(1, [fbo])
+    return out
+
+
+def test_voyage_wrist():
+    """On your arm in a headset: how you are, what there's to do and what's about; and a menu there, if the game's
+    author wrote one."""
+    from andopy_gui import vr, wrist
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        kept = dict(vr.settings())
+        try:
+            vr.settings().update(inside=True, wrist="left")
+            vr.start(view, vr.Pretend(size=(480, 480)), samples=1)
+            for _ in range(4):
+                yield
+            w = wrist.of(view)
+            seen["none"] = w.menu is None
+            seen["bars"] = game.mode, [b[0] for b in w.bars], [b[0] for b in game.body_bars()]
+            game.say("Hello there")
+            yield
+            seen["said"] = [t for t, _ in w.said]
+            seen["about"] = len(game.arm._around(vr.stage(view))[0]), len(game.land.markers())
+            drunk = []
+            game.wrist_does = {"drink": drunk.append}
+            game.wrist_menu = "{money} credits, {place}\nDrink -> drink water\nPack:\n    <- pack\nLog -> open Log\n"
+            yield
+            m = w.menu
+            seen["menu"] = m.missing(), m.words("{money}") == str(int(game.u.you.money)), len(m.fills["pack"]()) > 0
+            w.toggle(True)
+            yield
+            yield "wrist_foot"
+            m.does["drink"]("water")
+            m.does["open"]("Log")
+            seen["does"] = drunk, game.state, game.tab, w.open
+            yield
+            game.shut()
+            yield
+            ups = []
+            game.ctl.tapped.add("backspace")
+            for _ in range(3):
+                yield
+                ups.append((w.open, game.state))
+            seen["key"] = ups                            # (it goes again by itself, with the arm down)
+        finally:
+            vr.stop(view)
+            vr.settings().clear()
+            vr.settings().update(kept)
+
+    _pictures(VOYAGE, play, "voyage_wrist", 40000, size=(640, 360))
+    check("voyage wrist: no menu unless there's one written", seen.get("none"), seen)
+    mode, there, own = seen.get("bars", ("", 0, 1))
+    check("voyage wrist: how you are", mode == "foot" and there == own, seen)
+    check("voyage wrist: what's said", seen.get("said", [0])[-1] == "Hello there", seen)
+    check("voyage wrist: what's about", seen.get("about", (0, 1))[0] == min(12, seen["about"][1]) > 0, seen)
+    check("voyage wrist: the author's menu", seen.get("menu") == ([], True, True), seen)
+    check("voyage wrist: does what it says", seen.get("does") == (["water"], "menu", "Log", False), seen)
+    check("voyage wrist: and on a key", (True, "play") in seen.get("key", ()), seen)
+
+
+def test_voyage_ways():
+    """What's steered to the right goes to the right of the picture, by mouse and keys and by the wheel in a headset;
+    there, both eyes see planets, a menu leaves the world where it is, and in a dock you can get up and walk about."""
+    from andopy_gui import imgui, vr
+    from andopy_gui.maker import cosmos_helm as H
+    seen = {}
+
+    def play(view, g):
+        game, ctl = g["game"], g["ctl"]
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        head, kept = vr.Pretend(size=(480, 480)), dict(vr.settings())
+
+        def went(steer, frames=10):
+            """Where what was ahead, and overhead, has gone in the picture: right and up."""
+            s = game.sc.ship
+            s.spin, game.aim = (0.0, 0.0, 0.0), [0.0, 0.0]
+            a, t = np.array(s.ahead), np.array(s.top)
+            for _ in range(frames):
+                steer()
+                yield
+            m = game.pic.look.view[:3, :3]
+            return m @ a, m @ t
+
+        def by_mouse():
+            game._turning = lambda: (0.05, 0.0)
+
+        def by_key():
+            ctl.axis = lambda lo, hi: 1.0 if hi == ("e", ) else type(ctl).axis(ctl, lo, hi)
+        try:
+            # ---- in a dock, up from the seat and back
+            vr.settings().update(inside=True, helm=True, swapped=False, glasses=43)
+            s = vr.start(view, head, samples=1)
+            for _ in range(4):
+                yield
+            seen["parked"] = game.parked, game.mode
+            from procibattle import skirmish
+            p, made = game.u.places[game.u.you.place], game.hull_of()
+            seen["feet"] = game.sc.inside(p, game.sc.ship.at)[1] + made.foot + skirmish.SHAPES[p.kind]["bay"][1] / 2
+            ctl.tapped.add("u")
+            for _ in range(2):
+                yield
+            ctl.tapped.add("u")
+            yield from _until(lambda: game.mode == "aboard" and game.then is None, 60)
+            yield from _made(game, 300)
+            seen["up"] = game.mode, game.parked, s.world.kind
+            at = game.deck.at
+            game._moves = lambda: (0.0, -1.0)
+            for _ in range(10):
+                yield
+            del game._moves
+            seen["walked"] = math.dist(at, game.deck.at)
+            yield "ways_aboard"
+            # ---- a menu, and the head turned
+            game.open("Map")
+            for _ in range(3):
+                yield
+            before = game.pic.look.view[:3, :3].copy()
+            head.head = vr.Pose((0, 0, 0), vr.turned(30.0))
+            for _ in range(4):
+                yield
+            after = game.pic.look.view[:3, :3]
+            turn = after @ before.T                              # (what was ahead goes to the right as you look left)
+            seen["menu"] = math.degrees(math.atan2(*(turn @ np.array([0.0, 0.0, -1.0]))[[0, 2]] * (1, -1)))
+            game.shut()
+            for _ in range(12):
+                yield
+            still = game.pic.look.view[:3, :3] @ after.T
+            seen["shut"] = math.degrees(math.acos(min(1.0, (np.trace(still) - 1) / 2)))
+            head.head = vr.Pose()
+            way = game.deck.inn.way_out
+            game.deck.at = way
+            yield
+            seen["door"] = game._to_use_inside()
+            game._use_inside(next(q for q in game.deck.spots if q.what == "helm"))
+            yield
+            seen["down"] = game.mode, game.parked
+            # ---- a planet, for both eyes
+            game._leave()
+            for _ in range(3):
+                yield
+            sc, ship = game.sc, game.sc.ship
+            b = max(sc.space.bodies[1:], key=lambda b: b.true)
+            sc.movers.clear()                                    # (with the sun behind you)
+            way = np.subtract(sc.space.bodies[0].at, b.at) + (0.0, 0.3 * math.dist(sc.space.bodies[0].at, b.at), 0.0)
+            ship.at = b.above(tuple(way / np.linalg.norm(way)), b.small * 5.0)
+            ship.vel, ship.spin = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+            look = np.asarray(sc.space.look(ship.at, b.at))
+            from procibattle import deepspace as ds
+            ship.q = ds.facing(tuple(look / np.linalg.norm(look)))
+            ship.sense()
+            game.free = [0.0, 0.0]
+            yield from _made(game, 300)
+            for _ in range(3):
+                yield
+            with_it = _eyes(head)
+            sky, game.pic._sky = game.pic._sky, lambda look, near: None      # (and as it'd be without what's far off)
+            for _ in range(2):
+                yield
+            game.pic._sky = sky
+            seen["eyes"] = [float((abs(a - b).max(2) > 25)[230:330].mean()) for a, b in zip(with_it, _eyes(head))]
+            yield "ways_planet"
+            # ---- the wheel
+            helm = game.helm
+            bars = helm.grips()
+            i = min((0, 1), key=lambda i: bars["wheel", i][0, 3])
+            p = bars["wheel", i][:3, 3]
+
+            def to(q, squeeze):
+                head.grip[1] = head.aim[1] = vr.Pose(H.FLIP[:3, :3] @ q, np.eye(3))
+                head.squeeze[1] = squeeze
+            for k in (0.0, 0.0, 1.0, 1.0):
+                to(p, k)
+                yield
+            seen["wheel"], _ = yield from went(lambda: to(p + (0.0, -0.09, 0.0), 1.0), 25)
+            vr.settings()["swapped"] = True
+            to(p, 1.0)
+            for _ in range(20):
+                yield
+            _, seen["bank"] = yield from went(lambda: to(p + (0.0, -0.09, 0.0), 1.0), 25)
+            # ---- Menu held down: the way out
+            to(p, 0.0)
+            spots, saved, press = {}, [], imgui.button
+
+            def button(name, *a):
+                hit = press(name, *a)
+                spots[name] = np.add(tuple(imgui.get_item_rect_min()), tuple(imgui.get_item_rect_max())) / 2
+                return hit
+            imgui.button, was, game.save = button, game.save, lambda: saved.append(1)
+            for n in range(2):                                   # (a short press after it's up: no, go on)
+                head.buttons[0] = {"menu"}
+                for _ in range(60):                              # (0.9 s of the game's, however long that takes)
+                    if s.asking:
+                        break
+                    yield
+                head.buttons[0] = set()
+                for _ in range(3):
+                    yield
+                seen["asks", n] = s.asking, game.state
+                if n == 0:
+                    yield "ways_out"
+                    head.buttons[0] = {"menu"}
+                    yield
+                    head.buttons[0] = set()
+                    for _ in range(3):
+                        yield
+                    seen["goes on"] = s.asking, game.state
+            x, y = spots["Save, and quit"]
+            w, h = s.size
+            q = s.menu.at @ np.array([(x / w - 0.5) * s.menu.wide, (0.5 - y / h) * s.menu.wide * h / w, 0.0, 1.0])
+            hand = np.array((0.2, -0.3, -0.3))
+            z = -(q[:3] - hand) / np.linalg.norm(q[:3] - hand)
+            a = np.cross((0.0, 1.0, 0.0), z)
+            a /= np.linalg.norm(a)
+            head.grip[1] = head.aim[1] = vr.Pose(hand, np.column_stack([a, np.cross(z, a), z]))
+            for _ in range(3):
+                yield
+            real, s.quit = s.quit, lambda: seen.update(quits=True)
+            head.trigger[1] = 1.0
+            for _ in range(2):
+                yield
+            head.trigger[1] = 0.0
+            for _ in range(3):
+                yield
+            real()
+            seen["ended"], s.quitting = (s.quitting, len(saved)), False
+            imgui.button, game.save = press, was
+            vr.stop(view)
+            yield
+            # ---- and with no headset
+            for v in ("cockpit", "chase"):
+                game.view = v
+                yield
+                seen[v, "mouse"], _ = yield from went(by_mouse)
+                del game._turning
+                _, seen[v, "key"] = yield from went(by_key)
+                del ctl.axis
+                yield
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+        yield "ways"
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("ways: up from the seat in a dock, and about the ship", seen["parked"] == (True, "fly") and
+          seen["up"] == ("aboard", True, "inside") and seen["walked"] > 0.3, seen)
+    check("ways: out by the door, or back in the seat", seen["door"] == "out" and seen["down"] == ("fly", True), seen)
+    check("ways: the world stays where it is with a menu up", abs(seen["menu"] - 30) < 2, seen["menu"])
+    check("ways: and when it's shut", seen["shut"] < 3, seen["shut"])
+    a, b = seen["eyes"]
+    check("ways: your ship's feet are on the deck", 0 <= seen["feet"] < 0.08, seen["feet"])
+    check("ways: both eyes see a planet", min(a, b) > 0.05 and abs(a - b) < 0.25 * max(a, b), seen["eyes"])
+    # (steered right, what was ahead goes left; banked right, what was up leans left)
+    check("ways: the wheel turned right goes right", seen["wheel"][0] < -0.02, seen["wheel"])
+    check("ways: Menu held down is the way out", seen["asks", 0] == seen["asks", 1] == (True, "play") and
+          seen["goes on"] == (False, "play"), seen)
+    check("ways: saved, and quit", seen.get("quits") and seen["ended"] == (True, 1), seen.get("ended"))
+    check("ways: or banks right", seen["bank"][0] < -0.02, seen["bank"])
+    for v in ("cockpit", "chase"):
+        check(f"ways: so does the mouse, {v}", seen[v, "mouse"][0] < -0.02, seen[v, "mouse"])
+        check(f"ways: and the key that rolls right, {v}", seen[v, "key"][0] < -0.02, seen[v, "key"])
+
+
+def test_voyage_headset_mech():
+    """At a mech's two sticks, in a headset: the left one walks and turns it, the right one turns its body; each
+    trigger fires its own side's weapons; both first buttons together are jets, or fire from the sky."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "settler")
+        L = game.land
+        L.go_to(L.put_flat(L.up, 400.0, 300.0))
+        for i in [i for i, m in L.mobs.items() if not m.look.get("own")]:
+            del L.mobs[i]
+        q = seen["q"] = game.u.new_mech("heavy", "league")
+        L.set_down_mech(q)
+        assert L.climb(q)
+        yield from _made(game)
+
+    def play(game, head, s):
+        L, r = game.land, game.reins
+        seen["on"], seen["kind"] = r.on, s.world.kind
+        spots = [(p[0], p[1] + 0.20, p[2]) for p in (cosmos_reins.LEGS, cosmos_reins.BODY)]
+        for side, p in enumerate(spots):
+            yield from _hold(game, head, side, p)
+        seen["held"] = sorted(r.holds.values)
+        seen["shown"] = [h.shown for h in s.hands]
+
+        def lean(side, aside, ahead):
+            x, y, z = spots[side]
+            head.grip[side] = vr.Pose((-x + 0.18 * math.sin(aside), y, -z - 0.18 * math.sin(ahead)), np.eye(3))
+
+        def go(frames):
+            for _ in range(frames):
+                L.mech["health"] = 1.0
+                yield
+        lean(0, 0.0, 0.3)
+        lean(1, 0.25, 0.2)
+        way, look = L.hips, L.pitch
+        for _ in range(25):
+            yield
+        seen["straight"], seen["twist"], seen["up"] = _dot(way, L.hips), L.twist, L.pitch - look
+        seen["walks"] = L.speed, _dot(L.vel, L.hips) / max(1e-6, L.speed)
+        head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(tilt=-32))
+        yield
+        yield "headset_mech"
+        head.head = vr.Pose()
+        lean(1, 0.0, 0.0)
+        head.buttons[1] = {"stick"}
+        yield
+        head.buttons[1] = set()
+        yield from go(30)
+        seen["middle"] = L.twist, L.pitch
+        head.buttons[0] = {"stick"}
+        yield from go(2)
+        seen["scan"], head.buttons[0] = game.acts["scan"], set()
+        lean(0, -0.3, 0.0)
+        yield from go(12)
+        right = np.cross(way, L.up)
+        seen["left"] = float(np.dot(L.hips, right)), L.twist
+        lean(0, 0.0, 0.0)
+        for name, side in (("left", 0), ("right", 1)):
+            L.cool.clear()
+            L.kicks.clear()
+            yield from go(10)
+            L.cool.clear()
+            L.kicks.clear()
+            head.trigger[side] = 1.0
+            yield from go(2)
+            seen["fires " + name] = sorted(k for k, v in L.kicks.items() if v > 0)
+            head.trigger[side] = 0.0
+            yield from go(2)
+        head.buttons[1] = {"second"}
+        yield from go(2)
+        seen["armed"] = L.armed
+        head.buttons[1] = set()
+        foe = L.add_mech("light", "reavers", L.put_flat(L.up, 0.0, 120.0))
+        yield
+        head.buttons[0] = {"second"}
+        yield from go(2)
+        head.buttons[0] = set()
+        seen["marked"] = L.marked == foe.id
+        yield from _made(game, 200)
+        yield "headset_mech_marked"
+        del L.mobs[foe.id]
+        side = []
+        for i, way in ((1, 1), (0, -1)):
+            head.buttons[i] = {"first"}
+            yield from go(3)
+            side.append(game.acts["move"][0] * way)
+            head.buttons[i] = set()
+            yield from go(1)
+        seen["steps"] = side
+        called = []
+        was, game._fire_support = game._fire_support, lambda: (called.append(1) if game.ctl.tap("t") else None, was())
+        r.sticks.last = [-9.0, -9.0]
+        for i in (0, 1):
+            head.buttons[i] = {"first"}
+            yield from go(2)
+        seen["sky"] = len(called)
+        head.buttons[0], head.buttons[1] = set(), set()
+        yield from go(2)
+        L.get_off()
+        yield
+        light = game.u.new_mech("light", "league")
+        L.set_down_mech(light)
+        L.climb(light)
+        yield from _made(game)
+        for side, p in enumerate(spots):
+            yield from _hold(game, head, side, p)
+        for i in (0, 1):
+            head.buttons[i] = {"first"}
+            yield from go(2)
+        yield from go(15)
+        seen["jets"] = L.jetting, len(called)
+        yield "headset_mech_light"
+        head.buttons[0], head.buttons[1] = set(), set()
+        head.squeeze[0] = head.squeeze[1] = 0.0
+        yield from go(40)
+        seen["let go"] = L.jetting, dict(r.holds.values)
+        game.view = "chase"
+        yield from go(3)
+        seen["chase"] = r.on, L.by_legs
+
+    def _dot(a, b):
+        return float(np.dot(a, b))
+    from andopy_gui.maker import cosmos_reins
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("headset, a mech: at its sticks", seen.get("on") == "mech" and seen.get("held") == ["body", "legs"], seen)
+    check("headset, a mech: with the player's own arms", seen.get("shown") == [False, False], seen)
+    check("headset, a mech: its body turns, its legs go straight on",
+          seen.get("straight", 0) > 0.999 and seen["twist"] < -0.15 and seen["up"] > 0.08, seen)
+    check("headset, a mech: it walks", seen["walks"][0] > 1.0 and seen["walks"][1] > 0.95, seen["walks"])
+    check("headset, a mech: the legs' stick pressed in scans", seen["scan"])
+    check("headset, a mech: a stick pressed in, and its body's in the middle", abs(seen["middle"][0]) < 0.05 and
+          abs(seen["middle"][1]) < 0.05, seen["middle"])
+    check("headset, a mech: all of it turns", seen["left"][0] < -0.08 and abs(seen["left"][1]) < 0.05, seen["left"])
+    check("headset, a mech: each side's weapons", seen["fires left"] == ["chest", "shoulder.l"] and
+          seen["fires right"] == ["chest", "hand.r", "shoulder.r"], (seen["fires left"], seen["fires right"]))
+    check("headset, a mech: one kind of weapon", seen["armed"] == "arms", seen["armed"])
+    check("headset, a mech: somebody's marked", seen["marked"])
+    check("headset, a mech: steps aside", all(v > 0.9 for v in seen["steps"]), seen["steps"])
+    check("headset, a mech: both buttons, and it's the ship that fires", seen["sky"] == 1, seen["sky"])
+    check("headset, a mech: or its jets", seen["jets"] == (True, 1) and seen["let go"] == (False, {}), seen)
+    check("headset, a mech: from behind it's as it ever was", seen["chase"] == (None, None), seen["chase"])
+
+
+def test_voyage_headset_driving():
+    """By the wheel, in a headset: a car on the ground, a racing car, and a tube racer by its yoke."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "settler")
+        L = game.land
+        L.go_to(L.put_flat(L.up, 400.0, 300.0))
+        for i in [i for i, m in L.mobs.items() if not m.look.get("own")]:
+            del L.mobs[i]
+        q = game.u.buy_car("coupe" if "coupe" in citycars.CARS else next(iter(citycars.CARS)), 2,
+                           [L.system, L.body, *L.up])
+        L._mechs_about()
+        assert L.climb(q)
+        yield from _made(game)
+
+    def wheel(angle):
+        """Both hands on it, turned so far (right)."""
+        for side, a in ((0, 0.0), (1, math.pi)):
+            x, y, z = (controls.WHEEL_AT @ np.array([controls.RIM * math.cos(a + angle),
+                                                     controls.RIM * math.sin(a + angle), 0.0, 1.0]))[:3]
+            G["head"].grip[side] = vr.Pose((-x, y, -z), np.eye(3))
+
+    def play(game, head, s):
+        G["head"] = head
+        L, r = game.land, game.reins
+        seen["on"] = r.on
+        wheel(0.0)
+        for _ in range(3):
+            yield
+        head.squeeze[0] = head.squeeze[1] = 1.0
+        for _ in range(3):
+            yield
+        seen["held"] = len(r.holds["steer"].hands)
+        head.trigger[1] = 1.0
+        way = L.hips
+        for _ in range(30):
+            yield
+        seen["straight"], seen["fast"] = float(np.dot(way, L.hips)), L.speed
+        for i in range(12):
+            wheel(0.9 * (i + 1) / 12)
+            yield
+        for _ in range(10):
+            yield
+        seen["wheel"], seen["right"] = r.holds["steer"].angle, float(np.dot(L.hips, np.cross(way, L.up)))
+        yield from _made(game, 100)
+        yield "headset_car"
+        head.buttons[:] = [{"stick"}, set()]
+        yield
+        yield
+        seen["scan"] = game.acts["scan"], game.acts["jump"]
+        head.buttons[:] = [set(), {"stick"}]
+        yield
+        yield
+        seen["handbrake"] = game.acts["scan"], game.acts["jump"]
+        head.buttons[:] = [set(), set()]
+        yield
+        head.trigger[1], head.trigger[0] = 0.0, 1.0
+        was = L.speed
+        for _ in range(10):
+            yield
+        seen["slower"] = was - L.speed
+        head.trigger[0] = 0.0
+        for _ in range(200):
+            if L.speed < 1:
+                break
+            yield
+        head.buttons[0] = {"first"}
+        yield
+        yield
+        head.buttons[0] = set()
+        seen["out"] = L.mech is None
+        u = game.u
+        for name, kinds in (("tube", ("reef", "flare")), ("race", ("circuit", ))):
+            head.squeeze[0] = head.squeeze[1] = 0.0
+            p, way = next((p, w) for v in [u] for p in v.places.values() for w in v.raceways(p) if w["kind"] in kinds)
+            u.you.money, u.you.system, u.ship.system, u.you.place, u.ship.place = 5e4, p.system, p.system, p.id, p.id
+            g_ = game.view
+            yield from _set_out(G, "pilot", u)
+            yield from _made(game)
+            game.view = g_
+            assert game.enter_race(way, None)
+            for _ in range(6000):
+                yield
+                if game.mode == "race" and game.then is None:
+                    break
+                time.sleep(0.01)
+            yield from _made(game)
+            seen[name] = r.on
+            if name == "tube":
+                for side, x in ((0, 1.0), (1, -1.0)):
+                    at = next(m[1] for m in controls.make("wheel").grips if m[1][0] * x > 0)
+                    yield from _hold(game, head, side, np.add(cosmos_reins.YOKE, at))
+                a, b = head.grip[0].p.copy(), head.grip[1].p.copy()
+                head.grip[0] = vr.Pose(a + (0.0, 0.07, 0.035), np.eye(3))
+                head.grip[1] = vr.Pose(b + (0.0, -0.07, 0.035), np.eye(3))
+            else:
+                wheel(0.0)
+                for _ in range(3):
+                    yield
+                head.squeeze[0] = head.squeeze[1] = 1.0
+                for _ in range(3):
+                    yield
+                wheel(0.7)
+            head.trigger[1] = 0.8
+            for _ in range(6):
+                yield
+            seen[name + " acts"] = {k: game.acts.get(k) for k in ("steer", "lift", "throttle", "brake")}
+            head.buttons[0] = {"stick"}
+            yield
+            yield
+            seen[name + " stick"] = game.acts["boost"], game.acts["hand"], getattr(game.race.heat.me, "hand", None)
+            head.buttons[0] = set()
+            yield
+            yield f"headset_{name}"
+            head.trigger[1] = 0.0
+            game.end_race()
+            yield
+
+    from andopy_gui.maker import cosmos_reins
+    from procibattle import citycars
+    from procibattle.hifi import controls
+    G = {}
+
+    def both(view, g):
+        G.update(g)
+        yield from _by_hand(start, play)(view, g)
+    _pictures(VOYAGE, both, "voyage", 12000, size=(640, 360))
+    check("headset, a car: two hands on its wheel", seen.get("on") == "car" and seen.get("held") == 2, seen)
+    check("headset, a car: the sticks pressed in scan, and brake", seen["scan"] == (True, False)
+          and seen["handbrake"] == (False, True), seen)
+    check("headset, races: a stick pressed in is boost, or the handbrake", seen["tube stick"][0]
+          and seen["race stick"][1], seen)
+    check("headset, a car: straight on, and quick", seen["straight"] > 0.999 and seen["fast"] > 5, seen)
+    check("headset, a car: turned right", abs(seen["wheel"] - 0.9) < 0.05 and seen["right"] > 0.05, seen)
+    check("headset, a car: it brakes, and you get out", seen["slower"] > 2 and seen["out"], seen)
+    t, c = seen.get("tube acts", {}), seen.get("race acts", {})
+    check("headset, a tube racer: by its yoke", seen.get("tube") == "tube" and t["steer"] > 0.15 and t["lift"] > 0.2 and
+          0.7 < t["throttle"] < 0.9, t)
+    check("headset, a racing car: by its wheel", seen.get("race") == "race" and 0.2 < c["steer"] < 0.6 and
+          0.7 < c["throttle"] < 0.9 and not c["brake"], c)
+
+
+def _climbs(example, begin, feet, name, reach=9.0):
+    """What comes of it when a player in a pretend headset jumps, and climbs the first thing to hold round about.
+    begin(view, g): a generator that starts the game; reach: how far to look;
+    feet(g): (the Feet, a function: where they are, or put there)."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        yield from begin(view, g)
+        head = vr.Pretend(size=(480, 480))
+        head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        try:
+            f, at = feet(g)
+            for _ in range(3):
+                yield
+            floor, top = at()[1], 0.0
+            head.buttons[1] = {"first"}
+            for _ in range(60):
+                yield
+                head.buttons[1] = set()
+                top = max(top, at()[1] + f.lift - floor)
+            seen["jump"], seen["down"] = round(float(top), 2), round(float(at()[1] + f.lift - floor), 2)
+            w, p, best = f.world, np.array(at(), float), None
+            for r in np.arange(0.0, reach, 0.4 if reach < 10 else 0.7):
+                for a in np.arange(0.0, 6.28, 0.52 if r else 7.0):
+                    if best is not None:
+                        break
+                    q = p + (r * np.sin(a), 0, r * np.cos(a))
+                    low = f.climber.floor(q)
+                    if low is None or abs(low - p[1]) > 0.6 or not f.climber._room(np.array([q[0], low + 0.02, q[2]])):
+                        continue
+                    eye = np.array([q[0], low + f.tall, q[2]])
+                    for b in np.arange(0.0, 6.28, 0.39):
+                        for y in (1.7, 1.45, 1.2, 1.0):
+                            h = np.array([q[0] + 0.5 * np.sin(b), low + y, q[2] + 0.5 * np.cos(b)])
+                            got = w.hold(h, 0.1)
+                            if got is not None and got[4] > 0 and got[2][1] > low + 0.6 and \
+                                    not w.near(h, 0.03) and f.climber._clear(eye, h) and best is None:
+                                best = np.array([q[0], low, q[2]]), h
+            if best is None:
+                seen["nothing"] = True
+                return
+            at(best[0])
+
+            def to(h, side):
+                rel = np.linalg.inv(s.world.origin[:3, :3]) @ (h - at() - (0, f.tall, 0))
+                head.grip[side] = head.aim[side] = vr.Pose(rel, np.eye(3))
+            for _ in range(4):
+                to(best[1], 1)
+                yield
+            was = float(at()[1])
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            seen["held"] = f.climber.held
+            q = head.grip[1].p.copy()
+            for k in range(40):
+                head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.6 * (k + 1) / 40, 0), np.eye(3))
+                yield
+            seen["up"] = round(float(at()[1]) - was, 2)
+            yield "climb"
+            head.squeeze[1] = 0.0
+            for _ in range(120):
+                yield
+            seen["then"], seen["off"] = round(float(at()[1]) - was, 2), f.climber.off and not f.climber.on
+        finally:
+            vr.stop(view)
+        for _ in range(3):
+            yield
+        seen["gone"] = f.world is None
+
+    _pictures(example, play, name, 4000, size=(640, 360))
+    check(f"{name}: a jump, and down again", 0.4 < seen.get("jump", 0) < 1.6 and abs(seen["down"]) < 0.1, seen)
+    check(f"{name}: a hold on something", seen.get("held"), seen)
+    check(f"{name}: up by it", 0.45 < seen.get("up", 0) < 0.75, seen)
+    check(f"{name}: let go of, and not left in the air", seen.get("off") is False and -1.5 < seen["then"] < 2.2, seen)
+    check(f"{name}: out of the headset, no more of it", seen.get("gone"), seen)
+
+
+def _played(call):
+    """For _climbs: the game's own way in, till it's played."""
+    def begin(view, g):
+        call(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                break
+        for n in ("foes", "wisps", "mobs"):
+            if n in g["game"]:
+                g["game"][n] = []
+    return begin
+
+
+def _own_feet(g):
+    s = g["game"]
+
+    def at(p=None):
+        if p is not None:
+            s["pos"] = np.array(p, s["pos"].dtype)
+        return s["pos"]
+    return g["feet"], at
+
+
+def test_climbing_crypt():
+    """Fists on ledges in the games that have a player of their own (andopy_gui.afoot.Feet): a dungeon."""
+    def start(g):
+        g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+    _climbs("fps_crypt.py", _played(start), _own_feet, "climb_crypt")
+
+
+def test_climbing_ashen():
+    _climbs("ashen_spiral.py", _played(lambda g: g["start_run"]()), _own_feet, "climb_ashen")
+
+
+def test_belt_ashen():
+    """Flasks and clips on the belt, in a headset."""
+    from andopy_gui import belt, vr
+    seen = {}
+
+    def play(view, g):
+        yield from _played(lambda g: g["start_run"]())(view, g)
+        head, run = vr.Pretend(size=(480, 480)), g["run"]
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.2, -0.4), np.eye(3))
+        head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.3, -0.4), np.eye(3))
+        s = vr.start(view, head, samples=1)
+        s.world.want = True
+        try:
+            run.update(flasks=2, ammo=1, hp=20.0)
+            for role, name in (("rifle", "bow"), ("shotgun", "worn")):
+                run["weapon"] = g["gear"].roll(role, g["ERA"], level=1, seed=3)
+                g["gpu"].pop("hands", None)
+                for _ in range(4):
+                    yield
+                seen[name] = sorted(s.belt.items)
+            b = s.belt
+            for name, to in (("pouch_1", (b.waist() @ np.append(belt.CHEST, 1.0))[:3]),
+                             ("pouch_3", (0.19, -0.33, -0.46))):
+                head.grip[0] = head.aim[0] = vr.Pose(b.place(name)[:3, 3], np.eye(3))
+                yield
+                yield
+                head.squeeze[0] = 1.0
+                yield
+                yield
+                head.grip[0] = head.aim[0] = vr.Pose((-0.25, -0.2, -0.45), np.eye(3))
+                t = s.time
+                while s.time - t < 0.4:
+                    yield
+                yield "belt_ashen_" + name
+                head.grip[0] = head.aim[0] = vr.Pose(to, np.eye(3))
+                yield
+                yield
+                head.squeeze[0] = 0.0
+                yield
+            seen["then"] = run["flasks"], run["hp"] > 60, run["ammo"] == g["magazine"](run["weapon"])
+        finally:
+            vr.stop(view)
+
+    _pictures("ashen_spiral.py", play, "ashen", 4000, size=(480, 480))
+    check("belt, ashen: a flask and a clip", seen.get("worn") == ["pouch_1", "pouch_3"], seen)
+    check("belt, ashen: no clip for a bow, whose string's drawn", seen.get("bow") == ["pouch_1"], seen)
+    check("belt, ashen: one's drunk, the other's in the gun", seen.get("then") == (1, True, True), seen)
+
+
+def test_climbing_cinderhill():
+    _climbs("cinderhill_vigil.py", _played(lambda g: g["begin"](3)), _own_feet, "climb_cinderhill", 24.0)
+
+
+def test_climbing_blocks():
+    """And a world of blocks."""
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+    _climbs("voxel_survival.py", _played(start), _own_feet, "climb_blocks")
+
+
+def test_blocks_crawl():
+    """In a headset, whoever crouches low enough gets through a gap one block high, and stays down till they're out."""
+    from andopy_gui import posture, vr
+    seen = {}
+
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def play(view, g):
+        yield from _played(start)(view, g)
+        s = g["game"]
+        w = s["world"]
+        x, z = int(s["centre"][0]) + 14, int(s["centre"][2])
+        y = w.top(x, z)
+        w.fill((x - 5, y - 1, z - 9), (x + 5, y - 1, z + 5), "stone")
+        w.fill((x - 5, y, z - 9), (x + 5, y + 6, z + 5), "air")
+        w.fill((x - 5, y, z - 4), (x + 5, y + 4, z), "stone")
+        w.fill((x, y, z - 4), (x, y, z), "air")          # a tunnel, five blocks long
+        s.update(clock=0.25, pos=np.array([x + 0.5, y, z + 2.5], np.float32), yaw=0.0, pitch=0.0, mobs=[])
+        s["vel"][:] = 0.0
+        head = vr.Pretend(size=(480, 480))
+        head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        stage = vr.start(view, head, samples=1)
+        stage.world.want = True
+
+        def walk(till, n=400):
+            head.stick[0] = (0.0, 1.0)
+            for _ in range(n):
+                s["mobs"], s["hp"] = [], 20
+                yield
+                if s["pos"][2] < till:
+                    break
+            head.stick[0] = (0.0, 0.0)
+            yield
+        try:
+            for _ in range(4):
+                yield
+            yield from walk(z - 9, 90)
+            seen["tall"] = float(s["pos"][2]) - z, round(s["tall"], 2)
+            head.head = vr.Pose((0.0, -0.75, 0.0))
+            yield
+            yield from walk(z - 1.5)
+            seen["in"] = float(s["pos"][2]) - z, round(s["tall"], 2)
+            yield "crawl"
+            head.head = vr.Pose()                        # (stands up in there: the roof's in the way)
+            for _ in range(20):
+                yield
+            seen["held"] = round(s["tall"], 2), round(posture.low(view), 2), round(float(g["sights"]()[1]) - y, 2)
+            yield from walk(z - 5.5)
+            for _ in range(30):
+                yield
+            seen["out"] = float(s["pos"][2]) - z, round(s["tall"], 2), round(posture.low(view), 2)
+        finally:
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "blocks_crawl", 4000, size=(480, 300))
+    check("crawling: not standing up", seen.get("tall", (0,))[0] > 1.0 and seen["tall"][1] == 1.8, seen)
+    check("crawling: low enough, you're in", seen.get("in", (9,))[0] < -1.0 and seen["in"][1] == 0.95, seen)
+    check("crawling: no standing up in there", seen.get("held", (0,))[0] == 0.95 and 0.6 < seen["held"][2] < 0.95, seen)
+    check("crawling: up again on the far side", seen.get("out", (0,))[0] < -5 and seen["out"][1] == 1.8 and
+          seen["out"][2] < 0.1, seen)
+
+
+def test_sneaking_crypt():
+    """In a headset, what sleeps in the crypt notices a crouching player later, and one who leans out sooner."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        def start(g):
+            g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+        kept = []
+        for _ in range(3):
+            yield
+        start(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                break
+        s = g["game"]
+        kept = s["foes"][:1]
+        s["foes"] = kept
+        foe = kept[0]
+        head = vr.Pretend(size=(320, 320))
+        stage = vr.start(view, head, samples=1)
+        stage.world.want = True
+        sight, asked = g["line_of_sight"], []
+        g["line_of_sight"] = lambda a, b: (asked.append(np.array(b, float)), True)[1]
+        try:
+            for name, at in (("standing", (0.0, 0.0, 0.0)), ("crouched", (0.0, -0.6, 0.0)),
+                             ("leaning", (0.3, 0.0, 0.0))):
+                head.head = vr.Pose(at)
+                foe["state"] = "chase"
+                yield
+                yield
+                foe["pos"] = s["pos"] + np.array((0.0, 0.0, 8.0), s["pos"].dtype)
+                foe["state"] = "idle"
+                asked.clear()
+                yield
+                eyes = [a - s["pos"] for a in asked if abs(a[1] - s["pos"][1] - 1.5) < 0.01]   # (others look too)
+                off = float(np.linalg.norm(eyes[0][[0, 2]])) if eyes else None
+                seen[name] = foe["state"] != "idle", off
+        finally:
+            g["line_of_sight"] = sight
+            vr.stop(view)
+
+    _pictures("fps_crypt.py", play, "crypt_sneak", 4000, size=(480, 300))
+    check("sneaking: 8 m off, standing, it hears you", seen.get("standing", (0,))[0] is True, seen)
+    check("sneaking: crouched, it doesn't", seen.get("crouched", (1,))[0] is False, seen)
+    check("sneaking: it looks for your head", seen.get("leaning", (0, 0))[0] and 0.2 < seen["leaning"][1] < 0.4, seen)
+
+
+def test_blocks_burst():
+    """What's dug up bursts into little cubes: they pile up, and in a headset a grip picks one up and throws it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def play(view, g):
+        yield from _played(start)(view, g)
+        s = g["game"]
+        w = s["world"]
+        x, z = int(s["centre"][0]) + 14, int(s["centre"][2])
+        y = w.top(x, z)
+        w.fill((x - 5, y - 1, z - 6), (x + 5, y - 1, z + 4), "grass")
+        w.fill((x - 5, y, z - 6), (x + 5, y + 6, z + 4), "air")
+        for k, name in enumerate(("stone", "log", "glass", "leaves", "bricks", "gold_ore")):
+            w.set(x - 2 + k % 3 * 2, y + k // 3, z - 2, name)
+        s.update(clock=0.25, pos=np.array([x + 0.5, y, z + 1.5], np.float32), yaw=0.0, pitch=-20.0, mobs=[])
+        s["vel"][:] = 0.0
+        for _ in range(12):
+            yield
+        w.set(x, y + 1, z - 1, "dirt")                   # this one by digging it
+        s["pitch"] = 0.0
+        view._dispatch("keydown", "f") if hasattr(view, "_dispatch") else g["keys"].add("f")
+        for _ in range(60):
+            yield
+            if len(w.bits):
+                break
+        g["keys"].discard("f")
+        seen["dug"] = len(w.bits), w.get(x, y + 1, z - 1)
+        s["pitch"] = -20.0
+        for k in range(6):
+            w.smash(x - 2 + k % 3 * 2, y + k // 3, z - 2, push=(0, 1, 1))
+        for _ in range(9):
+            yield
+        yield "burst"
+        for _ in range(100):
+            yield
+        yield "pile"
+        seen["pile"] = len(w.bits), w.bits.awake, g["gpu"]["r"].stats.get("bits", 0)
+        head = vr.Pretend(size=(480, 480))
+        head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.6, -0.2), np.eye(3))
+        stage = vr.start(view, head, samples=1)
+        stage.world.want = True
+        try:
+            for _ in range(4):
+                yield
+            rows = w.bits.look()
+            near = rows[np.argmin(np.linalg.norm(rows[:, :3] - (x + 0.5, y, z), axis=1)), :3].astype(float)
+
+            def to(p):
+                o = stage.world.origin
+                head.grip[1] = head.aim[1] = vr.Pose(np.linalg.inv(o[:3, :3]) @ (p - o[:3, 3]), np.eye(3))
+            to(near)
+            yield
+            to(near)
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            seen["held"] = dict(w.bits._held).get(1) is not None, g["feet"].climbing
+            i = w.bits._held[1][0] if seen["held"][0] else 0
+            for k in range(20):
+                to(near + (0, 0.05 * k, 0))
+                yield
+            seen["up"] = i and float(w.bits.where(i)[1, 3] - near[1])
+            yield "held"
+            for k in range(6):
+                to(near + (0, 0.95, -0.09 * k))
+                yield
+            head.squeeze[1] = 0.0
+            yield
+            yield
+            seen["left"] = not w.bits._held
+            for _ in range(30):
+                yield
+            seen["thrown"] = i and w.bits.where(i) is not None and float(near[2] - w.bits.where(i)[2, 3])
+        finally:
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "blocks_burst", 4000, size=(960, 600))
+    check("blocks: digging one out bursts it", seen.get("dug") == (125, 0), seen)
+    check("blocks: they pile up, and are drawn", seen.get("pile", (0,))[0] > 700 and seen["pile"][1] < 60 and
+          seen["pile"][2] == seen["pile"][0], seen)
+    check("blocks: a grip picks one up", seen.get("held") == (True, False) and 0.6 < seen["up"] < 1.2, seen)
+    check("blocks: and throws it", seen.get("left") and seen["thrown"] > 0.5, seen)
+
+
+def test_voyage_lockers():
+    """Lockers, drawers and the lever that turns a room's lights down, by hand."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            while game._out() is False:
+                yield
+            yield from _made(game)
+            stuff, d = game.stuff, game.deck
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+
+            def to(p, side=1):
+                rel = np.linalg.inv(np.linalg.inv(stuff.seen[1]) @ s.world.origin)
+                head.grip[side] = head.aim[side] = vr.Pose((rel @ np.append(p, 1.0))[:3], np.eye(3))
+
+            for _ in range(4):
+                yield
+            seen["kinds"] = sorted({t.leaf.kind for t in stuff.hung})
+            for kind in seen["kinds"]:
+                for t in (t for t in stuff.hung if t.leaf.kind == kind):
+                    x = t.leaf
+                    mid = np.array([(x.lo[0] + x.hi[0]) / 2, (x.lo[1] + x.hi[1]) / 2, x.hi[2]])
+                    spot = {"door": np.array([x.hi[0] - 0.09, x.hi[1] * 0.5, x.hi[2]]), "drawer": mid,
+                            "lever": np.array([0, 0, 0.165])}[kind]
+
+                    def on(v):
+                        m = x.at(v)
+                        return m[:3, :3] @ spot + m[:3, 3]
+                    out = x.base[:3, 2] * (1, 0, 1)
+                    at = on(0.0) + out / np.linalg.norm(out) * 0.6
+                    if d.inn.floor(at[0], at[2], 0.2) is not None:
+                        break
+                else:
+                    continue
+                d.at, d.yaw, d.pitch = (float(at[0]), float(at[2])), math.atan2(-out[0], -out[2]), -0.3
+                for _ in range(4):
+                    yield
+                for _ in range(10):
+                    to(on(0.0))
+                    yield
+                lit = max(max(c) for _, c, _ in stuff.lit(d.inn.lamps)[0]), stuff.lit(d.inn.lamps)[1]
+                head.squeeze[1] = 1.0
+                yield
+                yield
+                held, most = x.hold[1] is not None, x.ends[1] * 0.8
+                for k in range(30):
+                    to(on(most * (k + 1) / 30))
+                    yield
+                t0 = s.time
+                while s.time - t0 < 0.3:
+                    yield
+                seen[kind] = held, round(x.share, 2), t.moved, game.near is None
+                if kind == "lever":
+                    room = d.inn.room_of(x.data)
+                    now = [max(c) for (q, c, _), (_, w, _) in zip(stuff.lit(d.inn.lamps)[0], d.inn.lamps)
+                           if d.inn.where(q[0], q[2]) is room and max(w) > 0]
+                    seen["dim"] = lit[1], round(stuff.lit(d.inn.lamps)[1], 2), max(now) < lit[0] * 0.6
+                yield "lockers_" + kind
+                head.squeeze[1] = 0.0
+                for _ in range(3):
+                    yield
+            hand, walls = head.head, 0                   # behind things: a shot's stopped there, and not in the open
+            head.head = vr.Pose((0.2, -0.6, 0.0), hand.R)
+            for _ in range(3):
+                yield
+            eye = np.array([d.at[0], 0.7, d.at[1]])
+            for a in np.arange(0.0, 6.28, 0.3):
+                got = d.cover(eye + (0.0, 0.0, 0.0), eye + (math.sin(a) * 30, 0.0, math.cos(a) * 30))
+                walls += got is not None and 0.0 < math.hypot(got[0] - eye[0], got[2] - eye[2]) < 30
+            seen["cover"] = round(d.low, 2), round(math.hypot(*d.lean), 2), walls, d.cover(eye, eye + 0.4)
+            head.head = hand
+            yield
+            yield
+            left = {i: t.leaf.share for i, t in enumerate(stuff.hung) if t.leaf.value}
+            game.view = "chase"
+            for _ in range(3):
+                yield
+            seen["off"] = stuff.world is None and not stuff.hung
+            game.view = "eyes"
+            for _ in range(6):
+                yield
+            back = {i: t.leaf.share for i, t in enumerate(stuff.hung) if t.leaf.value}
+            seen["kept"] = len(left) > 0 and left.keys() == back.keys(), [t.moved for t in stuff.hung].count(True)
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("lockers: the rules know you're down low behind something", seen.get("cover", (0,))[0] == 0.6 and
+          abs(seen["cover"][1] - 0.2) < 0.02 and 17 <= seen["cover"][2] and seen["cover"][3] is None, seen.get("cover"))
+    check("lockers: there are all kinds", seen.get("kinds") == ["door", "drawer", "lever"], seen)
+    for kind in seen.get("kinds", ()):
+        got = seen.get(kind, (False, 0, False))
+        check(f"lockers: a {kind} goes with the hand", got[0] and abs(got[1] - 0.8) < 0.06 and got[2], seen)
+    check("lockers: the lever turns the lights down", seen.get("dim", (0, 1, 0))[1] < 0.5 and seen["dim"][2], seen)
+    check("lockers: they're left as they were", seen.get("off") and seen.get("kept", (0, ))[0], seen)
+
+
+def test_voyage_belt():
+    """What's worn, in a headset: guns and a knife in their holsters, grenades and medkits on the belt, on a planet."""
+    from andopy_gui import belt, vr
+    seen = {}
+
+    def ground(g, game):
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+
+    def play(game, head, s):
+        from procibattle import deepspace as ds
+        L, u, kit = game.land, game.u, game.kit
+        L.f["guns"][:] = ["pistol", "rifle", "lance"]
+        L.f["gun"] = "pistol"
+        u.you.pack.update(medkit=2, grenade=2)
+        L.f["health"], L.mobs = 40.0, {}
+
+        def to(side, p, R=np.eye(3)):
+            head.grip[side] = head.aim[side] = vr.Pose(p, R)
+
+        def grab(side, name, away):
+            to(side, b.place(name)[:3, 3])
+            yield
+            yield
+            head.squeeze[side] = 1.0
+            yield
+            yield
+            to(side, away)
+            yield
+
+        to(0, (-0.2, -0.35, -0.4))
+        to(1, (0.2, -0.3, -0.4))
+        for _ in range(20):
+            yield
+        b = kit.belt
+        seen["worn"] = b is not None and dict(kit.where)
+        head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(0.0, -50.0))
+        for _ in range(4):
+            yield
+        yield "belt_worn"
+        seen["rows"] = len(kit.rows(game.pic))
+        head.head = vr.Pose((0.0, 0.0, 0.0), np.eye(3))
+        yield from grab(1, "hip_right" if kit.where["lance"] == "hip_right" else "shoulder_right", (0.2, -0.3, -0.4))
+        head.squeeze[1] = 0.0
+        yield
+        seen["drawn"] = L.f["gun"], dict(kit.where)
+        yield from grab(1, kit.where["knife"], (0.15, -0.2, -0.4))
+        head.squeeze[1] = 0.0
+        for _ in range(4):
+            yield
+        seen["knife"] = kit.hand, game.in_hand(), len(kit.where)
+        head.trigger[1] = 1.0
+        yield
+        yield
+        head.trigger[1] = 0.0
+        yield "belt_knife"
+        m = L._beast(max(L.species, key=lambda q: q.bold), ds.add(L.p, L.ahead, 1.2))
+        L.pitch, blows = 0.0, []
+
+        def there():
+            """In front of the hand, however small it is."""
+            return ds.add(ds.add(L.eye(), L.ahead, 1.3), L.up, -0.45 - m.size * 0.5)
+        for swing in range(2):
+            m.health, m.mode = 500.0, "graze"
+            to(1, (0.1, -0.45, -0.05))
+            for k in range(20):                          # (it's drawn back slowly)
+                yield
+            t = s.time
+            while s.time - t < 0.3:
+                m.p, m.health = there(), min(m.health, 500.0)
+                to(1, (0.1, -0.45, -0.05 - min(1.2, 9.0 * (s.time - t))))
+                yield
+                seen["fast"] = max(seen.get("fast", 0.0), round(float(np.linalg.norm(s.hands[1].speed)), 2))
+            blows.append(500.0 - m.health)
+            if not swing:                                # (or with the trigger, for a hand that's still)
+                to(1, (0.1, -0.45, -0.3))
+                for k in range(20):
+                    yield
+                m.p, m.health, head.trigger[1] = there(), 500.0, 1.0
+                yield
+                yield
+                seen["thrust"], head.trigger[1] = 500.0 - m.health, 0.0
+            for k in range(20):
+                yield
+        seen["cut"] = blows
+        L.mobs = {}
+        yield from grab(0, "pouch_1", (-0.3, -0.35, -0.45))
+        t = s.time
+        while s.time - t < 0.4:
+            yield
+        yield "belt_medkit"
+        seen["held"] = b.held[0] is not None, u.you.pack.get("medkit")
+        to(0, tuple((b.waist() @ np.append(belt.CHEST, 1.0))[:3]))
+        yield
+        yield
+        seen["healed"] = L.f["health"], u.you.pack.get("medkit")
+        head.squeeze[0] = 0.0
+        yield
+        yield
+        yield from grab(0, "pouch_4", (-0.2, -0.3, -0.2))
+        for k in range(8):
+            to(0, (-0.2, -0.3 + 0.02 * k, -0.2 - 0.1 * k))
+            yield
+        head.squeeze[0] = 0.0
+        yield
+        yield
+        q = L.shells[0] if L.shells else None
+        seen["thrown"] = q is not None and (q.what, round(ds.dot(q.vel, L.ahead), 1), round(math.dist(q.p, L.eye()), 1),
+                                            u.you.pack.get("grenade"))
+        yield "belt_thrown"
+        for _ in range(400):
+            yield
+            if not L.shells:
+                break
+        seen["burst"] = not L.shells
+        game.view = "chase"
+        yield
+        yield
+        seen["behind"] = kit.belt, kit.hand
+
+    _pictures(VOYAGE, _by_hand(ground, play), "voyage", 9000, size=(640, 360))
+    w = seen.get("worn") or {}
+    check("belt: the guns that aren't in the hand, and a knife", sorted(w) == ["knife", "lance", "rifle"] and
+          w["knife"] == "hip_left" and w["rifle"].startswith("shoulder"), seen)
+    check("belt: all of it drawn", seen.get("rows") == 5, seen)
+    check("belt: a long gun from the shoulder, and the pistol where it was",
+          seen["drawn"][0] == "rifle" and seen["drawn"][1]["pistol"] == w["rifle"], seen)
+    check("belt: the knife", seen["knife"] == ("knife", "knife", 3), seen)
+    check("belt: a swing is a blow, once", len(seen["cut"]) == 2 and all(20 < n < 120 for n in seen["cut"]), seen)
+    check("belt: and a pull of the trigger", 20 < seen["thrust"] < 60, seen)
+    check("belt: a medkit in the hand", seen["held"] == (True, 2), seen)
+    check("belt: used at the chest", seen["healed"][0] > 60 and seen["healed"][1] == 1, seen)
+    check("belt: a grenade, thrown ahead", seen["thrown"] and seen["thrown"][0] == "grenade" and
+          seen["thrown"][1] > 2 and seen["thrown"][2] < 4 and seen["thrown"][3] == 1, seen)
+    check("belt: it bursts", seen["burst"], seen)
+    check("belt: seen from behind, there's a gun in the hand", seen["behind"] == (None, "gun"), seen)
+
+
+def test_voyage_climbing():
+    """On your own feet: a jump indoors; and by hand, up the furniture of a station."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        while game._out() is False:
+            yield
+        yield from _made(game)
+
+    def play(game, head, s):
+        d = game.deck
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.6, -0.2), np.eye(3))
+        d.folk = []
+        floor, top = d.y, 0.0
+        head.buttons[1] = {"first"}
+        for k in range(60):
+            yield
+            head.buttons[1] = set()
+            top = max(top, d.y - floor)
+        seen["jump"] = round(top, 2), round(d.y - floor, 3)
+        w, best = game.stuff.world, None
+        for r in d.inn.rooms:                            # something to hold, as high as a chest, by where one can stand
+            for x in np.arange(r.x0 + 0.4, r.x1 - 0.4, 0.45):
+                for z in np.arange(r.z0 + 0.4, r.z1 - 0.4, 0.45):
+                    if best is None and d.inn.floor(x, z, 0.3) is not None:
+                        for a in np.arange(0, 6.28, 0.785):
+                            way = np.array([np.sin(a), 0.0, np.cos(a)])
+                            for y in (1.5, 1.1, 0.9):
+                                p = np.array([x, r.y + y, z]) + way * 0.45
+                                got = w.hold(p, 0.08)
+                                if best is None and got is not None and got[4] > 60 and got[2][1] - r.y > 0.7 and \
+                                        w.near(p, 0.03) == [] and game.climb.climber._clear(
+                                            np.array([x, r.y + 1.66, z]), p):
+                                    best = (x, z), float(a), p, got[2]
+        (x, z), a, p, on = best
+        d.at, d.yaw, d.pitch = (float(x), float(z)), a, 0.0
+        for _ in range(4):
+            yield
+
+        def to(q, side):
+            """A hand to a place in the rooms."""
+            rel = np.linalg.inv(np.linalg.inv(game.stuff.seen[1]) @ s.world.origin)
+            head.grip[side] = head.aim[side] = vr.Pose((rel @ np.append(q, 1.0))[:3], np.eye(3))
+        game.near = None
+        for _ in range(3):
+            to(p, 1)
+            yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        c = game.climb.climber
+        seen["held"], was = game.climb.held, d.y
+        yield "climb_room"
+        q = head.grip[1].p.copy()
+        for k in range(40):                              # and down with the hand: up with the rest
+            head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.7 * (k + 1) / 40, 0), np.eye(3))
+            yield
+        seen["up"] = round(d.y - was, 2), s.hands[1].shape
+        yield "climb_room_up"
+        head.squeeze[1] = 0.0
+        for _ in range(90):
+            yield
+        seen["then"] = round(d.y - was, 2), c.on, c.off, d.inn.floor(*d.at, 0.28)
+        head.stick[0] = (0.0, -1.0)
+        for _ in range(200):
+            yield
+            if not c.off:
+                break
+        head.stick[0] = (0.0, 0.0)
+        seen["back"] = round(d.y - was, 2), c.off
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("climbing: a jump indoors", 0.5 < seen.get("jump", (0, 1))[0] < 0.75 and seen["jump"][1] == 0, seen)
+    check("climbing: a hold on the furniture", seen.get("held"), seen)
+    check("climbing: up by it, as far as the hand came down", 0.6 < seen.get("up", (0, ))[0] < 0.75 and
+          seen["up"][1] == "hold", seen)
+    check("climbing: stood on something, then", seen.get("then", (0, 0))[1], seen)
+    check("climbing: back on the floor", seen.get("back", (1, 1)) == (0.0, False), seen)
+
+
+def test_voyage_weightless():
+    """Aboard your own ship with her gravity off: you drift, what's loose does, and it all comes down again."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._leave()
+        yield
+        for _ in range(600):
+            if game.mode == "aboard":
+                break
+            game._aboard()
+            yield
+        yield from _made(game)
+
+    def play(game, head, s):
+        d, c = game.deck, None
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.6, -0.2), np.eye(3))
+        head.grip[1] = head.aim[1] = vr.Pose((0.3, -0.6, -0.2), np.eye(3))
+        seen["where"] = game.mode, game.view, game.parked, game.adrift
+        floor, game.weightless = d.y, True
+        for _ in range(60):
+            yield
+        c = game.climb.climber
+        seen["up"] = round(d.y - floor, 2), c is not None and c.adrift and c.off
+        things = [t for t in game.stuff.things if t.own is None]
+        seen["things"] = sum(t.moved for t in things), len(things)
+        head.stick[0] = (0.0, 1.0)                       # the jets, till there's a wall
+        was = d.at
+        for _ in range(40):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        seen["jets"] = round(math.dist(d.at, was), 2)
+        for _ in range(60):
+            yield
+        seen["inside"] = d.inn.where(*d.at) is not None
+        yield "weightless"
+        game.weightless = False
+        for _ in range(120):
+            yield
+        y = d.inn.floor(*d.at, 0.28)
+        seen["down"] = c.off, c.on, y is not None and round(d.y - y, 2)
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("weightless: aboard, out in space", seen.get("where") == ("aboard", "eyes", False, False), seen)
+    check("weightless: you drift", seen["up"][0] > 0.02 and seen["up"][1], seen)
+    check("weightless: so does what's loose", seen["things"][0] >= seen["things"][1] * 0.6, seen)
+    check("weightless: little jets, and walls", seen["jets"] > 0.15 and seen["inside"], seen)
+    check("weightless: and down again", seen["down"][1] or not seen["down"][0], seen)
+
+
+def test_voyage_spacewalk():
+    """Outside in a suit: your own eyes, hands on the real hull, and back aboard; she waits, and is still yours."""
+    from andopy_gui import physics, vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._leave()
+        for _ in range(5):
+            yield
+        game.sc.ship.vel = (0.0, 0.0, 0.0)
+        for m in list(game.sc.movers.values()):
+            m.mode, m.quarry = "loop", -1
+        c = game.u.ship
+        while game.pic.store.ship(c.kind, c.style, c.paint, 1.0) is None:
+            yield
+        for _ in range(400):
+            why = game.sc.may_walk()
+            if not why:
+                break
+            up = game.sc.ship.n if game.sc.ship.body is not None else (0.0, 1.0, 0.0)
+            game.sc.ship.at = game.sc.space.move(game.sc.ship.at, tuple(v * 3.0e4 for v in up))
+            game.sc.ship.vel = (0.0, 0.0, 0.0)
+            yield
+        seen["why"], seen["ship"] = why, c
+        game.get_out()
+        yield
+
+    def play(game, head, s):
+        sc, w, u, c = game.sc, game.walk, game.u, seen.pop("ship")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(12):
+            yield
+        m = sc.walked
+        seen["out"] = sc.suited, game.view, s.world.kind, c in u.you.ships, w.on is m, w.mesh is not None
+        seen["far"] = round(w.far, 1)
+        yield "walk_out"
+        where = lambda: np.asarray(w._from(m)) if w.on is m else np.zeros(3)  # noqa: E731
+        a = where()
+        head.stick[0] = (0.0, 1.0)                       # the jets, till there's a hull before you
+        for _ in range(150):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(40):
+            yield
+        b, C = where(), w.climber
+        near = w.world.near(C.p + (0, 1.0, 0), 3.0, physics.THINGS)
+        seen["jets"] = round(float(np.linalg.norm(b - a)), 1), round(near[0][1], 2) if near else None
+        yield "walk_hull"
+        if near:                                         # a hand on it, wherever it's nearest
+            eye = C.p + (0, 1.66, 0)
+            near = w.world.near(eye, 3.0, physics.THINGS)[0]
+            q = near[2] + (eye - near[2]) / np.linalg.norm(eye - near[2]) * 0.05
+
+            def to(q, side):
+                T = s.world.ground.T @ s.world.origin[:3, :3]
+                head.grip[side] = head.aim[side] = vr.Pose(T.T @ (q - C.p - (0, 1.66, 0)), np.eye(3))
+            for _ in range(3):
+                to(q, 1)
+                yield
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            seen["held"], was = C.held, C.p.copy()
+            h = head.grip[1].p.copy()
+            for k in range(30):
+                head.grip[1] = head.aim[1] = vr.Pose(h - (0, 0.4 * (k + 1) / 30, 0), np.eye(3))
+                yield
+            seen["pulled"] = np.round(C.p - was, 2).tolist(), s.hands[1].shape
+            yield "walk_pull"
+            head.squeeze[1] = 0.0
+            for _ in range(30):
+                yield
+        seen["still"] = round(float(np.linalg.norm(m.ship.vel)), 3), sc.air < 600
+        game._ask()
+        for _ in range(4):
+            yield
+        seen["back"] = u.ship is c, sc.suited, game.view, w.climber is None
+        at = sc.space.move(sc.ship.at, tuple(v * 900.0 for v in sc.ship.ahead))
+        e = sc._mover("fighter", "reavers", at, (1.0, 0.0, 0.0), "Rask")
+        e.mode, e.quarry, e.think, sc.hull = "fight", 0, 99.0, 0.4
+        sc.demand = e, 20.0                              # your ship or your life
+        for _ in range(4):
+            yield
+        yield "demand"
+        game._ask()
+        yield
+        seen["once"] = u.ship is c
+        game._ask()
+        for _ in range(4):
+            yield
+        seen["given"] = c in u.you.ships, sc.suited, game.view, sc._foe(e)
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("spacewalk: out in a suit, by her real hull", seen.get("out") == (True, "eyes", "inside", True, True, True),
+          seen)
+    check("spacewalk: jets take you to it, and it stops you", seen.get("jets", (0, None))[0] > 1.0 and
+          seen["jets"][1] is not None and 0.1 < seen["jets"][1] < 1.5, seen)
+    check("spacewalk: a hand on the hull pulls you along", seen.get("held") and seen["pulled"][1] == "hold" and
+          0.2 < np.linalg.norm(seen["pulled"][0]) < 0.6, seen)
+    check("spacewalk: she waits", seen.get("still") == (0.0, True), seen)
+    check("spacewalk: your ship or your life, asked for twice", seen.get("once") is True and
+          seen.get("given") == (False, True, "eyes", False), seen)
+    check("spacewalk: and back at her wheel", seen.get("back") == (True, False, "cockpit", True), seen)
+
+
+def test_voyage_blinking():
+    """To where the left hand points, aboard your own ship and on a planet, where the world's drawn round your eyes."""
+    from andopy_gui import vr
+    seen = {}
+
+    def aboard(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._leave()
+        yield
+        for _ in range(600):
+            if game.mode == "aboard":
+                break
+            game._aboard()
+            yield
+        yield from _made(game)
+
+    def ground(g, game):
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+
+    def goes(head, s, where, name):
+        b = s.blink
+        vr.settings()["blink"] = True
+        head.grip[1] = head.aim[1] = vr.Pose((0.3, -0.6, -0.2), np.eye(3))
+        head.grip[0] = head.aim[0] = vr.Pose((-0.2, -0.3, -0.3), vr.turned(0, -55))
+        for yaw in range(0, 360, 45):                    # (whichever way there's nothing in it)
+            head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw))
+            head.grip[0] = head.aim[0] = vr.Pose(vr.turned(yaw) @ np.array([-0.2, -0.3, -0.3]), vr.turned(yaw, -55))
+            head.stick[0] = (0.0, 1.0)
+            for _ in range(4):
+                yield
+            was, far, spot = where(), math.hypot(b.spot[0], b.spot[2]) if b.spot is not None else 0.0, b.spot
+            want = s.world.at + s.world.axes.T @ s.world.origin[:3, :3] @ (np.asarray(spot) * (1, 0, 1))
+            yield name
+            head.stick[0] = (0.0, 0.0)
+            for _ in range(160):
+                yield
+                if b.goal is None and not b.aims:
+                    break
+            yield
+            off = s.world.at - want
+            seen[name] = b.on, round(far, 2), round(math.dist(where(), was), 2), round(float(np.linalg.norm(off)), 2)
+            if seen[name][3] < 0.4:
+                break
+        vr.settings()["blink"] = False
+
+    def ship(game, head, s):
+        yield from goes(head, s, lambda: (*game.deck.at, game.deck.y), "blink_ship")
+
+    def planet(game, head, s):
+        yield from goes(head, s, lambda: tuple(game.land.p), "blink_planet")
+        # and by the stick, long after it began: the legs go at once, and evenly, as one gets up speed
+        helm, was, feet = game.helm, game.helm.body, []
+
+        def body(pic, *how):
+            out = was(pic, *how)
+            if out:
+                you = game.looks()
+                who = pic.store.person(you["people"], you["role"], you.get("seed", 1), 1.0).made
+                feet.append(float(who.joint(out[-1][2], "foot.l")[2]))
+            return out
+        helm.body = body
+        game.pic.time += 3600.0
+        for _ in range(20):
+            yield
+        n, head.stick[0] = len(feet), (0.0, 1.0)
+        for _ in range(16):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        seen["feet"] = [round(q, 2) for q in feet[n - 1:]]
+        for _ in range(12):
+            yield
+        # and by their own steps, about their room: m a frame, and how many
+        for name, by, frames in (("lean", (0.0, -0.005), 20), ("on", (0.0, -0.035), 24), ("back", (0.0, 0.035), 24),
+                                 ("aside", (0.035, 0.0), 24)):
+            n = len(feet)
+            for _ in range(frames):
+                p = head.head.p + np.array([by[0], 0.0, by[1]])
+                head.head = vr.Pose(p, np.eye(3))
+                yield
+            seen["steps " + name] = [round(q, 2) for q in feet[n:]], round(helm.steps.aside, 2), helm.steps.back
+            for _ in range(20):
+                yield
+            seen["then " + name] = round(helm.steps.pace, 2), float(np.ptp(feet[-5:]))
+
+    _pictures(VOYAGE, _by_hand(aboard, ship), "voyage", 9000, size=(640, 360))
+    _pictures(VOYAGE, _by_hand(ground, planet), "voyage", 9000, size=(640, 360))
+    for name in ("blink_ship", "blink_planet"):
+        got = seen.get(name, (False, 0, 0, 9))
+        check(name + ": there", got[0] and got[1] > 0.4 and got[2] > 0.3 and got[3] < 0.4, seen)
+    feet = np.diff(seen.get("feet", (0, 9)))
+    legs = {k: seen.get("steps " + k, ([0], 0, None)) for k in ("lean", "on", "back", "aside")}
+    check("their own steps: a lean's none", np.ptp(legs["lean"][0]) < 0.03, seen)
+    check("their own steps: the legs walk", all(np.ptp(legs[k][0]) > 0.25 for k in ("on", "back")) and
+          np.ptp(legs["on"][0][:9]) > 0.05, seen)
+    check("their own steps: on, back and aside", not legs["on"][2] and legs["back"][2] and legs["aside"][1] < -0.6 and
+          abs(legs["on"][1]) < 0.2, seen)
+    check("their own steps: they stop, too", all(seen.get("then " + k, (1, 1))[0] < 0.2 for k in legs), seen)
+    check("the legs go at once, and never jump", np.abs(feet[:4]).max() > 0.05 and np.abs(feet).max() < 0.3, seen)
+
+
+def test_voyage_climbing_rocks():
+    """By hand, on a planet: up a boulder, and a cliff."""
+    from andopy_gui import vr
+    seen = {}
+
+    def ground(g, game):
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+
+    def planet(game, head, s):
+        from procibattle import deepspace as ds
+        L = game.land
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.6, -0.2), np.eye(3))
+        yield
+        n = max((n for n in L.nodes.values() if n.kind not in ("tree", "crystal")), key=lambda n: n.size)
+        side = ds.unit(ds.cross(ds.unit(n.p), (0.3, 0.5, 0.8)))
+        d = ds.unit(ds.add(n.p, side, n.size * 1.3 + 0.9))
+        L.p, L.vel = ds.mul(d, L.R + L.high(d)), (0.0, 0.0, 0.0)
+        L.ahead, L.pitch = L._flat(ds.sub(n.p, L.p), d), 0.0
+        yield from _made(game)
+        c = game.climb.climber
+        seen["rock"] = round(n.size, 2), len(game.pic.firm)
+        game.climb._fill()
+        high = min(1.0, n.size * 0.6)
+        far = c.world.ray(game.climb._in(L.p) + (0, high, 0), game.climb.F.T @ np.asarray(L.ahead), 5.0)[1] - 0.4
+        d = ds.unit(ds.add(L.p, L.ahead, float(far)))
+        L.p = ds.mul(d, L.R + L.high(d))
+        yield
+        yield
+        game.climb._fill()
+        spot = None
+        for y in np.arange(2.1, 0.5, -0.1):
+            for far in np.arange(0.2, 0.75, 0.05):
+                q = c.world.hold(game.climb._in(L.p) + (0, y, 0) +
+                                 game.climb.F.T @ np.asarray(L.ahead) * far, 0.10)
+                if spot is None and q is not None:
+                    spot = game.climb._out(q[2] + q[3] * 0.03)
+        seen["spot"] = spot is not None
+        body = game.sc.space.bodies[L.body + 1]
+
+        def to(q, side):
+            p = np.asarray(body.outside(tuple(q - np.asarray(L.eye())))) @ s.world.origin[:3, :3]
+            head.grip[side] = head.aim[side] = vr.Pose(p, np.eye(3))
+        game.near = None
+        for _ in range(3):
+            to(spot, 1)
+            yield
+        gun = L.f["gun"]
+        head.squeeze[1] = 1.0
+        for _ in range(3):
+            yield
+        seen["rock held"], high = game.climb.held, ds.size(L.p)
+        seen["gun"] = L.f["gun"] == gun
+        yield "climb_rock"
+        q = head.grip[1].p.copy()
+        for k in range(40):
+            head.grip[1] = head.aim[1] = vr.Pose(q - (0, 0.8 * (k + 1) / 40, 0), np.eye(3))
+            yield
+        seen["rock up"] = round(ds.size(L.p) - high, 2)
+        yield "climb_rock_up"
+        head.squeeze[1] = 0.0
+        for _ in range(100):
+            yield
+        seen["rock then"] = L.hung is None or L.hung[2], round(ds.size(L.p) - high, 2)
+        # a cliff: all the ground's steep here, if you ask it
+        slope = L.slope
+        L.slope = lambda d, step=1.2: ds.unit(ds.add(d, L.ahead, -2.0))
+        d = ds.unit(ds.add(L.p, side, 12.0))
+        L.p, L.vel, L.hung = ds.mul(d, L.R + L.high(d)), (0.0, 0.0, 0.0), None
+        c.drop()
+        for _ in range(3):
+            to(np.asarray(ds.add(L.p, L.up, 0.05)) + np.asarray(L.ahead) * 0.4, 1)
+            yield
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        seen["cliff"] = game.climb.held
+        head.squeeze[1], L.slope = 0.0, slope
+        for _ in range(20):
+            yield
+        game.view = "chase"
+        yield
+        seen["gone"] = game.climb.land is None, L.hung is None
+
+    _pictures(VOYAGE, _by_hand(ground, planet), "voyage", 9000, size=(640, 360))
+    check("climbing: a hold on a boulder, and no other gun for it", seen.get("rock held") and seen["gun"], seen)
+    check("climbing: up it", 0.6 < seen.get("rock up", 0) < 0.9, seen)
+    check("climbing: and on it, or off", seen.get("rock then", (0, ))[0], seen)
+    check("climbing: a cliff", seen.get("cliff"), seen)
+    check("climbing: done with, seen from behind", seen.get("gone") == (True, True), seen)
+
+
+def test_voyage_headset_picking_up():
+    """In a station's rooms: what's on a table's taken, carried and thrown; it's all put back when you go."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        said = []
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            while game._out() is False:
+                yield
+            yield from _made(game)
+            stuff, d = game.stuff, game.deck
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+
+            def to(p, side=1):
+                """A hand to a place in the rooms."""
+                rel = np.linalg.inv(np.linalg.inv(stuff.seen[1]) @ s.world.origin)
+                q = rel @ np.append(p, 1.0)
+                head.grip[side] = head.aim[side] = vr.Pose(q[:3], np.eye(3))
+
+            for _ in range(4):
+                yield
+            seen["things"] = len(stuff.things), sorted({t.kind for t in stuff.things})
+            inn = d.inn
+            best = None
+            for t in stuff.things:
+                p = t.home[:3, 3]
+                if t.kind not in ("cup", "bottle"):
+                    continue
+                for a in np.arange(0, 6.28, 0.3):
+                    at = p[0] - 0.75 * np.sin(a), p[2] - 0.75 * np.cos(a)
+                    if inn.floor(*at, 0.2) is not None and all(np.hypot(f.at[0] - at[0], f.at[1] - at[1]) > 0.8
+                                                               for f in d.folk):
+                        best = best or (t, at, float(a))
+            t, at, a = best
+            d.at, d.yaw, d.pitch = at, a, -0.6
+            for _ in range(5):
+                yield
+            seen["near"] = stuff.things and t in stuff.things
+            seen["still"] = sum(q.moved for q in stuff.things)
+            high = t.home[:3, 3] + (0, 0.05, 0)
+            for _ in range(12):
+                to(high)
+                yield
+            head.squeeze[1] = 1.0
+            for k in range(30):
+                to(high + (0, 0.25 * k / 29, 0))
+                yield
+            hands = stuff.world.hands
+            seen["held"] = hands[1].held is t.body, t.moved, float(t.body.p[1] - t.home[1, 3]), game.near is None
+            yield "headset_took"
+            # somebody to throw it at, a little way off, where there's nothing between
+            f = d.folk[0]
+            eye = np.array([d.at[0], d.y + 1.35, d.at[1]])
+
+            def room(w):
+                got = [stuff.world.ray(eye + (0, y, 0), w, 3.0, but=t.body) for y in (0.1, -0.3)]
+                return min(3.0 if r is None else r[1] for r in got)
+            ways = [np.array([np.sin(v), 0.0, np.cos(v)]) for v in np.arange(0, 6.28, 0.2)]
+            ahead = -max(ways, key=room)
+            seen["room"] = room(-ahead)
+            f.at, f.path, f.stays, f.clip = (d.at[0] - 1.6 * ahead[0], d.at[1] - 1.6 * ahead[2]), [], True, "idle"
+            game.said = lambda who, text, seconds=None: said.append((who, text))
+            for k in range(20):
+                to(eye + ahead * 0.35 * (1 - k / 19))
+                yield
+            for k in range(5):
+                to(eye - ahead * 0.11 * k)
+                yield
+            head.squeeze[1] = 0.0
+            for k in range(60):
+                to(eye - ahead * min(0.6, 0.11 * (5 + k)))
+                yield
+            seen["thrown"] = hands[1].held is None, round(float(np.linalg.norm(t.body.p - t.home[:3, 3])), 2), \
+                bool(said), len(stuff._people) > 0
+            foe = types.SimpleNamespace(side="theirs", down=-1, wound=0.0, holds=True, id=7)
+            fell, game.mode = [], "raid"
+            d._hit, d.events = lambda who, yours: fell.append(who.id), []
+            for harm in (4.0, 12.0):                     # (a bottle thrown hard, then a crate)
+                stuff._struck_by(foe, harm, types.SimpleNamespace(p=(0.0, 0.0, 0.0)))
+                seen[harm] = len(fell), foe.holds, len(d.events)
+            game.mode = "deck"
+            blocks = len(inn.blocks)
+            model = stuff.model
+            chair = next(q for q in stuff.things if q.kind == "chair")
+            chair.body.put(chair.home @ np.array([[1, 0, 0, 0], [0, 1, 0, .3], [0, 0, 1, 0], [0, 0, 0, 1.0]]))
+            yield
+            yield
+            seen["chair"] = chair.moved
+            game.view = "chase"
+            for _ in range(3):
+                yield
+            seen["back"] = stuff.world is None, not t.moved, len(inn.blocks) >= blocks, "inside" in model.things
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    check("headset, picking up: there's plenty to take", seen.get("things", (0, ))[0] > 100, seen)
+    check("headset, picking up: it lies still till it's touched", seen.get("still") == 0, seen)
+    check("headset, picking up: a cup's in the hand, and comes up with it",
+          seen.get("held", (0, ))[0] and seen["held"][1] and 0.15 < seen["held"][2] < 0.4, seen)
+    check("headset, picking up: thrown, it goes where it's thrown, and whoever it hits says so",
+          seen.get("thrown", (0, 0))[0] and seen["thrown"][1] > 1.0 and seen["thrown"][2], seen)
+    check("headset, picking up: what's thrown at the other side hurts them, by what it weighs",
+          (seen.get(4.0), seen.get(12.0)) == ((0, False, 1), (1, False, 2)), seen)
+    check("headset, picking up: a chair can be moved", seen.get("chair"), seen)
+    check("headset, picking up: all as it was, once you've gone", seen.get("back") == (True, ) * 4, seen)
+
+
+def test_voyage_headset_touching():
+    """Hands on people and creatures: chosen in the menu, they turn round, come along, are carried and thrown."""
+    from andopy_gui import handson, vr
+    from andopy_gui.maker import cosmos_touch
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True, people={})
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        said = []
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            while game._out() is False:
+                yield
+            yield from _made(game)
+            game.said = lambda who, text, seconds=None: said.append((who, text))
+            reach, d = game.reach, game.deck
+            off = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = off
+
+            def to(p, side=1):
+                """A hand to a place in the rules' axes."""
+                q = np.linalg.inv(reach.W) @ np.append(np.asarray(p, float), 1.0)
+                head.grip[side] = head.aim[side] = vr.Pose(q[:3], np.eye(3))
+
+            f = next(f for f in d.folk if not f.stays)
+            ways = [(np.sin(a), np.cos(a)) for a in np.arange(0, 6.28, 0.3)]
+
+            def room(p, w):
+                return sum(d.inn.floor(p[0] + w[0] * k, p[1] + w[1] * k, 0.4) is not None
+                           for k in np.arange(0.2, 2.4, 0.2))
+            w = max(ways, key=lambda w: room(f.at, w))
+            d.folk = [f]
+            f.path, f.t, f.clip = [], 99.0, "idle"
+            d.at, d.yaw, d.pitch = (f.at[0] - 0.6 * w[0], f.at[1] - 0.6 * w[1]), math.atan2(*w), 0.0
+            f.yaw = d.yaw
+            for _ in range(3):
+                yield
+            seen["off"] = reach.where is None, handson.allowed()
+            vr.keep(people={handson.afar.game(): True})
+            yield
+            yield
+            chest = lambda: (f.at[0] - 0.2 * w[0], f.y + 1.2, f.at[1] - 0.2 * w[1])  # noqa: E731
+            yaw = f.yaw
+            for _ in range(20):
+                to(chest())
+                yield
+            seen["turned"] = abs(math.remainder(f.yaw - yaw, math.tau)) > 0.5, len(said), said[:1]
+            at, start = f.at, np.array(chest())
+            head.squeeze[1] = 1.0
+            for k in range(40):
+                to(start - np.array([w[0], 0, w[1]]) * 0.012 * k)
+                yield
+                if k == 20:
+                    seen["held"] = f.grip is not None, reach.takes(s.hands[1]), game.talking is None
+                    yield "headset_holds"
+            seen["came"] = round(math.dist(f.at, at), 2)
+            head.squeeze[1] = 0.0
+            yield
+            yield
+            seen["let"] = f.grip is None
+            head.grip[1] = head.aim[1] = off
+            yield
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    def afield(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True, people={handson.afar.game(): True})
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        try:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            L, reach = game.land, game.reach
+            off = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = off
+            from procibattle import outland as O
+            L.mobs.clear()
+            L._around = lambda: None
+            small = O.Species("x", "Hob", "hopper", 3, 0.7, 0.3, 1, "temperate", False)
+            m = L._beast(small, L.put(L.up, 0.0, 0.0))
+
+            def before(far, high):
+                return np.array(L.p) + np.array(L.ahead) * far + np.array(L.up) * high
+            m.p, m.mode, m.t = tuple(before(0.6, 0.0)), "idle", 99.0
+            yield from _made(game)
+
+            def to(p, side=0):
+                q = np.linalg.inv(reach.W) @ np.append(np.asarray(p, float), 1.0)
+                head.grip[side] = head.aim[side] = vr.Pose(q[:3], np.eye(3))
+            m.t, m.mode = 99.0, "idle"
+            m.p = tuple(np.array(L.put(O.unit(tuple(before(0.6, 0.0))))))
+            seen["free"] = s.world.armed
+            for _ in range(3):
+                to(np.array(m.p) + np.array(L.up) * 0.4)
+                yield
+            seen["touched"] = m.mode
+            head.squeeze[0] = 1.0
+            for k in range(30):
+                to(np.array(m.p) + np.array(L.up) * 0.4 if k < 2 else before(0.55, 1.3))
+                yield
+            seen["carried"] = m.grip is not None and m.grip.how, \
+                round(float(np.linalg.norm(np.array(m.p) - before(0.55, 0.9))), 2)
+            yield "headset_carries"
+            for k in range(5):
+                to(before(0.55 + 0.10 * k, 1.3 + 0.03 * k))
+                yield
+            head.squeeze[0] = 0.0
+            to(before(1.05, 1.45))
+            yield
+            seen["flies"] = m.grip is not None and m.grip.how
+            for _ in range(60):
+                yield
+            seen["down"] = m.grip is None, m.mode, round(math.dist(m.p, L.p), 1)
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    _pictures(VOYAGE, afield, "voyage", 9000, size=(640, 360))
+    check("headset, touching: nothing of the sort till it's chosen", seen.get("off") == (True, False), seen)
+    check("headset, touching: a hand on a shoulder: they turn round, and say something",
+          seen.get("turned", (0, ))[0] and seen["turned"][1] == 1 and
+          seen["turned"][2][0][1] in cosmos_touch.TOUCHED + cosmos_touch.SLAPPED, seen)
+    check("headset, touching: held by the arm they come along, and it isn't taken for talking to them",
+          seen.get("held") == (True, True, True) and seen.get("came", 0) > 0.15 and seen.get("let"), seen)
+    check("headset, touching: a small creature's picked up, and is where the hand is",
+          seen.get("carried", ("", 9))[0] == "carry" and seen["carried"][1] < 0.3, seen)
+    check("headset, touching: thrown, it flies, lands, and runs",
+          seen.get("flies") == "flies" and seen.get("down", (0, 0))[:2] == (True, "flee") and seen["down"][2] > 1.0,
+          seen)
 
 
 def test_voyage_in_space():
@@ -10883,6 +13751,72 @@ def _under_ground(game, land, held, seen):
     yield
 
 
+def test_voyage_ears():
+    """A space game: voices come from who speaks, footsteps and engines from what makes them, and turn as you do."""
+    import hearing
+    from procibattle import deepspace as ds
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield
+        with hearing.listen() as heard:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            sc, s = game.sc, game.sc.ship
+            game._leave()
+            for _ in range(4):
+                yield
+            s.at, s.vel = sc.space.move(s.at, ds.mul(s.n, 30000.0)), (0.0, 0.0, 0.0)
+            m = next(iter(sc.movers.values()), None)
+            game.view = "cockpit"
+            if m is None:
+                raise AssertionError("nobody about")
+            m.ship.at, m.ship.vel = sc.space.move(s.at, ds.mul(s.right, -90.0)), s.vel
+            for _ in range(3):
+                yield
+            seen["hum"] = [h[0].spot for k, h in game.hums.on.items() if k == m.id]
+            game.sound("explosion", 0.5, at=game.afar(ds.mul(s.ahead, 200.0)))
+            seen["boom"] = heard[-1].name, heard[-1].spot
+        yield
+        with hearing.listen() as heard:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            land = game.land
+            who = next((t for t in land.things.values() if t.kind == "folk"), None)
+            seen["folk"] = who is not None
+            if who is not None:
+                m = land.mobs[who.more["mob"]]
+                m.p = ds.add(land.p, land.right(), 3.0)
+                game.view = "eyes"
+                game.speak, game.radio.late = True, 60.0
+                game._use(who)
+                game.radio._pending["future"].result(60)         # (it's made on another thread)
+                for _ in range(40):
+                    m.p = ds.add(land.p, land.right(), 3.0)
+                    yield
+                    if any(h.name == "samples" and h.spot for h in heard):
+                        break
+                seen["voice"] = [h.spot for h in heard if h.name == "samples" and h.spot]      # (the rest: the radio)
+                n = len(heard)
+                for i in range(60):
+                    m.p, m.speed = ds.add(ds.add(land.p, land.right(), -3.0), land.aim(), i * 0.08), 2.0
+                    game.tread.camera = game.ear()
+                    game._treads()
+                seen["steps"] = [h.spot for h in heard[n:] if h.name.startswith("footstep")]
+            game.stop_sounds()
+        yield "ears"
+    _pictures(VOYAGE, play, "voyage", 4000, size=(480, 270))
+    at = seen["hum"][0] if seen["hum"] else (0, 0, 0)
+    check("a ship beside you is heard there", at[0] > 60 and abs(at[2]) < 40, seen["hum"])
+    check("what's ahead is ahead", seen["boom"][0] == "explosion" and seen["boom"][1][2] < -150, seen["boom"])
+    check("somebody was there to talk to", seen["folk"])
+    v = seen.get("voice") or [(0, 0, 0)]
+    check("they speak from where they stand", v[0] is not None and 1.5 < v[0][0] < 4.5, v)
+    n = seen.get("steps", ())
+    check("steps on the left", len(n) >= 2 and all(p[0] < -1.0 for p in n), n)
+
+
 def test_voyage_on_the_ground():
     """A space game: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json
@@ -10900,6 +13834,14 @@ def test_voyage_on_the_ground():
         seen["start"] = game.mode, game.tale.stage(u)["title"]
         yield "town"
         house = next(t for t in land.things.values() if t.kind == "door")
+        was = land.p                                             # up to it on your own feet, first
+        land.p = land._outside(house.p, 0.6)
+        land.ahead = land._flat(ds.sub(house.p, ds.add(land.p, land._flat(ds.sub(house.p, land.p)), -1.0)))
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+        seen["door"] = getattr(game.near, "kind", game.near), game.near is not None and game.near.more.get("building")
+        yield
+        land.p = was
         game._indoors(house)
         yield from _made(game, 200)
         seen["indoors"] = game.mode
@@ -10967,6 +13909,7 @@ def test_voyage_on_the_ground():
         yield "landed"
     _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
     check("voyage: a settler starts on foot, with a job", seen["start"] == ("foot", "Rocks"), seen["start"])
+    check("voyage: a door in reach", seen["door"][0] == "door" and seen["door"][1], seen["door"])
     check("voyage: in at a door", seen["indoors"] == "deck", seen["indoors"])
     check("voyage: ore's cut", seen["ore"] >= 4, seen["ore"])
     check("voyage: a base is built", not any(seen["built"][0]) and seen["built"][1] == 6, seen["built"])
@@ -12398,6 +15341,554 @@ def test_voyage_radar():
     red = (a[:, :, 0] > 200) & (a[:, :, 1] < 130) & (a[:, :, 2] < 120)
     green = (a[:, :, 1] > 200) & (a[:, :, 0] < 150) & (a[:, :, 2] < 180)
     check("voyage: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
+
+
+def test_prizes():
+    """The fun hall's nickel and rainbow cube (andopy_gui.prizes): what's kept, and what a death and a level ask."""
+    from andopy_gui import prizes
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "new", "hub_prizes.json")
+        a, b = prizes.Shelf(path), prizes.Shelf(path)
+        check("prizes: nothing at first", (a.nickels, a.cube, a.toys) == (0, 0, {}) and not a.spend("nickel"))
+        check("prizes: won, and there for the next game", a.win("nickel") and a.win("cube") and a.win("duck")
+              and (b.read().nickels, b.cube, b.toys) == (1, 27, {"duck": 1}))
+        check("prizes: spent in one, gone in the other", b.spend("nickel") and not a.spend("nickel"))
+        check("prizes: 27 levels, and then no more", all(a.spend("cube") for _ in range(27)) and not a.spend("cube"))
+        with open(path, "w") as f:
+            f.write('{"nickels": "many"')
+        check("prizes: a spoilt file is no prizes", a.read().nickels == 0)
+        check("prizes: 27 little cubes, the hidden one last", len(set(prizes.ORDER)) == 27
+              and prizes.ORDER[-1] == (0, 0, 0) and prizes.LEFT(1) == ((0, 0, 0), ) and len(prizes.LEFT(27)) == 27)
+        real, prizes._shelf = prizes._shelf, a
+        try:
+            said = []
+            die, live = lambda: said.append("die"), lambda: said.append("live")
+            check("prizes: no nickel, no question", not prizes.death(die, live) and said == ["die"])
+            a.win("nickel")
+            check("prizes: not with friends", not prizes.death(die, live, True) and a.read().nickels == 1)
+            check("prizes: asked once, however often it's said", prizes.death(die, live) and prizes.death(die, live)
+                  and prizes.frozen() and len(said) == 2)
+            prizes.answer(False)
+            check("prizes: no keeps it", said[2:] == ["die"] and a.read().nickels == 1 and not prizes.frozen())
+            prizes.death(die, live)
+            prizes.answer(True)
+            check("prizes: yes spends it", said[3:] == ["live"] and a.read().nickels == 0)
+            prizes.levels(lambda: die)
+            check("prizes: no cube, no clearing", not prizes.use_cube() and prizes.clears() is None)
+            a.win("cube")
+            check("prizes: one little cube for a level", prizes.use_cube() and a.read().cube == 26 and len(said) == 5)
+            prizes.levels(lambda: None)
+            check("prizes: nothing to clear, nothing spent", not prizes.use_cube() and a.read().cube == 26)
+        finally:
+            prizes._shelf = real
+            prizes.levels(None)
+
+
+def _spend():
+    """No nickel or cube left, for the tests that come after."""
+    from andopy_gui import prizes
+    mine = prizes.shelf()
+    mine.nickels = mine.cube = 0
+    mine.keep()
+
+
+def _prized(example, begin, kill, alive, cleared=None):
+    """A game of examples with two nickels and a whole cube: killed and bought back, killed and let go, and (cleared)
+    a level cleared from the pause. begin(g): a generator, till it's played."""
+    from andopy_gui import prizes
+    seen, name = {}, example.split(".")[0]
+
+    def drive(view, g):
+        shelf = prizes.shelf()
+        shelf.win("nickel")
+        shelf.nickels, shelf.cube, shelf.toys = 2, 27, {}
+        shelf.keep()
+        yield from begin(g)
+        for _ in range(3):
+            yield
+        if cleared is not None:
+            prizes.playing = False
+            clear = prizes.clears()
+            seen["offered"] = clear is not None
+            seen["used"] = prizes.use_cube(), shelf.read().cube
+            for _ in range(3):
+                yield
+            seen["cleared"] = cleared(g)
+            yield from begin(g)
+            for _ in range(3):
+                yield
+        for say in (True, False):
+            kill(g)
+            for _ in range(200):
+                yield
+                if prizes.asking():
+                    break
+            seen["asked", say] = prizes.asking()
+            for _ in range(24):                          # (nothing goes on meanwhile, and nothing's fired at)
+                yield
+            prizes.answer(say)
+            for _ in range(4):
+                yield
+            seen["alive", say] = alive(g)
+        seen["left"] = shelf.read().nickels
+
+    random.seed(3)
+    harness.run(example, frames=4000, drive=drive)
+    prizes.levels(None)
+    _spend()
+    check(f"{name}: the end of it asks for the nickel", seen["asked", True] and seen["asked", False], seen)
+    check(f"{name}: yes, and you're up again", seen["alive", True], seen)
+    check(f"{name}: no, and it's over, the nickel kept", not seen["alive", False] and seen["left"] == 1, seen)
+    if cleared is not None:
+        check(f"{name}: the cube clears a level", seen["offered"] and seen["used"] == (True, 26) and seen["cleared"],
+              seen)
+
+
+def _state(*which):
+    return lambda g: g["game"]["state"] in which
+
+
+def _prize_ready(call):
+    def begin(g):
+        call(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                return
+    return begin
+
+
+def test_carried():
+    """The hub's bag (andopy_gui.carried): what's kept of it, what a line hits, and what charms do."""
+    from andopy_gui import carried
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "new", "hub_bag.json")
+        a = carried.Bag(path)
+        check("carried: nothing at first", a.things == [] and a.out is None)
+        a.things = [carried.weapon("rifle", "cut", 5), carried.weapon("knife", "league"), carried.charm("strength")]
+        a.take_out(a.things[1])
+        check("carried: kept", a.keep() and carried.Bag(path).things == a.things)
+        b = carried.Bag(path)
+        check("carried: and what's in the hand", b.out is b.things[1])
+        check("carried: five shots, and no more", [b.spend(b.things[0]) for _ in range(6)] == [True] * 5 + [False]
+              and b.spend(b.things[1]))
+        with open(path) as f:
+            text = f.read()
+        for bad in (text.replace('"rifle"', '"cannon"'), text.replace("0.22", "NaN"), text.replace("75.0", "1e999")):
+            with open(path, "w") as f:
+                f.write(bad)
+            check("carried: what makes no sense is left out", len(carried.Bag(path).things) == 2, bad)
+        with open(path, "w") as f:
+            f.write('{"things": 3')
+        check("carried: a spoilt file is an empty bag", carried.Bag(path).things == [])
+        wall = lambda p: p[2] < -5.0  # noqa: E731
+        foes = [("near", (0.1, 0, -3), 0.5), ("far", (0, 0, -9), 0.5), ("behind", (0, 0, 4), 0.5)]
+        d, foe = carried.first((0, 0, 0), (0, 0, -1), 20.0, wall, foes)
+        check("carried: the first along the way", foe == "near" and 2.4 < d < 2.6, d)
+        d, foe = carried.first((0, 0, 0), (0, 0, -1), 20.0, wall, foes[1:])
+        check("carried: nobody through a wall", foe is None and 5.0 <= d < 5.2, d)
+        check("carried: nor what's behind", carried.first((0, 0, 0), (0, 0, -1), 2.0, wall, foes) == (None, None))
+        real, carried._bag, was = carried._bag, carried.Bag(os.path.join(folder, "b.json")), carried.here
+        carried.here = False
+        try:
+            os.environ.pop("ANDOPY_HUB", None)
+            check("carried: nothing without the hub", not carried.give(carried.charm("pace")) and carried.pace() == 1.0)
+            os.environ["ANDOPY_HUB"] = "1"
+            carried.earned("Good Dog")
+            check("carried: an achievement's a charm", len(carried.bag().charms) == 1)
+            check("carried: which does nothing in the bag", carried.strength() * carried.pace() * carried.soak() == 1.0)
+            carried.bag().things = [dict(carried.charm(k), on=True) for k in carried.CHARMS]
+            check("carried: worn, it does", carried.strength() > 1.2 and carried.pace() > 1.2 and carried.soak() < 0.8)
+        finally:
+            os.environ.pop("ANDOPY_HUB", None)
+            carried._bag, carried.here = real, was
+
+
+def _pieces(folder):
+    """A folder of things made by hand, with a wand in it, and the wand."""
+    from andopy_gui import pieces
+    from procibattle import clay
+    os.environ[pieces.FOLDER] = folder
+    p = clay.Piece("tin wand", {"wood": ("composite", (0.4, 0.24, 0.13)), "glow": ("lit", (0.3, 0.9, 1.0), 3.0)},
+                   grid=0.006, use="weapon")
+    a = p.part("body")
+    a.can((0, 0, 0.12), (0.014, 0.014, 0.46), "wood", turn=(0, 90, 0))
+    a.ball((0, 0, 0.38), (0.04, 0.04, 0.04), "glow")
+    return pieces.Shelf(folder), p
+
+
+def test_pieces():
+    """What's made by hand (andopy_gui.pieces): kept as a program, sent to a friend, and what's not to be let in."""
+    import json
+    import zlib
+    from andopy_gui import carried, pieces
+    from procibattle import clay
+    with tempfile.TemporaryDirectory() as folder:
+        shelf, wand = _pieces(os.path.join(folder, "mine"))
+        path = shelf.keep(wand, "Robin")
+        check("pieces: kept", shelf.names == ["tin wand"] and os.path.basename(path) == "tin_wand.py", shelf.names)
+        same = shelf.open("tin wand")
+        check("pieces: and the same again", same.text() == wand.text() and shelf.cards["tin wand"]["mine"])
+        # a program that's changed by hand is what's opened
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace("0.4, 0.24, 0.13", "0.9, 0.24, 0.13"))
+        other = pieces.Shelf(shelf.where)
+        check("pieces: a changed program counts", other.open("tin wand").colours["wood"][1][0] == 0.9)
+        # to a friend, and from one
+        parcel = pieces.pack(wand, "Robin")
+        check("pieces: a parcel's small", len(parcel) < 1500, len(parcel))
+        piece, card = pieces.unpack(parcel)
+        check("pieces: a parcel", piece.text() == wand.text() and card["by"] == "Robin" and card["mine"], card)
+        theirs = pieces.Shelf(os.path.join(folder, "theirs"))
+        name, _ = theirs.take_in(parcel)
+        name2, _ = theirs.take_in(parcel)
+        check("pieces: let in, once", name == name2 == "tin wand" and theirs.names == ["tin wand"], theirs.names)
+        d = json.loads(zlib.decompress(parcel))
+        stranger = clay.strip(wand, "Robin", bytes(range(32)))
+        _, card = pieces.unpack(zlib.compress(json.dumps(stranger).encode()))
+        check("pieces: somebody else's by the same name", card["borrowed"] and not card["mine"] and not card["known"],
+              card)
+        name, _ = theirs.take_in(zlib.compress(json.dumps(stranger).encode()))
+        check("pieces: is another", name == "tin wand 2" and len(theirs.names) == 2, theirs.names)
+
+        def spoilt(what):
+            try:
+                pieces.unpack(what)
+            except clay.ClayError:
+                return True
+            return False
+        changed = json.loads(json.dumps(d).replace("tin wand", "tin wond"))
+        check("pieces: not one that's been changed", spoilt(zlib.compress(json.dumps(changed).encode())))
+        check("pieces: nor nonsense", all(spoilt(q) for q in (b"", b"x" * 40, zlib.compress(b"[1]"), zlib.compress(
+            b"{}"), zlib.compress(b"[" * 100000), parcel[:-30], zlib.compress(bytes(pieces.MOST + 9)))))
+        # one that's only put in the folder
+        with open(os.path.join(theirs.where, "gift.clay"), "w") as f:
+            json.dump(d, f)
+        theirs.look()
+        theirs.open("gift")
+        with open(theirs.path("gift")) as f:
+            check("pieces: its program's written here", f.read() == wand.text("Robin"))
+        # in the bag, and worn
+        it = carried._sound_item(pieces.weapon(wand, "pistol"))
+        check("pieces: a weapon", it["look"]["maker"] == "craft" and carried.glow_of(it)[2] == 1.0 and it["long"],
+              it)
+        it["look"]["glow"] = ["x"]
+        check("pieces: its look is checked", carried._sound_item(it) is None)
+        check("pieces: what isn't there has none", pieces.model("nobody") is None and pieces.model("tin wand"))
+        from procibattle.hifi import people
+        who = people.make("human", "civilian", 7, 1.0)
+        hat = clay.Piece("hat", {"red": ("paint", (0.7, 0.1, 0.1))}, grid=0.02, use="outfit")
+        hat.part("cap").ball((0, 1.62, 0), (0.12, 0.08, 0.12), "red")
+        gloves = hat.part("hands")
+        for x in (-1, 1):
+            gloves.ball(who.joints[people.AT["hand.l"]] * (x, 1, 1), (0.07, 0.07, 0.07), "red")
+        a = pieces.body(hat, who)
+        on, want = set(a["bones"][:, 0].astype(int).tolist()), {people.AT[n] for n in ("head", "hand.l", "hand.r")}
+        check("pieces: clothes go with the bones they're on", on == want, (on, want))
+    os.environ.pop(pieces.FOLDER)
+
+
+def _armed(example, begin, foes, before):
+    """A game of examples, opened from the hub with a rifle, a knife and grenades in the bag: each does its work, and
+    the game's own is in the hand again after it. foes(g): how much health its foes have, all of them; before(g): stands
+    one before the player, and looks at it."""
+    from andopy_gui import carried, pieces
+    seen, name = {}, example.split(".")[0]
+    folder = tempfile.mkdtemp()
+    shelf, wand = _pieces(folder)
+    shelf.keep(wand)
+
+    class Pictures(dict):
+        """Says that there's one to be taken, of the frame that's next, when it's asked for."""
+        next = None
+
+        def __bool__(self):
+            return True
+
+        def __contains__(self, n):
+            return self.next is not None
+
+        def __getitem__(self, n):
+            took, self.next = self.next, None
+            return shot(f"{name}_carried_{took}.png")
+    pictures = Pictures()
+
+    def drive(view, g):
+        b, arms = carried.bag(), g["arms"]
+        b.things = [carried.weapon(*q) for q in (("rifle", "league"), ("knife", "cut"), ("grenade", "engine"))]
+        b.things[1] = pieces.weapon(wand, "blade")       # (made by hand)
+        b.out = b.things[0]
+        yield from begin(g)
+        for kind, q in zip(("rifle", "knife", "grenade"), b.weapons):
+            before(g)
+            b.take_out(q)
+            for _ in range(8):
+                yield
+            before(g)
+            pictures.next = kind
+            was, full = foes(g), q["shots"]
+            arms.wait = 0.0
+            for _ in range(60):
+                before(g)                                # (it comes nearer, and is followed)
+                g["ctl"].buttons.add(1)
+                yield
+                if arms.bolts:
+                    pictures.next = kind
+                if foes(g) < was:
+                    break
+            g["ctl"].buttons.discard(1)
+            seen[kind] = foes(g) < was, full is None or q["shots"] < full, arms._at is not None
+            for _ in range(12):
+                yield
+        b.weapons[0]["shots"] = 0
+        b.take_out(b.weapons[0])
+        before(g)
+        yield
+        arms.wait, arms._was = 0.0, False
+        seen["empty"] = not arms.fire(b.out) and "Empty" in carried._note
+        carried.showing = True
+        yield
+        yield
+        pictures.next = "bag"
+        yield
+        yield
+        carried.showing = False
+        yield
+        arms.away()
+        yield
+        seen["away"] = arms.out is None and b.out is None
+        b.take_out(b.weapons[0])
+        for _ in range(6):
+            yield
+
+    random.seed(3)
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        harness.run(example, frames=4000, drive=drive, save=pictures)
+    finally:
+        os.environ.pop("ANDOPY_HUB", None)
+        os.environ.pop(pieces.FOLDER, None)
+        shutil.rmtree(folder, ignore_errors=True)
+        carried.bag().things, carried.bag().out = [], None
+        carried.bag().keep()
+    check(f"{name}: the hub's weapons hurt its foes", all(seen[k][0] for k in ("rifle", "knife", "grenade")), seen)
+    check(f"{name}: by shots", all(seen[k][1] for k in ("rifle", "knife", "grenade")), seen)
+    check(f"{name}: they're seen", all(seen[k][2] for k in ("rifle", "knife", "grenade")) and seen["empty"]
+          and seen["away"], seen)
+
+
+def test_carried_crypts():
+    """The hub's weapons in Crypt Crawler and the Ashen Spiral."""
+    def crypt(g):
+        for old in ("loader", "ward"):
+            g["game"].pop(old, None)
+        g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, hard=1, gold=0)
+
+    def before(g):
+        s = g["game"]
+        foe = s["foes"][0]
+        s["foes"] = [foe]
+        foe.update(hp=60.0, state="chase")
+        for k in range(16):                              # (whichever way there's room)
+            a = k * math.pi / 8
+            to = s["pos"] + np.array((-math.sin(a), 0.0, -math.cos(a))) * 1.5
+            if g["line_of_sight"](s["pos"] + (0, 1, 0), to + (0, 1, 0)):
+                break
+        foe["pos"] = to
+        s["yaw"], s["pitch"], s["ward"] = math.degrees(a), 0.0, s.get("ward")
+        tall = (foe.get("rig") or g["foe_rig"](foe["kind"])).bounds[1][1] * foe.get("scale", 1.0)
+        s["pitch"] = -math.degrees(math.atan2(g["EYE"] - tall * 0.5, 1.5))
+        if "hp" in s:
+            s["hp"] = 100
+        else:
+            g["run"]["hp"] = g["max_hp"]()
+    total = lambda g: sum(q["hp"] for q in g["game"]["foes"])  # noqa: E731
+    _armed("fps_crypt.py", _prize_ready(crypt), total, before)
+    _armed("ashen_spiral.py", _prize_ready(lambda g: g["start_run"]()), total, before)
+
+
+def test_carried_blockhaven():
+    """The hub's weapons in Blockhaven."""
+    def before(g):
+        s, w = g["game"], g["game"]["world"]
+        s["hp"], s["clock"] = 20.0, 0.4
+        x, z = (int(math.floor(c)) for c in s["pos"][[0, 2]])
+        y = w.top(x, z)
+        for dx in range(-2, 3):                          # (a clearing, whatever grew there)
+            for dz in range(-4, 2):
+                for dy in range(1, 6):
+                    w.set(x + dx, y + dy, z + dz, 0)
+                w.set(x + dx, y, z + dz, "stone")
+        s["pos"], s["vel"] = np.array((x + 0.5, y + 1.01, z + 0.5), np.float32), np.zeros(3, np.float32)
+        s["mobs"] = []
+        g["spawn_mob"]("zombie", s["pos"] + (0, 0, -1.6))
+        s["mobs"][0]["hp"] = 60.0
+        s["yaw"], s["pitch"] = 0.0, -8.0
+    _armed("voxel_survival.py", _prize_ready(lambda g: g["game"].update(
+        state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))),
+        lambda g: sum(m["hp"] for m in g["game"]["mobs"]), before)
+
+
+def test_prizes_crypts():
+    """The nickel and the cube in Crypt Crawler and the Ashen Spiral."""
+    def crypt(g):
+        for old in ("loader", "ward"):
+            g["game"].pop(old, None)
+        g["game"].update(state="loading", loading=("crypt", 3, 1), hp=100, hard=1, gold=0)
+    _prized("fps_crypt.py", _prize_ready(crypt),
+            lambda g: g["game"].update(hp=0), _state("play"), _state("down"))
+
+    def hit(g):
+        g["run"].update(hp=1, second=0)
+        g["prizes"].death(g["fallen"], g["risen"])
+    _prized("ashen_spiral.py", _prize_ready(lambda g: g["start_run"]()), hit, _state("play"),
+            lambda g: g["game"]["state"] != "play" or g["run"].get("offer") is not None)
+
+
+def test_prizes_outdoors():
+    """The nickel in Cinderhill Vigil, Blockhaven and Thornbury."""
+    _prized("cinderhill_vigil.py", _prize_ready(lambda g: g["begin"](3)), lambda g: g["game"].update(embers=0),
+            _state("play"))
+    _prized("voxel_survival.py", _prize_ready(lambda g: g["game"].update(
+        state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))),
+        lambda g: g["hurt"](99, "You fell"), _state("play"))
+
+    def village(g):
+        while not g["game"].get("loader") or not g["game"]["loader"].done:
+            yield
+        g["new_game"]("knight")
+        while g["game"].get("state") != "play" or "mode" not in g["game"]:
+            yield
+        yield
+    _prized("rpg_village.py", village, lambda g: g["game"].update(hp=0, gold=100), lambda g: g["game"]["gold"] == 100)
+
+
+def test_prizes_underhum():
+    """The nickel in the backrooms: the last chance gone, one wakes where it's light after all."""
+    def begin(g):
+        game = g["game"]
+        game.go(0)
+        while game.state == "loading":
+            yield
+        game.run.chances = 1
+
+    def caught(g):
+        r = g["game"].run
+        r.shut = 0.0
+        r.taken_by(None)
+    was, os.environ["ANDOPY_WORKSPACE"] = os.environ["ANDOPY_WORKSPACE"], tempfile.mkdtemp(prefix="andopy-underhum-")
+    try:
+        _prized("underhum.py", begin, caught, lambda g: g["game"].run.state == "in" and g["game"].run.chances == 1)
+    finally:
+        os.environ["ANDOPY_WORKSPACE"] = was
+
+
+def test_prizes_side_on():
+    """The nickel and the cube in Mossmere Leap and Emberwing Sortie."""
+    def leap(g):
+        game = g["game"]
+        game.seed, game.movers = 4, False
+        game.start(0)
+        for _ in range(1500):
+            yield
+            if game.state == "play":
+                return
+
+    def fall(g):
+        game = g["game"]
+        game.lives = 0
+        game.lose_life()
+    _prized("mossmere_leap.py", leap, fall, lambda g: g["game"].state == "play" and g["game"].hearts > 0,
+            lambda g: g["game"].state == "clear")
+
+    def fly(g):
+        from procibattle import shooter
+        game = g["game"]
+        game.start(shooter.Run(4))
+        for _ in range(1500):
+            yield
+            if game.state == "play":
+                return
+
+    def lose(g):
+        run = g["game"].run
+        run.lives, run.player.safe, run.shield = 1, 0.0, 0
+        run._struck()
+    _prized("emberwing_sortie.py", fly, lose, lambda g: g["game"].run.state == "play" and g["game"].run.lives > 0,
+            lambda g: g["game"].run.state == "clear")
+
+
+def test_prizes_cabinets():
+    """The nickel and the cube on the arcade cabinets, asked on the cabinet's own screen."""
+    _prized_board("mothfall", "hailguard", "ropewalk_rumble", "rindfall")
+
+
+def test_prizes_cabinets_upstairs():
+    _prized_board("brolly_brawl", "bookworm_bop", "paper_squadron", "pier_pressure", "shardlight")
+
+
+def _prized_board(*names):
+    from andopy_gui import prizes
+    def pressed(view, b, sym):
+        harness.key(view, sym, "down")
+        for _ in range(3):
+            yield
+        harness.key(view, sym, "up")
+        for _ in range(14):
+            yield
+
+    for name in names:
+        seen = {}
+
+        def play(view, g, seen=seen):
+            b, shelf = g["board"], prizes.shelf()
+            shelf.win("nickel")
+            shelf.nickels, shelf.cube = 2, 27
+            shelf.keep()
+            while b.state == "loading":
+                yield
+            for _ in range(14):
+                yield
+            harness.key(view, "Return")
+            for _ in range(30):
+                yield
+                if b.state == "play":
+                    break
+
+            if getattr(b.game, "mode", None) == "choose":
+                b.game.choose(0)
+
+            def at():
+                ways = "night", "storm", "stage", "sheet", "round"
+                return next((getattr(b.game, k) for k in ways if hasattr(b.game, k)), b.state)
+            was = at()
+            for _ in range(20):
+                yield
+            yield from pressed(view, b, "Return")
+            seen["paused"] = b.state
+            yield from pressed(view, b, "c")
+            for _ in range(5):
+                yield
+            seen["cleared"] = b.state, at() - was, shelf.read().cube
+            for say, k in ((True, "z"), (False, "x")):
+                b.game.over = True
+                for _ in range(45):
+                    yield
+                seen["asked", say] = b.state
+                yield from pressed(view, b, k)
+                for _ in range(8):
+                    yield
+                seen["said", say] = b.state, b.game.over, shelf.read().nickels
+
+        harness.run(name + ".py", frames=1500, size=(480, 360), drive=play)
+        _spend()
+        check(f"{name}: the cube clears its level", seen["cleared"] == ("play", 1, 26), seen)
+        check(f"{name}: the nickel gives one more go", seen["asked", True] == "coin"
+              and seen["said", True] == ("play", False, 1), seen)
+        check(f"{name}: or it's over, and the nickel's kept", seen["asked", False] == "coin"
+              and seen["said", False][0] in ("scores", "letters") and seen["said", False][2] == 1, seen)
 
 
 def main():
