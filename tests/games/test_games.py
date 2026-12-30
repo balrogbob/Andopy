@@ -12522,12 +12522,33 @@ def test_voyage_blinking():
 
     def planet(game, head, s):
         yield from goes(head, s, lambda: tuple(game.land.p), "blink_planet")
+        # and by the stick, long after it began: the legs go at once, and evenly, as one gets up speed
+        helm, was, feet = game.helm, game.helm.body, []
+
+        def body(pic, *how):
+            out = was(pic, *how)
+            if out:
+                you = game.looks()
+                who = pic.store.person(you["people"], you["role"], you.get("seed", 1), 1.0).made
+                feet.append(float(who.joint(out[-1][2], "foot.l")[2]))
+            return out
+        helm.body = body
+        game.pic.time += 3600.0
+        for _ in range(20):
+            yield
+        n, head.stick[0] = len(feet), (0.0, 1.0)
+        for _ in range(16):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        seen["feet"] = [round(q, 2) for q in feet[n - 1:]]
 
     _pictures(VOYAGE, _by_hand(aboard, ship), "voyage", 9000, size=(640, 360))
     _pictures(VOYAGE, _by_hand(ground, planet), "voyage", 9000, size=(640, 360))
     for name in ("blink_ship", "blink_planet"):
         got = seen.get(name, (False, 0, 0, 9))
         check(name + ": there", got[0] and got[1] > 0.4 and got[2] > 0.3 and got[3] < 0.4, seen)
+    feet = np.diff(seen.get("feet", (0, 9)))
+    check("the legs go at once, and never jump", np.abs(feet[:4]).max() > 0.05 and np.abs(feet).max() < 0.3, seen)
 
 
 def test_voyage_climbing_rocks():

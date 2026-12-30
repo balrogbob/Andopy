@@ -458,7 +458,7 @@ class Helm:
         if m is None or "body" not in m.things:
             return None
         w, W = m.made, s.world.origin @ FLIP
-        pose = w.pose(clip, pic.time, speed=speed)
+        pose = w.pose(clip, pic.strides("you", clip, speed), speed=speed)
         eye = w.joint(pose, "head") + (0.0, w.eye[1] - w.joints[people.AT["head"]][1], 0.06)
         w.within(pose, 0.0)
         k = high / w.eye[1] if high else 1.0

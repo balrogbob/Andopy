@@ -609,12 +609,13 @@ class Company:
 
     # ------------------------------------------------------------------ for the picture
     def figures(self):
-        """Friends in the rooms you're in: [(their looks, (x, y, z), yaw, clip, speed, their presence.Seen or None)]."""
+        """Friends in the rooms you're in: [(their seat, their looks, (x, y, z), yaw, clip, speed, their
+        presence.Seen or None)]."""
         out = []
         for seat, at in self.shown.items():
             f = self.friends.get(seat)
             if f is not None and f.pose is not None and f.look:
-                out.append((f.look, tuple(at[:3]), at[3], f.pose["clip"], f.pose["speed"], self.seen.get(seat)))
+                out.append((seat, f.look, tuple(at[:3]), at[3], f.pose["clip"], f.pose["speed"], self.seen.get(seat)))
         return out
 
     def wanted(self):

@@ -157,6 +157,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         # rough all over, as rock and bark are); and which of outs drive about
         self.planets, self.balls, self.lands = {}, {}, {}
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
+        self.gone = {}  # {who: (when, how many strides since they stood)}, of those whose pace changes
         self.zaps, self.rays, self.rings = [], [], []
         self.wrecks, self.quiet, self.grown = [], {}, {}
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
@@ -1411,6 +1412,19 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.glow.dot((M @ np.array([0, 4.05, 0, 1.0]))[:3], 1.4, (0.35, 0.7, 1.0))
 
     # ------------------------------------------------------------------ people and creatures
+    def strides(self, who, clip, speed):
+        """The moment of a clip that has somebody's feet where they've got to. (By the clock alone, each change of pace
+        would put them somewhere else in their stride: the more so, the longer it's been running.)"""
+        if clip not in ("walk", "run") or not speed:
+            self.gone.pop(who, None)
+            return self.time
+        run = 1.0 if clip == "run" else min(1.0, max(0.0, (speed - 1.8) / 2.6))
+        long = 0.75 + 0.42 * min(speed, 1.8) + 0.55 * run  # (as the clip has it: hifi.people)
+        when, n = self.gone.get(who, (self.time, 0.0))
+        n += min(0.2, max(0.0, self.time - when)) * speed / long
+        self.gone[who] = self.time, n
+        return n * long / speed
+
     def person(self, who, M, clip, t, far, speed=None, look=(0.0, 0.0), tool=None, phase=0.0, burn=None, mine=False,
                them=None):
         """them: a friend's presence.Seen, if they're in a headset."""
@@ -1501,7 +1515,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if m.kind == "warden":
             M[:3, :3] *= 1.15
         clip = "down" if m.mode == "down" else m.clip
-        self.person(look, M, clip, m.down if clip == "down" else self.time + m.seed, far, m.speed or None,
+        t = self.strides(m.id, clip, m.speed) if m.friend else self.time + m.seed
+        self.person(look, M, clip, m.down if clip == "down" else t, far, m.speed or None,
                     tool="rifle" if m.kind in ("raider", "warden", "wolf") or m.friend or m.kind in (
                         "ganger", "police") and m.mode in ("fight", "down") else None, burn=burn,
                     them=game.mates.seen.get(m.id - convoy.FRIEND) if m.friend and game.mates is not None else None)
@@ -1530,8 +1545,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         tool = game.in_hand()
         if game.view != "eyes":
             clip = game.clip()
-            self.person(you, stand(land.p, land.ahead), clip, self.time, 1.0, land.speed or None,
-                        (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0), tool, mine=True)
+            self.person(you, stand(land.p, land.ahead), clip, self.strides("you", clip, land.speed), 1.0,
+                        land.speed or None, (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0),
+                        tool, mine=True)
             if land.jetting:
                 p = sub(add(land.p, land.up, 1.0), mul(land.ahead, 0.3))
                 for _ in range(2):
@@ -1558,7 +1574,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if m is None or "body" not in m.things:
             return
         w = m.made
-        pose = w.pose(clip, self.time, speed=speed)
+        pose = w.pose(clip, self.strides("you", clip, speed), speed=speed)
         cast = pose.copy()
         k = high / w.eye[1]  # (your eyes are where the picture's are)
         M = M @ place((0.0, 0.0, -0.09))
@@ -1637,17 +1653,19 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self._arc_home(game, B, eye)
         if game.house:
             self._city_home(game, B)
-        for look, at, yaw, clip, speed, them in game.mates.figures() if game.mates is not None else ():
+        for seat, look, at, yaw, clip, speed, them in game.mates.figures() if game.mates is not None else ():
             far = math.dist(at, eye)
             if far > 0.45:
-                self.person(look, B @ turn_y(yaw, at), clip, self.time + 0.7, far, speed or None, them=them)
+                self.person(look, B @ turn_y(yaw, at), clip, self.strides(seat, clip, speed), far, speed or None,
+                            them=them)
         d = game.deck
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
             tool = game.in_hand() if game.mode == "raid" else None
             if tool and clip == "idle":
                 clip = "aim"
-            self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip, self.time, 1.0, d.speed or None,
+            self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip,
+                        self.strides("you", clip, d.speed), 1.0, d.speed or None,
                         (0.0, d.pitch) if clip == "aim" else (0.0, 0.0), tool, mine=True)
         else:
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
