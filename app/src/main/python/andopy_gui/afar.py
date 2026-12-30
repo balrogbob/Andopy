@@ -29,7 +29,7 @@ GAIN = 2.0                                               # how much further than
 MARK = (0.55, 0.95, 0.75, 1.0)
 
 name = ""                                                # what it's called, if not as its file is
-starts = False                                           # whether it's on till the player says no, in this game
+starts = False                                           # whether that's on till the player says no, in this game
 _asked = [0.0]                                           # how far the game supports it, as it said last
 
 
@@ -60,7 +60,8 @@ def allowed(far, what="afar"):
     room = _room()
     if room is not None and not room.hosting and room.lets.get(what) is not True:
         return 0.0
-    return float(far) if _kept(what).get(game(), starts or room is not None) else 0.0
+    begins = room is not None or (starts and what == "afar")
+    return float(far) if _kept(what).get(game(), begins) else 0.0
 
 
 def option():

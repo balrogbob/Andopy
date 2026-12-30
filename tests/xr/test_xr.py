@@ -1164,6 +1164,9 @@ def test_hands_on_people():
           hands.held == [None, None])
     vr.settings().pop("people", None)
     check("hands on: off till it's asked for", not handson.allowed())
+    handson.afar.starts = True
+    check("hands on: and where only taking from afar isn't", not handson.allowed() and handson.afar.allowed(1.0) == 1.0)
+    handson.afar.starts = False
     vr.keep(people={handson.afar.game(): True})
     check("hands on: and not where a game doesn't have it", handson.allowed() and not handson.allowed(False))
     vr.settings().pop("people", None)

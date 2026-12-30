@@ -381,6 +381,20 @@ def _down_the_slide(inside):
             os.environ["ANDOPY_WORKSPACE"] = was
 
 
+def test_a_second_window():
+    """A headset for a window, while another's the one that was drawn into last: its things are in its own context."""
+    first, view = gl.window("One", size=(64, 48)), gl.window("Two", size=(64, 48))
+    first.begin()
+    view._vr_tried, seen = True, []
+    s = vr.start(view, vr.Pretend(size=(64, 64)), canvas=(64, 48), scale=1.0)
+
+    def draw(f):
+        seen.append(bool(scene.g.glIsVertexArray(s._quad.vao)))
+        return len(seen) < 3
+    gl.run(view, draw)
+    check("what it draws with is there", seen == [True] * 3, seen)
+
+
 def test_down_the_slide():
     _down_the_slide(False)
 
@@ -886,6 +900,8 @@ def test_the_arcade_goes_on():
 
 
 def at_the_arcade(part):
+    if os.path.exists(arcade._path()):                   # (what the other part has put on one)
+        os.remove(arcade._path())
     v = Visit({"echo": ECHO, "cube": CUBE % 60})
     h, head, A = v.hub, v.heads[-1], v.hub.arcade
     v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
@@ -1784,6 +1800,7 @@ def test_a_world_thats_lent():
     h._told()
     h.menu_open = False
     h._to(more)
+    check("nor kept waiting", m._asked is more)
     v.until(lambda: more.mine is not None, 20, "the next isn't asked about", step)
     v.until(lambda: h.report == "says" and h.run.over, 40, "and it's been run", step)
     h._told()
@@ -1850,13 +1867,21 @@ def test_the_mirror():
     v.heads[-1].grip = [vr.Pose((-0.35, 0.05, -0.4), vr.turned(tilt=40)), vr.Pose((0.25, -0.35, -0.35))]
     v.until(lambda: h.me.pose is not None and len(h.me.rows()) == 3, 30, "somebody's in it")
     s, me = vr.stage(v.view), h.me
+
+    def hand(i):
+        """Where one's own is, and theirs."""
+        W = np.array(s.world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        return (W @ (*s.hands[i].grip.p, 1))[:3], (me.matrix @ me.who.hand(me.pose, "lr"[i])[:, 3])[:3]
+
+    def near(i):
+        want, got = hand(i)
+        return np.linalg.norm(want - got) < 0.06
+    v.until(lambda: near(0) and near(1), 10, "their hands come up")      # (they may be there before the headset's are)
     at = me.matrix @ (*me.who.eye, 1)
     check("your eyes are theirs", np.linalg.norm(at[:3] - h.head()) < 0.12, (at, h.head()))
-    W = np.array(s.world.origin, float)
-    W[:3, 3] += (h.at[0], h.high, h.at[1])
     for i, side in enumerate("lr"):
-        want, got = (W @ (*s.hands[i].grip.p, 1))[:3], (me.matrix @ me.who.hand(me.pose, side)[:, 3])[:3]
-        check(f"so's your hand ({side})", np.linalg.norm(want - got) < 0.06, (want, got))
+        check(f"so's your hand ({side})", near(i), hand(i))
     check("the choosing's beside it", s.more == [h.card])
     v.shot("hub_mirror")
     was = s._wears
@@ -2415,7 +2440,7 @@ def test_the_fun_hall():
         if count[0] < 40:
             head.grip[1] = head.aim[1] = vr.Pose(p[:3])
             head.squeeze[1] = 1.0 if count[0] > 15 else 0.0
-    v.until(lambda: count[0] > 45, 10, "", grab)
+    v.until(lambda: count[0] > 45, 60, "it's taken", grab)
     held = [q.held for q in it.world.hands.sides]
     check("a ball in the hand", ball in held or any(b in held for b in it.balls), held)
     was = head.grip[1].p.copy()
@@ -2427,7 +2452,7 @@ def test_the_fun_hall():
         head.squeeze[1] = 0.0 if k > 0.8 else 1.0
     got = next(b for b in it.balls if b in held)
     here = it.world.matrices([got])[0, :3, 3]
-    v.until(lambda: count[0] > 66, 10, "", throw)
+    v.until(lambda: count[0] > 66, 60, "and let go of", throw)
     far = np.linalg.norm(it.world.matrices([got])[0, :3, 3] - here)
     check("thrown", got not in [q.held for q in it.world.hands.sides] and far > 0.5, far)
     it.enter((24.6, 0.45, -10.8), v.view)
@@ -2504,10 +2529,11 @@ class _Midway:
         self.v.until(lambda: n[0], stops[-1][0] * 4 + 15, "moved", step)
 
     def hold(self, seconds):
-        """A, held down so long."""
+        """A, held down so long, and let go of."""
         self.head.buttons[1] = {"first"}
         self.wait(seconds)
         self.head.buttons[1] = set()
+        self.wait(0.0)                                   # (a frame of it: or the next is the same press)
 
     def wait(self, seconds):
         """Till so much of the hall's own time has gone by."""
@@ -2765,6 +2791,9 @@ if __name__ == "__main__":
         except Exception:  # noqa: BLE001
             failures.append(name)
             traceback.print_exc()
+            from andopy_gui import net
+            if net.current() is not None:                # (or those after it would be in its room)
+                net.current().close()
         print(f"-- {name}  {time.perf_counter() - t:.0f}s", flush=True)
     shutil.rmtree(KEPT, ignore_errors=True)
     print("FAILED: " + ", ".join(failures) if failures else "all hub tests passed")

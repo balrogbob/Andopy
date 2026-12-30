@@ -1801,6 +1801,9 @@ def start(view, headset=None, **options):
     if not _platform.desktop():                          # (GL may not have been started yet)
         from andopy_gui.gl import _android
         _android._ensure_context()
+    elif getattr(view.master, "_handle", None) is not None:      # (another window's may be: what's made is in it)
+        import glfw
+        glfw.make_context_current(view.master._handle)
     try:
         if headset is None:
             if os.environ.get("ANDOPY_VR", "").strip().lower() == "pretend":

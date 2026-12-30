@@ -218,7 +218,7 @@ class Meet(net.Lobby):
         self.box, self.lends = lent.Box(shelf.folder), False     # worlds lent to you; whether the host lends any
         self.offer = None                                # (the Door, its lent.Lent) to say yes or no to
         self.enter = None                                # a Door to go in
-        self._asked, self._coming, self._read, self._ask_t = None, None, False, -9.0
+        self._asked, self._coming, self._read, self._ask_t = None, None, False, ("", -9.0)
         self.world, self.link = "", None                 # the mark of the one you're in, and the friends.Pipe to it
         self.play, self._game, self._said_in = None, None, ""     # the host's room, for the game; what was said of it
         self.screens, self.voices = shown.Screens(), voice.Voices(cam or scene.Camera())
@@ -510,9 +510,9 @@ class Meet(net.Lobby):
             return self.note(f"Only {self.host} has {door.title}: you'd need it in your own folder")
         if self._asked is not None and self._asked.mark == door.mark:
             return self.note(f"{door.title} is on its way")
-        if time.monotonic() - self._ask_t < 2.0:
+        if door.mark == self._ask_t[0] and time.monotonic() - self._ask_t[1] < 2.0:
             return                                       # (you're still standing in it)
-        self._ask_t = time.monotonic()
+        self._ask_t = door.mark, time.monotonic()
         self._asked, self._coming, self.offer = door, lent.Parts(door.mark, PART), None
         self.room.send(["world?", door.mark], to=0)
         self.note(f"Asking {self.host} for {door.title}")

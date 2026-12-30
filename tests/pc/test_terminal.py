@@ -85,7 +85,7 @@ def main():
         def shown():
             mine[:] = [w for w in programs.windows_of(c.pid, before) if w.title == "Mine"]
             return mine
-        check("the window it has", until(c, shown), programs.windows())
+        check("the window it has", until(c, shown), (programs.windows(), c.screen.text(), c.over))
         check("and nobody else's", not [w for w in programs.windows_of(os.getpid() + 1_000_000, programs.there())])
         c.close()
         check("it goes with it", until(c, lambda: not shown()), mine)

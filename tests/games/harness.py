@@ -182,6 +182,9 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
 
     def run_loop(view, draw, fps=None):
         app = view._app
+        app.conn.flush()
+        app.conn.process_pending()
+        getattr(app, "pads", {}).clear()              # (an earlier program's gamepad: menus are longer with one)
         clock = {"t": 0.0}
         real_perf = time.perf_counter
         time.perf_counter = lambda: clock["t"]  # GL frames read time here: make it step by dt
@@ -242,6 +245,9 @@ def run(example, frames=60, size=(960, 540), save=None, script=None, dt=1 / 30, 
             time.perf_counter = real_perf
             res.seconds = real_perf() - start
 
+    afar = sys.modules.get("andopy_gui.afar")
+    if afar is not None:
+        afar.starts = False                     # (one that's about it says so itself)
     random.seed(0)  # the examples' own random choices (seeds, AI) repeat too
     real = gl.window, gl.run
     gl.window, gl.run = window, run_loop
