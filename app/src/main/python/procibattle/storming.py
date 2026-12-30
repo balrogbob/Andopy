@@ -761,7 +761,9 @@ class Stormers:
 
     def _meets(self, o):
         """Whether your pod's meant to touch this (a Mover or a Place), and slowly enough."""
-        r = self.raid
+        r, h = self.raid, self.hugs if self.suited else None
+        if h is not None and (o is h or getattr(o, "fort", "") and o.fort == getattr(h, "id", "")):
+            return True  # (the game sees to that)
         m = self.movers.get(r.id) if self.podded and r is not None and (r.you or r.joining) else None
         if m is None or o is not m and m.fort != o.id:
             return False

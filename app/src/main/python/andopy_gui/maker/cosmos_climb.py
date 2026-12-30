@@ -41,6 +41,8 @@ class Climbs:
 
     @property
     def climber(self):
+        if self.game.walk.climber is not None:
+            return self.game.walk.climber
         who = self.land if self.game.mode == "foot" else self.rooms
         return who[1] if who is not None else None
 

@@ -12470,6 +12470,114 @@ def test_voyage_weightless():
     check("weightless: and down again", seen["down"][1] or not seen["down"][0], seen)
 
 
+def test_voyage_spacewalk():
+    """Outside in a suit: your own eyes, hands on the real hull, and back aboard; she waits, and is still yours."""
+    from andopy_gui import physics, vr
+    seen = {}
+
+    def start(g, game):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        game._leave()
+        for _ in range(5):
+            yield
+        game.sc.ship.vel = (0.0, 0.0, 0.0)
+        for m in list(game.sc.movers.values()):
+            m.mode, m.quarry = "loop", -1
+        c = game.u.ship
+        while game.pic.store.ship(c.kind, c.style, c.paint, 1.0) is None:
+            yield
+        for _ in range(400):
+            why = game.sc.may_walk()
+            if not why:
+                break
+            up = game.sc.ship.n if game.sc.ship.body is not None else (0.0, 1.0, 0.0)
+            game.sc.ship.at = game.sc.space.move(game.sc.ship.at, tuple(v * 3.0e4 for v in up))
+            game.sc.ship.vel = (0.0, 0.0, 0.0)
+            yield
+        seen["why"], seen["ship"] = why, c
+        game.get_out()
+        yield
+
+    def play(game, head, s):
+        sc, w, u, c = game.sc, game.walk, game.u, seen.pop("ship")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(12):
+            yield
+        m = sc.walked
+        seen["out"] = sc.suited, game.view, s.world.kind, c in u.you.ships, w.on is m, w.mesh is not None
+        seen["far"] = round(w.far, 1)
+        yield "walk_out"
+        where = lambda: np.asarray(w._from(m)) if w.on is m else np.zeros(3)  # noqa: E731
+        a = where()
+        head.stick[0] = (0.0, 1.0)                       # the jets, till there's a hull before you
+        for _ in range(150):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(40):
+            yield
+        b, C = where(), w.climber
+        near = w.world.near(C.p + (0, 1.0, 0), 3.0, physics.THINGS)
+        seen["jets"] = round(float(np.linalg.norm(b - a)), 1), round(near[0][1], 2) if near else None
+        yield "walk_hull"
+        if near:                                         # a hand on it, wherever it's nearest
+            eye = C.p + (0, 1.66, 0)
+            near = w.world.near(eye, 3.0, physics.THINGS)[0]
+            q = near[2] + (eye - near[2]) / np.linalg.norm(eye - near[2]) * 0.05
+
+            def to(q, side):
+                T = s.world.ground.T @ s.world.origin[:3, :3]
+                head.grip[side] = head.aim[side] = vr.Pose(T.T @ (q - C.p - (0, 1.66, 0)), np.eye(3))
+            for _ in range(3):
+                to(q, 1)
+                yield
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            seen["held"], was = C.held, C.p.copy()
+            h = head.grip[1].p.copy()
+            for k in range(30):
+                head.grip[1] = head.aim[1] = vr.Pose(h - (0, 0.4 * (k + 1) / 30, 0), np.eye(3))
+                yield
+            seen["pulled"] = np.round(C.p - was, 2).tolist(), s.hands[1].shape
+            yield "walk_pull"
+            head.squeeze[1] = 0.0
+            for _ in range(30):
+                yield
+        seen["still"] = round(float(np.linalg.norm(m.ship.vel)), 3), sc.air < 600
+        game._ask()
+        for _ in range(4):
+            yield
+        seen["back"] = u.ship is c, sc.suited, game.view, w.climber is None
+        at = sc.space.move(sc.ship.at, tuple(v * 900.0 for v in sc.ship.ahead))
+        e = sc._mover("fighter", "reavers", at, (1.0, 0.0, 0.0), "Rask")
+        e.mode, e.quarry, e.think, sc.hull = "fight", 0, 99.0, 0.4
+        sc.demand = e, 20.0                              # your ship or your life
+        for _ in range(4):
+            yield
+        yield "demand"
+        game._ask()
+        yield
+        seen["once"] = u.ship is c
+        game._ask()
+        for _ in range(4):
+            yield
+        seen["given"] = c in u.you.ships, sc.suited, game.view, sc._foe(e)
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("spacewalk: out in a suit, by her real hull", seen.get("out") == (True, "eyes", "inside", True, True, True),
+          seen)
+    check("spacewalk: jets take you to it, and it stops you", seen.get("jets", (0, None))[0] > 1.0 and
+          seen["jets"][1] is not None and 0.1 < seen["jets"][1] < 1.5, seen)
+    check("spacewalk: a hand on the hull pulls you along", seen.get("held") and seen["pulled"][1] == "hold" and
+          0.2 < np.linalg.norm(seen["pulled"][0]) < 0.6, seen)
+    check("spacewalk: she waits", seen.get("still") == (0.0, True), seen)
+    check("spacewalk: your ship or your life, asked for twice", seen.get("once") is True and
+          seen.get("given") == (False, True, "eyes", False), seen)
+    check("spacewalk: and back at her wheel", seen.get("back") == (True, False, "cockpit", True), seen)
+
+
 def test_voyage_blinking():
     """To where the left hand points, aboard your own ship and on a planet, where the world's drawn round your eyes."""
     from andopy_gui import vr

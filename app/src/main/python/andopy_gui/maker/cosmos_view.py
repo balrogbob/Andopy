@@ -306,6 +306,12 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     def _stands(cam, game, ahead, top):
         """For a headset: what kind of eyes these are (andopy_gui.stereo)."""
         on_foot = game.mode in ("foot", "deck", "aboard", "raid")
+        if game.walk.climber is not None and game.walk.out:
+            w = game.walk
+            cam.kind, cam.scale, cam.blinks, cam.ground = "inside", 1.0, False, w.axes
+            cam.at = w.climber.p + (0, 1.66, 0)
+            cam.axes = cam.ground
+            return
         if not on_foot or game.mech_on() is not None:
             cam.kind = "riding"
             return
@@ -641,6 +647,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
             return  # (you're in its rooms)
+        if game.walk.climber is not None and game.walk.out:  # (it's what you wear)
+            fast = float(np.linalg.norm(game.walk.climber.v))
+            return self.held(game, None, game.walk.stands(), "idle" if fast < 1.0 else "fall", None, game.walk.pitch)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
         if self.quiet.get("shield", 0) > self.time:

@@ -988,7 +988,10 @@ Ships from a corvette up carry drones (`procibattle.drones`): `game.u.ship.drone
 hired in harbours: `game.u.hire_many("gunner", 5)`, `game.u.ship.crew`, `ship.skill("gunner")`, `game.u.promote(hand)`.
 Ships that follow (`procibattle.fleets`) are told what to do with `game.order_all("protect")` or
 `game.sc.command("attack", wing, mover.id)`; `game.u.put(ship, 1)` and `game.u.form(1, "line")` make up wings.
-A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter; `game.sc.bail()` does it on purpose,
+A lost ship leaves you in a suit (`game.sc.suited`) or, from a big one, in a fighter. `game.sc.walk_out()` is a spacewalk from
+any ship (`game.sc.may_walk()`: why not, or ""), `game.sc.walk_in()` the way back; `game.sc.bail()` does that, or takes a big
+one's yacht: she stays yours, her crew aboard. Whoever's beating you may ask for your ship (`game.sc.demand`,
+`game.sc.give_up()`, `game.sc.refuse()`), unless `"demands"` is in `off`; they leave you be after that (`game.sc.truce`).
 `game.sc.abandon(mover)` has somebody else leave theirs, and an empty ship (`mover.empty`) can be claimed.
 Marines take ships and stations: `game.sc.besiege(place)`, `game.sc.board(mover)`, `game.u.seize(place)`. The player can go
 with them (P twice): `game.helm.go_along(True)`, or `game.helm.storm_in(True)` from a hangar in the Marauder (the kind

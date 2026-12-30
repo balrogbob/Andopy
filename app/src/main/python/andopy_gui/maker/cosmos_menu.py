@@ -353,10 +353,14 @@ class Pages(Reign, Drafts, Assets):
         if p is None or not (p.dock or p.kind == "town"):
             imgui.text_disabled("Dock somewhere to mend and fit her out.")
             if not self.parked and self.mode in ("fly", "aboard") and not self.sc.suited:
-                if imgui.button("Leave her" if base["size"] in "SM" else "Leave her in the yacht"):
-                    self.get_out()
-                imgui.text_disabled("You go in a suit" if base["size"] in "SM" else "You go in a fighter, and your "
-                                    "crew in the escape pods")
+                if imgui.button("Spacewalk"):
+                    self.go_outside()
+                if base["size"] not in "SM":
+                    imgui.same_line()
+                    if imgui.button("Take the yacht"):
+                        self.get_out()
+                imgui.text_disabled("She waits for you with everybody aboard, and she's still yours. Go into a harbour "
+                                    "without her, and you can give her pilot orders from there")
             if self.mode == "aboard" and not self.parked:
                 if imgui.button("Gravity on" if self.weightless else "Gravity off"):
                     self.weightless = not self.weightless

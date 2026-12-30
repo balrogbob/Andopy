@@ -3,8 +3,17 @@
 When yours is shot to pieces you're not in her: out of a small or middling one you go in a **suit**, with little jets,
 some air and nothing to shoot with, and from a big one in the **captain's yacht**, a fighter, while her crew take to
 escape pods and make for the nearest harbour, where they'll sign on again for nothing. In a suit you can go aboard any
-ship of yours that's near, or one that nobody's in, reach a harbour, or call to be picked up. You can also leave a
-ship on purpose: she stays where she is, empty, for you (or nobody) to come back to.
+ship of yours that's near, or one that nobody's in, reach a harbour, or call to be picked up.
+
+You can also leave a ship on purpose, for a walk outside (Scene.walk_out) or, from a big one, in the yacht: nobody takes
+to the pods then. She's still yours, with her crew aboard, and holds quite still till you're back (Scene.walk_in). If
+you go into a harbour without her, her pilot sees to her, and takes orders from wherever you are. A game that knows the
+shape of hulls can move whoever's in the suit itself, by Scene.strolls, along with whatever they're beside.
+
+The only way to give a ship up is to somebody who's beating you and asks for her: "your ship or your life"
+(Scene.demand). They hold their fire for a little. Hand her over (Scene.give_up) and you and her people get away: they
+and their friends leave you be (Scene.truce) till you dock, go aboard another ship or shoot at them. But if it's a yacht
+you leave in, half the time they'd like that too. Refuse, shoot, or say nothing, and it goes on.
 
 Those you fight sometimes do the same, though the bigger the ship the seldomer, and what they leave is yours to claim.
 Now and then there's one adrift that nobody has seen for years.
@@ -18,11 +27,16 @@ from . import crew, cybernetics, deepspace as ds, genome, genomeships, prototype
 from .deepspace import add, mul, size, unit
 
 AIR = 600.0  # seconds, in a suit
+SLOW = 60.0  # m/s: nobody goes out of a ship that's faster
 SAFE = 15000.0  # nobody comes for you with somebody's guns this near,
 BRAVE = 60.0  # or not for so many seconds
 PICKUP = 400  # what they want for it
 NERVE = 0.35  # the hull left when people think of getting out,
 BAILS = {"S": 0.14, "M": 0.09, "L": 0.02, "XL": 0.008, "XXL": 0.004}  # and how many do
+LOSING = 0.5  # the hull you've left when they think of asking for the ship,
+ASKS = 0.6  # how many of them do,
+TERMS = 20.0  # and seconds to think it over,
+GREED = 0.5  # and how often they go back on it, if you leave in a yacht
 PRIZE = 0.3  # what's paid for a claimed ship, times what she's worth
 ADRIFT = 1500.0  # seconds an empty ship is about
 WAITS = 7200.0  # and a crew without a ship in harbour
@@ -122,9 +136,10 @@ class Lifeboats:
         that's lent."""
         self.you.ships = [c for c in self.you.ships if c.kind not in ("suit", "boarding pod")]
         self.you.more.pop("air", None)
+        left = self.craft(self.you.more.pop("walk", 0))
         if p is None:
             return
-        mine = [c for c in self.you.ships if not c.hired and not genome.laid(c)]
+        mine = [c for c in self.you.ships if not c.hired and not genome.laid(c) and c is not left]
         c = min(mine, key=lambda c: (c.place != p.id, bool(c.agent), c.system != p.system, c.id), default=None)
         if c is None:
             c = self.lend(p)
@@ -132,6 +147,10 @@ class Lifeboats:
             self.recall(c)
         c.place, c.system, c.order, c.aboard, c.home, c.task = p.id, p.system, "stay", 0, 0, ""
         self.you.ship = c.id
+        if left is not None and not left.place:  # (she's still out there, and her crew can be told what to do)
+            left.order, left.task = "stay", ""
+            if not self.settle(left):
+                self.order(left, "stay")
 
     def fetched(self):
         """You're picked up in your suit, for a little: gives the place."""
@@ -153,8 +172,13 @@ def derelict(f):
 class Bails:
     """For Scene."""
 
+    stroll = None  # in a suit that the game moves: what strolls() was told
+    hugs = None  # what the game keeps you out of itself, by its true shape: a Mover, a Place, a Rock
+
+    demand = None  # (the Mover who wants your ship, seconds left to say)
+
     def _start_bailing(self):
-        self.floats = []
+        self.floats, self.demand, self._asked = [], None, set()
 
     @property
     def suited(self):
@@ -167,15 +191,17 @@ class Bails:
         return self.u.you.more.get("air", AIR)
 
     # ------------------------------------------------------------------ yours
-    def bail(self, lost=False, by=""):
-        """You get out of your ship, because you must (lost) or because you'd rather: whether you did."""
+    def bail(self, lost=False, by="", to=None):
+        """You get out of your ship, because you must (lost) or because you'd rather: then her people stay in her, and
+        she's still yours. to: the Mover she's given up to. Whether you did."""
         u, s, old = self.u, self.ship, self.u.ship
-        if self.docked or self.suited or not lost and (
-                self.podded or s.stride > 2000 or self.landed or s.landed):
+        if not lost:
+            return self.walk_out() if s.spec["size"] in "SM" else self._take_the_yacht()
+        if self.docked or self.suited:
             return False
         if self.podded:
             self._pod_lost()
-        long, was = s.spec["long"], (s.at, s.q, s.vel)
+        long, was, q = s.spec["long"], s.at, s.q
         n, home = u.cast_off(old, u.you.system)
         if not old.lent:
             self._pods_away(old, n, home)
@@ -187,23 +213,18 @@ class Bails:
         way = ds.qturn(s.q, unit((r.choice((-0.6, 0.6)), 0.5, -0.5)))
         self._change(old, new, self.space.move(s.at, mul(way, long * 0.75 + 12.0)), add(s.vel, way, 25.0), s.q)
         self.landed = ""
-        if lost:
+        if to is None:
             old.hull = 0.0
-            u._gone(old)
-            for j in [j for j in u.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
-                u.drop(j, "Lost")
-            self.events.append(("boom", self.rel(was[0]), long))
-        elif genome.is_ship(old.kind):  # (she's fetched, and waits for you)
-            hull = old.hull
-            u.lay_up(old)
-            old.hull = max(hull, genome.CORE)
-        else:
-            u.you.ships.remove(old)
-            for o in u.aboard(old):  # (they stay in her)
-                u.you.ships.remove(o)
-                old.left.append(asdict(o))
-            m = self._empty(old.kind, "league", was[0], old.hull, whole=old)
-            m.ship.q, m.ship.vel = was[1], was[2]
+        spec, hull = old.spec(), self.hull
+        u._gone(old)
+        for j in [j for j in u.you.jobs if j["goal"]["type"] == "escort" or j.get("cargo")]:
+            u.drop(j, "Lost")
+        if to is None:
+            self.events.append(("boom", self.rel(was), long))
+        else:  # (somebody of theirs takes her away)
+            m = self._mover(old.kind, to.side, was, ds.qturn(q, (0.0, 0.0, 1.0)), old.name, changes=spec, mode="go",
+                            goal=self.space.move(was, ds.qturn(q, (0.0, 0.0, 3.0e5))))
+            m.ship.q, m.hull, m.shield, m.style, m.seed = q, m.spec["hull"] * hull, 0.0, old.style, old.paint
         for o in out:
             self._join(o)
         self._form_up()
@@ -216,6 +237,176 @@ class Bails:
                     b.aim = -1
         self.events.append(("bailed", new.kind, old.name, n, home.name, lost, by))
         return True
+
+    # ------------------------------------------------------------------ a walk outside
+    @property
+    def walked(self):
+        """The Mover of the ship you've left for a walk, or None."""
+        i = self.u.you.more.get("walk") if self.suited else None
+        return next((m for m in self.movers.values() if m.craft == i), None) if i else None
+
+    def may_walk(self):
+        """Why you can't go for a walk outside just now, or ""."""
+        s = self.ship
+        why = self.may_leave()
+        if why:
+            return why
+        if self.docked or self.landed or s.landed:
+            return "Not in here"
+        if s.stride or self.auto and self.auto[0] == "match":
+            return "Not while she's striding"
+        if self.held or self.stunned or self.seat:
+            return "Not now"
+        if self.combat:
+            return "Not while they're shooting"
+        if size(s.vel) > SLOW:
+            return "Bring her to a stop first"
+        if s.deep or s.body is not None and s.body.pull(s.height) > 0.6 and s.height < s.body.small * 0.25:
+            return "Too near the ground"
+        if s.body is not None and s.body.thick(s.height) > 1e-6:
+            return "There's air out there, and a wind"
+        return ""
+
+    def walk_out(self, side=1.0):
+        """Out through the lock in a suit; the ship's still yours, with everybody aboard, and holds still. side: which
+        side of her, 1 the left. Whether you did."""
+        if self.may_walk():
+            return False
+        u, s, old = self.u, self.ship, self.u.ship
+        s.vel = (0.0, 0.0, 0.0)
+        was, spec = (s.at, s.q, s.vel), s.spec
+        u.you.more["air"] = AIR
+        new = u._craft("suit", old.style, "Suit", lent=True)
+        way = ds.qturn(s.q, (side, 0.0, 0.0))
+        out = max(3.0, spec["long"] * {"S": 0.24, "M": 0.20}.get(spec["size"], 0.15)) + 3.0
+        self._change(old, new, self.space.move(s.at, mul(way, out)), s.vel, s.q)
+        self.stroll = self.hugs = None
+        old.order, old.task, old.system = "follow", "", u.you.system
+        self._join(old, *was)
+        u.you.more["walk"] = old.id
+        self._form_up()
+        self.events.append(("walk", old.name))
+        return True
+
+    def walk_in(self, anywhere=False):
+        """Back aboard the ship you left for it, if she's near (or anywhere about: she comes for you): whether you
+        are."""
+        m = self.walked
+        return m is not None and self.over(self.u.craft(m.craft), anywhere)
+
+    def _take_the_yacht(self):
+        """Out of a big ship in her captain's yacht: she waits here, with everybody aboard."""
+        why = self.may_walk()
+        if why:
+            return False
+        u, s, old = self.u, self.ship, self.u.ship
+        s.vel = (0.0, 0.0, 0.0)
+        was, long = (s.at, s.q, s.vel), s.spec["long"]
+        new = u.lifeboat(old)
+        way = ds.qturn(s.q, unit((self.rng.choice((-0.6, 0.6)), 0.5, -0.5)))
+        self._change(old, new, self.space.move(s.at, mul(way, long * 0.75 + 12.0)), mul(way, 25.0), s.q)
+        old.order, old.task, old.to, old.system = "follow", "hold", s.at, u.you.system
+        self._join(old, *was)
+        self._form_up()
+        self.events.append(("bailed", new.kind, old.name, 0, "", False, ""))
+        return True
+
+    def strolls(self, hugs, at, vel, q):
+        """Where the game has whoever's in the suit, till it says otherwise. hugs: what they go along with (a Mover or a
+        Place), `at` from its middle and `vel` against it in its own axes; or None, with `at` left out and both in the
+        chart's. q: how they're turned, on the chart."""
+        self.stroll = (hugs, at, vel, q) if self.suited else None
+        self.hugs = hugs if self.suited else None
+
+    def _strolled(self, dt):
+        s = self.ship
+        hugs, at, vel, s.q = self.stroll
+        s.stride, s.push, s.spin = 0.0, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+        if hugs is None:
+            s.vel = vel
+            s.at = self.space.move(s.at, mul(vel, dt))
+        else:
+            ship = getattr(hugs, "ship", None)
+            mid, q, v = (ship.at, ship.q, ship.vel) if ship is not None else (hugs.at, self.turned(hugs), (0.0, ) * 3)
+            s.at, s.vel = self.space.move(mid, ds.qturn(q, at)), add(v, ds.qturn(q, vel))
+        s.sense()
+
+    # ------------------------------------------------------------------ your ship or your life
+    def _demands(self, dt, fired):
+        """Whether somebody who's winning asks for your ship, and how long they'll wait for an answer."""
+        if self.demand is not None:
+            m, left = self.demand
+            if self.movers.get(m.id) is not m or m.empty or m.out or self.suited or self.docked:
+                self.demand = None
+            elif fired or left <= dt:
+                self.refuse()
+            else:
+                self.demand = m, left - dt
+            return
+        if self.hull > LOSING or self.suited or self.podded or self.docked or self.doomed or self.raid is not None or \
+                self.u.shared is not None or self.u.ship.lent or genome.is_ship(self.u.ship.kind) or \
+                not self.u.allows("demands"):
+            return
+        for m in self.movers.values():
+            if m.quarry != 0 or m.mode != "fight" or m.id in self._asked or m.host >= 0 or m.fort or m.law or \
+                    m.side == "grey" or m.ghost or m.whose >= 0 or m.hull < m.spec["hull"] * 0.6 or size(m.last) > 6000:
+                continue
+            self._asked.add(m.id)
+            if self.rng.random() < ASKS:
+                self._asked |= {o.id for o in self.movers.values() if o.quarry == 0}  # (once is enough from a wing)
+                self.demand = m, TERMS
+                self.shots = [b for b in self.shots if b.aim != 0]
+                self.say(m.name, self.rng.choice(["Your ship or your life. Choose.",
+                                                  "You're beaten. Step out of her, and you can all go home.",
+                                                  "That's a nice ship. Leave her to us, and nobody has to die."]))
+                self.events.append(("demand", m.name, m.id))
+            return
+
+    def give_up(self):
+        """She's theirs: you and her people get out, and they've got what they came for. Whether you did."""
+        if self.demand is None:
+            return False
+        m, self.demand = self.demand[0], None
+        name = self.u.ship.name
+        sides = {m.side} | {o.side for o in self.movers.values() if o.quarry == 0 and o.side != "grey"}
+        if not self.bail(True, m.name, to=m):
+            return False
+        them = [o for o in self.movers.values() if o.side in sides and not o.craft]
+        if not self.suited and self.rng.random() < GREED:
+            for o in them:
+                if o.armed and o.name != name:
+                    o.mode, o.quarry, o.think, o.angry = "fight", 0, 0.0, True
+            self.say(m.name, self.rng.choice(["On second thoughts, we'll have the yacht as well.",
+                                              "Nice little yacht, that. Get after it."]))
+            self.events.append(("given up", name, m.name, False))
+            return True
+        self.u.you.more["truce"] = {"sides": sorted(sides), "ship": self.u.ship.id}
+        for o in them:
+            o.quarry, o.think, o.angry = -1, 2.0, False
+            if o.mode == "fight":
+                o.mode, o.goal = "go", self.space.move(o.ship.at, mul(o.ship.ahead, 3.0e5))
+        self.shots = [b for b in self.shots if b.aim != 0]
+        self.say(m.name, self.rng.choice(["A pleasure. Mind how you go.", "Sensible. We'll look after her."]))
+        self.events.append(("given up", name, m.name, True))
+        return True
+
+    @property
+    def truce(self):
+        """The sides that let you go for your ship, and leave you be: till you dock or go aboard another."""
+        t = self.u.you.more.get("truce")
+        if t is None:
+            return ()
+        if self.docked or self.landed or t["ship"] != self.u.ship.id:
+            self.u.you.more.pop("truce")
+            return ()
+        return t["sides"]
+
+    def refuse(self):
+        """You'd rather fight."""
+        if self.demand is not None:
+            m, self.demand = self.demand[0], None
+            self.say(m.name, self.rng.choice(["Have it your way.", "Then we'll take what's left of her."]))
+            self.events.append(("refused", m.name))
 
     def _pods_away(self, c, n, home):
         """The pods, off to a harbour. (Out of a small ship they go in suits.)"""
@@ -281,12 +472,13 @@ class Bails:
         from .universe import FACTIONS
         return m.style or FACTIONS.get(m.side, FACTIONS["league"])["style"], m.seed
 
-    def over(self, c):
+    def over(self, c, anywhere=False):
         """You go over to another ship of yours that's near, out here; the one you were in comes along, or if it was
         only a suit you're out of it."""
         u, old, s = self.u, self.u.ship, self.ship
         m = next((m for m in self.movers.values() if m.craft == c.id), None)
-        if m is None or c.hired or self.docked or s.stride > 2000 or size(self.rel(m.ship.at)) > self.landing(m):
+        if m is None or c.hired or self.docked or s.stride > 2000 or \
+                size(self.rel(m.ship.at)) > self.landing(m) and not anywhere:
             return False
         if self.podded and self.raid is not None and self.raid.you:
             self.recall_marines("Standing down, then.")
@@ -395,7 +587,7 @@ class Bails:
             for t in (300, 120, 30):
                 if now <= t < was:
                     self.events.append(("air", t))
-            if now <= 0:
+            if now <= 0 and not self.walk_in(True):
                 self.pickup()
 
 
