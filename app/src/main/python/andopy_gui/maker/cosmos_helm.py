@@ -482,7 +482,9 @@ class Helm:
         M = W @ place(head) @ turn @ np.diag([k, k, k, 1.0]) @ place(-eye - (0.0, 0.01, 0.10))
         back, out, shapes = np.linalg.inv(M), [], {}
         climbs = g.climb.held and g.climb.climber.holds[1] is not None       # (then there's nothing else in it)
-        gun = self._gun(pic, tool, out) if tool and not climbs else None
+        gun, right = self._gun(pic, tool, out) if tool and not climbs else None, "r"
+        if gun is None and not climbs and (got := g.bag.grip(None)) is not None:
+            gun, right = got[0], "lr"[got[2]]
         out.extend(g.kit.rows(pic))
         bars, reins = self.grips() if self.fly else {}, g.reins.bars()
         for h, side in zip(s.hands, "lr"):
@@ -498,7 +500,7 @@ class Helm:
                 G, shapes[side], fist = W @ reins[h.side], "hold", True
             elif got is not None:
                 G, shapes[side] = self._on(bars[got[0]], got[0][0], side), "hold"
-            elif gun is not None and side == "r" and not climbs:
+            elif gun is not None and side == right and not climbs:
                 G, shapes[side] = gun, "hold"
             elif gun is not None and s.world.both:
                 G, shapes[side] = gun @ FORE, "hold"

@@ -27,8 +27,8 @@ from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, r
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
-                              cosmos_stuff, cosmos_touch, cosmos_walk)
+from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar,
+                              cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -175,6 +175,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
         self.walk = cosmos_walk.Walk(self)  # (and, outside in a suit, what they pull you along)
+        self.bag = cosmos_bag.Bag(self)  # (and what you've brought from the hub)
         self.kit = cosmos_belt.Kit(self)  # (and what you wear)
         self.reach = cosmos_touch.Reach(self)  # (and whom they touch)
         self.arm = onarm.SpaceArm(self)  # (and what's on your arm)
@@ -738,7 +739,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def in_hand(self):
         if not self.kit.armed and not self.building and not self.acts.get("dig") and self.mode in ("foot", "raid"):
-            return self.kit.hand
+            return self.kit.has
         if self.mode == "raid":
             return "pistol" if O.foot(self.u)["gun"] == "pistol" else "rifle"
         if self.building:
@@ -753,7 +754,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         L = self.land
         if self.acts.get("dig"):
             return "dig"
-        if self.acts.get("fire") and L.speed < 0.4:
+        if (self.acts.get("fire") or self.bag.busy) and L.speed < 0.4:
             return "aim"
         return L.clip
 
@@ -1487,6 +1488,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.climb.outside(dt, (x, z), run, c.down("space") or self.btn["c"].held)
         if self.climb.held:  # (your hands are full)
             self.acts.update(move=(0.0, 0.0), run=False, jump=False, look=(dx, -dy), scan=False, fire=False, dig=False)
+            self.bag.step(dt, False)
             return
         a = self.acts
         if self.building:
@@ -1510,6 +1512,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             for i, k in enumerate("1234"):
                 if c.tap(k) and i < len(L.f["guns"]):
                     L.f["gun"] = L.f["guns"][i]
+        self.bag.step(dt, not self.building and self._shoots("a", 1))
         if c.tap("b") or "f" in self.hits:
             self._plan()
         if c.tap("l"):
@@ -2917,7 +2920,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         for label, v, c in rows:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
-        name = "Cutter" if self.acts.get("dig") else (g["gun"] if self.kit.armed else self.kit.hand).capitalize()
+        name = "Cutter" if self.acts.get("dig") else self.bag.name()
         text = f"{name}   {self.u.you.pack.get('cell', 0)} cells" if not self.building else \
             f"{O.PIECES[self.building][0]}:  " + "  ".join(f"{self.u.you.pack.get(i, 0)}/{n} {O.ITEMS[i][0].lower()}"
                                                           for i, n in O.PIECES[self.building][1].items())

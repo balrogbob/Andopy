@@ -13191,6 +13191,218 @@ def test_voyage_headset_touching():
           seen)
 
 
+def _brought():
+    """The hub's bag, with four weapons in it."""
+    from andopy_gui import carried
+    b = carried.bag()
+    b.things = [carried.weapon(*q) for q in (("rifle", "league"), ("knife", "cut"), ("grenade", "engine"),
+                                             ("pistol", "grown"))]
+    b.out = None
+    return b
+
+
+def _raider(L, far, health=400.0):
+    """One before you on a planet, who's in no hurry."""
+    from procibattle import outland as O
+    L.mobs.clear()
+    L._around = lambda: None
+    m = L._mob("raider", L.put(O.unit(tuple(np.array(L.p) + np.array(L.ahead) * far))), 1, health, site="x",
+               look=dict(people="human", role="guard"))
+    m.mode, m.t, m.wait = "idle", 99.0, 1e9
+    return m
+
+
+def test_voyage_bag():
+    """The hub's bag in a space game, on foot: on a planet and aboard."""
+    from andopy_gui import carried
+    from procibattle import cybernetics, outland as O, universe
+    seen = {}
+
+    def level(L, m):
+        """The pitch that looks at the middle of m."""
+        v = np.array(m.p) + np.array(O.unit(m.p)) * m.size * 0.5 - np.array(L.eye())
+        return math.asin(float(v @ np.array(L.up)) / float(np.linalg.norm(v)))
+
+    def screen(view, g):
+        u = universe.Universe(3)
+        game, b, ctl = g["game"], _brought(), g["ctl"]
+        yield from _set_out(g, "settler", u)
+        yield from _made(game)
+        L, f = game.land, O.foot(game.u)
+        game.view = "eyes"
+        seen["plain"] = game.bag.name(), game.in_hand(), game.bag.out is None
+        rifle, knife, bombs, _ = b.weapons
+        cells = game.u.you.pack.get("cell", 0)
+        for name, q, far in ("rifle", rifle, 9.0), ("knife", knife, 1.1), ("grenade", bombs, 9.0):
+            m = _raider(L, far)
+            b.take_out(q)
+            yield
+            game.bag.arms.wait = 0.0
+            shots = q["shots"]
+            for k in range(60):
+                m.p, m.mode = tuple(np.array(L.put(O.unit(tuple(np.array(L.p) + np.array(L.ahead) * far))))), "idle"
+                L.pitch = level(L, m) + (0.12 if name == "grenade" else 0.0)
+                ctl.buttons.add(1)
+                yield
+                if k == 1:
+                    yield f"bag_{name}"
+                if name == "grenade":
+                    ctl.buttons.discard(1)
+                if m.health < 400.0 and k > 1:
+                    break
+            ctl.buttons.discard(1)
+            seen[name] = round(400.0 - m.health, 1), None if shots is None else shots - q["shots"], game.in_hand()
+            yield
+        seen["cells"] = game.u.you.pack.get("cell", 0) == cells
+        ctl.tapped.add("1")
+        yield
+        yield
+        seen["back"] = b.out is None, game.in_hand() == "pistol" and f["gun"] == "pistol"
+        game.building = "wall"
+        b.take_out(rifle)
+        yield
+        yield
+        seen["building"] = game.bag.out is None, game.in_hand()
+
+    def aboard(view, g):
+        u = universe.Universe(3)
+        for q in u.systems:
+            q.danger = 0
+        settings = cybernetics.settings(u)
+        settings["impostor"], settings["loiter"] = 0.0, 0.0
+        game, b = g["game"], _brought()
+        yield from _set_out(g, "pilot", u)
+        yield from _made(game)
+        settings["impostor"], u.impostor = 1.0, lambda q: True
+        game._out()
+        for _ in range(300):
+            yield
+            if game.mode == "raid":
+                break
+        d = game.deck
+        w = d.wolf
+        w.hits, w.at, w.cool = 9, d._spot_by(d.at, 2.5), 1e9
+        d.folk = [w]
+        yield from _made(game)
+        b.take_out(b.weapons[0])
+        for k in range(90):
+            w.cool, w.path = 1e9, []
+            a = d.eye()
+            d.yaw = d._towards(d.at, w.at)
+            d.pitch = math.atan2(w.y + 1.1 - a[1], math.dist(d.at, w.at))
+            g["ctl"].buttons.add(1)
+            yield
+            if k == 3:
+                yield "bag_aboard"
+            if w.hits < 9:
+                break
+        g["ctl"].buttons.discard(1)
+        seen["aboard"] = game.mode, w.hits, b.weapons[0]["shots"] < 90
+
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        _pictures(VOYAGE, screen, "voyage", 9000, size=(640, 360))
+        _pictures(VOYAGE, aboard, "voyage", 9000, size=(640, 360))
+    finally:
+        del os.environ["ANDOPY_HUB"]
+        carried.bag().out = None
+    check("bag: till it's taken out, the game's own is in your hand", seen.get("plain") == ("Pistol", "pistol", True),
+          seen)
+    check("bag: the rifle hurts a foe, with its own shots", seen.get("rifle", (0, 0))[0] > 5 and
+          seen["rifle"][1] >= 1 and seen["rifle"][2] == "" and seen.get("cells"), seen)
+    check("bag: so does a blade", seen.get("knife", (0, ))[0] > 20, seen)
+    check("bag: and a grenade", seen.get("grenade", (0, 0))[0] > 10 and seen["grenade"][1] == 1, seen)
+    check("bag: a key brings back the game's own", seen.get("back") == (True, True), seen)
+    check("bag: it's away while you build", seen.get("building") == (True, "pad"), seen)
+    check("bag: aboard, too", seen.get("aboard", (0, 9))[0] == "raid" and seen["aboard"][1] < 9, seen)
+
+
+def test_voyage_headset_bag():
+    """And in a headset: worn, drawn, fired and put away."""
+    from andopy_gui import carried, vr
+    from procibattle import outland as O
+    seen = {}
+
+    def headset(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        game, b = g["game"], _brought()
+        del b.things[1]                                  # (there's room for no more than two, by the game's own)
+        try:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            L = game.land
+            off = vr.Pose((0.2, -0.3, -0.4), np.eye(3))
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            head.grip[1] = head.aim[1] = off
+            for _ in range(4):
+                yield
+            belt = game.kit.belt
+            pistol = b.weapons[2]
+            seen["lent"] = sorted(v.key["kind"] if "kind" not in v.key["look"] else v.key["look"]["kind"]
+                                  for v in belt.lent.values() if v)
+            where = next(n for n, v in belt.lent.items() if v and v.key is pistol)
+
+            def grab(name):
+                head.squeeze[1] = 0.0
+                head.grip[1] = head.aim[1] = vr.Pose(belt.place(name)[:3, 3], np.eye(3))
+                yield
+                yield
+                head.squeeze[1] = 1.0
+                yield
+                yield
+                head.squeeze[1] = 0.0
+                head.grip[1] = head.aim[1] = off
+                yield
+                yield
+            yield from grab(where)
+            seen["drawn"] = b.out is pistol, game.in_hand(), game.kit.hand, \
+                "pistol" in [v.key for v in belt.own.values() if v is not None]
+            where = next((n for n, v in belt.lent.items() if v is None), where)
+            m = _raider(L, 5.0)
+            for k in range(90):
+                m.p, m.mode = L.put(O.unit(tuple(np.array(L.p) + np.array(L.ahead) * 5.0))), "idle"
+                at = np.linalg.inv(game.bag.place[1]) @ np.append(np.array(m.p) + np.array(L.up) * m.size * 0.5, 1.0)
+                room = np.linalg.inv(np.array(s.world.origin)) @ at
+                way = room[:3] - head.grip[1].p
+                z = -way / np.linalg.norm(way)
+                x = np.cross((0, 1, 0), z)
+                x /= np.linalg.norm(x)
+                head.grip[1] = head.aim[1] = vr.Pose(off.p, np.stack([x, np.cross(z, x), z], 1))
+                head.trigger[1] = float(k % 4 == 3)
+                yield
+                if k == 5:
+                    yield "bag_headset"
+                if m.health < 400.0:
+                    break
+            head.trigger[1] = 0.0
+            held = game.bag.arms._at
+            hand = (np.array(s.world.origin) @ np.append(head.grip[1].p, 1.0))[:3]
+            seen["shot"] = m.health < 400.0, pistol["shots"] < 40, float(np.linalg.norm(held[:3, 3] - hand)) < 0.3
+            yield from grab(where)
+            seen["holstered"] = b.out is None, game.in_hand()
+            own = next(n for n, v in belt.own.items() if v is not None and v.key == "pistol")
+            yield from grab(own)
+            seen["own"] = b.out is None, game.in_hand()
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        _pictures(VOYAGE, headset, "voyage", 9000, size=(640, 360))
+    finally:
+        del os.environ["ANDOPY_HUB"]
+        carried.bag().out = None
+    check("bag: in a headset it's worn where there's room", {"pistol", "grenade"} <= set(seen.get("lent", ())), seen)
+    check("bag: drawn, and the game's own goes into its holster", seen.get("drawn") == (True, "", "", True), seen)
+    check("bag: it's in the hand, and hits what that points at", seen.get("shot") == (True, True, True), seen)
+    check("bag: put away, your hand's empty; the game's own is there to draw", seen.get("holstered") == (True, "") and
+          seen.get("own") == (True, "pistol"), seen)
+
+
 def test_voyage_in_space():
     """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe

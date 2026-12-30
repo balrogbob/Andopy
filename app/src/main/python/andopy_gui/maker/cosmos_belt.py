@@ -3,7 +3,7 @@ holsters, a knife at the hip, and medkits and grenades on the belt. Voyage.kit i
 gun in your hand, as ever, and grenades to throw with a key."""
 import numpy as np
 
-from andopy_gui import belt, rumble
+from andopy_gui import belt, carried, rumble
 from procibattle import outland as O
 from procibattle.hifi.geo import place
 
@@ -26,7 +26,12 @@ class Kit:
     @property
     def armed(self):
         """Whether it's a gun that's in your hand."""
-        return self.hand == "gun"
+        return self.has == "gun"
+
+    @property
+    def has(self):
+        """What's in your hand of the game's own: nothing, while there's something of the hub's bag in it."""
+        return "" if self.game.bag.out is not None else self.hand
 
     def _wanted(self):
         """The belt, if you're somewhere to wear one."""
@@ -45,14 +50,17 @@ class Kit:
         b = self.belt = self._wanted()
         if b is None:
             self.hand = "gun"
+            if g.state == "play" and (g.ctl.tap("x", "1", "2", "3", "4") or g.ctl.wheel):
+                g.bag.away()
             return
         b.main = 1
         f = O.foot(g.u)
         for e in b.events:
             self._does(e, f)
-        if self.hand != "gun" and (g.ctl.tap("x", "1", "2", "3", "4") or g.ctl.wheel):
+        if self.has != "gun" and (g.ctl.tap("x", "1", "2", "3", "4") or g.ctl.wheel):
             self.hand = "gun"
-        if self.hand == "knife":
+            g.bag.away()
+        if self.has == "knife":
             self._cuts(b)
         self._wear(b, f)
         if not self.told:
@@ -61,19 +69,28 @@ class Kit:
 
     def _wear(self, b, f):
         """What's where: a thing goes back where it was, or where there's room."""
-        out = "knife" if self.hand == "knife" else f["gun"] if self.hand == "gun" else None
+        out = "knife" if self.has == "knife" else f["gun"] if self.has == "gun" else None
         worn = dict.fromkeys(belt.Holsters.ORDER)
         for p, n in self.holsters.lay({n: n in ("pistol", "knife") for n in f["guns"] + ["knife"] if n != out}).items():
             worn[p] = belt.Item(n, n.capitalize(), "gun")
+        if carried.active():                             # (what's from the hub hangs where nothing of the game's does)
+            full = [p for p in belt.Holsters.ORDER if worn[p] is not None]
+            if self.game.bag.out is not None and len(full) == 4:
+                worn[full[-1]] = None
+            order = belt.Holsters.ORDER
+            likes = order if out in ("pistol", "knife") else order[2:] + order[:2]
+            home = next((p for p in likes if worn[p] is None), None) if out else None
+            worn = {p: i for p, i in worn.items() if i is not None or p == home}
         pack = self.game.u.you.pack
         for p, n, kind in (("pouch_1", "medkit", "use"), ("pouch_4", "grenade", "throw")):
             many = int(pack.get(n, 0))
-            worn[p] = belt.Item(n, f"{O.ITEMS[n][0]}: {many}", kind) if many > 0 else None
+            if many > 0 or not carried.active():
+                worn[p] = belt.Item(n, f"{O.ITEMS[n][0]}: {many}", kind) if many > 0 else None
         b.wear(**worn)
 
     def _does(self, e, f):
         g, what, place_ = self.game, e[0], e[2]
-        was = "knife" if self.hand == "knife" else f["gun"] if self.hand == "gun" else None
+        was = "knife" if self.has == "knife" else f["gun"] if self.has == "gun" else None
         if what == "holster":
             self.holsters.swap(place_, was)
             self.hand = ""
