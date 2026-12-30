@@ -12541,6 +12541,20 @@ def test_voyage_blinking():
             yield
         head.stick[0] = (0.0, 0.0)
         seen["feet"] = [round(q, 2) for q in feet[n - 1:]]
+        for _ in range(12):
+            yield
+        # and by their own steps, about their room: m a frame, and how many
+        for name, by, frames in (("lean", (0.0, -0.005), 20), ("on", (0.0, -0.035), 24), ("back", (0.0, 0.035), 24),
+                                 ("aside", (0.035, 0.0), 24)):
+            n = len(feet)
+            for _ in range(frames):
+                p = head.head.p + np.array([by[0], 0.0, by[1]])
+                head.head = vr.Pose(p, np.eye(3))
+                yield
+            seen["steps " + name] = [round(q, 2) for q in feet[n:]], round(helm.steps.aside, 2), helm.steps.back
+            for _ in range(20):
+                yield
+            seen["then " + name] = round(helm.steps.pace, 2), float(np.ptp(feet[-5:]))
 
     _pictures(VOYAGE, _by_hand(aboard, ship), "voyage", 9000, size=(640, 360))
     _pictures(VOYAGE, _by_hand(ground, planet), "voyage", 9000, size=(640, 360))
@@ -12548,6 +12562,13 @@ def test_voyage_blinking():
         got = seen.get(name, (False, 0, 0, 9))
         check(name + ": there", got[0] and got[1] > 0.4 and got[2] > 0.3 and got[3] < 0.4, seen)
     feet = np.diff(seen.get("feet", (0, 9)))
+    legs = {k: seen.get("steps " + k, ([0], 0, None)) for k in ("lean", "on", "back", "aside")}
+    check("their own steps: a lean's none", np.ptp(legs["lean"][0]) < 0.03, seen)
+    check("their own steps: the legs walk", all(np.ptp(legs[k][0]) > 0.25 for k in ("on", "back")) and
+          np.ptp(legs["on"][0][:9]) > 0.05, seen)
+    check("their own steps: on, back and aside", not legs["on"][2] and legs["back"][2] and legs["aside"][1] < -0.6 and
+          abs(legs["on"][1]) < 0.2, seen)
+    check("their own steps: they stop, too", all(seen.get("then " + k, (1, 1))[0] < 0.2 for k in legs), seen)
     check("the legs go at once, and never jump", np.abs(feet[:4]).max() > 0.05 and np.abs(feet).max() < 0.3, seen)
 
 

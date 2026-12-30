@@ -1418,10 +1418,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if clip not in ("walk", "run") or not speed:
             self.gone.pop(who, None)
             return self.time
+        way, speed = math.copysign(1.0, speed), abs(speed)  # (less than nothing: backwards)
         run = 1.0 if clip == "run" else min(1.0, max(0.0, (speed - 1.8) / 2.6))
         long = 0.75 + 0.42 * min(speed, 1.8) + 0.55 * run  # (as the clip has it: hifi.people)
         when, n = self.gone.get(who, (self.time, 0.0))
-        n += min(0.2, max(0.0, self.time - when)) * speed / long
+        n += min(0.2, max(0.0, self.time - when)) * speed / long * way
         self.gone[who] = self.time, n
         return n * long / speed
 

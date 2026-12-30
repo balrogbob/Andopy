@@ -20,6 +20,7 @@ import types
 
 import numpy as np
 
+from andopy_gui import body as bodies
 from andopy_gui import hud, imgui, vr
 from andopy_gui.maker import hifi_view
 from procibattle.hifi import controls, geo, people
@@ -77,6 +78,7 @@ class Helm:
         self.labels = [vr.Panel(None, FLIP @ BOARD @ place((x, y - 0.029, -0.002)) @ FLIP, 0.058, touch=False)
                        for x, y in SPOTS]
         self.dials = [vr.Panel(touch=False) for _ in range(2)]
+        self.steps, self.stepped = bodies.Steps(), 0.0   # those the player takes in their own room, and when
         self.live = []                                   # where on the canvas those two are, if she has them
 
     # ------------------------------------------------------------------ each frame, before the game's
@@ -458,7 +460,17 @@ class Helm:
         if m is None or "body" not in m.things:
             return None
         w, W = m.made, s.world.origin @ FLIP
-        pose = w.pose(clip, pic.strides("you", clip, speed), speed=speed)
+        aside, back = 0.0, False
+        if high:
+            R, climber = s.head.R, g.climb.climber
+            ahead = -R[:, 2] if abs(R[1, 2]) < 0.75 else R[:, 1] * math.copysign(1.0, R[1, 2])
+            self.steps.step(s.head, math.atan2(-ahead[0], -ahead[2]), pic.time - self.stepped)
+            if clip == "idle" and self.steps.pace > 0.25 and (climber is None or not climber.off):
+                clip, speed, aside, back = "walk", self.steps.pace, self.steps.aside, self.steps.back
+        self.stepped = pic.time
+        pose = w.pose(clip, pic.strides("you", clip, -speed if back else speed), speed=speed)
+        if abs(aside) > 0.02:
+            bodies.Body._twist(w, pose, aside)
         eye = w.joint(pose, "head") + (0.0, w.eye[1] - w.joints[people.AT["head"]][1], 0.06)
         w.within(pose, 0.0)
         k = high / w.eye[1] if high else 1.0

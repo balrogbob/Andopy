@@ -132,6 +132,42 @@ def _clothing(col, mat):
     return np.round(mat).astype(int) == surfaces.INDEX["cloth"]
 
 
+class Steps:
+    """The steps somebody takes in their own room, for a game that draws their body itself: they lean over feet that
+    stay, and walk when it's further than that, or quick enough to be a step. pace: metres a second; aside: how far
+    round the legs are turned from ahead (radians); back: whether they go backwards."""
+
+    def __init__(self):
+        self.base, self.pace, self.aside, self.back, self._was = None, 0.0, 0.0, False, None
+        self._quick = 0.0
+
+    def step(self, head, yaw, dt):
+        """head: a Pose, in the room; yaw: which way their body's turned there (0: -Z, on round to the left)."""
+        neck = (head.p + head.R @ NECK)[[0, 2]]
+        dt = min(max(dt, 1e-3), 0.1)
+        if self.base is None or np.linalg.norm(neck - self._was) > 0.5:  # (the room's been put another way)
+            self.base, self._was, self.pace, self._quick = neck, neck, 0.0, 0.0
+        self._quick += (float(np.linalg.norm(neck - self._was)) / dt - self._quick) * min(1.0, dt * 12.0)
+        self._was = neck
+        off = neck - self.base
+        far = float(np.linalg.norm(off))
+        goes = self.pace > 0.25 or self._quick > 0.45 and far > 0.08
+        stays, come = 0.03 if goes else LEAN, np.zeros(2)
+        if far > stays:
+            come = off * (1.0 - stays / far) * min(1.0, dt * 10.0)
+            self.base = self.base + come
+        speed = float(np.linalg.norm(come)) / dt
+        self.pace += (speed - self.pace) * min(1.0, dt * 10.0)
+        way = 0.0
+        if speed > 0.2:
+            s, c = math.sin(yaw), math.cos(yaw)
+            way = math.atan2(-c * come[0] + s * come[1], -s * come[0] - c * come[1])      # (0: ahead; on to the left)
+            self.back = abs(way) > math.radians(100)
+            if self.back:
+                way -= math.copysign(math.pi, way)
+        self.aside += (max(-0.9, min(0.9, way)) - self.aside) * min(1.0, dt * 8.0)
+
+
 class Body:
     """A vr.Stage's."""
 
