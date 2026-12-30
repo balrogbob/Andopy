@@ -9,6 +9,7 @@ from .surfaces import COMMON
 from .world import N, OPEN
 
 DECK, EDGE, PIT, BALLS = 0.0, -0.34, -0.68, -0.05
+HEAD = 2.2                              # how high over a deck the slides keep: nobody walks into one, or jumps into it
 ROSE = (0.80, 0.36, 0.36)
 FADED = ((0.62, 0.78, 0.66), (0.74, 0.80, 0.68), (0.80, 0.62, 0.56), (0.66, 0.76, 0.78))
 BOLD = ((0.10, 0.36, 0.13), (0.78, 0.09, 0.09), (0.90, 0.62, 0.07), (0.36, 0.05, 0.11), (0.10, 0.16, 0.46),
@@ -127,7 +128,7 @@ class Playrooms(Level):
         a = float(rng.uniform(0, 2 * math.pi))
         at = rng.uniform(8, 24, 2) * c
         r, turns = float(rng.uniform(1.5, 2.6)), float(rng.uniform(0.6, 1.7))
-        low = float(rng.uniform(1.6, 2.6)) if top > 5 else 2.7
+        low = float(rng.uniform(2.9, 3.7)) if top > 5 else 2.95
         pts = [np.array((at[0] + r * math.cos(a + 0.01) + 0.2, top + 1.6, at[1] + r * math.sin(a)))]
         n = max(5, int(turns * 9))
         for i in range(n + 1):
@@ -141,9 +142,12 @@ class Playrooms(Level):
         lo, hi = 2.0 * c, (N - 2.0) * c
         pts = [np.array((min(hi, max(lo, q[0])), q[1], min(hi, max(lo, q[2])))) for q in pts]
         faded = p.data["great"]
+        wide = 0.52 if faded else 0.42
+        for q in pts:                                    # (its collars stand out a little, and it's curved)
+            q[1] = max(q[1], HEAD + wide + 0.10)
         tint = [(0.60, 0.74, 0.66), (0.80, 0.46, 0.44), (0.72, 0.74, 0.62)][k % 3] if faded else \
             [(0.10, 0.34, 0.15), (0.34, 0.05, 0.08), (0.62, 0.42, 0.06), (0.16, 0.12, 0.42)][int(rng.integers(4))]
-        return pts, 0.52 if faded else 0.42, tint
+        return pts, wide, tint
 
     def floors(self, p):
         return np.where(p.floor >= DECK - 1e-6, 1, 2), {

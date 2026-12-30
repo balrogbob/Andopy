@@ -224,11 +224,13 @@ def start(world, near=(0, 0)):
     """Where somebody can begin: (x, z, which way to look), with room before them, and some light."""
     p = world.plan(*near)
     x0, z0 = p.corner
-    spots = []
+    spots, balls = [], p.level.balls
+    dry = lambda i, j: balls is not None and bool(p.floor[i, j] > balls)     # (out of the balls, if there's a way to)
+    over = [(q[0], q[2]) for s in p.data.get("slides", ()) for q in s[0] if q[1] < 4.0]      # (what's low overhead)
     for i in range(3, N - 3):
         for j in range(3, N - 3):
             if not (p.what[i - 1:i + 2, j - 1:j + 2] == OPEN).all() or p.low[i - 1:i + 2, j - 1:j + 2].any() or \
-                    (i, j) in p.data.get("kept", ()) or abs(p.floor[i, j] - p.level.ground) > 0.3:
+                    (i, j) in p.data.get("kept", ()) or not (abs(p.floor[i, j] - p.level.ground) <= 0.3 or dry(i, j)):
                 continue
             mx, mz = p.middle(i, j)
             for dx, dz in ((0, -1), (1, 0), (0, 1), (-1, 0)):
@@ -236,7 +238,9 @@ def start(world, near=(0, 0)):
                 while k < 24 and not world.solid(x0 + mx + dx * k * world.cell, z0 + mz + dz * k * world.cell):
                     k += 1
                 room = (p.what[max(0, i - 3):i + 4, max(0, j - 3):j + 4] == OPEN).mean()
-                spots.append((k + 14 * room - 0.25 * (abs(i - N / 2) + abs(j - N / 2)), x0 + mx, z0 + mz, dx, dz))
+                spots.append((k + 14 * room - 0.25 * (abs(i - N / 2) + abs(j - N / 2)) + 40 * dry(i, j)
+                              - 12 * any(math.hypot(mx - a, mz - b) < 1.3 for a, b in over),
+                              x0 + mx, z0 + mz, dx, dz))
     if not spots:
         i, j = min(zip(*np.nonzero((p.what == OPEN) & ~p.low)), key=lambda c: abs(c[0] - N / 2) + abs(c[1] - N / 2))
         mx, mz = p.middle(int(i), int(j))

@@ -3921,6 +3921,33 @@ def test_backrooms_pools():
         game._open(r)
         yield from bot.lit()
         yield from eye_picture("vr_playrooms")
+        head.buttons[1] = {"second"}                     # (B's no crouch in here: nobody could see that they were)
+        yield
+        yield
+        head.buttons[1] = set()
+        yield
+        check("no button makes them creep", not r.crouched and not game.crouch)
+        was, most = r.y, r.y
+        head.buttons[1] = {"first"}
+        for _ in range(12):
+            yield
+            most = max(most, r.y)
+        head.buttons[1] = set()
+        check("A jumps, as it does everywhere", most > was + 0.15, (was, most))
+        for _ in range(60):
+            yield
+        head.head = vr.Pose((0.0, -0.5, 0.0))            # low down, as they are in a chair: they can still jump
+        for _ in range(4):
+            yield
+        low, was, most = r.crouched, r.y, r.y
+        head.buttons[1] = {"first"}
+        for _ in range(12):
+            yield
+            most = max(most, r.y)
+        head.buttons[1], head.head = set(), vr.Pose()
+        check("and from low down", low and most > was + 0.15, (low, was, most))
+        for _ in range(60):
+            yield
         yield from bot.find("slide", 1.4)
         yield from eye_picture("vr_slide")
         yield from bot.find("slide", 0.9)

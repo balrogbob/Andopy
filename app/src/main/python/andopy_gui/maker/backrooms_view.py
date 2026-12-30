@@ -200,7 +200,16 @@ vec3 spot(vec4 at, vec4 to, vec3 color, vec3 n, vec3 v, float gloss, float hard,
 }
 #ifdef BALLS
 const float APART = 0.150, ROUND = 0.080;
-bool ball(vec3 p, vec3 d, float salt, out vec3 n, out float up, out float pick) {   // the nearest ball a ray meets
+float stir(vec2 at) {                                       // they jump when somebody wades by
+    float up = 0.0;
+    for (int r = 0; r < RINGS; r++) {
+        if (rings[r].w <= 0.0) continue;
+        float x = length(at - rings[r].xy) - rings[r].z * 0.6;
+        up += rings[r].w * 0.28 * exp(-x * x * 9.0 - rings[r].z * 2.6);
+    }
+    return up;
+}
+bool ball(vec3 p, vec3 d, float salt, float up_by, out vec3 n, out float up, out float pick) {    // what a ray meets
     vec2 cell = floor(p.xz / APART + salt);
     float best = 1e9;
     for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
@@ -208,11 +217,7 @@ bool ball(vec3 p, vec3 d, float salt, out vec3 n, out float up, out float pick) 
         float h = hash(c + salt * 7.3), k = hash(c.yx + 19.7 + salt);
         vec3 o = vec3((c.x + 0.5 + (h - 0.5) * 0.42 - salt) * APART, surface - ROUND * (0.55 + 0.9 * k) - salt * 0.09,
                       (c.y + 0.5 + (k - 0.5) * 0.42 - salt) * APART);
-        for (int r = 0; r < RINGS; r++) {                   // they jump when somebody wades by
-            vec2 to = o.xz - rings[r].xy;
-            float x = length(to) - rings[r].z * 0.6;
-            o.y += rings[r].w * 0.28 * exp(-x * x * 9.0 - rings[r].z * 2.6) * (0.4 + h);
-        }
+        o.y += up_by * (0.4 + h);
         vec3 q = p - o;
         float b = dot(q, d), e = b * b - dot(q, q) + ROUND * ROUND;
         if (e < 0.0) continue;
@@ -241,11 +246,11 @@ void main() {                                               // balls, as far as 
     float up = surface, pick = 0.0, deep = 1.0, plain = smoothstep(0.35, 1.3, wide);
     if (plain < 1.0) {
         vec3 m, one = vec3(0.0);
-        float k = 0.0;
-        if (ball(v_world - d * 0.02, d, 0.0, m, up, pick)) {
+        float k = 0.0, up_by = stir(v_world.xz);
+        if (ball(v_world - d * 0.02, d, 0.0, up_by, m, up, pick)) {
             one = paint(pick, v_color.r);
             k = 0.34 + 0.66 * smoothstep(surface - 0.15, surface - 0.01, up);
-        } else if (ball(v_world - d * 0.02, d, 0.5, m, up, pick)) {
+        } else if (ball(v_world - d * 0.02, d, 0.5, up_by, m, up, pick)) {
             one = paint(pick, v_color.r);
             k = 0.20;
         } else m = vec3(0, 1, 0);

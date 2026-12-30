@@ -48,6 +48,7 @@ class Wanders(stages.Stages):
     PAD = {"start": ("Escape", "Menu"), "a": ("e", "Use"), "b": ("c", "Crouch"), "x": ("f", "Torch"),
            "y": ("q", "Throw"), "ls": ("shift_l", "Run"), "rs": ("space", "Jump"), "up": ("h", "Drink"),
            "left": ("r", "New batteries"), "down": ("g", "Set an anchor")}     # (a squeeze is a hand's own business)
+    HANDS = {**PAD, "a": ("space", "Jump"), "b": ("e", "Use"), "rs": ("space", "")}     # (in a headset one crouches)
     BACK = (0.045, 0.042, 0.03, 1)
 
     # ------------------------------------------------------------------ what a game says
@@ -245,7 +246,9 @@ class Wanders(stages.Stages):
         c, n = math.cos(r.yaw), math.sin(r.yaw)
         want = (c * mx + n * my, -n * mx + c * my)
         b = self.buttons
-        if b["crouch"].pressed or k.tap("c") and k.pads.active:
+        if self.stage is not None:              # (a crouch by a button couldn't be seen in there)
+            self.crouch = False
+        elif b["crouch"].pressed or k.tap("c") and k.pads.active:
             self.crouch = not self.crouch
         low = self.crouch or not k.pads.active and k.down("c", "control_l", "control_r")
         up = 0.0
@@ -253,7 +256,10 @@ class Wanders(stages.Stages):
             up = (1.0 if k.down("space") else 0.0) - (1.0 if low else 0.0) - my * math.sin(r.pitch) * 1.2
             low = False
         if self.stage is not None:
-            low = low or posture.crouched(self.view)
+            low = posture.crouched(self.view)
+            if low:                             # (the stick's at half its speed for that already, and so's the run)
+                want = (want[0] / posture.SLOW, want[1] / posture.SLOW)
+                low = not k.tap("space")        # (whoever sits is low all the time: they can jump all the same)
         if b["run"].pressed:
             self.runs = not self.runs
         fast = k.down("shift_l", "shift_r") or self.runs and k.touch
@@ -462,6 +468,7 @@ class Wanders(stages.Stages):
 
     def frame(self, f):
         if self.hall is None:
+            self.PAD = type(self).PAD if self.stage is None else self.HANDS
             on = super().frame(f)
             if on and self.falling:
                 self._out_of_it()

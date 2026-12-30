@@ -13,7 +13,7 @@ down. Something lives on every level, and it hears you sooner than it sees you: 
 something the other way. Your nerves go in the dark and mend in the light.
 
 In a VR headset ("andopy run --vr underhum.py", or ANDOPY_VR=1) it's all done by hand: open doors by their handles, turn
-the wheels, pull the levers, climb the ladder, throw with your arm, take the torch from your left hip, and swim.
+the wheels, pull the levers, climb the ladder, throw with your arm, take the torch from your left hip, and swim. A jumps.
 
 Run it with ANDOPY_START=funrooms, or call main(start="funrooms"), to come in by the playrooms.
 

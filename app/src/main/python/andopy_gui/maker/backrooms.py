@@ -793,7 +793,7 @@ class Run:
         x = self.x + (want[0] * pace + self.push[0]) * dt
         z = self.z + (want[1] * pace + self.push[2]) * dt
         was = self.x, self.z
-        climb = 0.36
+        climb, steep = 0.36, 2.6 if L.balls is None else 1.2     # (what's under balls can't be seen: no jolts)
         if depth > 0.4:                                  # water carries one over what's under it; and out, with a heave
             climb = max(climb, L.water + (HEAVE if jump or up > 0.5 or self.push[1] > 0.7 else -0.10) - self.y)
         self.x, self.z = w.push(x, z, WIDE + L.skin, self.y, climb)
@@ -811,8 +811,8 @@ class Run:
         elif self.hanging:
             self.hanging, self.rise = False, 0.0         # (by their hands, on a ladder)
         elif self.y > ground + 1e-4 or self.rise > 0:
-            if self.y - ground < 0.37 and self.rise <= 0 and depth < 0.3:
-                self.y = max(ground, self.y - dt * 2.6)  # (down a stair)
+            if self.y - ground < (0.37 if L.balls is None else 0.72) and self.rise <= 0 and depth < 0.3:
+                self.y = max(ground, self.y - dt * steep)        # (down a stair, or in among the balls)
             else:
                 pull = 9.8 if depth < 0.2 else 2.5
                 self.rise -= pull * dt
@@ -823,7 +823,7 @@ class Run:
                         self._trod(1.0, "run")
                     self.rise = 0.0
         else:
-            self.y = min(ground, self.y + dt * 2.6) if ground > self.y else ground
+            self.y = min(ground, self.y + dt * steep) if ground > self.y else ground
             self.rise = 3.3 if jump and not self.crouched else 0.0
             if self.rise:
                 self.y += 0.01
