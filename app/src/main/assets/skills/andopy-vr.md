@@ -80,6 +80,20 @@ for hit in world.hits: hurt(hit.b, hit.harm)     # thrown things do harm by weig
 The grip button takes hold and lets go (or throws). Touching only pushes: buttons and switches work with a finger,
 while dials, levers and things to carry want the grip. Without a headset, use a `P.Grip` for picking things up.
 
+### Taking things from afar: `andopy_gui.afar`
+Point, squeeze the grip, and it flies to the hand; doors, drawers and levers (`andopy_gui.leaves`) go as the hand does,
+from across the room. It's a great help to whoever can't reach or bend. What's really at the hand still comes first.
+```python
+world.afar = 5.0                       # metres: this game supports it (None, as it is to begin with: it doesn't)
+body.carry = False                     # not this one, by hand or from afar
+afar.starts = True                     # the game's about it: on from the start
+```
+Where it's supported the player finds a tick for it among the headset's options (`vr.likes()`), kept for each game: off
+to begin with. Whoever hosts a game has it, and ticks whether guests may (`room.let("afar", True)` in `andopy_gui.net`).
+For things that aren't in a `physics.World`: `far = stage.afar.reach(5.0)` and
+`stage.afar.seek(hand, W, far, [(thing, place, size), ...])` give what a hand points at, `(thing, place)`, and show it.
+The example `feathermoor.py` is all about it, and does the same with a look and a button on a flat screen.
+
 ## Wheels, sticks and levers to hold
 ```python
 got = cab.by_hand(view)                # procgen.Cockpit, in the seat: {"steer": 0.4}, only what's held; {} otherwise

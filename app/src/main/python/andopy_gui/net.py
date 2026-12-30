@@ -25,6 +25,7 @@ of its own, so nothing here ever waits; read what has come once a frame:
     room.people                                         # {number: Person(name, ping, away)}, the host first
     room.now()                                          # seconds on a clock all of them share
     room.lock()                                         # started: no newcomers (lock(False) lets them in again)
+    room.let("afar", True), room.lets                   # what the host lets guests do, and everybody knows of
     room.kick(who), room.close()
 
 What comes from other people's programs can be anything at all: check it before using it (its type, its range, and
@@ -57,6 +58,7 @@ import struct
 import sys
 import threading
 import time
+import weakref
 
 from andopy_gui import relay as _relay
 from andopy_gui.relay import ASK, CAME, DATA, DROP, LEFT, Gone, Wire, said, words
@@ -174,6 +176,15 @@ class _Seat:
         self.person, self.token, self.link, self.until = person, secrets.token_hex(16), None, 0.0
 
 
+_latest = [lambda: None]                                 # (a weak reference to the last Room made)
+
+
+def current():
+    """The Room this program's in, with others or waiting for them, or None."""
+    room = _latest[0]()
+    return room if room is not None and not room._stop and room.state in ("open", "away") else None
+
+
 class Room:
     """A room, as its host or a guest (see the module). Made by host() and join()."""
 
@@ -183,7 +194,8 @@ class Room:
         self.state, self.why, self.code = "opening", "", ""
         self.me = 0 if hosting else None
         self.people = {0: Person(0, self.name)} if hosting else {}
-        self.addresses, self.locked = [], False
+        self.addresses, self.locked, self.lets = [], False, {}
+        _latest[0] = weakref.ref(self)
         self.target, self.relay, self.password = target, (relay or "").strip(), password
         self._port, self._find = port, find
         self._events, self._todo = queue.SimpleQueue(), collections.deque()
@@ -245,6 +257,11 @@ class Room:
     def lock(self, on=True):
         """No newcomers (on), or let them in again. Those who drop out may come back all the same."""
         self.locked = bool(on)
+
+    def let(self, what, on=True):
+        """The host: whether guests may do something. They hear of it within a second or so."""
+        if self.hosting:
+            self.lets = {**self.lets, str(what): bool(on)}
 
     def kick(self, who, why="The host sent you away."):
         if self.hosting:
@@ -593,7 +610,7 @@ class Room:
     def _everyone(self):
         for q in self._links:
             if q.who is not None:
-                self._say(q, {"people": self._list()}, key="people")
+                self._say(q, {"people": self._list(), "lets": self.lets}, key="people")
 
     def _pass_on(self, payload, sender, to, key):
         for q in self._links:
@@ -738,6 +755,8 @@ class Room:
             if "people" in d:
                 self.people = {int(i): Person(int(i), clean(n), int(ping), bool(away))
                                for i, n, ping, away in d["people"][:64]}
+            if isinstance(d.get("lets"), dict):
+                self.lets = {str(k)[:32]: v is True for k, v in list(d["lets"].items())[:32]}
             if "in" in d:
                 self.me, self._token, self.seats = int(d["in"]), str(d["token"]), int(d["seats"])
                 what = "back" if self.state == "away" else "open"

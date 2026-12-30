@@ -16,7 +16,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import belt, carried, physics, scene
+from andopy_gui import afar, belt, carried, physics, scene
 from andopy_gui.gl import gles as g
 from andopy_gui.hub.house import Arch
 from andopy_gui.maker import hifi_view, planet_view
@@ -55,6 +55,8 @@ class Slot:
     def __init__(self, rack, kind, style):
         self.rack, self.kind, self.style, self.full = rack, kind, style, 1.0
 
+AFAR = 5.0                                               # metres: how far off a hand can take things (andopy_gui.afar)
+
 
 class Tool:
     """Something out of its rack: in a hand (0 left, 1 right), in a holster (place), or loose (a body)."""
@@ -63,6 +65,7 @@ class Tool:
         self.kind, self.style, self.matrix = kind, style, np.array(m, float)
         self.hand, self.body, self.wait, self.lain, self.fuse = None, None, 0.0, 0.0, None
         self.place = None
+        self.lead = np.zeros(3)                          # what's left of its way to the hand, if it came from afar
 
     @property
     def muzzle(self):
@@ -216,14 +219,18 @@ class Armoury:
         """Whether a hand at p is at that holster."""
         return place in self.places and math.dist(self.places[place][:3, 3], p) < belt.PLACES[place][1]
 
+    def _lying(self):
+        """[(a Slot or a Tool, where it is)] of what could be taken."""
+        return [(s, self.lies(s)) for s in self.slots if s.full >= 1.0 and self.up(s.rack) >= 1.0] + \
+            [(t, t.matrix) for t in self.tools if t.hand is None and t.place is None]
+
     def near(self, p, reach=0.17):
         """What a hand at p could take: a Slot, a Tool that lies about, or None."""
         best = reach, None
-        rows = [(s, self.lies(s)) for s in self.slots if s.full >= 1.0 and self.up(s.rack) >= 1.0]
         for t in self.tools:
             if self._at(p, t.place):
                 return t
-        for what, m in rows + [(t, t.matrix) for t in self.tools if t.hand is None and t.place is None]:
+        for what, m in self._lying():
             q = np.linalg.inv(m) @ (*p, 1.0)
             if what.kind == "rifle":
                 q[2] -= max(-0.30, min(0.50, q[2]))
@@ -299,6 +306,7 @@ class Armoury:
             m = np.eye(4)
             m[:3, :3], m[:3, 3] = h.aim.R, h.grip.p
             at.append(W @ m)
+        far = [self._afar(h, W, at[h.side][:3, 3]) for h in hands]
         for i, h in enumerate(hands):
             tool, was = self.held(i), self._was[i]
             if not h.here:
@@ -309,9 +317,13 @@ class Armoury:
             was.append((at[i], max(dt, 1e-4)))
             del was[:-6]
             if tool is None and "grip" in h.pressed and not h.busy:
-                what = self.near(at[i][:3, 3])
+                p = at[i][:3, 3]
+                what, lead = self.near(p), np.zeros(3)
+                if what is None and far[i] is not None:
+                    what, lead = far[i][0], far[i][1] - p
                 if what is not None:
                     tool = self.take(what, i, at[i] @ FLIP)
+                    tool.lead = lead
                     h.buzz(0.4, 0.03)
             elif tool is not None and "grip" not in h.held:
                 speed, turning = self._thrown(was, tool)
@@ -337,11 +349,23 @@ class Armoury:
                     x /= np.linalg.norm(x)
                     m[:3, :3] = np.stack([x, np.cross(z, x), z], 1)
                     o.shape, o.keeps = "hold", True
-            tool.matrix = m
             h.at = np.linalg.inv(W) @ m @ FLIP
+            if tool.lead.any():
+                tool.lead = afar.comes(tool.lead, dt)
+                m[:3, 3] += tool.lead
+                tool.matrix = m
+                continue
+            tool.matrix = m
             if self.shoot(tool, "trigger" in h.pressed, "trigger" in h.held):
                 h.buzz(GUNS[tool.kind][3], 0.03)
         self._go(dt)
+
+    def _afar(self, h, W, p):
+        """What a hand points at that's out of reach: (a Slot or a Tool, where), or None."""
+        far = h.stage.afar.reach(AFAR)
+        if not far or self.held(h.side) is not None or self.near(p) is not None:
+            return None
+        return h.stage.afar.seek(h, W, far, [(what, m[:3, 3], 0.12) for what, m in self._lying()])
 
     def _thrown(self, was, tool):
         """How fast a hand goes and turns that lets go."""

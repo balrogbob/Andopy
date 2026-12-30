@@ -249,6 +249,7 @@ class Fun:
         """Its solid parts, and what moves in it."""
         self.close()
         self.hall, self.world = hall, physics.World(substeps=3)
+        self.world.afar = 5.0
         for i in range(0, len(hall.hard), 8):
             self.world.fixed(hall.hard[i:i + 8], friction=0.6)
         x0, x1, z0, z1 = H.PIT

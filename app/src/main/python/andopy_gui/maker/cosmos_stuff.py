@@ -142,6 +142,7 @@ class Stuff:
         self.close()
         self.model, self.deck = model, self.game.deck
         self.world = w = physics.World(view=self.game.gl)
+        w.afar = self.game.afar
         inn = model.interior
         pos, idx = _corners(inn.solid)
         still = np.ones(len(pos), bool)

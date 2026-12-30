@@ -123,6 +123,8 @@ Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`
   water (`climate.water_cells`) and leave out open water, and are made again as the ice forms or thaws.
   Thin ice gives way under foes and units as well (`climate.foes_on_ice`): sooner under big ones, at
   once under tanks, and icy water below 15 C hurts them each second until they climb out.
+- `environment["afar"]`: `True` in a first-person level, and players in a headset may choose to take things from afar:
+  point, squeeze the grip, and it comes. (A space game has it in its rooms: `Voyage.afar`, metres, or `None`.)
 - `environment["gravity"]`: `"none"` in a first-person level, and the player and what's loose drift: hands pull along by
   what they hold, the stick is little jets, JUMP kicks off from what's near.
 - `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the

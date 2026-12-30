@@ -853,6 +853,9 @@ def test_own_body():
         check("but the neck goes along", abs(joint("neck")[0] - 0.2) < 0.07, joint("neck"))
         head.head = vr.Pose((0.0, 0.0, 0.0))
         yield from frames("again", 80)
+        real = b.step                                    # (at a headset's own pace, not this computer's)
+        b.step = lambda dt: real(1 / 60)
+        yield from frames("steady", 40)
         here, went = [joint("foot." + q) for q in "lr"], None
         gone, paces = 0.0, []
         for _ in range(60):                              # a real step or two, a metre a second by the body's own clock
@@ -867,6 +870,7 @@ def test_own_body():
         check("real steps: and keep up", 0.75 < np.mean(paces[-15:]) < 1.25, paces[-15:])
         yield from frames("stopped", 60)
         check("real steps: and stop", b.pace < 0.2, b.pace)
+        b.step = real
         s.dress("skin", (0.5, 0.3, 0.2), (0.7, 0.1, 0.1))
         for _ in range(2000):
             yield
@@ -981,6 +985,132 @@ def test_head_in_a_wall():
 
     play(view, steps(), game.draw)
     world.close()
+
+
+def test_from_afar():
+    """Point, squeeze, and it's in the hand; doors go as the hand does; and who may, alone and with others."""
+    from andopy_gui import afar, net
+    from andopy_gui.leaves import Leaves
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam, game = afoot_game(view, s)
+    world = physics.World(view=view)
+    world.fixed(physics.Box((40.0, 0.2, 40.0)), (0, -0.1, 0))
+    seat, leaves, touched = [np.eye(4)], Leaves(world), [False]
+    vr.settings().pop("afar", None)
+
+    def put(p, at):
+        """The right hand at a place from the seat, that points at one in the world."""
+        q = (np.linalg.inv(s.world.origin) @ (*at, 1.0))[:3]
+        z = np.asarray(p, float) - q
+        z /= np.linalg.norm(z)
+        x = np.cross((0.0, 1.0, 0.0), z)
+        x /= np.linalg.norm(x)
+        head.grip[1] = head.aim[1] = vr.Pose(p, np.stack([x, np.cross(z, x), z], 1))
+
+    def draw(f):
+        dt = min(f.dt, 0.05)
+        leaves.step(dt)
+        world.step(dt)
+        leaves.after()
+        game.draw(f)
+
+    def steps():
+        for _ in range(4):
+            yield
+        o = s.world.origin
+        seat[0] = o.copy()
+        there = lambda x, y, z: (o @ (x, y, z, 1.0))[:3]  # noqa: E731
+        ball = world.free(physics.Ball(0.06), there(0.2, -0.3, -3.0), 0.3, weight=0.0)
+        put((0.2, -0.3, -0.4), ball.p)
+        yield
+        yield
+        side = world.hands[1]
+        head.squeeze[1] = 1.0
+        yield from wait(0.3)
+        check("afar: not where a game doesn't have it", side.held is None and side.far is None)
+        head.squeeze[1] = 0.0
+        yield
+        world.afar = 5.0
+        yield
+        yield
+        check("afar: alone, it's off till it's asked for", side.far is None and afar.allowed(5.0) == 0)
+        vr.keep(afar={afar.game(): True})
+        yield
+        yield
+        check("afar: it's pointed at", side.far is not None and side.far[0] is ball, side.far)
+        shot("afar")
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        way = float(np.linalg.norm(ball.p - there(0.2, -0.3, -0.4)))
+        check("afar: it's on its way", side.held is ball and 0.3 < way < 2.7, way)
+        yield from wait(0.9)
+        way = float(np.linalg.norm(ball.p - there(0.2, -0.3, -0.4)))
+        check("afar: it's in the hand", side.held is ball and way < 0.12 and s.hands[1].at is not None, way)
+        head.squeeze[1] = 0.0
+        yield
+        yield
+        check("afar: it isn't thrown by having come", side.held is None and np.linalg.norm(ball.speed) < 0.5,
+              ball.speed)
+        ball.put(there(0.2, -0.3, -3.0))
+        wall = world.fixed(physics.Box((2.0, 2.0, 0.1)), there(0.2, -0.3, -1.8))
+        yield
+        yield
+        check("afar: not through a wall", side.far is None, side.far)
+        wall.remove()
+        ball.remove()
+        # a door, two and a half metres off: it opens as the hand is drawn back
+        base = np.eye(4)
+        base[:3, :3], base[:3, 3] = o[:3, :3], there(-0.2, -0.6, -2.5)
+        door = leaves.add([physics.Box((0.8, 1.6, 0.05), (0.4, 0.4, 0.0))], base, "door", (0, 1, 0), (0.0, -1.5))
+        put((0.2, -0.3, -0.5), there(0.3, -0.2, -2.5))
+        yield
+        yield
+        check("afar: a door", side.far is not None and side.far[0] is door, side.far)
+        head.squeeze[1] = 1.0
+        yield
+        yield
+        for k in range(20):
+            head.grip[1] = vr.Pose((0.2, -0.3, -0.5 + 0.25 * k / 19), head.grip[1].R)
+            head.aim[1] = head.grip[1]
+            yield
+        yield from wait(0.2)
+        check("afar: it opens from here", door.hold[1] is not None and door.share > 0.35, (door.share, door.hold))
+        head.squeeze[1] = 0.0
+        yield
+        yield
+        check("afar: and it's let go of", door.hold[1] is None and side.rig is None)
+        # with others: the host has it, and says whether guests do
+        vr.keep(afar={})
+        host = net.host("afar/1", "Ann", seats=2, find=False)
+        for _ in range(300):
+            if host.state == "open":
+                break
+            yield
+        check("afar: whoever hosts has it", net.current() is host and afar.allowed(5.0) == 5.0, host)
+        guest = net.join("afar/1", "Ben", f"127.0.0.1:{host.addresses[0].rsplit(':', 1)[1]}"
+                         if ":" in host.addresses[0] else "127.0.0.1")
+        yield from wait(1.5)
+        check("afar: a guest hasn't", net.current() is guest and afar.allowed(5.0) == 0, (guest, guest.why))
+        host.let("afar", True)
+        yield from wait(2.5)
+        check("afar: till the host says so", afar.allowed(5.0) == 5.0 and guest.lets == {"afar": True}, guest.lets)
+        guest.close()
+        host.close()
+        check("afar: and alone again", net.current() is None and afar.allowed(5.0) == 0)
+        touched[0] = True
+
+    def shot(name):
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            Image.fromarray(picture(head.textures[1].id, 320, 320)[..., :3].astype(np.uint8)).save(
+                os.path.join(os.environ["ANDOPY_SHOTS"], name + ".png"))
+
+    play(view, steps(), draw)
+    check("afar: all of it", touched[0])
+    world.close()
+    vr.settings().pop("afar", None)
 
 
 def test_kinds_of_camera():

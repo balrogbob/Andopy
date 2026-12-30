@@ -163,6 +163,20 @@ class Leaves:
         best = min(((x.far(p), x) for x in self._about(p, most)), key=lambda b: b[0], default=None)
         return best[1] if best is not None and best[0] < most else None
 
+    def spots(self, p, way, far):
+        """Those a hand at p that points some way could take from there: [(Leaf, the place, how big)]."""
+        out = []
+        for x in self._about(np.asarray(p, float), far):
+            if not x.locked:
+                m, near = x.matrix, x.own(p + way * x.far(p))
+                q = np.clip(near, x.lo, x.hi)
+                if not x.slide:                          # (well away from what it turns on)
+                    n = [i for i in range(3) if i != x.across and abs(x.axis[i]) < 0.7]
+                    for i in n:
+                        q[i] = (x.lo if abs(x.lo[i]) > abs(x.hi[i]) else x.hi)[i] * 0.85
+                out.append((x, m[:3, :3] @ q + m[:3, 3], min(0.4, float((x.hi - x.lo).max()) / 2)))
+        return out
+
     def holding(self, side):
         """What a hand (0 or 1) has hold of, or None."""
         return next((x for x in self.all if x.hold[side] is not None), None)
@@ -189,10 +203,14 @@ class Leaves:
             m = origin @ h.grip.matrix
             p = m[:3, 3]
             got = self.holding(i)
+            if got is not None:
+                p = side.reaches(p)
             if got is None and "grip" in h.pressed and not h.busy and side.held is None:
                 got = self.near(p)
                 if got is not None and got.far(p) > 0.02 and side.grip.nearest() is not None:
                     got = None                           # (what lies in the drawer, before the drawer)
+                if got is None and side.far is not None and isinstance(side.far[0], Leaf):
+                    got, side.rig, p = side.far[0], (p.copy(), side.far[1]), side.far[1]
                 if got is not None and got.locked:
                     self.events.append(("locked", got))
                     h.buzz(0.5, 0.04)
@@ -207,7 +225,8 @@ class Leaves:
             if got is not None:
                 spot = got.hold[i][0]
                 w = got.matrix
-                if np.linalg.norm(w[:3, :3] @ spot + w[:3, 3] - p) > SLIPS or got.locked:
+                slips = SLIPS * (1 if side.rig is None else 3)
+                if np.linalg.norm(w[:3, :3] @ spot + w[:3, 3] - p) > slips or got.locked:
                     self._let(i)
                     continue
                 h.busy = h.keeps = True
@@ -253,6 +272,8 @@ class Leaves:
                             side.hand.buzz(0.4, 0.02)
 
     def _let(self, i):
+        if self.world.hands is not None and self.holding(i) is not None:
+            self.world.hands.sides[i].rig = None
         for x in self.all:
             if x.hold[i] is not None:
                 x.hold[i] = None

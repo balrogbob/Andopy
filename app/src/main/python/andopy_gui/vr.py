@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, blink, blows, body, ears, gamepad, handling, posture, rumble, stereo
+from andopy_gui import _platform, afar, blink, blows, body, ears, gamepad, handling, posture, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -694,6 +694,7 @@ class Stage:
         self.body = body.Body(self)                      # the player's own, under their eyes
         self.works = handling.Works(self)                # the slide, string or scope of what's in their hand
         self.blink = blink.Blink(self)                   # getting about by pointing
+        self.afar = afar.Afar(self)                      # taking what's out of reach
         self.blows = blows.Blows(self)                   # and the swings of a blade
         self.belt = None                                 # what the player wears: a belt.Belt, once a game has one
         self.holds = None                                # the holds.Holds of the seat the player's in, if there's one
@@ -818,6 +819,7 @@ class Stage:
         self.board.step(self, getattr(self.view, "_imgui", None), dt)
         self._point(dt)
         self.blink.step(dt)
+        self.afar.step()
         w, h = self.size
         self.view.size_px = (w, h)
         self._current()
@@ -1540,6 +1542,7 @@ class Stage:
         self.body.draw(eye)
         self.works.draw(eye)
         self.blink.draw(eye)
+        self.afar.draw(eye)
         models = self._hand_models()
         aim = self.world.aim() if self.world.on and not self._menus else None
         if aim is not None:                              # where a shot would go
@@ -1740,6 +1743,7 @@ def likes():
     wrist.options()
     typist.option()
     blink.option()
+    afar.option()
     sharp = _trial[0] is not None or bool(now.get("layers"))
     changed, on = imgui.checkbox("Sharper words and menus (the headset shows them itself)", sharp)
     if changed:                                          # (tried first: not every headset's program can do it)

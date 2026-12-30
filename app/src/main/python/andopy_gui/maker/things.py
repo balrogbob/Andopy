@@ -143,6 +143,7 @@ class Things:
         self.level = lv
         self.entities = g.entities
         self.world = w = physics.World((0.0, 0.0, 0.0), view=g.view) if lv.weightless else physics.World(view=g.view)
+        w.afar = 5.0 if lv.spec["environment"].get("afar") else None
         kept = getattr(lv, "_loose", None)
         if kept is None:
             model, movers = lv.model, lv.movers.parts

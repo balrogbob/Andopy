@@ -2211,6 +2211,29 @@ def test_the_armoury():
     v.until(lambda: g.held(1) is None, 5, "thrown", throw)
     check("it's lit", g.tools[-1].fuse is not None)
     v.until(lambda: any(q.down for q in g.plates), 8, "and fells some")
+    # a pistol from across the room, for who likes it
+    slot = next(s for s in g.slots if s.kind == "pistol" and s.rack == 2 and s.full >= 1.0)
+    m, n[0] = g.lies(slot), 0
+    stood = m[:3, 3] * 0.45 + (0.0, 1.3 - m[1, 3] * 0.45, 0.0)
+    h.at = float(stood[0]), float(stood[2])
+
+    def point(f):
+        n[0] += 1
+        put(1, stood, m[:3, 3] - stood)
+    v.until(lambda: n[0] > 5, 5, step=point)
+    check("nothing's taken from afar by itself", g.near(stood) is None and vr.stage(v.view).afar._was[1] is None)
+    vr.keep(afar={"hub": True})
+    v.until(lambda: vr.stage(v.view).afar._was[1] is not None, 5, "it's pointed at", point)
+    v.shot("hub_armoury_afar")
+    p.squeeze[1] = 1.0
+    v.until(lambda: g.held(1) is not None, 5, "and taken from there", point)
+    tool = g.held(1)
+    check("it flies", 0.2 < math.dist(tool.matrix[:3, 3], stood) < 5.0, tool.matrix[:3, 3])
+    v.until(lambda: not tool.lead.any(), 3, "it's there", point)
+    check("in the hand", math.dist(tool.matrix[:3, 3], stood) < 0.1, tool.matrix[:3, 3])
+    p.squeeze[1] = 0.0
+    v.until(lambda: g.held(1) is None, 5, "and let go of")
+    vr.keep(afar={})
     h.at, h.yaw, p.stick = (0.0, 2.5), 0.0, {0: (0.0, 1.0), 1: (0.0, 0.0)}
     v.until(lambda: not h.armed, 10, "back in the hall")
     v.close()

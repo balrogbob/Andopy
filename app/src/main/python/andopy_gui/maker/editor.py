@@ -1025,6 +1025,11 @@ class Editor:
         _, env["hazards"] = _combo("Cold and heat", env.get("hazards", "auto"), CLIMATE,
                                    ["Auto (below 4 C, above 42 C)", "Always", "Never"])
         if self.project.mode == "first_person":
+            _, env["afar"] = imgui.checkbox("Things may be taken from afar", bool(env.get("afar")))
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("In a headset: point at something, squeeze the grip, and it comes to the hand. "
+                                  "It's for the player to choose,\nin the headset's options; whoever hosts has it, "
+                                  "and says whether guests do.")
             changed, none = imgui.checkbox("Nothing weighs anything", env.get("gravity") == "none")
             if changed:
                 env["gravity"] = "none" if none else "normal"

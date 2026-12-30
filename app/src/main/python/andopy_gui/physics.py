@@ -34,7 +34,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import _platform
+from andopy_gui import _platform, afar
 
 __all__ = ["World", "Body", "Joint", "Grip", "Hands", "Hit", "Ball", "Box", "Rod", "Can", "Solid", "Floor", "Mesh",
            "fit", "harm", "quaternion", "matrix"]
@@ -319,6 +319,7 @@ class World:
         self.joints = {}
         self.hits = []
         self.leaves = None                               # its doors and drawers, if it has any (andopy_gui.leaves)
+        self.afar = None                                 # how far off a hand can take things (andopy_gui.afar)
         self._gravity = tuple(gravity)
 
     @property
@@ -477,6 +478,7 @@ class Body:
         self.carry = True                                # whether hands may take it
         self.held = []                                   # the Grips that have it
         self.thrown = None                               # the last Grip that let go of it, till it lies still
+        self.size = None
         self._like = {}
 
     def like(self, friction=0.6, bounce=0.1, weight=1.0, slow=0.05, turn_slow=0.2, layer=THINGS, hits=ALL, group=0):
@@ -595,6 +597,21 @@ class Joint:
 
 
 # --------------------------------------------------------------------------- hands
+
+def _size(body):
+    """How far it goes from its middle, or so."""
+    if body.size is None:
+        far = [0.05]
+        for s in body.shapes:
+            if isinstance(s, Solid):
+                far.append(float(np.abs(np.asarray(s.points, float)).max()))
+            elif isinstance(s, Box):
+                far.append(float(max(s.size)) / 2)
+            elif isinstance(s, Ball):
+                far.append(float(s.r))
+        body.size = max(far)
+    return body.size
+
 
 def _drawn(world, body, m):
     """A pull on a body, by where m is on it."""
@@ -758,6 +775,9 @@ class _Side:
         self.joint = _drawn(world, self.body, self.body.matrix)
         self.took = self.let = None
         self._origin, self._on, self._free = np.eye(4), True, 1.0
+        self.lead = np.zeros(3)                          # from the hand to what's still on its way to it,
+        self.rig, self.late = None, 0.0                  # or (hand, place): what it works from afar
+        self.far = None                                  # what it points at that's out of reach: (what, place)
 
     held = property(lambda self: self.grip.held)
 
@@ -768,6 +788,33 @@ class _Side:
         for b in {self.body, self.grip.held if self.grip.held is not None and not self.grip._fixed else self.body}:
             b.put(by @ b.matrix, by[:3, :3] @ b.speed, by[:3, :3] @ b.turning)
         self.grip._was = [(by @ m, d) for m, d in self.grip._was]
+        self.lead = by[:3, :3] @ self.lead
+        if self.rig is not None:                         # (the hand has moved, and what it works hasn't)
+            self.rig = by[:3, :3] @ self.rig[0] + by[:3, 3], self.rig[1]
+
+    def reaches(self, p):
+        """Where a hand at p is to what it holds: elsewhere, if that's from afar."""
+        return p + self.lead if self.rig is None else self.rig[1] + (p - self.rig[0]) * afar.GAIN
+
+    def _seek(self, origin, p):
+        """What the hand could take from where it is."""
+        w, h = self.world, self.hand
+        far = h.stage.afar.reach(w.afar)
+        if not far or not h.stage.afar.free(h) or self.grip.nearest() is not None or \
+                w.leaves is not None and w.leaves.near(p) is not None:
+            return None
+        way = origin[:3, :3] @ h.aim.ahead
+        spots = [(b, b.p, min(0.25, _size(b))) for b, _, _ in
+                 w.near(p + way * far / 2, far / 2 + 0.2, THINGS, 64) if b.kind == FREE and b.carry and not b.held]
+        if w.leaves is not None:
+            spots += w.leaves.spots(p, way, far)
+        return h.stage.afar.seek(h, origin, far, spots, self._clear)
+
+    def _clear(self, p, at, what):
+        d = at - p
+        n = float(np.linalg.norm(d))
+        got = self.world.ray(p, d / n, n, but=self.body)
+        return got is None or got[0] is getattr(what, "body", what) or got[1] > n - 0.05
 
     def step(self, dt, origin):
         h, self._origin = self.hand, origin
@@ -780,13 +827,30 @@ class _Side:
         m = h.grip.matrix
         m[:3, :3] = h.aim.R
         m = origin @ m
-        self.grip.at(m, dt)
+        at = m.copy()
+        if self.grip.held is not None:
+            if self.rig is None and self.lead.any():
+                self.lead = afar.comes(self.lead, dt)
+                if not self.lead.any():
+                    self.grip._was, self.late = [], 1.0  # (it's thrown as the hand goes, not as it came)
+            at[:3, 3] = self.reaches(m[:3, 3])
+        self.grip.at(at, dt)
+        if self.late > 0.0 and self.grip.held is not None:
+            self.late -= dt
+            if self.late <= 0.0 and np.linalg.norm(self.grip.shown[:3, 3] - at[:3, 3]) > 0.5:
+                self.let = self.grip.drop()              # (something was in its way)
+        self.far = self._seek(origin, m[:3, 3]) if self.grip.held is None and self.rig is None else None
         if self.grip.held is None and "grip" in h.pressed and not h.busy:
             self.took = self.grip.take(lie=self.body.matrix)
+            if self.took is None and self.far is not None and isinstance(self.far[0], Body) and \
+                    self.world.hold(m[:3, 3]) is None:   # (they may be climbing)
+                self._draw(self.far[0], m)
             if self.took is not None:
                 h.buzz(0.4, 0.03)
         elif self.grip.held is not None and "grip" not in h.held:
             self.let = self.grip.drop()
+        if self.grip.held is None and (self.took is not None or self.let is not None):
+            self.lead, self.rig, self.late = np.zeros(3), None, 0.0
         if self.grip.held is not None:
             h.shape, h.keeps = "hold", True
         self._free = 0.0 if self.grip.held is not None else self._free + dt
@@ -795,6 +859,24 @@ class _Side:
             self.body.put(m)
         p, q = _d(m[:3, 3]), quaternion(m[:3, :3])
         self.world._lib.ap_pull(self.world._w, self.joint.j, p.ctypes.data, q.ctypes.data, 220.0, 12.0)
+
+    def _draw(self, body, m):
+        """Takes hold of what's far off."""
+        p, place = m[:3, 3], body.p
+        if body.grips:
+            at = body.matrix
+            place = at[:3, :3] @ np.asarray(body.grips[0][0], float) + at[:3, 3]
+        else:                                            # by its near side
+            got = self.world.ray(p, (place - p) / np.linalg.norm(place - p), but=self.body)
+            place = got[2] if got is not None and got[0] is body else place
+        self.lead = np.array(place, float) - p
+        m = m.copy()
+        m[:3, 3] = place
+        self.grip.matrix = m
+        self.took = self.grip.take(body, lie=m)
+        self.lead = self.grip.shown[:3, 3] - p
+        if self.grip._fixed:
+            self.rig, self.lead = (p.copy(), p + self.lead), np.zeros(3)
 
     def _solid(self, on):
         """A hand that holds something goes through things: what it holds doesn't."""
@@ -807,7 +889,8 @@ class _Side:
         if not h.here:
             h.at = None
             return
-        m = self.grip.shown if self.grip.held is not None else self.body.matrix
+        near = self.rig is None and not self.lead.any()
+        m = self.grip.shown if self.grip.held is not None and near else self.body.matrix
         h.at = _back(self._origin) @ m
         for hit in self.world.hits:
             if (hit.a is self.body or hit.b is self.body) and hit.speed > 0.35:

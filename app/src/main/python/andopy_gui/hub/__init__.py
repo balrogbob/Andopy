@@ -26,7 +26,7 @@ import time
 import numpy as np
 from procibattle import pngio
 
-from andopy_gui import belt, carried, controls, ears, friends, gl, imgui, pieces, presence, procgen, scene, touch
+from andopy_gui import afar, belt, carried, controls, ears, friends, gl, imgui, pieces, presence, procgen, scene, touch
 from andopy_gui import vr, wayback, wrist, wristmenu
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, shown, tv, upright, \
     workshop, worlds
@@ -61,6 +61,7 @@ class Hub:
         self.stick = self.pad.stick((0.0, 0.45, 0.4, 1.0), radius=70, name="move")
         self.drag = self.pad.drag((0.4, 0.0, 1.0, 1.0), name="look")
         self.shelf = shelf or worlds.Shelf()
+        afar.name = "hub"
         self.headset = headset                           # (tests: what makes them a pretend one)
         self.cam = scene.Camera(near=0.05, far=120.0, fov=72.0)
         self.cam.kind = "inside"

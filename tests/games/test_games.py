@@ -2699,6 +2699,168 @@ def test_thrumble_bells():
     check("thrumble bells: the frame is drawn", busy(shot("thrumble_bells.png")) > 10)
 
 
+def test_feathermoor():
+    """Feathermoor, flat: things come when they're looked at and fetched, and all five feathers from the first spot."""
+    seen = {}
+
+    def play(view, g):
+        yield
+        yield
+        fair = g["state"]["fair"]
+        x0, y0, x1, y1 = g["fetch"].rect()
+        at = (x0 + x1) / 2, (y0 + y1) / 2
+
+        def aim(p):
+            d = np.asarray(p, float) - fair.eye
+            fair.yaw = float(np.degrees(np.arctan2(-d[0], -d[2])))
+            fair.pitch = float(np.degrees(np.arctan2(d[1], np.hypot(d[0], d[2]))))
+
+        def fetch(p, to=None, n=22):
+            aim(p)
+            yield
+            yield
+            harness.touch(view, "down", *at)
+            for _ in range(n):
+                yield
+            if to is not None:
+                aim(to)
+                for _ in range(n):
+                    yield
+            harness.touch(view, "up", *at)
+            yield
+            yield
+
+        for _ in range(20):
+            yield
+        seen["steady"] = sum(t.body.p[1] > 1.15 for t in fair.things if t.kind == "can"), fair.done.copy()
+        seen["here"] = fair.pos.copy()
+        yield from fetch(fair.doors["lever/arm"].matrix[:3] @ (0, 0.4, 0, 1))
+        seen["lever"] = "lever" in fair.done
+        for t in [t for t in fair.things if t.kind == "fruit"]:
+            yield from fetch(t.body.p, (-0.85, 0.62, -0.75))
+        for _ in range(20):
+            yield
+        seen["fruit"] = "fruit" in fair.done, tuple(int(n) for n in fair.count)
+        yield "crate"
+        yield from fetch(fair.doors["dresser/drawer_3"].matrix[:3] @ (0, 0.13, 0.04, 1))
+        yield "drawer"
+        yield from fetch(fair.plume.body.p)
+        seen["drawer"] = "drawer" in fair.done
+        for n, x in (("wardrobe/door_l", 0.45), ("wardrobe/door_r", -0.45)):
+            yield from fetch(fair.doors[n].matrix[:3] @ (x, 1.0, 0.05, 1))
+        yield from fetch(fair.bear.body.p, (0.85, 0.75, -0.75))
+        for _ in range(30):
+            yield
+        seen["teddy"] = "teddy" in fair.done, fair.bear.body.p.tolist()
+        for _ in range(12):
+            up = [t for t in fair.things if t.kind == "can" and t.body.p[1] > 1.1]
+            if not up:
+                break
+            yield from fetch(max(up, key=lambda t: t.body.p[1]).body.p, (1.5, 0.6, 0.5))
+        seen["cans"], seen["all"] = "cans" in fair.done, sorted(fair.done)
+        seen["stood"] = float(np.linalg.norm(fair.pos - seen["here"]))
+        fair.yaw, fair.pitch = 0.0, 5.0
+        yield
+        yield "won"
+        fair.again()
+        yield
+        seen["again"] = not fair.done and fair.count[0] == 0
+
+    _pictures("feathermoor.py", play, "feathermoor", 4000)
+    check("feathermoor: nothing's done, or falls, by itself", seen.get("steady") == (6, set()), seen)
+    check("feathermoor: the lever", seen.get("lever"), seen)
+    check("feathermoor: fruit comes, and goes in the crate", seen.get("fruit") == (True, (6, 6)), seen)
+    check("feathermoor: out of the drawer", seen.get("drawer"), seen)
+    check("feathermoor: the bear's on its stool", seen.get("teddy", (0, ))[0], seen)
+    check("feathermoor: the cans", seen.get("cans"), seen)
+    check("feathermoor: all of it from one spot", len(seen.get("all", ())) == 5 and seen["stood"] < 1e-6, seen)
+    check("feathermoor: and back as it was", seen.get("again"), seen)
+
+
+def test_feathermoor_headset():
+    """Feathermoor in a headset: it's on from the start, fruit flies to the hand, a drawer and a lever go with it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        vr.settings().update(inside=True)
+        s = vr.start(view, head, samples=1)
+        try:
+            head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            for _ in range(5):
+                yield
+            fair = g["state"]["fair"]
+
+            def point(at, p=(0.2, -0.35, -0.4)):
+                q = (np.linalg.inv(s.world.origin) @ (*at, 1.0))[:3]
+                z = np.asarray(p, float) - q
+                z /= np.linalg.norm(z)
+                x = np.cross((0.0, 1.0, 0.0), z)
+                x /= np.linalg.norm(x)
+                head.grip[1] = head.aim[1] = vr.Pose(p, np.stack([x, np.cross(z, x), z], 1))
+
+            def here():
+                return (s.world.origin @ (*head.grip[1].p, 1.0))[:3]
+
+            t = next(t for t in fair.things if t.kind == "fruit")
+            for _ in range(8):
+                point(t.body.p)
+                yield
+            side = fair.world.hands[1]
+            seen["aimed"] = side.far is not None and side.far[0].i in {q.body.i for q in fair.things}
+            yield "headset"
+            head.squeeze[1] = 1.0
+            for _ in range(30):
+                yield
+            seen["hand"] = side.held is not None and float(np.linalg.norm(side.held.p - here())) < 0.15
+            crate = np.linalg.inv(s.world.origin) @ (-0.85, 0.95, -0.75, 1.0)
+            was = head.grip[1].p.copy()
+            for k in range(20):
+                head.grip[1] = head.aim[1] = vr.Pose(was + (crate[:3] - was) * (k + 1) / 20, head.grip[1].R)
+                yield
+            for _ in range(5):
+                yield
+            head.squeeze[1] = 0.0
+            for _ in range(30):
+                yield
+            seen["fruit"] = fair.count[0]
+            for name, spot, way in (("dresser/drawer_3", (0, 0.13, 0.04, 1), (0, 0, 0.3)),
+                                    ("lever/arm", (0, 0.4, 0, 1), (0, -0.4, 0.15))):
+                leaf = fair.doors[name]
+                for _ in range(4):
+                    point(leaf.matrix[:3] @ spot)
+                    yield
+                head.squeeze[1] = 1.0
+                yield
+                yield
+                was = head.grip[1].p.copy()
+                for k in range(25):
+                    head.grip[1] = head.aim[1] = vr.Pose(was + np.array(way) * (k + 1) / 25, head.grip[1].R)
+                    yield
+                seen[name] = leaf.share
+                head.squeeze[1] = 0.0
+                yield
+                yield
+            for _ in range(20):
+                point(fair.plume.body.p)
+                yield
+            head.squeeze[1] = 1.0
+            for _ in range(30):
+                yield
+            seen["done"] = sorted(fair.done)
+        finally:
+            vr.stop(view)
+
+    _pictures("feathermoor.py", play, "feathermoor", 4000)
+    check("feathermoor, headset: pointed at", seen.get("aimed"), seen)
+    check("feathermoor, headset: in the hand", seen.get("hand"), seen)
+    check("feathermoor, headset: in the crate", seen.get("fruit") == 1, seen)
+    check("feathermoor, headset: the drawer and the lever go with the hand", seen.get("dresser/drawer_3", 0) > 0.8 and
+          seen.get("lever/arm", 0) > 0.8, seen)
+    check("feathermoor, headset: two feathers", seen.get("done") == ["drawer", "lever"], seen)
+
+
 def test_underhum():
     """Underhum: the backrooms example saves its maker project and is played; started with start="funrooms", it comes
     in by the playrooms, and out by the slide."""

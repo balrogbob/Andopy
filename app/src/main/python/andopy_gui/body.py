@@ -147,17 +147,17 @@ class Steps:
         dt = min(max(dt, 1e-3), 0.1)
         if self.base is None or np.linalg.norm(neck - self._was) > 0.5:  # (the room's been put another way)
             self.base, self._was, self.pace, self._quick = neck, neck, 0.0, 0.0
-        self._quick += (float(np.linalg.norm(neck - self._was)) / dt - self._quick) * min(1.0, dt * 12.0)
+        self._quick += (float(np.linalg.norm(neck - self._was)) / dt - self._quick) * min(1.0, dt * 20.0)
         self._was = neck
         off = neck - self.base
         far = float(np.linalg.norm(off))
         goes = self.pace > 0.25 or self._quick > 0.45 and far > 0.08
         stays, come = 0.03 if goes else LEAN, np.zeros(2)
         if far > stays:
-            come = off * (1.0 - stays / far) * min(1.0, dt * 10.0)
+            come = off * (1.0 - stays / far) * min(1.0, dt * 12.0)
             self.base = self.base + come
         speed = float(np.linalg.norm(come)) / dt
-        self.pace += (speed - self.pace) * min(1.0, dt * 10.0)
+        self.pace += (speed - self.pace) * min(1.0, dt * (24.0 if speed > self.pace else 10.0))
         way = 0.0
         if speed > 0.2:
             s, c = math.sin(yaw), math.cos(yaw)
@@ -268,14 +268,14 @@ class Body:
         moved = 0.0 if self._neck is None else float(np.linalg.norm(neck[[0, 2]] - self._neck))
         self._neck = neck[[0, 2]]
         if moved < 0.5:                                  # (else the room's been put another way)
-            self._quick += (moved / dt - self._quick) * min(1.0, dt * 12.0)
+            self._quick += (moved / dt - self._quick) * min(1.0, dt * 20.0)
         off = neck[[0, 2]] - self.base
         far = float(np.linalg.norm(off))
         steps = self.pace > 0.3 or self._quick > 0.45 and far > 0.08 and not s.world.sits
         stays = 0.03 if steps else LEAN
         come = np.zeros(2)
         if far > stays:
-            come = off * (1.0 - stays / far) * min(1.0, dt * 8.0)
+            come = off * (1.0 - stays / far) * min(1.0, dt * 12.0)
             self.base = self.base + come
         T = np.eye(4)
         T[:3, :3] = _about(self.yaw) @ FLIP[:3, :3]
@@ -327,7 +327,7 @@ class Body:
 
     def _walk(self, go, dt):
         speed = float(math.hypot(go[0], go[2]))
-        self.pace += (speed - self.pace) * min(1.0, dt * 8.0)
+        self.pace += (speed - self.pace) * min(1.0, dt * (24.0 if speed > self.pace else 8.0))   # (off at once)
         way, ahead = 0.0, 1.0
         if speed > 0.2:
             way = math.atan2(go[0], go[2])
