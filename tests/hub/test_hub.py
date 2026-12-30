@@ -1100,6 +1100,27 @@ def test_the_arcade_upstairs():
     v.close()
 
 
+def test_round_the_furniture():
+    """Who walks straight at a chair goes round it, however it's turned; and up to a cabinet as near as it's played."""
+    h = house.House(8)
+
+    def pushes(p, q):
+        for i in range(8 * 60):
+            d = math.dist(p, q)
+            if d < 0.15:
+                return True
+            p = h.walk(p, ((q[0] - p[0]) / d * 0.035, (q[1] - p[1]) / d * 0.035))
+        return False
+    for a, b in (((10.2, -5.6), (10.9, -8.2)), ((9.4, -4.8), (11.9, -8.4)), ((8.8, -4.6), (7.0, -8.6)),
+                 ((0.0, 0.0), (-9.7, 0.0)), ((9.0, -1.5), (0.0, 0.0))):
+        check("one gets by", pushes(a, b), (a, b))
+        check("and back", pushes(b, a), (b, a))
+    check("out of the couch, for who's put in it", not h.inside(*house.COUCH) and pushes(house.COUCH, (8.85, -5.0)))
+    c = np.linalg.inv(house.place(*house.ARCADES[1][:2]))
+    p = h.walk((8.0, -4.82), (-2.0, 0.0))
+    check("near enough to a cabinet, and not in it", 0.6 < (c @ (p[0], 0.0, p[1], 1.0))[2] < 0.75, p)
+
+
 def test_no_holes():
     """No way to see out of the house, between its walls, floors and ceilings. (A seam's a pixel or two.)"""
     view, seen = gl.window("holes"), []

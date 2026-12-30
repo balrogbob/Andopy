@@ -39,6 +39,8 @@ COUCH = (8.85, -6.45)                                    # and the couch before 
 ARCADES = (((6.45, 0, -4.00), 90, (0.16, 0.10, 0.42)), ((6.45, 0, -4.82), 90, (0.05, 0.30, 0.34)),
            ((6.45, 0, -5.64), 90, (0.45, 0.10, 0.10)), ((10.36, 0, -3.85), 180, (0.10, 0.20, 0.46)))     # and cabinets
 SPARE = 0.28                                             # how near a wall you may come
+CLOSE, NEXT = 0.22, 0.12                                 # a cabinet or the desk; and furniture, that's walked past
+SLIDES = [math.radians(a * q) for a in (15, 30, 45, 60, 75, 85) for q in (1, -1)]       # how one goes round a thing
 
 PLASTER, STONE = ("concrete", (0.72, 0.66, 0.57)), ("concrete", (0.46, 0.44, 0.43))
 OAK, DARK = ("composite", (0.30, 0.18, 0.10)), ("composite", (0.13, 0.085, 0.06))
@@ -246,7 +248,7 @@ class House:
         """A piece of furniture there, that's walked round."""
         s.merge(furnish.make(kind, colour), m)
         w, d = furnish.CATALOGUE[kind][2:4]
-        self._things.append((np.linalg.inv(m), w / 2, d / 2))
+        self._things.append((np.linalg.inv(m), w / 2, d / 2, NEXT))
 
     def _gallery(self):
         s = self.parts["gallery"] = Solid()
@@ -361,7 +363,7 @@ class House:
             for r, up in ((0.115, 0.42), (0.115, 0.72), (0.05, 1.02)):
                 s.lathe([(0.0, 0.004), (r * 0.35, 0.02), (r * 0.9, 0.004), (r, 0.014), (r, -0.01)],
                         ("rubber", (0.10, 0.10, 0.11)), 20, m @ place((0, up, 0.165), pitch=90))
-        self._things.append((np.linalg.inv(place((mid, 0, z1 + 0.2))), x1 - mid, 0.30))
+        self._things.append((np.linalg.inv(place((mid, 0, z1 + 0.2))), x1 - mid, 0.30, CLOSE))
         cx, cz = COUCH
         s.merge(furnish.make("rug", (0.17, 0.12, 0.30)), place((cx, 0.004, cz - 0.95)))
         self._stand(s, "sofa", place((cx, 0, cz), 180), (0.22, 0.17, 0.40))
@@ -371,7 +373,7 @@ class House:
         for at, turn, colour in ARCADES:                 # (hub.arcade has what's on them)
             m = place(at, turn)
             s.merge(upright.solid(colour), m)
-            self._things.append((np.linalg.inv(m), upright.WIDE / 2, 0.45))
+            self._things.append((np.linalg.inv(m), upright.WIDE / 2, 0.45, CLOSE))
         self.lamps.append(((x0 + 1.05, 1.55, -4.8), (0.50, 0.34, 0.75), 3.4))
         self._stand(s, "fridge", place((x1 - 0.38, 0, z0 - 1.4), -90), (0.40, 0.09, 0.14))
         self._stand(s, "bookcase", place((x1 - 0.2, 0, z0 - 2.6), -90), (0.30, 0.18, 0.10))
@@ -393,7 +395,7 @@ class House:
                 s.box((0.02, 0.19, 0.36), OAK, 0.008, (x - 0.345, 0.17 + 0.215 * i, z + q * 0.70))
                 s.box((0.02, 0.018, 0.12), BRASS, 0.006, (x - 0.365, 0.17 + 0.215 * i, z + q * 0.70))
         s.box((0.03, 0.5, 1.0), DARK, 0.0, (x + 0.33, 0.47, z))
-        self._things.append((np.linalg.inv(place((x, 0, z))), 0.40, 0.95))
+        self._things.append((np.linalg.inv(place((x, 0, z))), 0.40, 0.95, CLOSE))
 
     def _room(self, s, x0, x1, w, h, look, seed, portal=None, pass_=None):
         """Four walls (the hall's is there already), a floor and a ceiling, off the hall along x. portal: the x of a way
@@ -455,35 +457,44 @@ class House:
         self.mist = Arch((0.0, 0.0, -R + 0.05), 0.0, -3)
 
     # ------------------------------------------------------------------ on foot
-    def inside(self, x, z):
-        """Whether there's floor for somebody's feet there."""
+    def _floor(self, x, z):
         for kind, *q in self._areas:
             if kind == "round":
                 if all(x * math.sin(math.radians(a)) + z * math.cos(math.radians(a)) < q[0] - 0.15 - SPARE
                        for a in range(0, 360, 45)):
-                    break
+                    return True
             elif q[0] <= x <= q[1] and q[2] <= z <= q[3]:
-                break
-        else:
-            return False
-        for back, w, d in self._things:
-            p = back @ (x, 0.0, z, 1.0)
-            if abs(p[0]) < w + SPARE * 0.8 and abs(p[2]) < d + SPARE * 0.8:
-                return False
-        return True
+                return True
+        return False
+
+    def _deep(self, x, z):
+        """How far into the furniture that is, with what's kept clear round it: its corners are round."""
+        most = 0.0
+        for back, w, d, spare in self._things:
+            a = abs(back[0, 0] * x + back[0, 2] * z + back[0, 3]) - w
+            b = abs(back[2, 0] * x + back[2, 2] * z + back[2, 3]) - d
+            if a < spare and b < spare:
+                most = max(most, spare - math.hypot(max(a, 0.0), max(b, 0.0)) - min(max(a, b), 0.0))
+        return most
+
+    def inside(self, x, z):
+        """Whether there's floor for somebody's feet there."""
+        return self._floor(x, z) and self._deep(x, z) == 0.0
 
     def walk(self, at, by):
-        """Where feet at (x, z) get to, that would go `by` so far: along what's in the way."""
+        """Where feet at (x, z) get to, that would go `by` so far: along what's in the way, whichever way it's turned.
+        Who's in the furniture (they were put there) gets out of it."""
         x, z = at
         n = max(1, math.ceil(max(abs(by[0]), abs(by[1])) / 0.08))
+        dx, dz = by[0] / n, by[1] / n
+        ways = [(dx * (c := math.cos(a)) * c - dz * (q := math.sin(a)) * c, dx * q * c + dz * c * c) for a in SLIDES]
+        ways = [(dx, dz), *sorted([(dx, 0.0), (0.0, dz), *ways], key=lambda w: -(w[0] * dx + w[1] * dz))]
         for _ in range(n):
-            dx, dz = by[0] / n, by[1] / n
-            if self.inside(x + dx, z + dz):
-                x, z = x + dx, z + dz
-            elif self.inside(x + dx, z):
-                x += dx
-            elif self.inside(x, z + dz):
-                z += dz
+            deep = self._deep(x, z)
+            for a, b in ways:
+                if (a or b) and self._floor(x + a, z + b) and (deep or not self._deep(x + a, z + b)):
+                    x, z = x + a, z + b
+                    break
             else:
                 break
         return x, z
