@@ -853,6 +853,28 @@ def test_the_computer():
     v.close()
 
 
+def test_a_cabinet_ends_on_windows():
+    """There a file's rewound as it's mapped, and closing one that had been read ahead went wrong (Errno 22)."""
+    import mmap
+    from andopy_gui import cabinet
+    real, path = mmap.mmap, os.path.join(tempfile.mkdtemp(prefix="andopy-link-"), "link")
+
+    def rewinds(fd, *more, **named):
+        os.lseek(fd, 0, os.SEEK_SET)
+        return real(fd, *more, **named)
+    mmap.mmap = rewinds
+    try:
+        hub, game = cabinet.Link(path, make=True), cabinet.Link(path)
+        hub.put(volume=0.5, over=True)
+        check("both ends have the file", game.read()[1:] == (0.5, True, True), game.read())
+        hub.close()
+        game.close()
+        check("they're both closed, once and again", hub.close() is None and hub.map is None)
+    finally:
+        mmap.mmap = real
+    os.remove(path)
+
+
 def test_the_arcade():
     """A cabinet's stick and buttons, by hand; and its other games."""
     at_the_arcade(0)

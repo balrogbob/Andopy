@@ -44,17 +44,14 @@ class Link:
             with open(path, "wb") as f:
                 f.write(MARK)
                 f.truncate(size)
-        self.file = open(path, "r+b")
-        if os.path.getsize(path) != size or self.file.read(8) != MARK:
-            self.file.close()
-            raise OSError("that's no cabinet's file: " + path)
-        self.map = mmap.mmap(self.file.fileno(), size)
+        with open(path, "r+b", buffering=0) as f:        # (nothing read ahead: Windows rewinds a file that's mapped)
+            if os.path.getsize(path) != size or f.read(8) != MARK:
+                raise OSError("that's no cabinet's file: " + path)
+            self.map = mmap.mmap(f.fileno(), size)       # (that has it open by itself from here on)
         self.frames = self.shook = 0                     # how many have been drawn, or seen; and shakes
 
     def close(self):
-        if self.map is not None:
-            self.map = None                              # (a picture that's still in use keeps it open till it's done)
-            self.file.close()
+        self.map = None                                  # (a picture that's still in use keeps it open till it's done)
 
     # ------------------------------------------------------------------ the hub's end
     def put(self, state=None, volume=1.0, live=True, over=False):
