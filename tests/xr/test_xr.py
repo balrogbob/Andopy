@@ -2319,6 +2319,13 @@ def test_blinking():
     s = vr.start(view, head, scale=1.6)
     game = runtime.Game(proj.Project(d, folder), view, imgui.Renderer(view, ini=None), editor=True)
 
+    step = s.blink.step
+    s.blink.step = lambda dt: step(1 / 60)               # (steady time: how often it's seen goes by the clock)
+
+    def draw(f):
+        s.took = f.dt = 1 / 60
+        return game.frame(f)
+
     def steps():
         b, out = s.blink, vr.Pose((0.5, -0.9, 0.2), np.eye(3))
         head.grip[0] = head.grip[1] = out
@@ -2410,7 +2417,7 @@ def test_blinking():
         head.stick[0] = (0.0, 0.0)
 
     try:
-        play(view, steps(), game.draw if hasattr(game, "draw") else game.frame)
+        play(view, steps(), draw)
     finally:
         vr.settings().pop("blink", None)
 
