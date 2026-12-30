@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from . import citylife, citywork, cybercity, cybernetics, features, robots
+from . import citylife, citywork, cybercity, cybernetics, features, robots, touching
 from . import deepspace as ds
 from . import genome
 from . import landing as L
@@ -216,6 +216,7 @@ class Mob:
     whose: int = -1  # whose program has it: a friend's seat (procibattle.caravan), or this one
     friend: int = 0  # it is a friend: their seat + 1
     aside: tuple = ()  # it's going round something: (which way, for how long so far)
+    grip: object = None  # a hand has it (procibattle.touching.Hold)
 
 
 def foot(u):
@@ -375,7 +376,7 @@ def species_of(u, system, body):
 
 
 class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk,
-              robots.Impostors):
+              robots.Impostors, touching.Handled):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -1885,6 +1886,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             if m.whose >= 0:
                 self.shared.goes(m, dt)
                 continue
+            if m.grip is not None:
+                self._in_hand(m, dt)
+                continue
             if m.mode == "down":
                 m.down += dt
                 continue
@@ -1903,7 +1907,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             with self.shared.about(friend):
                 does(m, dt, d)
         # nobody stands in anybody
-        near = [m for m in self.mobs.values() if m.mode != "down" and m.whose < 0 and
+        near = [m for m in self.mobs.values() if m.mode != "down" and m.whose < 0 and m.grip is None and
                 math.dist(m.p, self.p) < (300 if m.kind == "mech" else 40)]
         for i, a in enumerate(near):
             for b in near[i + 1:]:
@@ -2530,12 +2534,14 @@ class Folk:
     stays: bool = True
     hand: int = 0  # one of your own crew (procibattle.crew.Hand)
     make: str = ""  # and what they're made of (procibattle.robots)
+    grip: object = None  # a hand has them (procibattle.touching.Hold)
+    heed: float = 0.0  # seconds they've still eyes for you, who touched them
 
 
 HOP = 3.6  # m/s, a jump indoors: about 0.66 m
 
 
-class Deck:
+class Deck(touching.Greeted):
     """The people in an Interior, and you among them. style: a faction's; crowd: how full it is; crew: who they are
     (procibattle.crew.Hands), if it's a ship of yours: nobody else is aboard."""
     low, lean, cover = 0.0, (0.0, 0.0), None  # how you hold yourself, as Outland's (lean: x, z)
@@ -2658,7 +2664,7 @@ class Deck:
     def step(self, dt):
         r = self.rng
         for f in self.folk:
-            if f.stays:
+            if self._in_hand(f, dt) or f.stays:
                 continue
             f.t -= dt
             if f.path:

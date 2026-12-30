@@ -94,6 +94,21 @@ For things that aren't in a `physics.World`: `far = stage.afar.reach(5.0)` and
 `stage.afar.seek(hand, W, far, [(thing, place, size), ...])` give what a hand points at, `(thing, place)`, and show it.
 The example `feathermoor.py` is all about it, and does the same with a look and a button on a flat screen.
 
+### Touching people and creatures: `andopy_gui.handson`
+The same sort of choice for the player ("Touch and take hold of people and creatures"), with the same rules for hosts.
+The game says who's about, each frame, and what comes of it:
+```python
+hands = handson.Hands()
+if handson.allowed():                                    # (it says that this game supports it, too)
+    for e in hands.step(stage, W, [handson.Being(who, foot, a, b, radius)], dt):
+        e.kind, e.who, e.side, e.place, e.speed          # "touch", "take", "let" (speed: for a throw)
+    hands.foot(side)                                     # where the feet of whoever a hand holds would be now
+    hands.drop(who)                                      # they've pulled loose
+```
+`W` goes from the seat to the places' axes; a `Being` is `radius` thick round the line from `a` to `b`. With `grab=False`
+they're only touched: always so for children. `procibattle.touching` has rules for what they make of it, in towns, rooms
+and fights; the space game has all of it (`Voyage.takes_hold = False` for a game that would rather not).
+
 ## Wheels, sticks and levers to hold
 ```python
 got = cab.by_hand(view)                # procgen.Cockpit, in the seat: {"steer": 0.4}, only what's held; {} otherwise

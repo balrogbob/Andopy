@@ -1113,6 +1113,62 @@ def test_from_afar():
     vr.settings().pop("afar", None)
 
 
+def test_hands_on_people():
+    """andopy_gui.handson: a touch, a hold, a pull that slips, a throw, and whoever may only be touched."""
+    import types
+    from andopy_gui import handson
+
+    class Hand:
+        here, busy, keeps, on, shape = True, False, False, None, "open"
+
+        def __init__(self, side):
+            self.side, self.grip, self.aim = side, vr.Pose((side * 9.0 - 9.0, 0.0, 0.0), np.eye(3)), vr.Pose()
+            self.held, self.pressed = set(), set()
+
+        def buzz(self, *a):
+            pass
+    stage = types.SimpleNamespace(hands=[Hand(0), Hand(1)])
+    h, W, hands = stage.hands[1], np.eye(4), handson.Hands()
+    W[:3, 3] = (10.0, 1.6, 0.0)                          # (where the seat is)
+    ann, kid = types.SimpleNamespace(), types.SimpleNamespace()
+    foot = [np.array((10.0, 0.0, -0.6))]
+
+    def step(p, grip=None, skip=()):
+        h.grip = vr.Pose(np.asarray(p, float) - W[:3, 3], np.eye(3))
+        h.pressed, h.busy, h.keeps = ({"grip"} if grip else set()) - h.held, h.keeps, False
+        h.held = set() if grip is False else h.held | h.pressed
+        some = [handson.Being(ann, foot[0], foot[0] + (0, 0.2, 0), foot[0] + (0, 1.6, 0), 0.2),
+                handson.Being(kid, (12.0, 0, 0), (12.0, 0.2, 0), (12.0, 0.9, 0), 0.2, grab=False)]
+        return [(e.kind, e.who) for e in hands.step(stage, W, some, 1 / 72, skip)]
+    check("hands on: out of reach", step((10, 1.2, 0)) == [])
+    check("hands on: a hand that's busy", step((10, 1.2, -0.38), skip=(1, )) == [])
+    check("hands on: touched, once", step((10, 1.2, -0.38)) == [("touch", ann)] and step((10, 1.2, -0.39)) == [])
+    check("hands on: held", step((10, 1.2, -0.38), True) == [("take", ann)] and h.keeps and hands.holds(ann))
+    step((10.2, 1.2, -0.38))
+    check("hands on: where the hand would have them", np.allclose(hands.foot(1), (10.2, 0, -0.6)), hands.foot(1))
+    at = hands.at(1, stage, W)
+    check("hands on: it's seen on them", np.allclose(at[:3, 3], (0, -0.4, -0.38)), at)
+    check("hands on: it slips off", step((10.9, 1.2, -0.38)) == [("let", ann)] and not hands.holds(ann))
+    step((10, 1.2, 0), False)
+    step((10, 1.2, -0.38))
+    step((10, 1.2, -0.38), True)
+    for k in range(1, 7):
+        foot[0] = foot[0] + (0.05, 0, 0)
+        step((10 + 0.05 * k, 1.2, -0.38))
+    h.held = set()
+    some = hands.step(stage, W, [handson.Being(ann, foot[0], foot[0], foot[0] + (0, 1, 0), 0.2)], 1 / 72)
+    check("hands on: let go of, as fast as the hand goes", some[0].kind == "let" and 2.0 < some[0].speed[0] < 4.0, some)
+    h.keeps = False
+    step((10, 1.2, 0), False)
+    check("hands on: somebody small is only touched", step((12, 0.8, 0.22), True) == [("touch", kid)] and
+          hands.held == [None, None])
+    vr.settings().pop("people", None)
+    check("hands on: off till it's asked for", not handson.allowed())
+    vr.keep(people={handson.afar.game(): True})
+    check("hands on: and not where a game doesn't have it", handson.allowed() and not handson.allowed(False))
+    vr.settings().pop("people", None)
+
+
 def test_kinds_of_camera():
     view = window()
     s, head = pretend(view, samples=1)

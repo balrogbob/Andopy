@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 
 from . import boarding, deepspace as ds
 from .names import Names
-from . import cybernetics
+from . import cybernetics, touching
 from .deepspace import add, mul, size, sub, unit
 from .outland import GRENADE, GUNS, KNIFE, Deck, Folk, foot, spend
 from .robots import chromed, kind_of, strength
@@ -519,6 +519,10 @@ class Melee(Deck):
                     self.u.you.pack["cell"] = self.u.you.pack.get("cell", 0) + f.left
                     self.events.append(("got", "cell", f.left))
                     f.left = 0
+                f.grip = None
+            elif (f.grip is not None or f.given or self.over) and self._in_hand(
+                    f, dt, touching.LOOSE * QUICK.get(f.make, 1.0) if f.side == "theirs" and not f.given else 5.0):
+                pass
             elif not self.over and not f.given:
                 self._turn(f, dt)
             elif f.speed:

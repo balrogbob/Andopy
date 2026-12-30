@@ -159,7 +159,7 @@ class Helm:
             return
         for h in stage.hands:
             if h.here and "grip" in h.pressed and stage.world.armed != h.side and g.view == "eyes" and \
-                    not g.stuff.takes(h) and not g.climb.takes(h):
+                    not g.stuff.takes(h) and not g.climb.takes(h) and not g.reach.takes(h):
                 g.hits.add("i")
                 h.buzz(0.4, 0.03)
 
@@ -505,7 +505,7 @@ class Helm:
             else:
                 a = np.eye(4)
                 a[:3, :3], a[:3, 3] = FLIP[:3, :3] @ h.aim.R @ FLIP[:3, :3], self._spot(h)
-                there = g.climb.hand(h.side) or g.stuff.hand(h.side)     # (stopped by a wall, or on what it holds)
+                there = g.reach.hand(h.side) or g.climb.hand(h.side) or g.stuff.hand(h.side)     # (on what it holds)
                 if there is not None:
                     a, fist = FLIP @ there[0] @ FLIP, there[1]
                     shapes[side] = "hold" if fist else "open"

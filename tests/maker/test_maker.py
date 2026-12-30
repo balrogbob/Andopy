@@ -2313,7 +2313,6 @@ def test_brought_in_viewer():
         return on.any(1).sum(), on.any(0).sum()
 
     straight, bent = tan("brought_straight.png"), tan("brought_bent.png")
-    check("brought in: what the player's made by hand", seen.get("own") == (["blue mug"], "mine/blue_mug", True), seen)
     check("brought in: the viewer has its clips", {"idle", "bend"} <= set(seen.get("clips", ())), seen)
     check("brought in: a straight arm is tall", straight[0] > 3 * straight[1] > 30, straight)
     check("brought in: a soft skin bends with its bones", bent[0] < 0.8 * straight[0] and bent[1] > 2 * straight[1],
@@ -2409,6 +2408,7 @@ def test_brought_in():
     harness.run(program("edit_brought.py", EDIT % {"games": games}), frames=150, size=(1000, 620),
                 save={30: shot("maker_bring.png"), 130: shot("maker_brought.png")},
                 script={5: [start], 15: [bring], 80: [place], 84: [playing], 110: [look], 140: [after]})
+    check("brought in: what the player's made by hand", seen.get("own") == (["blue mug"], "mine/blue_mug", True), seen)
     check("brought in: a models/*.py that's wrong is told, and the rest work", seen.get("wrong") == ["broken.py"], seen)
     check("brought in: files in models/ are offered", seen.get("files") == ["Stranger.glb"], seen)
     check("brought in: a file that isn't there is said", "nothing.glb" in seen.get("missing", ""), seen)

@@ -52,7 +52,7 @@ import types
 
 import numpy as np
 
-from andopy_gui import _platform, afar, blink, blows, body, ears, gamepad, handling, posture, rumble, stereo
+from andopy_gui import _platform, afar, blink, blows, body, ears, gamepad, handling, handson, posture, rumble, stereo
 from andopy_gui.gl._frame import Frame
 
 __all__ = ["start", "stage", "stop", "quit", "wanted", "available", "why", "place", "Pose", "Hand", "Panel", "Eye",
@@ -1744,6 +1744,7 @@ def likes():
     typist.option()
     blink.option()
     afar.option()
+    handson.option()
     sharp = _trial[0] is not None or bool(now.get("layers"))
     changed, on = imgui.checkbox("Sharper words and menus (the headset shows them itself)", sharp)
     if changed:                                          # (tried first: not every headset's program can do it)

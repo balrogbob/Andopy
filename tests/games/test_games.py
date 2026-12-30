@@ -13051,6 +13051,146 @@ def test_voyage_headset_picking_up():
     check("headset, picking up: all as it was, once you've gone", seen.get("back") == (True, ) * 4, seen)
 
 
+def test_voyage_headset_touching():
+    """Hands on people and creatures: chosen in the menu, they turn round, come along, are carried and thrown."""
+    from andopy_gui import handson, vr
+    from andopy_gui.maker import cosmos_touch
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True, people={})
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        said = []
+        try:
+            yield from _set_out(g, "pilot")
+            yield from _made(game)
+            while game._out() is False:
+                yield
+            yield from _made(game)
+            game.said = lambda who, text, seconds=None: said.append((who, text))
+            reach, d = game.reach, game.deck
+            off = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = off
+
+            def to(p, side=1):
+                """A hand to a place in the rules' axes."""
+                q = np.linalg.inv(reach.W) @ np.append(np.asarray(p, float), 1.0)
+                head.grip[side] = head.aim[side] = vr.Pose(q[:3], np.eye(3))
+
+            f = next(f for f in d.folk if not f.stays)
+            ways = [(np.sin(a), np.cos(a)) for a in np.arange(0, 6.28, 0.3)]
+
+            def room(p, w):
+                return sum(d.inn.floor(p[0] + w[0] * k, p[1] + w[1] * k, 0.4) is not None
+                           for k in np.arange(0.2, 2.4, 0.2))
+            w = max(ways, key=lambda w: room(f.at, w))
+            d.folk = [f]
+            f.path, f.t, f.clip = [], 99.0, "idle"
+            d.at, d.yaw, d.pitch = (f.at[0] - 0.6 * w[0], f.at[1] - 0.6 * w[1]), math.atan2(*w), 0.0
+            f.yaw = d.yaw
+            for _ in range(3):
+                yield
+            seen["off"] = reach.where is None, handson.allowed()
+            vr.keep(people={handson.afar.game(): True})
+            yield
+            yield
+            chest = lambda: (f.at[0] - 0.2 * w[0], f.y + 1.2, f.at[1] - 0.2 * w[1])  # noqa: E731
+            yaw = f.yaw
+            for _ in range(20):
+                to(chest())
+                yield
+            seen["turned"] = abs(math.remainder(f.yaw - yaw, math.tau)) > 0.5, len(said), said[:1]
+            at, start = f.at, np.array(chest())
+            head.squeeze[1] = 1.0
+            for k in range(40):
+                to(start - np.array([w[0], 0, w[1]]) * 0.012 * k)
+                yield
+                if k == 20:
+                    seen["held"] = f.grip is not None, reach.takes(s.hands[1]), game.talking is None
+                    yield "headset_holds"
+            seen["came"] = round(math.dist(f.at, at), 2)
+            head.squeeze[1] = 0.0
+            yield
+            yield
+            seen["let"] = f.grip is None
+            head.grip[1] = head.aim[1] = off
+            yield
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    def afield(view, g):
+        head = vr.Pretend(size=(480, 480))
+        kept = dict(vr.settings())
+        vr.settings().update(inside=True, people={handson.afar.game(): True})
+        s = vr.start(view, head, samples=1)
+        game = g["game"]
+        try:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            L, reach = game.land, game.reach
+            off = vr.Pose((-0.3, -0.5, -0.2), np.eye(3))
+            head.grip[0] = head.aim[0] = head.grip[1] = head.aim[1] = off
+            from procibattle import outland as O
+            L.mobs.clear()
+            L._around = lambda: None
+            small = O.Species("x", "Hob", "hopper", 3, 0.7, 0.3, 1, "temperate", False)
+            m = L._beast(small, L.put(L.up, 0.0, 0.0))
+
+            def before(far, high):
+                return np.array(L.p) + np.array(L.ahead) * far + np.array(L.up) * high
+            m.p, m.mode, m.t = tuple(before(0.6, 0.0)), "idle", 99.0
+            yield from _made(game)
+
+            def to(p, side=0):
+                q = np.linalg.inv(reach.W) @ np.append(np.asarray(p, float), 1.0)
+                head.grip[side] = head.aim[side] = vr.Pose(q[:3], np.eye(3))
+            m.t, m.mode = 99.0, "idle"
+            m.p = tuple(np.array(L.put(O.unit(tuple(before(0.6, 0.0))))))
+            seen["free"] = s.world.armed
+            for _ in range(3):
+                to(np.array(m.p) + np.array(L.up) * 0.4)
+                yield
+            seen["touched"] = m.mode
+            head.squeeze[0] = 1.0
+            for k in range(30):
+                to(np.array(m.p) + np.array(L.up) * 0.4 if k < 2 else before(0.55, 1.3))
+                yield
+            seen["carried"] = m.grip is not None and m.grip.how, \
+                round(float(np.linalg.norm(np.array(m.p) - before(0.55, 0.9))), 2)
+            yield "headset_carries"
+            for k in range(5):
+                to(before(0.55 + 0.10 * k, 1.3 + 0.03 * k))
+                yield
+            head.squeeze[0] = 0.0
+            to(before(1.05, 1.45))
+            yield
+            seen["flies"] = m.grip is not None and m.grip.how
+            for _ in range(60):
+                yield
+            seen["down"] = m.grip is None, m.mode, round(math.dist(m.p, L.p), 1)
+        finally:
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
+    _pictures(VOYAGE, afield, "voyage", 9000, size=(640, 360))
+    check("headset, touching: nothing of the sort till it's chosen", seen.get("off") == (True, False), seen)
+    check("headset, touching: a hand on a shoulder: they turn round, and say something",
+          seen.get("turned", (0, ))[0] and seen["turned"][1] == 1 and
+          seen["turned"][2][0][1] in cosmos_touch.TOUCHED + cosmos_touch.SLAPPED, seen)
+    check("headset, touching: held by the arm they come along, and it isn't taken for talking to them",
+          seen.get("held") == (True, True, True) and seen.get("came", 0) > 0.15 and seen.get("let"), seen)
+    check("headset, touching: a small creature's picked up, and is where the hand is",
+          seen.get("carried", ("", 9))[0] == "carry" and seen["carried"][1] < 0.3, seen)
+    check("headset, touching: thrown, it flies, lands, and runs",
+          seen.get("flies") == "flies" and seen.get("down", (0, 0))[:2] == (True, "flee") and seen["down"][2] > 1.0,
+          seen)
+
+
 def test_voyage_in_space():
     """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe
