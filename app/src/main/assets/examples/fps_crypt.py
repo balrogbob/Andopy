@@ -65,15 +65,15 @@ cam = scene.Camera(fov=72, near=0.03, far=40)
 steps = ears.Steps(cam)                          # the footsteps of what comes for you, behind you too
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use"), "b": ("@ward", "Ward"),
-               "start": ("@pause", "Pause")})  # a gamepad's buttons
+               "ls": ("z", "Crouch"), "start": ("@pause", "Pause")})  # a gamepad's buttons
 feet = afoot.Feet(view, lambda: gpu["solid"])  # jumping; and climbing by hand in a headset
 keys, tapped = ctl.held, ctl.tapped  # keys held now; keys pressed since the last frame
 slot = saves.Slot("fps_crypt")
 
 
 def how_to_play():
-    return ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, middle "
-            "button (or R) raises a ward. P or Esc pauses." if ctl.mouse else
+    return ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, Ctrl "
+            "(or Z) crouches, middle button (or R) raises a ward. P or Esc pauses." if ctl.mouse else
             "Left thumb moves, right thumb looks. FIRE, USE, JUMP and WARD are on the right, II pauses.")
 
 
@@ -372,7 +372,7 @@ def step(dt):
     my += ("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
-    speed = 4.2 * min(1.0, math.hypot(mx, my)) * carried.pace()
+    speed = 4.2 * min(1.0, math.hypot(mx, my)) * carried.pace() * posture.keys(view, ctl, dt)
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
     if feet.jumped or feet.landed:
@@ -620,7 +620,7 @@ def texel():
 def draw_world(f):
     s = game
     r = procgen.renderer()
-    eye = s["pos"] + (0, EYE + feet.lift + math.sin(s["bob"]) * 0.04, 0)
+    eye = s["pos"] + (0, EYE + feet.lift - posture.sink(view) + math.sin(s["bob"]) * 0.04, 0)
     yaw, pitch = math.radians(s["yaw"]), math.radians(s["pitch"])
     cam.position = eye
     cam.target = eye + np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])

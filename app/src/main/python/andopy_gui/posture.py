@@ -7,8 +7,13 @@
     posture.quiet(view)                  # 1, or less down low: for footsteps, and how near foes must be to notice
 
 A game's camera stays where a standing player's eyes are: the view goes down and round corners by itself. These are
-for its rules: who sees you, what hits you, what you fit under. All of them say 0 (or 1) without a headset, in a
-seat, and seen from outside. While crouched, the stick walks at half its speed.
+for its rules: who sees you, what hits you, what you fit under. All of them say 0 (or 1) in a seat, and seen from
+outside. While crouched, the stick walks at half its speed.
+
+On a screen there's a key for it, in a game that asks each frame:
+
+    speed *= posture.keys(view, ctl, dt)                 # Ctrl held, or Z to go down and to get up; 1 in a headset
+    eye = pos + (0, EYE - posture.sink(view), 0)         # how much lower to draw from: 0 in a headset (it does it)
 
 Standing up, a crouch is a real one. Playing from a chair (vr.keep(seated=True), or the headset's own options), the
 eyes are where a standing player's would be, however low the chair; pulling the right stick down crouches, and does
@@ -125,6 +130,48 @@ class Posture:
             self._wall = min(1.0, max(0.0, (far + 0.10 - got[1]) / 0.12))
 
 
+class Ducking:
+    """A crouch by keys, for a player at a screen."""
+
+    def __init__(self):
+        self.low, self.crouched, self.down, self._held = 0.0, False, False, 0.0
+
+    def step(self, ctl, dt, can=True):
+        if not can:
+            self.down = False
+        elif ctl.tap("z"):
+            self.down = not self.down
+        want = CROUCH if can and (self.down or ctl.down("control_l", "control_r")) else 0.0
+        want = max(want, self._held)
+        self.low += max(-4.0 * dt, min(4.0 * dt, want - self.low))
+        self.crouched = self.low > (UP if self.crouched else DOWN)
+        self._held = 0.0
+
+
+def keys(view, ctl, dt, can=True):
+    """Each frame of a game that's seen from the player's own eyes: they crouch while Ctrl's held (ctl: the
+    controls.Controls), or from a Z till the next. can: False when there's nothing to crouch for (in a seat, say). How
+    much of their speed they walk at. In a headset it's 1, and nothing: there the player crouches."""
+    if getattr(view, "_vr", None) is not None:
+        view._ducking = None
+        return 1.0
+    d = getattr(view, "_ducking", None)
+    if d is None:
+        d = view._ducking = Ducking()
+    d.step(ctl, dt, can)
+    return SLOW if d.crouched else 1.0
+
+
+def sink(view):
+    """How much lower than a standing player's eyes the game is to draw from (metres): what keys() has made it."""
+    d = _duck(view)
+    return d.low if d is not None else 0.0
+
+
+def _duck(view):
+    return getattr(view, "_ducking", None) if getattr(view, "_vr", None) is None else None
+
+
 def of(view):
     """The Posture of a view that's shown in a headset, or None."""
     s = getattr(view, "_vr", None)
@@ -132,12 +179,12 @@ def of(view):
 
 
 def low(view):
-    p = of(view)
+    p = of(view) or _duck(view)
     return p.low if p is not None else 0.0
 
 
 def crouched(view):
-    p = of(view)
+    p = of(view) or _duck(view)
     return p is not None and p.crouched
 
 
@@ -148,14 +195,16 @@ def quiet(view):
 def head(view):
     """Where the player's head is from the game's own eye, in the game's world."""
     p = of(view)
-    if p is None or not p.afoot:
+    if p is None:
+        return np.array([0.0, -sink(view), 0.0])
+    if not p.afoot:
         return np.zeros(3)
     return p.stage.world.origin[:3, :3] @ p.stage.head.p
 
 
 def hold(view, much):
     """There's no room to stand up, this frame: the player's at least so far down (metres)."""
-    p = of(view)
+    p = of(view) or _duck(view)
     if p is not None:
         p._held = max(p._held, float(much))
 

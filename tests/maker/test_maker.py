@@ -8882,6 +8882,12 @@ def test_gamepad_walk():
         for _ in range(8):
             seen["up"] = max(seen.get("up", 0.0), game.player.lift)
             yield
+        for name in ("down", "stood"):                   # a press of the left stick crouches, another gets up
+            yield from p.tap("ls")
+            for _ in range(40):
+                yield
+            seen[name] = (round(float(game.cam.position[1] - game.player.pos[1]), 1), game.player.quiet, game.mode.pace,
+                          round(float(game.player.head[1]), 1))
         yield from p.tap("y")
         seen["bag"] = game.bag_open
         yield from p.tap("b")
@@ -8932,6 +8938,8 @@ def test_gamepad_walk():
     check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
           and seen["attack"] and seen["prompt"] == "X", seen)
     check("gamepad: A jumps", 0.1 < seen["up"] < 1.5, seen)
+    check("gamepad: the left stick crouches, and gets up again", seen["down"] == (0.9, 0.5, 0.5, -0.7) and
+          seen["stood"] == (1.6, 1.0, 1.0, 0.0), seen)
     check("gamepad: Y is the bag and B shuts it", seen["bag"] and seen["bag_shut"], seen)
     check("gamepad: a talk's answers by the d-pad and A", seen.get("picked") == 2 and seen["talked"], seen)
     check("gamepad: Start goes back to the editor", not seen["game"].running, seen)

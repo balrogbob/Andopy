@@ -109,6 +109,7 @@ class Walker(Mode):
     camera_relative = False
     locks_mouse = True
     jumps = False
+    pace = 1.0                                           # how much of their speed they walk at (crouched, half)
     pad = {"rt": ("@fire", "Attack"), "a": ("@use", "Use"), "x": ("r", "Reload"), "b": ("@ward|g", "Ward"),
            "y": ("b", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", ""), "select": ("m", "Map"),
            "start": ("Escape", ""), "up": ("i", "Skills"), "down": ("g", "Build"), "left": ("t", ""),
@@ -144,7 +145,7 @@ class Walker(Mode):
         if push >= 0.1:
             v = forward(heading) * -my + right_of(heading) * mx
             d = v / float(np.linalg.norm(v))
-            speed = float(g.project.player.get("speed", 4.5)) * push * drag * carried.pace()
+            speed = float(g.project.player.get("speed", 4.5)) * push * drag * carried.pace() * self.pace
             want = (d * speed * (1.3 if grip < 0.3 else 1.0)).astype(np.float32)   # ice: faster once going
         p.vel = (g.climate.slide(p.vel, want, grip, dt) if g.climate is not None else want).astype(np.float32)
         moved = float(np.linalg.norm(p.vel))
@@ -243,13 +244,14 @@ class Walker(Mode):
 
 class FirstPerson(Walker):
     jumps = True
-    pad = dict(Walker.pad, a=("c", "Jump"), x=("@use", "Use"), rs=("r", "Reload"))
+    pad = dict(Walker.pad, a=("c", "Jump"), x=("@use", "Use"), rs=("r", "Reload"), ls=("z", "Crouch"))
     help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up, JUMP jumps. "
-            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use, C to jump. "
+            "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use, C to jump, "
+            "Ctrl or Z to crouch. "
             "If the game gives you a ward, WARD (G) raises it.")
     mouse_help = ("WASD or the arrows move; the mouse looks. Left click attacks, right click (or F) talks, opens "
-                  "and picks up, space (or C) jumps, the middle button (or G) raises a ward if you have one. Esc "
-                  "frees the mouse; click to take it back.")
+                  "and picks up, space (or C) jumps, Ctrl (held, or Z) crouches, the middle button (or G) raises a "
+                  "ward if you have one. Esc frees the mouse; click to take it back.")
 
     def __init__(self, game):
         super().__init__(game)
@@ -393,13 +395,14 @@ class FirstPerson(Walker):
         p.yaw -= dx / g.pad.scale * 0.3
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
+        riding = g.works is not None and g.works.riding is not None
+        self.pace = posture.keys(g.view, k, dt, not (riding or g.level.weightless or g.level.swimming(p.pos)))
         p.head, p.quiet = posture.head(g.view).astype(np.float32), posture.quiet(g.view)
         jump = k.jump(self.jump_btn)
         self.wear()
         self.work()
         self.swung()
         if not self.climb(dt, jump):
-            riding = g.works is not None and g.works.riding is not None
             if jump and not riding and not g.level.swimming(p.pos) and self.hop.jump():
                 g.play("footstep_grass" if g.level.outdoor else "footstep_stone", 0.25, 1.3)
             p.lift = self.hop.step(dt)
@@ -529,7 +532,8 @@ class FirstPerson(Walker):
         p, cam = self.game.player, self.game.cam
         cam.fov, cam.near, cam.far = 72, 0.03, 200
         cam.blinks = not (self.game.level.weightless or self.game.level.swimming(p.pos))
-        eye = p.pos + _np((0, 1.6 + p.lift + (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
+        eye = p.pos + _np((0, 1.6 + p.lift - posture.sink(self.game.view) +
+                           (math.sin(self.bob) * 0.04 if scene.through is None else 0.0), 0))
         cam.position = eye                   # (in a headset the player's own head does the nodding)
         cam.target = eye + forward(p.yaw, p.pitch)
 

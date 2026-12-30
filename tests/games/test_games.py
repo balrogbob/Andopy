@@ -12163,6 +12163,114 @@ def test_sneaking_crypt():
     check("sneaking: it looks for your head", seen.get("leaning", (0, 0))[0] and 0.2 < seen["leaning"][1] < 0.4, seen)
 
 
+def test_crouch_key():
+    """At a screen, Ctrl or Z crouches: you see from lower, walk slower, and what sleeps notices you later."""
+    from andopy_gui import posture
+    seen = {}
+
+    def start(g):
+        g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+
+    def play(view, g):
+        for _ in range(3):
+            yield
+        start(g)
+        for _ in range(1500):
+            yield
+            if g["game"].get("state") == "play":
+                break
+        s, ctl = g["game"], g["ctl"]
+        s["foes"] = s["foes"][:1]
+        foe = s["foes"][0]
+        sight = g["line_of_sight"]
+        g["line_of_sight"] = lambda a, b: True
+
+        def rest(n):
+            for _ in range(n):
+                foe["pos"], foe["state"] = s["pos"] + np.array((0.0, 0.0, 8.0), s["pos"].dtype), "idle"
+                yield
+        try:
+            for name in ("standing", "crouched", "up", "toggled", "again"):
+                if name == "crouched":
+                    ctl.held.add("control_l")
+                elif name == "up":
+                    ctl.held.discard("control_l")
+                elif name in ("toggled", "again"):
+                    ctl.tapped.add("z")
+                yield from rest(40)
+                seen[name] = (round(float(g["cam"].position[1] - s["pos"][1]), 2), posture.crouched(view),
+                              foe["state"] != "idle")
+        finally:
+            g["line_of_sight"] = sight
+            ctl.held.discard("control_l")
+
+    _pictures("fps_crypt.py", play, "crypt_crouch", 4000, size=(480, 300))
+    for name in ("standing", "up", "again"):
+        check(f"crouch key: {name}, you're up, and heard", seen.get(name, (0, 1, 0))[0] > 1.5 and seen[name][1:] ==
+              (False, True), seen)
+    for name in ("crouched", "toggled"):
+        check(f"crouch key: {name}, you're down, and not", seen.get(name, (9, 0, 1))[0] < 1.0 and seen[name][1:] ==
+              (True, False), seen)
+
+
+def test_blocks_crawl_by_key():
+    """At a screen Ctrl gets you through a gap one block high; let go of in there, you stay down till you're out."""
+    seen = {}
+
+    def start(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def play(view, g):
+        yield from _played(start)(view, g)
+        s, keys = g["game"], g["ctl"].held
+        w = s["world"]
+        x, z = int(s["centre"][0]) + 14, int(s["centre"][2])
+        y = w.top(x, z)
+        w.fill((x - 5, y - 1, z - 9), (x + 5, y - 1, z + 5), "stone")
+        w.fill((x - 5, y, z - 9), (x + 5, y + 6, z + 5), "air")
+        w.fill((x - 5, y, z - 4), (x + 5, y + 4, z), "stone")
+        w.fill((x, y, z - 4), (x, y, z), "air")          # a tunnel, five blocks long
+        s.update(clock=0.25, pos=np.array([x + 0.5, y, z + 2.5], np.float32), yaw=0.0, pitch=0.0, mobs=[])
+        s["vel"][:] = 0.0
+
+        def walk(till, n=400):
+            keys.add("w")
+            for _ in range(n):
+                s["mobs"], s["hp"] = [], 20
+                yield
+                if s["pos"][2] < till:
+                    break
+            keys.discard("w")
+            yield
+        try:
+            yield from walk(z - 9, 90)
+            seen["tall"] = float(s["pos"][2]) - z, round(s["tall"], 2)
+            keys.add("control_l")
+            for _ in range(20):
+                yield
+            yield from walk(z - 1.5)
+            seen["in"] = float(s["pos"][2]) - z, round(s["tall"], 2)
+            keys.discard("control_l")
+            for _ in range(20):
+                yield
+            yield "crawl"
+            seen["held"] = round(s["tall"], 2), round(float(g["cam"].position[1]) - y, 2)
+            yield from walk(z - 5.5)
+            for _ in range(30):
+                yield
+            seen["out"] = float(s["pos"][2]) - z, round(s["tall"], 2), round(float(g["cam"].position[1]) - y, 2)
+        finally:
+            keys.difference_update(("w", "control_l"))
+
+    _pictures("voxel_survival.py", play, "blocks_crawl_key", 4000, size=(480, 300))
+    check("crawling by key: not standing up", seen.get("tall", (0,))[0] > 1.0 and seen["tall"][1] == 1.8, seen)
+    check("crawling by key: low enough, you're in", seen.get("in", (9,))[0] < -1.0 and seen["in"][1] == 0.95, seen)
+    check("crawling by key: no getting up in there", seen.get("held", (0,))[0] == 0.95 and
+          0.6 < seen["held"][1] < 0.95, seen)
+    check("crawling by key: up again on the far side", seen.get("out", (0,))[0] < -5 and seen["out"][1:] == (1.8, 1.62),
+          seen)
+
+
 def test_blocks_burst():
     """What's dug up bursts into little cubes: they pile up, and in a headset a grip picks one up and throws it."""
     from andopy_gui import vr
@@ -14045,6 +14153,18 @@ def test_voyage_on_the_ground():
         land, u = game.land, game.u
         seen["start"] = game.mode, game.tale.stage(u)["title"]
         yield "town"
+
+        def crouches():                                          # Ctrl: how much lower the eye, and what the rules know
+            what, game.view = land if game.mode == "foot" else game.deck, "eyes"
+            for down in (False, True, False):
+                (g["ctl"].held.add if down else g["ctl"].held.discard)("control_l")
+                for _ in range(20):
+                    game.frame_begin(1 / 30)
+                kept, eye, up = view._ducking, *(np.array(v, float) for v in game.eye()[::2][:2])
+                view._ducking = None                             # (and where it'd be, standing there)
+                off, view._ducking = round(float((np.array(game.eye()[0], float) - eye) @ up), 1), kept
+                yield off, round(what.low, 1), game.pace
+        seen["crouch"] = list(crouches())
         house = next(t for t in land.things.values() if t.kind == "door")
         was = land.p                                             # up to it on your own feet, first
         land.p = land._outside(house.p, 0.6)
@@ -14057,6 +14177,7 @@ def test_voyage_on_the_ground():
         game._indoors(house)
         yield from _made(game, 200)
         seen["indoors"] = game.mode
+        seen["crouch in"] = list(crouches())
         yield "indoors"
         game._outdoors()
         e = ds.unit((land.up[2], 0.0, -land.up[0]))
@@ -14120,6 +14241,9 @@ def test_voyage_on_the_ground():
         yield
         yield "landed"
     _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    for name in ("crouch", "crouch in"):
+        check(f"on the ground: {name}, by a key", seen.get(name) == [(0.0, 0.0, 1.0), (0.7, 0.7, 0.5),
+                                                                          (0.0, 0.0, 1.0)], seen)
     check("voyage: a settler starts on foot, with a job", seen["start"] == ("foot", "Rocks"), seen["start"])
     check("voyage: a door in reach", seen["door"][0] == "door" and seen["door"][1], seen["door"])
     check("voyage: in at a door", seen["indoors"] == "deck", seen["indoors"])

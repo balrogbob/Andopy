@@ -163,7 +163,7 @@ treads = ears.Steps(cam)                         # everybody's footsteps
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump", "Jump"), "x": ("@use", "Use"),
                "y": ("@bag", "Bag"), "lb": ("wheel_up", ""), "rb": ("wheel_down", "Next item"),
-               "start": ("@pause", "Pause")},
+               "ls": ("z", "Crouch"), "start": ("@pause", "Pause")},
               menus={"y": "e"})         # a gamepad: the sticks move and look
 strokes = afoot.Strokes()                                   # and swimming with your arms
 feet = afoot.Feet(view, lambda: game["world"], tall=EYE, hops=False)   # climbing by hand, in a headset
@@ -173,8 +173,8 @@ keys, tapped = ctl.held, ctl.tapped
 def how_to_play():
     return ("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right, II pauses. "
             "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9, P pause." if not ctl.mouse else
-            "WASD moves, the mouse looks, space jumps. Left button mines, right places, middle (or "
-            "T) uses, the wheel or 1-9 picks; E opens the bag, P or Esc pauses.")
+            "WASD moves, the mouse looks, space jumps, Ctrl (or Z) crouches. Left button mines, "
+            "right places, middle (or T) uses, the wheel or 1-9 picks; E opens the bag, P or Esc pauses.")
 
 
 pause = pausing.Pause(ctl, area=(0.90, 0.15, 1.0, 0.25), how=how_to_play, leave="Leave the world",
@@ -633,7 +633,7 @@ def physics(dt):
     # on ice, feet hardly grip: you speed up and slow down slowly, and slide on when you stop
     hold = grip(s["pos"], HALF, s["ground"])
     speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if hold < 0.5 else 1.0)
-    speed *= carried.pace()
+    speed *= carried.pace() * posture.keys(view, ctl, dt)
     amount = min(1.0, math.hypot(mx, my))
     wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
     v = s["vel"]
@@ -1269,7 +1269,7 @@ def icon(name):
 
 def draw_world(f):
     s, r, w = game, gpu["r"], game["world"]
-    e = eye()
+    e = eye() - np.array([0, posture.sink(view), 0], np.float32)
     cam.position = e
     cam.target = e + facing()
     sky = SKY.at(s["clock"])  # colours, sun, moon, stars, clouds and weather for the hour

@@ -141,15 +141,17 @@ cam = scene.Camera(fov=72, near=0.03, far=40)
 steps = ears.Steps(cam)                          # the footsteps of what comes for you, behind you too
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use"), "rs": ("r", "Reload"),
-               "y": ("@flask", "Flask"), "b": ("@ward", "Ward"), "start": ("@pause", "Pause")})   # a gamepad
+               "y": ("@flask", "Flask"), "b": ("@ward", "Ward"), "ls": ("z", "Crouch"),
+               "start": ("@pause", "Pause")})            # a gamepad
 feet = afoot.Feet(view, lambda: gpu["solid"])  # jumping; and climbing by hand in a headset
 keys, tapped = ctl.held, ctl.tapped
 slot = saves.Slot("ashen_spiral_run")
 pause = pausing.Pause(
     ctl, area=(0.91, 0.235, 1.0, 0.335), leave="Leave for the Sanctum", awards=CUPS,
     lost="The run is kept: this floor will start again from its stairs when you go on with it.",
-    how=lambda: ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, R "
-                 "reloads, H drinks a flask, middle button (or G) raises a ward. P or Esc pauses." if ctl.mouse else
+    how=lambda: ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, Ctrl "
+                 "(or Z) crouches, R reloads, H drinks a flask, middle button (or G) raises a ward. "
+                 "P or Esc pauses." if ctl.mouse else
                  "Left thumb moves, right thumb looks. FIRE, USE, JUMP, FLASK and WARD are on the right, II pauses."))
 
 gpu = {}
@@ -874,7 +876,7 @@ def step(dt):
     swung()
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
-    speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my))
+    speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt)
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
     if feet.jumped or feet.landed:
@@ -1200,7 +1202,7 @@ def draw_foes(r):
 def draw_world(f):
     s = game
     r = procgen.renderer()
-    eye = s["pos"] + (0, EYE + feet.lift + math.sin(s["bob"]) * 0.04, 0)
+    eye = s["pos"] + (0, EYE + feet.lift - posture.sink(view) + math.sin(s["bob"]) * 0.04, 0)
     aim, _ = aim_vectors()
     cam.position, cam.target = eye, eye + aim
     L = r.lights
