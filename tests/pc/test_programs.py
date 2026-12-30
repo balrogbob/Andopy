@@ -1,5 +1,6 @@
 """Other programs' windows (andopy_gui.programs): seen, behind something and before it, and played. On Linux with X11
 and on Windows: python tests/pc/test_programs.py  (it needs numpy and glfw, and no more)."""
+import faulthandler
 import math
 import os
 import subprocess
@@ -10,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "app", "src", "main", "python", "andopy_gui"))
 import programs  # noqa: E402  (by itself: the rest of andopy_gui isn't needed for it)
 
+faulthandler.enable()            # (it's Windows' own code, called by hand: a crash there says nothing by itself)
 failures = []
 
 
@@ -94,6 +96,21 @@ def main():
     clicks = [q.split() for q in told if q.startswith("press")]
     check("and the clicks, where they were pointed at", [q[1] for q in clicks] == ["0", "1"] and
           all(math.dist((int(q[2]), int(q[3])), (479, 89)) < 4 for q in clicks), told)
+
+    # windows that come and go, each with somebody watching
+    well = 0
+    for n in range(6):
+        title = f"Number {n}"
+        one = start(title)
+        one.stdout.readline()
+        until(lambda: any(w.title == title for w in programs.windows()))
+        c = programs.Capture(next(w for w in programs.windows() if w.title == title).id)
+        seen = until(lambda: c.count > 0)
+        one.terminate()
+        well += seen and until(lambda: c.state == "closed")
+        if n % 2:
+            c.stop()
+    check("and many of them, one after another", well == 6, well)
 
 
 main()

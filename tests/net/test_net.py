@@ -72,7 +72,7 @@ def table(n=2, seats=4, **kw):
     rooms = [Heard(r) for r in [h] + guests]
     check("everybody gets in", until(lambda: len(h.people) == n + 1 and all(r.state == "open" for r in guests)
                                      and all(len(r.people) == n + 1 for r in guests)), rooms)
-    return rooms
+    return sorted(rooms, key=lambda r: r.room.me)           # (they knock at once: whoever's let in first is 1)
 
 
 def done(rooms):

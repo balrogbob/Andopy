@@ -123,6 +123,7 @@ class _Win:
     ITEM, POOL = "Windows.Graphics.Capture.GraphicsCaptureItem", "Windows.Graphics.Capture.Direct3D11CaptureFramePool"
 
     def __init__(self):
+        self.usage = None                                # COM's word that it stays
         W = ctypes.WinDLL
         self.user, self.gdi, self.kernel, self.dwm = W("user32"), W("gdi32"), W("kernel32"), W("dwmapi")
         u, H = self.user, c_void_p
@@ -202,6 +203,9 @@ class _Win:
         why = None
         try:
             combase = ctypes.WinDLL("combase")
+            if self.usage is None:                       # COM stays for good: were ours the last thread to leave it,
+                self.usage = c_void_p()                  # Windows would unload the capture's own code, whose threads
+                combase.CoIncrementMTAUsage(byref(self.usage))      # may still be in it; and that's a crash
             combase.RoInitialize(1)
             free = []
             try:
