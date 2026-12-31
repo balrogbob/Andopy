@@ -8140,6 +8140,64 @@ def test_backrooms_play():
     _saved("underhum", change, look, first=6, frames=8)
 
 
+def test_backrooms_arches():
+    """The ways to the hub: an arch in each of the places without a number, and the street's front door in the others.
+    One's out of it all by them, but it isn't won: it goes on from there. None of it where there's no hub."""
+    import walker
+    from andopy_gui.maker import backrooms
+    B = backrooms.B
+
+    def begin(start=None, hub=True, kept=None, **said):
+        return backrooms.Run(walker.spec(creatures=0, **said), lambda: 100.0, start=start, hub=hub, kept=kept)
+
+    def goals(r):
+        for _ in range(20):
+            r.step(0.05)
+        return {g["kind"] for g in r.world.goals}
+
+    for start, name in (("poolrooms", "pools"), ("funrooms", "playrooms")):
+        r = begin(start, seed=4)
+        check(f"in by the {start}", r.level.name == name)
+        check(f"an arch in the {name}", "hub" in goals(r), r.world.goals)
+        goal = next(g for g in r.world.goals if g["kind"] == "hub")
+        side = B.N * r.world.cell
+        while r.state == "in" and r.took < 400:          # walked to, and through, by somebody who presses nothing
+            got = walker.before(r, goal)
+            if got is None:
+                x, z = ((q + 0.5) * side for q in goal["at"])
+                k = min(1.0, 22.0 / max(1e-6, math.hypot(x - r.x, z - r.z)))
+                walker.go(r, r._free(r.x + (x - r.x) * k, r.z + (z - r.z) * k), 1.0, 60.0)
+            elif walker.go(r, got[1]):
+                m = backrooms.frame_of(r.world, goal["at"], got[0])
+                for _ in range(80):
+                    if r.state == "in":
+                        r.step(0.05, (m[0, 3] - r.x, m[2, 3] - r.z))
+        check(f"{name}: out by it, and it isn't won", (r.state, r.to) == ("aside", name)
+              and ("aside", name) in r.events and not any(e[0] == "won" for e in r.events), (r.state, r.to, r.took))
+        again = begin(hub=True, seed=4, kept=json.loads(json.dumps(r.kept())))
+        q = np.linalg.inv(m) @ (again.x, again.y, again.z, 1.0)
+        check(f"{name}: and back before it, facing away", again.level.name == name and again.state == "in"
+              and 0.8 < q[2] < 2.2 and abs(q[0]) < 0.8, q)
+        goals(again)
+        check(f"{name}: and not straight through it again", again.state == "in", again.state)
+        r = begin(start, False, seed=4)
+        check(f"{name}: none where there's no hub", "hub" not in goals(r), r.world.goals)
+
+    def doors(r):
+        return [(c, s) for x in range(-2, 3) for z in range(-2, 3) for c in [(x, z)]
+                for p in [r.world.plan(*c)] if p is not None for s in p.spots if s["kind"] == "street"]
+
+    r = begin(seed=3, luck=100.0)
+    r.world.walk([(0.0, 0.0)])
+    found = doors(r)
+    check("front doors about, with enough luck", len(found) > 0, len(found))
+    r.through(*found[0], "street")
+    check("and one leads to the street", (r.state, r.to) == ("aside", "street"), (r.state, r.to))
+    r = begin(seed=3, luck=100.0, hub=False)
+    r.world.walk([(0.0, 0.0)])
+    check("and none without a hub", doors(r) == [], doors(r))
+
+
 def test_backrooms_aside():
     """The two places that have no number: found, swum, climbed out of, waded, left again; the slide, and coming in by
     it; and both on a flat screen."""

@@ -15,7 +15,7 @@ something the other way. Your nerves go in the dark and mend in the light.
 In a VR headset ("andopy run --vr underhum.py", or ANDOPY_VR=1) it's all done by hand: open doors by their handles, turn
 the wheels, pull the levers, climb the ladder, throw with your arm, take the torch from your left hip, and swim. A jumps.
 
-Run it with ANDOPY_START=funrooms, or call main(start="funrooms"), to come in by the playrooms.
+Run it with ANDOPY_START=funrooms, or call main(start="funrooms"), to come in by the playrooms ("poolrooms": by those).
 
 The game is a maker project: it is saved to games/underhum in your workspace the first time, so the Game Maker
 (game_maker.py) can open it and change anything: which levels and in what order, how far, how dark, who's about and how

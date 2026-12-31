@@ -126,6 +126,10 @@ class Level:
             spots = [w for w in spots if any(q[0] <= w[0] < q[2] and q[1] <= w[1] < q[3]
                                              for q in p.data["ways"])] or spots
         spots = [w for w in spots if self.fits(p, *(int(q) for q in w))] or spots
+        if kind == "hub":                                # (nor may anything stand before it)
+            spots = [w for w in spots if not any(
+                0 <= i < N and 0 <= j < N and p.low[i, j] for f in range(4) for k in (-2, -1, 0, 1, 2)
+                for i, j in ((w[0] - w[2] * f + k * abs(w[3]), w[1] - w[3] * f + k * abs(w[2])), ))] or spots
         near = sorted(spots, key=lambda w: (abs(w[0] - N / 2) + abs(w[1] - N / 2) + rng.uniform(0, 6)))
         if not near:                                     # nothing but floor: a stub of wall to put it on
             x = z = N // 2
@@ -133,7 +137,24 @@ class Level:
             near = [(x, z + 1, 0, -1)]
         x, z, dx, dz = near[0]
         what = self.exits if kind == "exit" else self.work if kind == "work" else kind
+        if kind == "hub":                                # (an arch needs room: a dry floor before it, and height)
+            self.clearing(p, *(int(q) for q in near[0]))
         self.fixture(p, rng, what, x, z, dx, dz)
+
+    dry = 0.0                                            # how high that floor is, at least
+
+    def clearing(self, p, x, z, dx, dz, high=3.35):
+        """Room for an arch in the wall towards (dx, dz) of a cell: five cells wide and three deep, dry and level, with
+        steps down from it where there's something to come up out of."""
+        for far in range(5):
+            for k in range(-3, 4):
+                i, j = x - dx * far + k * abs(dz), z - dz * far + k * abs(dx)
+                if not (1 <= i < N - 1 and 1 <= j < N - 1):
+                    continue
+                if far < 3 and abs(k) < 3:
+                    p.what[i, j], p.floor[i, j], p.top[i, j] = OPEN, self.dry, max(p.top[i, j], self.dry + high)
+                elif p.what[i, j] == OPEN and p.floor[i, j] < self.dry - 0.4:
+                    p.floor[i, j] = max(p.floor[i, j], self.dry - 0.36 * (far - 1 if far > 2 else 1))
 
     def fixture(self, p, rng, what, x, z, dx, dz):
         """Something let into the wall towards (dx, dz) of a cell. Its spot faces away from the wall."""
@@ -220,6 +241,6 @@ class Level:
         p.marks.append((look, np.array((x, y + 0.006, z)) - u / 2 - v / 2, u, v, False, tint, 0.0))
 
 
-WALL = 1
+OPEN, WALL = 0, 1
 N = 32
 __all__ = ["COMMON", "SIZE", "Level"]

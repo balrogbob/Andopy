@@ -1,0 +1,492 @@
+"""Tests your home (andopy_gui.homes): the tools it's built with, what's kept of it, and the street it stands on, on a
+screen and in a headset that isn't there.
+
+    xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_homes.py [test names]    # exits nonzero on failure
+"""
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+SHOTS = os.environ.get("ANDOPY_TEST_SHOTS")
+KEPT = tempfile.mkdtemp(prefix="andopy-homes-")
+os.environ.update(XDG_CONFIG_HOME=os.path.join(KEPT, "config"), HOME=KEPT, ANDOPY_VR="pretend")
+sys.path.insert(0, os.path.join(ROOT, "pc"))
+
+import andopy_pc  # noqa: E402
+
+andopy_pc.setup()
+
+import numpy as np  # noqa: E402
+from andopy_gui import gl, vr, wayback  # noqa: E402
+from andopy_gui.homes import home, shelf, street  # noqa: E402
+from andopy_gui.homes.builder import Builder  # noqa: E402
+from procibattle import joinery  # noqa: E402
+
+failures = []
+
+
+def check(name, cond, detail=""):
+    if not cond:
+        failures.append(name)
+        print("FAIL", name, detail)
+
+
+def drawn(b, a, c, eye=(0.0, 1.7, 9.0)):
+    """Presses at one place and lets go at another."""
+    for k, p in enumerate((a, c)):
+        b.aim(eye, np.subtract(p, eye))
+        b.press() if k == 0 else b.drag()
+    return b.let_go()
+
+
+# ---------------------------------------------------------------------- the tools
+
+def test_building():
+    b = Builder(shelf.plot())
+    b.pick_kind("wall")
+    corners = [(-3, 0, -2), (3, 0, -2), (3, 0, 2), (-3, 0, 2)]
+    for k in range(4):
+        check(f"wall {k}", drawn(b, corners[k], corners[(k + 1) % 4], (0.1, 8.0, 0.2)), b.said)
+    walls = b.b.steps
+    check("four walls, end to end", len(walls) == 4 and len(b.room(0)) == 4, walls)
+    check("as long as they were drawn", sorted(round(s["size"][0], 2) for s in walls) == [4.2, 4.2, 6.2, 6.2], walls)
+    # what goes on them is as big as the room is
+    for kind, wide in (("floor", (6.2, 4.2)), ("roof", (6.2, 4.2))):
+        b.pick_kind(kind)
+        b.aim((0, 1.5, 8), (0, -0.05, -1))
+        got = b.planned()
+        check(f"a {kind} for the room", got and np.allclose((got[0]["size"][0], got[0]["size"][2]), wide) and
+              abs(got[0]["at"][1] - walls[0]["size"][1]) < 0.01, got)
+    check("put there", b.press() and b.let_go() and b.b.steps[-1].name == "roof", b.said)
+    # a door goes in a wall, and nowhere else
+    b.pick_kind("door")
+    b.aim((0, 1.5, 8), (0.02, -0.05, -1))
+    check("a door in it", b.press() and b.let_go() and b.b.steps[-1].name == "door", b.said)
+    door = len(b.b.steps) - 1
+    check("it's a way through", b.b.ray((*b.b.steps[door]["at"][:1], 1.0, 8.0), (0, 0, -1), 30.0, (door, ))[0] > 6.2)
+    n = len(b.b.steps)
+    b.aim((0, 1.7, 9), (0.9, -0.5, 0.2))
+    b.press()
+    check("not in the lawn", not b.let_go() and len(b.b.steps) == n and "wall" in b.said, b.said)
+    # the wall's moved, and its door with it
+    wall = next(i for i, s in enumerate(b.b.steps) if s.name == "wall" and i != door and door in b.with_it(i))
+    was = b.b.steps[door]["at"][2]
+    b.pick_tool("move")
+    b.aim((2, 1.5, 8), (0, -0.05, -1))
+    check("a wall's hit", b.spot[3] == wall, b.spot)
+    b.press()
+    b.aim((2, 1.5, 8), (0, -0.25, -1))
+    b.drag()
+    check("it's moved", b.let_go() and b.b.steps[door]["at"][2] > was + 0.2 and
+          abs(b.b.steps[wall]["at"][2] - b.b.steps[door]["at"][2]) < 1e-6, b.b.steps)
+    b.undo()
+    check("and back", b.b.steps[door]["at"][2] == was)
+    b.redo()
+    check("and again", b.b.steps[door]["at"][2] > was)
+    b.undo()
+    # bigger, by one of its sides
+    b.pick_tool("size")
+    b.aim((2, 1.5, 8), (0, -0.05, -1))
+    b.press()
+    check("it's chosen", b.chosen == wall, b.chosen)
+    p = next(p for p, axis, side in b.handles() if axis == 1 and side == 1)
+    b.aim((2, 1.5, 8), p - (2, 1.5, 8))
+    check("by its top", b.press())
+    b.aim((2, 1.5, 8), p + (0, 1, 0) - (2, 1.5, 8))
+    b.drag()
+    check("it's higher", b.let_go() and abs(b.b.steps[wall]["size"][1] - walls[wall]["size"][1] - 1.0) < 0.3,
+          b.b.steps[wall])
+    # paint, and away
+    b.pick_tool("paint")
+    b.pick_colour("blue")
+    b.aim((2, 1.5, 8), (0, -0.05, -1))
+    b.press()
+    check("painted", b.b.steps[wall].colour == b.b.number("blue"), b.b.steps[wall])
+    b.pick_tool("away")
+    b.aim((2, 1.5, 8), (0, -0.05, -1))
+    b.press()
+    check("gone, and what was in it", [s.name for s in b.b.steps].count("wall") == 3 and
+          "door" not in [s.name for s in b.b.steps], b.b.steps)
+
+
+def test_shapes_and_hands():
+    b = Builder(shelf.plot())
+    for kind in [k for k in joinery.PRIMITIVES if k in b.usual]:
+        b.pick_kind(kind)
+        b.aim((0, 2, 6), (0, -0.4, -1))
+        check(f"a {kind}", b.press() and b.let_go() and b.b.steps[-1].name == kind, b.said)
+        b.begin(shelf.plot())
+    b.pick_kind("box")
+    b.aim((0, 2, 6), (0, -0.4, -1))
+    b.press()
+    b.let_go()
+    box = b.b.steps[0]
+    b.how = "cut"
+    b.pick_kind("can")
+    x, y, z = box["at"]
+    b.aim((x, y + 0.5, 6), (0, 0, -1))
+    b.press()
+    b.let_go()
+    check("a hole in it", b.b.steps[-1].how == "cut" and b.b.ray((x, y + 0.5, 6), (0, 0, -1), 20.0) is None or
+          b.b.ray((x, y + 0.5, 6), (0, 0, -1), 20.0)[0] > 6 - z - box["size"][2] / 2 + 0.05, b.b.steps)
+    b.how = "add"
+    # by hand
+    b.begin(shelf.plot())
+    b.b.box((0, 0, 0), (1, 1, 1), "red")
+    m = np.eye(4)
+    m[:3, 3] = 0.2, 0.5, 0.1
+    check("taken hold of", b.grab(m) and b.busy)
+    m[:3, 3] = 1.2, 2.5, 0.1
+    b.carry(m)
+    check("it goes along", b.let_go() and np.allclose(b.b.steps[0]["at"], (1.0, 2.0, 0.0)), b.b.steps)
+    m[:3, 3] = 1.2, 2.5, 0.1
+    b.grab(m, True)
+    b.stretch(2.0)
+    m[:3, 3] = 4.2, 2.5, 0.1
+    b.carry(m)
+    check("another, twice as big", b.let_go() and len(b.b.steps) == 2 and
+          np.allclose(b.b.steps[1]["size"], (2, 2, 2)), b.b.steps)
+    m[:3, 3] = 0, 40, 0
+    m[:3, :3] = np.eye(3)
+    check("nothing there", not b.grab(m))
+
+
+def test_kept():
+    s = shelf.Shelf(tempfile.mkdtemp(prefix="andopy-shelf-"))
+    b = shelf.cottage("my house")
+    s.keep(b)
+    s.homes[0], s.homes[3], s.hour = "my house", "other", 21.5
+    s.note()
+    t = shelf.Shelf(s.where)
+    check("what stands where", t.homes == {0: "my house", 3: "other"} and t.hour == 21.5, (t.homes, t.hour))
+    c = t.open("my house")
+    check("the same steps", list(c.steps) == list(b.steps) and c.colours == b.colours)
+    got, card = shelf.unpack(shelf.pack(b, "Robin"))
+    check("in a parcel", list(got.steps) == list(b.steps) and card["by"] == "Robin" and card["mine"], card)
+    for bad in (b"", b"no", shelf.zlib.compress(b"[1]"), shelf.zlib.compress(b"{}"), shelf.zlib.compress(b"[" * 90000)):
+        try:
+            shelf.unpack(bad)
+            check("no parcel", False, bad[:20])
+        except joinery.JoineryError:
+            pass
+    shutil.rmtree(s.where)
+
+
+def test_the_street():
+    b = [street.house(n) for n in (-5, -4, 1, 4, 5)]
+    check("houses", all(len(q.steps) > 20 for q in b if q is not None))
+    check("yours, and one that's free", street.kind(0) == "home" and street.kind(3) == "empty")
+    kinds = [street.kind(n) for n in range(-60, 60)]
+    check("some free, most not", 8 < kinds.count("empty") < 40, kinds.count("empty"))
+    for n in (-3, 0, 5, 8):
+        p = street.base(n)[:3, 3]
+        check(f"plot {n}'s where it is", street.plot_at(p[0], p[2]) == n, p)
+
+
+# ---------------------------------------------------------------------- on it
+
+class Visit:
+    """Somebody at home."""
+
+    def __init__(self, vr_=False, came="hub", shelf_=None, **more):
+        os.environ["ANDOPY_VR"] = "pretend" if vr_ else ""
+        vr.settings()["inside"] = True
+        self.view = gl.window("home")
+        self.view._vr_tried = True
+        self.shelf = shelf_ or shelf.Shelf(tempfile.mkdtemp(prefix="andopy-shelf-"))
+        self.home, self.time = home.Home(self.view, came, shelf=self.shelf, seed=5, **more), 0.0
+        self.head = vr.Pretend(size=(480, 480))
+        if vr_:
+            vr.start(self.view, self.head, canvas=(960, 600), scale=1.2)
+        self.until(lambda: self.home.mode == "street" and not self.home.shut, 60, "it's there")
+
+    def until(self, when, most=20.0, what="", step=None):
+        until, end = self.time + most, time.perf_counter() + max(60.0, most * 5)
+
+        def draw(f):
+            self.time += min(f.dt, 0.05)
+            if step is not None:
+                step(f)
+            keep = self.home.frame(f)
+            return keep and not when() and self.time < until and time.perf_counter() < end
+        gl.run(self.view, draw)
+        if what:
+            check(what, when(), (self.home.p, self.home.said))
+
+    def frames(self, n=3, step=None):
+        got = []
+        self.until(lambda: len(got) >= n, 20, "", lambda f: (got.append(1), step and step(f)))
+
+    def key(self, name, type_="Press"):
+        self.view.event_generate(f"<Key{type_}-{name}>", when="now")
+
+    def tap(self, name):
+        self.key(name)
+        self.frames(2)
+        self.key(name, "Release")
+        self.frames(1)
+
+    def stand(self, x, z, yaw=None, y=None):
+        h = self.home
+        h.walker.p = np.array((x, home._low((x, 0, z)) if y is None else y, z), float)
+        h.walker.v, h.walker.on, h._was = np.zeros(3), True, None
+        h.yaw, h.pitch = h.yaw if yaw is None else yaw, 0.0
+
+    def shot(self, name):
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            os.environ.update(ANDOPY_FRAMES="4", ANDOPY_SCREENSHOT=os.path.join(SHOTS, name + ".png"))
+            gl.run(self.view, self.home.frame)
+            del os.environ["ANDOPY_FRAMES"], os.environ["ANDOPY_SCREENSHOT"]
+
+    def close(self):
+        self.home.close()
+        vr.stop(self.view)
+        self.view.master.destroy()
+
+
+def test_at_home():
+    v = Visit()
+    h = v.home
+    check("a cottage to begin with", v.shelf.homes == {0: "cottage"} and h.at_home and h.strays is None, v.shelf.homes)
+    # up to the front door: it's shut, till it's opened
+    door = next(iter(h.plots[0].sites[0].doors.values()))
+    x, z = float(door.leaf.matrix[0, 3]), float(door.leaf.matrix[2, 3])
+    mid = next(s for s in h.houses[0].steps if s.name == "door")["at"]
+    v.stand(mid[0], mid[2] + 2.0, 180.0)
+    v.key("w")
+    v.until(lambda: h.p[2] < mid[2] - 0.5, 4)
+    check("a shut door", h.p[2] > mid[2], (h.p, x, z))
+    v.key("w", "Release")
+    v.tap("e")
+    v.until(lambda: door.share > 0.9, 8, "it opens")
+    v.key("w")
+    v.until(lambda: h.p[2] < mid[2] - 1.0, 12, "and in")
+    v.key("w", "Release")
+    check("there's a roof over it", home._within(h.plots[0].sites[0], h.head()) and h.p[1] > 0.02, h.p)
+    v.shot("home_inside")
+    # building: a wall on the lawn, by the mouse
+    v.stand(6.0, 9.0, 180.0)
+    v.tap("b")
+    check("building", h.building and h.on == 0 and h.builder.b is h.houses[0])
+    n = len(h.houses[0].steps)
+    h.builder.pick_kind("wall")
+    h.pitch = -20.0
+    f = {}
+    v.frames(2, lambda q: f.update(w=q.width, h=q.height))
+    v.view.event_generate("<Motion>", x=int(f["w"] * 0.2), y=int(f["h"] * 0.7), when="now")
+    v.frames(2)
+    v.shot("home_building")
+    v.view.event_generate("<ButtonPress-1>", x=int(f["w"] * 0.2), y=int(f["h"] * 0.7), when="now")
+    v.frames(2)
+    v.view.event_generate("<B1-Motion>", x=int(f["w"] * 0.4), y=int(f["h"] * 0.7), when="now")
+    v.frames(2)
+    v.view.event_generate("<ButtonRelease-1>", x=int(f["w"] * 0.4), y=int(f["h"] * 0.7), when="now")
+    v.frames(3)
+    check("a wall", len(h.houses[0].steps) == n + 1 and h.houses[0].steps[-1].name == "wall", h.houses[0].steps[-1])
+    v.tap("z")
+    check("undone", len(h.houses[0].steps) == n)
+    v.tap("y")
+    check("and there again", len(h.houses[0].steps) == n + 1)
+    for page in ("Change", "Colours", "Models", "House"):
+        h.panel.page = page
+        v.frames(3)
+    v.tap("b")
+    check("kept", not h.building and len(shelf.Shelf(v.shelf.where).open("cottage").steps) == n + 1)
+    v.until(lambda: h.walker.on and h.p[1] < 0.05, 8, "on one's feet")
+    # it can be bumped into
+    s = h.houses[0].steps[-1]
+    v.stand(s["at"][0], s["at"][2] + 1.5, 180.0)
+    v.key("w")
+    v.until(lambda: h.p[2] < s["at"][2] - 0.3, 3)
+    v.key("w", "Release")
+    check("in the way", h.p[2] > s["at"][2], h.p)
+    # another plot: it's free, and what's built there stays there
+    q = street.base(3)[:3, 3]
+    v.stand(q[0], q[2] + (-9.0 if q[2] > 20 else 9.0), 0.0 if q[2] > 20 else 180.0)
+    v.until(lambda: h.ready, 30, "it's there, too")
+    h.build(True)
+    v.frames(3)
+    check("the plot over the way", h.on == 3 and not h.builder.b.steps, h.on)
+    h.put(shelf.cottage(v.shelf.new_name("cottage")))
+    h.build(False)
+    check("two of them", set(shelf.Shelf(v.shelf.where).homes) == {0, 3}, v.shelf.homes)
+    # and a neighbour's isn't
+    x = street.base(4)[:3, 3]
+    v.stand(x[0], street.KERB + 2.0)
+    v.until(lambda: h.ready, 30, "next door")
+    v.shot("home_street")
+    v.close()
+
+
+def test_a_name_for_it():
+    s = shelf.Shelf(tempfile.mkdtemp(prefix="andopy-shelf-"))
+    v = Visit(shelf_=s)
+    h = v.home
+    h.build(True)
+    v.frames(3)
+    h.houses[0].name = "Gull Cottage"
+    h.changed.add(0)
+    h.save()
+    check("it's called that", s.homes == {0: "Gull Cottage"} and [n.lower() for n in s.look()] == ["gull cottage"],
+          (s.homes, s.names))
+    h.put(shelf.plot(s.new_name("house")))
+    check("an empty plot", s.homes == {} and [n.lower() for n in s.look()] == ["gull cottage"], (s.homes, s.names))
+    v.close()
+    with open(s.path("Gull Cottage"), "w") as f:         # (whoever writes their own can get it wrong)
+        f.write("1 / 0\n")
+    s.homes[0] = "Gull Cottage"
+    s.note()
+    v = Visit(shelf_=shelf.Shelf(s.where))
+    check("it says so", "Gull" in v.home.said, v.home.said)
+    v.home.build(True)
+    v.frames(3)
+    v.home.houses[0].box((0, 0, 0), (1, 1, 1), "red")
+    v.home.changed.add(0)
+    v.close()
+    with open(s.path("Gull Cottage")) as f:
+        check("and leaves it be", f.read() == "1 / 0\n")
+
+
+def test_from_the_backrooms():
+    v = Visit(came="backrooms")
+    h = v.home
+    check("a good way off", 80 < abs(h.p[0]) < 130 and not v.shelf.homes and not h.at_home, h.p)
+    v.until(lambda: h.strays.all, 30, "somebody's about")
+    q = h.strays.all[0]
+    check("on the street, not in a house", not h.strays.world.solid(q.x, q.z), (q.x, q.z))
+    w = h.strays.world
+    at = [n for n in street.near(h.p[0], 30) if street.kind(n) == "house"][0]
+    inside = street.base(at)[:3, 3]
+    check("a house is shut to them", w.solid(inside[0] + 4.5, inside[2]) or w.solid(inside[0], inside[2] + 3.5) or
+          any(w.solid(inside[0] + x, inside[2]) for x in np.arange(-6, 6, 0.3)))
+    # it gets you
+    q.x, q.z = float(h.p[0]) + 1.2, float(h.p[2])
+    was = h.p.copy()
+
+    def near(f):
+        for q in h.strays.all if h.strays is not None else ():
+            q.x, q.z, q.state = float(h.p[0]) + 0.3, float(h.p[2]), "hunt"
+    v.until(lambda: "wake" in h.said, 25, "caught, and awake again", near)
+    check("somewhere else", abs(h.p[0] - was[0]) > 10 and not h.strays.all, (h.p, was))
+    v.until(lambda: not h.shut and h.ready, 40)
+    h.strays.wait = 0.0
+    v.until(lambda: h.strays.all, 30)
+    # a home, and they're gone
+    x = h.arch[0, 3]
+    v.stand(x + 4.0, 9.0, 180.0)
+    v.until(lambda: h.ready, 40, "the plot with the arch")
+    h.build(True)
+    v.frames(3)
+    h.put(shelf.cottage())
+    h.build(False)
+    v.frames(3)
+    check("nobody else, now", h.strays is None and h.at_home and v.shelf.homes == {0: "cottage"})
+    v.close()
+
+
+def test_the_way_out():
+    """Through the arch: to the hub it came from, or to one of its own."""
+    got = []
+    land, was = wayback.land, os.environ.get(wayback.HUB)
+    wayback.land = lambda *a, **k: got.append((a[1:], k))
+    os.environ[wayback.HUB] = "1"
+    try:
+        v = Visit(who={"people": "robot"})
+        h = v.home
+        h.yaw = 0.0
+        v.key("w")
+        v.until(lambda: got, 10, "through it")
+        v.key("w", "Release")
+        check("to where the hub's arch is", got and got[0] == (("home", {"people": "robot"}), {"by": "arch"}), got)
+        v.close()
+    finally:
+        wayback.land = land
+        os.environ.pop(wayback.HUB) if was is None else os.environ.update({wayback.HUB: was})
+    v = Visit()
+    v.home.leave()
+    v.until(lambda: v.home.hub.mode == "house", 60, "a hub of its own")
+    v.close()
+
+
+def test_by_hand():
+    """In a headset: the tools on one arm, and the other has the tool."""
+    v = Visit(True)
+    h, head = v.home, v.head
+    v.stand(3.0, 8.0, 180.0)
+    v.frames(3)
+    head.buttons[0] = {"y"} if "y" in vr.BUTTON_BITS else {"second"}
+    v.frames(2)
+    head.buttons[0] = set()
+    v.until(lambda: h.building and h.on == 0, 5, "building")
+    s = h.stage
+    v.frames(4)
+    check("the tools, on the arm", h.tools in s.more and h.tools.shown and s.strip == home.CARD[0], s.more)
+    n = len(h.houses[0].steps)
+    h.builder.pick_kind("box")
+    head.grip[0] = vr.Pose((-0.6, -0.5, 0.2), vr.turned(tilt=-25))         # (out of the way)
+    head.aim[1] = vr.Pose((0.25, -0.2, -0.3), vr.turned(tilt=-20))
+    v.frames(3)
+    check("a line from it", h._beam is not None and h.builder.spot is not None, h.builder.spot)
+    head.trigger[1] = 1.0
+    v.frames(3)
+    head.trigger[1] = 0.0
+    v.frames(3)
+    b = h.houses[0]
+    check("a box", len(b.steps) == n + 1 and b.steps[-1].name == "box", b.steps[-1])
+    v.shot("home_by_hand")
+    # taken hold of, and carried
+    was = np.array(b.steps[-1]["at"])
+    m = np.linalg.inv(h.plots[0].sites[0].base) @ h._hand(s.hands[1])
+    to = b.steps[-1]["at"] + np.array((0, b.steps[-1]["size"][1] / 2, 0)) - m[:3, 3]
+    back = np.linalg.inv(h._seat())[:3, :3] @ h.plots[0].sites[0].base[:3, :3] @ to
+    yaw, tilt = math.degrees(math.atan2(-back[0], -back[2])), math.degrees(math.atan2(back[1], math.hypot(*back[[0, 2]])))
+    head.aim[1] = vr.Pose((0.25, -0.2, -0.3), vr.turned(yaw, tilt))
+    v.frames(3)
+    head.squeeze[1] = 1.0
+    v.frames(3)
+    check("in hand", h.builder.busy, (h.builder.spot, h.builder.marked()))
+    head.grip[1] = vr.Pose((head.grip[1].p[0] + 1.0, head.grip[1].p[1], head.grip[1].p[2]), head.grip[1].R)
+    v.frames(4)
+    head.squeeze[1] = 0.0
+    v.frames(4)
+    check("it's gone along", not h.builder.busy and abs(np.linalg.norm(b.steps[-1]["at"] - was) - 1.0) < 0.3,
+          (was, b.steps[-1]["at"]))
+    head.buttons[1] = {"b"} if "b" in vr.BUTTON_BITS else {"second"}
+    v.frames(3)
+    head.buttons[1] = set()
+    v.frames(3)
+    check("B undoes", np.allclose(b.steps[-1]["at"], was), b.steps[-1]["at"])
+    # its stick turns you, and lifts you
+    y, yaw = h.p[1], s.world.origin.copy()
+    head.stick[1] = 0.0, 1.0
+    v.until(lambda: h.p[1] > y + 1.0, 6, "up")
+    head.stick[1] = 1.0, 0.0
+    v.frames(10)
+    head.stick[1] = 0.0, 0.0
+    check("round", not np.allclose(s.world.origin[:3, :3], yaw[:3, :3], atol=1e-3))
+    h.build(False)
+    v.until(lambda: h.walker.on and h.p[1] < 0.6, 8, "down again")
+    check("the arm's free", h.tools not in s.more)
+    v.close()
+
+
+if __name__ == "__main__":
+    tests = {k: t for k, t in list(globals().items()) if k.startswith("test_")}
+    for name in sys.argv[1:] or tests:
+        t = time.perf_counter()
+        try:
+            tests[name]()
+        except Exception:  # noqa: BLE001
+            failures.append(name)
+            traceback.print_exc()
+        print(f"-- {name}  {time.perf_counter() - t:.0f}s", flush=True)
+    shutil.rmtree(KEPT, ignore_errors=True)
+    print("FAILED: " + ", ".join(failures) if failures else "all home tests passed")
+    sys.exit(bool(failures))

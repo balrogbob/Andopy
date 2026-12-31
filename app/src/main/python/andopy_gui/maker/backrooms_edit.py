@@ -29,7 +29,7 @@ MARKS = {  # what's marked: (its name, a colour, how big)
     "locker": ("Lockers to hide in", (0.6, 0.65, 0.6), 3),
 }
 SORT = {"drink": "battery", "key": "battery", "battery": "battery", "note": "note", "anchor": "anchor", "find": "find",
-        "locker": "locker", **dict.fromkeys(backrooms.EXITS + ("ghost", "ladder", "slide"), "exit"),
+        "locker": "locker", **dict.fromkeys(backrooms.EXITS + ("ghost", "ladder", "slide", "hub"), "exit"),
         **dict.fromkeys(backrooms.WORKS, "work"), **dict.fromkeys(backrooms.WAYS, "way")}
 
 
@@ -257,8 +257,9 @@ def on_caught(game, kind):
         imgui.separator_text("Shifting")
         _, v = imgui.input_float("Hours till it shifts", float(spec["hours"]), 0.5, 3.0, "%.2f")
         spec["hours"] = round(min(1000.0, max(0.01, v)), 3)
-        self._slide(spec, "Hidden ways, in 100 chunks", "luck", "%.1f", most=20)
+        self._slide(spec, "Each hidden way, in 100 chunks", "luck", "%.1f", most=20)
         _, spec["funrooms"] = imgui.checkbox("One leads to the playrooms", bool(spec["funrooms"]))
+        _, spec["hub"] = imgui.checkbox("Ways to the hub and its street", bool(spec["hub"]))
         self._slide(spec, "Reality anchors to find", "anchors")
         self._slide(spec, "An anchor holds (chunks round it)", "anchor_reach", "%.0f")
         self._slide(spec, "Anchors down at a time", "anchor_most", "%.0f")

@@ -13,7 +13,10 @@ MATERIALS = {
     "grille": (0.8, 0.5, 0.8), "glass": (4.0, 0.06, 0.0), "lit": (2.0, 0.6, 0.0), "windows": (24.0, 0.3, 0.2),
     "cloth": (0.16, 0.92, 0.0), "skin": (0.22, 0.55, 0.0), "rubber": (0.8, 0.85, 0.0), "concrete": (4.0, 0.9, 0.0),
     "rock": (6.0, 0.95, 0.0), "shell": (1.6, 0.35, 0.15), "crystal": (3.0, 0.12, 0.1), "plant": (1.0, 0.8, 0.0),
-    "hair": (0.12, 0.8, 0.0), "foil": (1.0, 0.25, 1.0), "tread": (1.2, 0.55, 0.9), "hazard": (1.6, 0.6, 0.1)
+    "hair": (0.12, 0.8, 0.0), "foil": (1.0, 0.25, 1.0), "tread": (1.2, 0.55, 0.9), "hazard": (1.6, 0.6, 0.1),
+    # what houses are of (new ones go at the end: their numbers are in what people have signed and sent)
+    "brick": (0.96, 0.9, 0.0), "blocks": (2.4, 0.92, 0.0), "boards": (1.6, 0.62, 0.0), "tiles": (1.5, 0.75, 0.0),
+    "shingles": (1.5, 0.9, 0.0)
 }
 NAMES = list(MATERIALS)
 INDEX = {n: i for i, n in enumerate(NAMES)}
@@ -76,6 +79,19 @@ def _cells(m, count):
             d[1] = np.minimum(np.maximum(q, d[0]), d[1])
             d[0] = np.minimum(q, d[0])
     return d * np.sqrt(count)
+
+
+def _courses(m, rows, across, gap, uneven=0.0):
+    """Things laid in rows, every other one half a length along: (which one, 0 to 1 at random; how far in from its
+    edge, 0 at the joint to 1; 0 to 1 along and up it)."""
+    row = np.minimum((m.y * rows).astype(int), rows - 1)
+    along = m.x * across + (row % 2) * 0.5
+    if uneven:
+        along = along + (m.rng.random(rows) * uneven)[row]
+    k = np.floor(along).astype(int) % across
+    u, v = along % 1.0, m.y * rows % 1.0
+    edge = np.minimum(np.minimum(u, 1 - u) / across, np.minimum(v, 1 - v) / rows)
+    return m.rng.random((rows, across))[row, k], np.clip(edge / gap, 0, 1), u, v
 
 
 def _make(name, m):
@@ -157,6 +173,31 @@ def _make(name, m):
                      (x * 8) % 1.0 - (y * 8) % 1.0)
         bump = np.clip(1.0 - np.abs(d) * 6, 0, 1) * (np.abs((x * 8) % 1 - 0.5) < 0.32)
         return 0.7 + 0.2 * bump + 0.05 * m.noise(2, 40), 0.4 + 0.5 * bump, rough - 0.15 * bump, metal * one, 1.6
+    if name in ("brick", "blocks"):
+        which, edge, _, _ = _courses(m, 12, 4, 0.008) if name == "brick" else _courses(m, 6, 3, 0.012, 0.6)
+        p, face = m.noise(3, 110, 0.7), np.clip(edge * 1.6 - 0.6, 0, 1)
+        shade = np.where(edge > 0.55, 0.62 + 0.30 * which + 0.09 * p, 0.90 + 0.05 * p)
+        if name == "blocks":
+            shade = np.where(edge > 0.55, 0.70 + 0.18 * which + 0.12 * p, 0.55 + 0.05 * p)
+        rgb = np.repeat(shade[..., None], 3, 2)
+        if name == "brick":                              # (the mortar's pale, whatever colour the bricks are)
+            rgb = np.where((edge > 0.55)[..., None], rgb * (1.0, 0.94, 0.92), 1.0)
+        return rgb, 0.25 + 0.5 * face + 0.10 * p * face, one * rough, 0 * one, 1.7
+    if name == "boards":
+        which, edge, u, _ = _courses(m, 10, 1, 0.004, 1.0)
+        g = m.noise(6, 128, 0.3, (0.05, 1.0))
+        nail = np.minimum(np.abs(u - 0.02), np.abs(u - 0.98)) < 0.0022
+        return (0.66 + 0.26 * which + 0.13 * g) * (0.35 + 0.65 * edge) * (1 - 0.4 * nail), \
+            0.2 + 0.5 * edge + 0.08 * g, rough + 0.1 * g, 0 * one, 1.0
+    if name in ("tiles", "shingles"):
+        rows, across = (6, 8) if name == "tiles" else (10, 9)
+        which, _, u, v = _courses(m, rows, across, 0.004)
+        side = np.clip(np.minimum(u, 1 - u) * 14, 0, 1)
+        round_ = np.sqrt(np.clip(1 - (2 * u - 1) ** 2, 0, 1)) if name == "tiles" else side
+        lip = np.clip(v * 9, 0, 1)                       # (each lies on the row below it: dark under its edge)
+        p = m.noise(4, 90, 0.6)
+        return (0.66 + 0.24 * which + 0.08 * p) * (0.45 + 0.55 * lip) * (0.6 + 0.4 * side), \
+            (0.15 + 0.45 * round_ + 0.35 * (1 - v)) * lip, one * rough, 0 * one, 1.6
     s = ((x + y) * 4) % 1.0 < 0.5  # hazard
     wear = np.clip(m.noise(4, 60, 0.5) - 0.7, 0, 1)
     rgb = np.where(s[..., None], (0.93, 0.70, 0.10), (0.07, 0.07, 0.08)) * (1 - 0.5 * wear)[..., None]

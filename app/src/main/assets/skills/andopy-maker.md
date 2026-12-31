@@ -1146,14 +1146,16 @@ spec = dict(project.DEFAULTS_BACKROOMS_WANDER, name="Two Floors", seed=8, levels
 backrooms.problems(spec)                   # what's wrong with it, in words
 st["wanders"].append(spec)
 run = backrooms.Run(spec, clock=lambda: 1000.0)     # played with no window: run.step(dt, (dx, dz)), run.events
-backrooms_play.play(p)                     # start="funrooms" (or ANDOPY_START=funrooms): in by the playrooms
+backrooms_play.play(p)                     # start="funrooms" or "poolrooms" (or ANDOPY_START): in by those
 ```
 
 - `levels`, in turn: yellow, garage, tunnels, bricks, offices, hotel ([]: all six). `goal`: "escape", "find" (`count`
   lost things) or "survive" (`minutes`). `size`: how many chunks of 19 m off the way on is. `chances` before it's lost.
 - `light`, `items`, `outages`, `batteries`; `creatures` at a time and how `sharp` they are; `fear`; `notes` of your own.
 - `hours` till a level shifts, by the clock in UTC and not by time played; `luck`: of a hundred chunks, how many have a
-  hidden way to a place without a number, `pools` or `playrooms` (`funrooms` False: never the playrooms).
+  hidden way to a place without a number, `pools`, `playrooms` or `street` (`funrooms` False: never the playrooms). Each
+  has `luck` to itself. On a computer they have an arch to the hub each (`hub` False: none, and no street): the run's then "aside", saved
+  and not won.
 - `anchors`: how often a reality anchor's found; `anchor_reach` chunks round it stay; `anchor_most`; `anchor_first`.
   Nothing else of a level is saved but which shift it was made in.
 - `st["who"]` is who you are, as the hub's mirror has them; `game.who` in the game.

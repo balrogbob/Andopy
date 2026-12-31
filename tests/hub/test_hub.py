@@ -276,8 +276,8 @@ def test_the_playrooms():
     v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
     began = os.path.join(v.folder, "began.json")
     house = hub.house.BELOW
-    check("a portal of its own", h.below is not None and h.below.title == "The playrooms" and
-          h.below.env == {"ANDOPY_START": "funrooms"}, h.below)
+    check("a portal of its own", h.ways["fun"] is not None and h.ways["fun"].title == "The playrooms" and
+          h.ways["fun"].env == {"ANDOPY_START": "funrooms"}, h.ways)
 
     def before():
         p = house.at + house.matrix[:3, 2] * 1.5
@@ -381,6 +381,57 @@ def _down_the_slide(inside):
             del os.environ["ANDOPY_WORKSPACE"]
         else:
             os.environ["ANDOPY_WORKSPACE"] = was
+
+
+LANDS = """import json, os
+from andopy_gui import gl, scene, wayback
+view = gl.window("lands")
+n = [0]
+def draw(f):
+    scene.clear((0.2, 0.4, 0.5, 1))
+    n[0] += 1
+    if n[0] == 30:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "began.json"), "w") as out:
+            json.dump([os.environ.get("ANDOPY_START"), os.environ.get("ANDOPY_HOMES")], out)
+        wayback.land(view, "%s", None, by="arch")
+    return n[0] < 400
+gl.run(view, draw)
+"""
+
+
+def test_the_other_ways():
+    """The poolrooms' arch, in a corner of the fun hall's top floor, and the one to your own home, in the round room:
+    each goes there, and its own arch in there leads back to it."""
+    import json
+    v = Visit({"underhum": LANDS % "pools", "your_home": LANDS % "home"})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    check("home isn't put on the gallery's walls", "your_home" in worlds.LEFT_OUT)
+    for k, arch, start in (("pools", hub.house.POOLS, "poolrooms"), ("home", hub.house.HOME, None)):
+        p = arch.at + arch.matrix[:3, 2] * 1.5
+        if k == "pools":
+            h.fun.enter((p[0], arch.at[1], p[2]), v.view)
+        else:
+            h.fun.leave()
+        h.at, h._was, h.pitch = (float(p[0]), float(p[2])), None, 0.0
+        h.yaw = math.degrees(math.atan2(-arch.matrix[0, 2], -arch.matrix[2, 2]))
+        count = []
+        v.until(lambda: len(count) > 4, 30, "", count.append)
+        check(f"{k}: not without a step", h.mode == "house", h.mode)
+        v.shot(f"hub_{k}")
+        v.until(lambda: h.mode == "going", 20, f"{k}: through it",
+                lambda f: setattr(v.heads[-1], "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)}))
+        v.heads[-1].stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+        v.until(lambda: h.mode == "house", 90, f"{k}: and back")
+        with open(os.path.join(v.folder, "began.json")) as f:
+            began = json.load(f)
+        check(f"{k}: what it's told", began == [start, os.path.join(h.shelf.folder, "homes")], began)
+        high = h.fun.p[1] if h.fun.on else 0.0
+        q = np.linalg.inv(arch.matrix) @ (h.at[0], high, h.at[1], 1.0)
+        check(f"{k}: before its arch", h.fun.on == (k == "pools") and 0.8 < q[2] < 2.0 and abs(q[0]) < 0.3 and
+              abs(q[1]) < 0.3, (h.at, q))
+        check(f"{k}: by that", h._came is not None and h._came[1:] == (k, "arch"), h._came)
+    v.close()
 
 
 def test_a_second_window():

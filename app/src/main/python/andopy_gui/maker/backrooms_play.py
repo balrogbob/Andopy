@@ -2,6 +2,7 @@
 
     from andopy_gui.maker import backrooms_play
     backrooms_play.play(project)                        # start="funrooms" (or ANDOPY_START=funrooms): by the playrooms
+                                                        # ("poolrooms": by the poolrooms)
     game = backrooms_play.Wanders(project, view, ui)    # or a frame at a time, as every game in stages
     gl.run(view, game.frame)
 
@@ -13,6 +14,9 @@ the picture is maker/backrooms_view.py, and the levels are procibattle's backroo
     game.who            who you are, as the hub's mirror has them: {"people", "parts", "role", "looks"}. A headset shows
                         their hands. Set it before a wander begins; it's the project's "who" otherwise
     game.funrooms()     you've gone down the slide in the playrooms: it lets you out in the hub's fun hall
+    game.beside(to)     you've left by another way than the way out: by the arch in the "playrooms" or the "pools", into
+                        the hub's fun hall, or by the front door, into the "street" where homes are (andopy_gui.homes).
+                        The slide's an end of the wander, and won; these aren't: it goes on from there another time
     game.clock          hours since 1970, as a function: which shift the levels are in. Give everybody the host's, and
                         they walk through the same rooms
 
@@ -20,7 +24,8 @@ Scripts may have these hooks, called with this Wanders (game.run is the backroom
 world):
 on_start(game), on_wander(game, spec) as each begins, on_level(game, name) on getting to one, on_took(game, kind),
 on_note(game, text), on_worked(game, kind, n) (a wheel, a switch, a bell), on_lamps(game, on), on_lurker(game, kind,
-state), on_caught(game, kind), on_anchor(game, at), on_funrooms(game), on_out(game, stars), on_lost(game),
+state), on_caught(game, kind), on_anchor(game, at), on_funrooms(game),
+on_aside(game, to), on_out(game, stars), on_lost(game),
 on_update(game, dt), on_won(game) once every wander's done, and on_save(game) and on_load(game, data). game.say(text)
 puts up a line, and game.flags is a dict that's saved.
 """
@@ -36,7 +41,7 @@ from andopy_gui import _platform, ears, imgui, posture, prizes, procgen, scene, 
 from andopy_gui.maker import backrooms, backrooms_hands, backrooms_view, stages
 from procibattle import backrooms as B
 
-START = "ANDOPY_START"                          # set to "funrooms": one comes in by the playrooms
+START = "ANDOPY_START"                          # set to "funrooms": one comes in by the playrooms ("poolrooms")
 FIRST = {"people": "human", "parts": "", "role": "civilian", "looks": 7}
 METAL = ("metal", (0.42, 0.44, 0.47), (0.16, 0.17, 0.19))      # the hands of those who are built
 RESTS = {"battery": 0.034, "drink": 0.064, "anchor": 0.0, "loose": 0.045, "key": 0.006, "find": 0.10, "torch": 0.034}
@@ -155,12 +160,12 @@ class Wanders(stages.Stages):
 
     def arrive(self, start=None):
         """Where to begin, if it isn't the title: start "funrooms" (or ANDOPY_START, if it's None) goes straight in by
-        the playrooms, on with the saved game, if there's one, or with a new one."""
+        the playrooms, and "poolrooms" by the poolrooms, on with the saved game, if there's one, or with a new one."""
         start = start or os.environ.get(START, "").strip().lower() or None
         if start is None:
             return self
-        if start != "funrooms":
-            raise ValueError(f"no such way in: {start!r} (there's \"funrooms\")")
+        if start not in backrooms.PLACES:
+            raise ValueError(f"no such way in: {start!r} (there's {' and '.join(map(repr, backrooms.PLACES))})")
         self.arriving = start
         if not (self.slot is not None and self.load() and self.state == "loading"):
             self.go(0)
@@ -171,13 +176,15 @@ class Wanders(stages.Stages):
         kept = self._resumed["state"] if self._resumed is not None else None
         start, self.arriving = self.arriving, None
         yield 0.05, "Finding a way in"
-        run = backrooms.Run(self.spec, lambda: self.clock(), kept, start if kept is None else None)
-        home = backrooms.PLACES["funrooms"]
-        if kept is not None and start == "funrooms" and home in B.LEVELS and run.level.name != home:
-            run.back = run.level.name, (run.x, run.z, run.yaw)
+        run = backrooms.Run(self.spec, lambda: self.clock(), kept, start if kept is None else None, self.falls)
+        home = backrooms.PLACES.get(start)
+        if kept is not None and home in B.LEVELS and run.level.name != home:
+            if run.level.number is not None:
+                run.back = run.level.name, (run.x, run.z, run.yaw)
             run.enter(home)
         job = self._fetch(run.level.name)
         while job.is_alive():
+            job.join(0.02)                               # (it gets on better if this one isn't busy waiting)
             yield 0.4, f"Hanging paper: {run.level.title}"
         yield 0.8, "Turning the lamps on"
         self._open(run)
@@ -257,7 +264,7 @@ class Wanders(stages.Stages):
 
     def snapshot(self):
         r = self.run
-        return r.kept() if r is not None and r.state in ("in", "funrooms") else None
+        return r.kept() if r is not None and r.state in ("in", "funrooms", "aside") else None
 
     def fits(self, k, state):
         return state.get("key") == backrooms.key(self.list()[k])
@@ -496,6 +503,8 @@ class Wanders(stages.Stages):
                 self.save()
             elif kind == "funrooms":
                 self.funrooms()
+            elif kind == "aside":
+                self.beside(e[1])
             elif kind in ("won", "lost"):
                 self._finished(kind == "won")
 
@@ -520,12 +529,22 @@ class Wanders(stages.Stages):
         self.scripts.call("on_funrooms", self)
         self.save()
 
+    def beside(self, to):
+        """The player has left by an arch or by the front door: called once. It isn't won, or over."""
+        self.down = True
+        self.happened("quest", "aside " + to)
+        self.scripts.call("on_aside", self, to)
+        self.save()
+
     def _out_of_it(self):
-        """In the fun hall: this program's over, if the hub has begun it; or it goes on as the hub."""
+        """In the hub: this program's over, if the hub has begun it; or it goes on as the hub. Or on the street where
+        homes are, which has its own way to the hub."""
         self.falling = False
         self.save()
-        if wayback.from_hub():
-            return wayback.land(self.view, "fun", self.who)
+        to = self.run.to
+        where, by = "pools" if to == "pools" else "fun", "arch" if to else None
+        if to != "street" and wayback.from_hub():
+            return wayback.land(self.view, where, self.who, by=by)
         try:
             from andopy_gui import hub
         except ImportError:                     # (a game of its own, without one: that was the end, then)
@@ -535,7 +554,11 @@ class Wanders(stages.Stages):
         s = vr.stage(self.view)
         if s is not None:                       # (what one wore and had out in here isn't in the hub)
             s.holds, s.belt, s.more, s.strip = None, None, [], 0
-        self.hall, self.running = hub.Hub(self.view, land={"where": "fun", "who": self.who}), True
+        if to == "street":
+            from andopy_gui.homes import home
+            self.hall, self.running = home.Home(self.view, came="backrooms", who=self.who), True
+        else:
+            self.hall, self.running = hub.Hub(self.view, land={"where": where, "who": self.who, "by": by}), True
 
     def frame(self, f):
         if self.hall is None:
@@ -906,6 +929,6 @@ class Wanders(stages.Stages):
 
 
 def play(project, title=None, start=None):
-    """Plays a backrooms project in a window of its own. start: "funrooms" to come in by the playrooms, as somebody does
-    who has stepped through from the hub's fun hall; ANDOPY_START says it too."""
+    """Plays a backrooms project in a window of its own. start: "funrooms" to come in by the playrooms, or "poolrooms",
+    as somebody does who has stepped through from the hub's fun hall; ANDOPY_START says it too."""
     stages.play(lambda *a: Wanders(*a).arrive(start), project, title)

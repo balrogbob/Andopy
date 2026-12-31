@@ -500,9 +500,10 @@ DEFAULTS_BACKROOMS_WANDER = {
     # creatures: how many at a time, and how sharp their eyes and ears are; fear: how fast nerves go; batteries: how
     # long they last
     "creatures": 1, "sharp": 1.0, "fear": 1.0, "batteries": 1.0, "notes": [],
-    # hours: how long it is till a level shifts, by the clock; luck: of a hundred chunks, how many have a hidden way out
-    # of the count of levels; funrooms: whether one of those leads to the playrooms
-    "hours": 3.0, "luck": 0.6, "funrooms": True,
+    # hours: how long it is till a level shifts, by the clock; luck: of a hundred chunks, how many have each of the
+    # hidden ways out of the count of levels; funrooms: whether one of those leads to the playrooms; hub: whether the
+    # places aside have an arch to Andopy's hub, where there is one, and there's a front door to its street
+    "hours": 3.0, "luck": 0.6, "funrooms": True, "hub": True,
     # reality anchors: how often one's found (1: as usual), how many chunks round it stay (0: its own), how many can be
     # down at a time, and whether one has one to begin with
     "anchors": 1.0, "anchor_reach": 1, "anchor_most": 3, "anchor_first": False,

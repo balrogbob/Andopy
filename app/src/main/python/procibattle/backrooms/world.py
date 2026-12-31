@@ -230,7 +230,7 @@ class World:
     """See the module's doc."""
 
     def __init__(self, level, seed=1, clock=None, period=3.0, cell=CELL, luck=0.0, size=4,
-                 ways=("funrooms", "poolrooms"),
+                 ways=("funrooms", "poolrooms", "street"),
                  **tune):
         from . import level as find
         self.level = find(level)
@@ -283,7 +283,7 @@ class World:
                 special = g["kind"]
         if special is None and self.ways and self.luck > 0 and max(map(abs, at)) > 1:
             rng = rng_for("backrooms-luck", self.level.name, self.seed + shift, *at)
-            if rng.random() < self.luck:
+            if rng.random() < self.luck * len(self.ways):         # (luck: how likely each of them is)
                 special = self.ways[int(rng.integers(len(self.ways)))]
         r = {"shift": shift, "special": special, "toward": list(self.goals[0]["at"]) if self.goals else None}
         r["edges"] = [self.edge_shifts.get(k, shift) for k in self._keys(at)]

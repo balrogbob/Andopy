@@ -24,7 +24,8 @@ import time
 
 from andopy_gui import programs, terminal
 
-LEFT_OUT = ("gl_triangle", "imgui_demo", "scene_cubes", "touch_walk")        # examples that are nothing to visit
+LEFT_OUT = ("gl_triangle", "imgui_demo", "scene_cubes", "touch_walk", "your_home")       # examples that are nothing to
+                                                         # visit, or have an arch of their own
 KEPT = ".andopy.json"                                    # what the hub knows of its folder
 PICTURES = ".pictures"                                   # what each world looked like, last time
 

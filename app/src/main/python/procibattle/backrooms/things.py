@@ -22,7 +22,8 @@ LOCKERS = ((0.32, 0.40, 0.42), (0.42, 0.36, 0.28), (0.36, 0.38, 0.30))
 HOLD = {"door": (0.38, 1.02, 0.09), "lift": (0.0, 1.15, 0.06), "front": (0.06, 1.05, 0.10), "hatch": (0.0, 1.35, 0.14),
         "valve": (0.0, 1.12, 0.36), "switch": (0.13, 1.30, 0.34), "bell": (0.32, 1.06, 0.36),
         "locker": (0.17, 1.02, 0.24),
-        "funrooms": (0.36, 0.98, 0.09), "poolrooms": (0.0, 1.05, 0.05), "gate": (0.0, 1.10, 0.05),
+        "funrooms": (0.36, 0.98, 0.09), "poolrooms": (0.0, 1.05, 0.05),
+        "street": (0.38, 1.02, 0.09), "hub": (0.0, 1.20, 0.10), "gate": (0.0, 1.10, 0.05),
         "drawers": (0.0, 0.88, 0.50), "room_door": (0.38, 1.02, 0.06),
         "slide": (0.0, 0.95, 0.45), "ladder": (0.0, 0.35, 0.10), "ghost": (0.0, 1.3, 0.0)}
 LIES = ("battery", "drink", "note", "loose", "anchor", "key", "torch")
@@ -188,6 +189,26 @@ def _poolrooms(s, soft, m, spot, plan):
     soft.halo(_at(m, 0, 1.2, 0.4), 1.7, (0.2, 1.0, 0.8), 0.26)
 
 
+def _street(s, soft, m, spot, plan):
+    """Somebody's front door: weatherboards about it, a step, a lamp, a mailbox, and daylight round its edges."""
+    pink, trim = (0.90, 0.42, 0.34), (0.86, 0.85, 0.80)
+    on(s, m, 0, 1.28, 0.012, 2.72, 2.50, "plain", tuple(0.45 * q for q in pink), fit=False)
+    for k in range(13):                                  # the front of a house, as far as it goes
+        y = 0.10 + 0.19 * k
+        for x, wide in ((-0.98, 0.80), (0.98, 0.80)) if y < 2.2 else ((0.0, 2.76), ):
+            s.box((x, y, 0.022), (wide, 0.182, 0.044), "plain", tuple(q * (0.94 + 0.06 * (k % 2)) for q in pink),
+                  matrix=m, faces="lrudf")
+    _case(s, m, 0.96, 2.10, 0.09, 0.11, "plain", trim)
+    s.box((0, 0.045, 0.30), (1.30, 0.09, 0.56), "plain", (0.44, 0.42, 0.40), matrix=m, faces="lruf")
+    on(s, m, 0, 1.05, 0.024, 0.95, 2.09, "lamp", (0.50, 0.72, 1.0), 2.2)
+    s.box((0.78, 1.86, 0.09), (0.10, 0.10, 0.10), "metal", DARK, matrix=m)
+    s.ball(_at(m, 0.78, 1.76, 0.11), 0.06, "lamp", (1.0, 0.80, 0.50), 2.4, rows=8, sides=12)
+    s.box((-0.86, 1.20, 0.10), (0.26, 0.30, 0.12), "metal", (0.70, 0.70, 0.68), matrix=m, faces="lrudf")
+    s.box((-0.86, 1.33, 0.115), (0.29, 0.04, 0.17), "metal", (0.70, 0.70, 0.68), matrix=m)
+    soft.halo(_at(m, 0.78, 1.76, 0.2), 0.7, (1.0, 0.78, 0.45), 0.22)
+    soft.halo(_at(m, 0, 1.0, 0.35), 1.5, (0.45, 0.70, 1.0), 0.12)
+
+
 def _slide(s, soft, m, spot, plan):
     """The mouth of a slide, low in a wall, and lit from somewhere down inside it."""
     from .playrooms import sweep
@@ -203,15 +224,40 @@ def _slide(s, soft, m, spot, plan):
     soft.halo(_at(m, 0, 0.85, 1.0), 2.0, (1.0, 0.72, 0.35), 0.16)
 
 
+def _hub(s, soft, m, spot, plan):
+    """A way to a place that's real, or as good as: an arch of old stones, with a warm light in it."""
+    stone, r, high = (0.46, 0.44, 0.42), 0.775, 1.675
+    look = "concrete" if "concrete" in s.index else "plain"
+    for x in (-1, 1):
+        for i in range(5):
+            s.box((x * (r + 0.13), high * (i + 0.5) / 5, 0.12), (0.30, high / 5 - 0.008, 0.34 + 0.03 * (i % 2)),
+                  look, stone, matrix=m)
+    for i in range(9):
+        a = math.pi * (i + 0.5) / 9
+        at = m @ place((math.cos(a) * (r + 0.13), high + math.sin(a) * (r + 0.13), 0.12))
+        c, k = math.cos(a - math.pi / 2), math.sin(a - math.pi / 2)
+        s.box((0, 0, 0), (0.315, 0.30, 0.34 + 0.03 * (i % 2)), look, stone,
+              matrix=at @ np.array(((c, -k, 0, 0), (k, c, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), float))
+    s.box((0, 0.012, 0.22), (2 * r + 0.9, 0.024, 0.62), look, stone, matrix=m, faces="lrudf")
+    a = np.linspace(0, math.pi, 17)
+    rim = [(r, 0.0), *((r * math.cos(q), high + r * math.sin(q)) for q in a), (-r, 0.0), (r, 0.0)]
+    for (x0, y0), (x1, y1) in zip(rim, rim[1:]):         # (its light: a fan from the middle)
+        p = np.array([_at(m, *q) for q in ((0, 1.1, 0.02), (x0, y0, 0.02), (x1, y1, 0.02))])
+        s.add(p, np.tile(m[:3, 2], (3, 1)), np.zeros((3, 2)) + 0.5, "lamp", np.array([[0, 1, 2]]), (1.0, 0.62, 0.30),
+              0.42)
+    soft.halo(_at(m, 0, 1.3, 0.7), 2.4, (1.0, 0.74, 0.42), 0.16)
+
+
 STILL = {"slide": _slide, "door": _door, "hatch": _hatch, "lift": _lift, "front": _front, "valve": _valve,
          "switch": _switch,
          "bell": _bell,
          "locker": _locker, "drawers": _drawers, "room_door": _room_door, "funrooms": _funrooms,
-         "poolrooms": _poolrooms}
+         "poolrooms": _poolrooms, "street": _street, "hub": _hub}
 # how far out of the wall and how high its lamp is, its colour, and how far it reaches
 LAMPS = {"slide": (1.4, 1.0, (1.5, 1.0, 0.45), 8.0), "door": (0.25, 2.3, (0.10, 0.45, 0.25), 3.0),
          "hatch": (0.5, 2.6, (0.9, 1.2, 1.6), 5.0),
          "funrooms": (0.6, 1.6, (1.5, 1.0, 0.6), 5.0), "poolrooms": (0.6, 1.2, (0.15, 1.6, 1.25), 6.0),
+         "street": (0.6, 1.7, (1.3, 1.1, 0.8), 5.0), "hub": (0.9, 1.6, (2.2, 1.55, 0.95), 8.0),
          "front": (0.4, 2.4, (0.2, 0.5, 0.3), 3.5)}
 
 
@@ -339,6 +385,14 @@ def moving(kind, s, which=0):
             s.ball((0.24 + 0.42 * (k % 2), 0.55 + 0.85 * (k // 2), 0.02), 0.13, "plain", PARTY[(k * 2) % 5],
                    squash=(1, 1, 0.12))
         s.ball((0.83, 1.0, 0.055), 0.042, "plain", PARTY[2], rows=8, sides=12)
+    elif kind == "street":                               # six panels, a slot for letters, a round knob
+        teal = (0.05, 0.30, 0.32)
+        s.box((0.455, 1.03, 0), (0.91, 2.04, 0.045), "plain", teal)
+        for x in (0.255, 0.655):
+            for y, high in ((0.42, 0.50), (1.17, 0.56), (1.74, 0.30)):
+                s.box((x, y, 0.022), (0.28, high, 0.014), "plain", tuple(1.35 * q for q in teal), faces="lrudf")
+        s.box((0.455, 0.76, 0.03), (0.26, 0.055, 0.016), "metal", BRASS, faces="lrudf")
+        s.ball((0.84, 1.0, 0.055), 0.034, "metal", BRASS, rows=8, sides=12)
     elif kind == "lift":
         s.box((0.31, 1.04, 0), (0.61, 2.07, 0.03), "metal", (0.55, 0.55, 0.56))
         s.box((0.31, 1.04, 0.016), (0.44, 1.8, 0.004), "metal", (0.48, 0.48, 0.49), faces="f")
@@ -402,7 +456,7 @@ def moving(kind, s, which=0):
 
 def pose(kind, k, side=0):
     """See the module's doc: a 4x4 matrix in the spot's own frame. side: which half, for what has two."""
-    if kind in ("door", "funrooms"):
+    if kind in ("door", "funrooms", "street"):
         return place((-0.46, 0.0, 0.055), -1.75 * k)
     if kind == "room_door":
         return place((-0.53, 0.0, -0.03), 1.6 * k)

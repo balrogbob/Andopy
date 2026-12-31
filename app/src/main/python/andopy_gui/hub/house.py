@@ -63,6 +63,8 @@ class Arch:
 
 
 BELOW = Arch((playhall.X0 + 0.17, 0.0, -10.35), 90.0, -4)        # the fun hall's own, right by the way in
+POOLS = Arch((playhall.X0 + 1.35, 2 * playhall.UP, playhall.Z0 + 0.17), 0.0, -7)     # and the one nobody tells you of
+HOME = Arch(((R - 0.32) * math.sqrt(0.5), 0.0, (R - 0.32) * math.sqrt(0.5)), -135.0, -8)      # to your own home
 
 
 def to_the_fun_hall(x, z):
@@ -228,7 +230,11 @@ class House:
             k = R * math.sqrt(0.5)
             turn = math.degrees(math.atan2(-sx, -sz))
             m = place((sx * (k - 0.62), 0, sz * (k - 0.62)), turn)
-            if sz > 0:
+            if sz > 0 and sx > 0:                        # (the way home is between those)
+                self.lamps.append((tuple((HOME.matrix @ (0, 2.1, 0.8, 1))[:3]), (0.95, 0.72, 0.48), 4.6))
+                for q in (-1, 1):
+                    self._stand(s, "fern", m @ place((q * 1.62, 0, -0.12)), (0.36, 0.37, 0.40))
+            elif sz > 0:
                 self._stand(s, "sofa", m, (0.40, 0.09, 0.14))
                 for q in (-1, 1):
                     self._stand(s, "fern", m @ place((q * 1.45, 0, 0.05)), (0.36, 0.37, 0.40))
