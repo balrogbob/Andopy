@@ -17,7 +17,7 @@ import numpy as np
 
 from andopy_gui import afar, afoot, controls, gl, imgui, leaves, pausing, physics as P, procgen, scene
 from andopy_gui import touch, vr, wayback
-from procibattle.mesh import Mesh, Model, box, cylinder, rot_x
+from procibattle.mesh import Mesh, Model, box, cylinder
 
 TALL, WALK, FAR, YARD = 1.6, 2.0, 6.0, 5.4          # your eyes; metres a second; how far things come from; the yard
 CRATE, STOOL = (-0.85, -0.75), (0.85, -0.75)        # beside you, one on each side: x, z
@@ -187,8 +187,6 @@ class Fair:
                 slide = j.get("type") == "slide"
                 kind = "drawer" if slide else "lever" if name == "lever" else "door"
                 base, ends = m @ np.array(model.world_matrix(n), float), j["range"]
-                if name == "lever":                 # (up to begin with, and it's pulled down, to you)
-                    base, ends = base @ np.array(rot_x(-0.5), float), (0.0, 1.5)
                 leaf = self.leaves.add(P.fit(points, tris, most=6), base, kind, [float(j["axis"] == q) for q in "xyz"],
                                        ends, slide)
                 self.doors[f"{name}/{n}"] = leaf

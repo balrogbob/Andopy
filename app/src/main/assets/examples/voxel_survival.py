@@ -159,6 +159,7 @@ bag_btn = pad.button((0.90, 0.0, 1.0, 0.14), name="bag")
 move = pad.stick((0, 0.3, 0.3, 1), radius=70)
 look = pad.drag((0.3, 0.12, 0.86, 0.84))
 cam = scene.Camera(fov=70, near=0.05, far=90)
+cam.tall = EYE                                   # (for your own body, in a headset)
 treads = ears.Steps(cam)                         # everybody's footsteps
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump", "Jump"), "x": ("@use", "Use"),

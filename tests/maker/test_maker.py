@@ -6030,6 +6030,51 @@ def test_dive_play():
         check(f"dive: maker_dive_{name}.png is drawn", busy(shot(f"maker_dive_{name}.png")) > 10)
 
 
+def test_dive_out_of_time():
+    """A dive's minutes are up: a nickel buys some more of them (andopy_gui.prizes), and without one it's lost."""
+    from andopy_gui import prizes
+    seen = {}
+
+    def go(view, g):
+        shelf = prizes.shelf()
+        shelf.nickels, shelf.cube, shelf.toys = 2, 0, {}
+        shelf.keep()
+        g["game"].slot.clear()
+        g["game"].list()[0]["limit"] = 12
+        g["game"].go(0)
+
+    def late(view, g):
+        game = g["game"]
+        if not seen:
+            _stage_ready(game)
+            game.helm.cast_off()
+        game.sea.began = game.sea.t - 12 * 60 - 1
+
+    def asked(say):
+        def ask(view, g):
+            seen["asked", say] = prizes.asking(), g["game"].ended
+            prizes.answer(say)
+        return ask
+
+    def then(say):
+        def look(view, g):
+            seen["then", say] = g["game"].ended, prizes.shelf().read().nickels, g["game"].helm.goal
+        return look
+
+    r = harness.run(program("play_dive.py", PLAYSTAGES % {"work": WORK, "name": "cuttlewick", "mod": "dive_play",
+                                                          "cls": "Dives"}), frames=40, size=(480, 270),
+                    script={4: [go], 6: [late], 12: [asked(True)], 16: [then(True)], 18: [late], 24: [asked(False)],
+                            28: [then(False)]})
+    shelf = prizes.shelf()
+    shelf.nickels = 0
+    shelf.keep()
+    check("dive: out of time asks for the nickel", seen.get(("asked", True)) == (True, None)
+          and seen.get(("asked", False)) == (True, None), (seen, r.error))
+    check("dive: which buys three minutes more", seen.get(("then", True), ())[:2] == (None, 1)
+          and "3 min left" in seen["then", True][2], seen)
+    check("dive: without it, it's lost", seen.get(("then", False), ())[:2] == ("lost", 1), seen)
+
+
 def test_saves_dive():
     def look(game):
         sea = game.sea

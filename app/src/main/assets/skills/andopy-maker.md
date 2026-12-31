@@ -126,6 +126,11 @@ Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`
 - `environment["afar"]`: `True` in a first-person level, and players in a headset may choose to take things from afar:
   point, squeeze the grip, and it comes. (A space game has it in its rooms: `Voyage.takes_afar`, metres, or `None`; and
   `Voyage.takes_hold`: whether they may choose to touch and hold people and creatures.)
+- `environment["touch"]`: `True` in a first-person level, and players in a headset may choose to touch people and
+  creatures: a touch turns an npc round and wakes an enemy, a squeeze leads them along for a few seconds, small animals
+  and enemies (up to 0.8 m high) are picked up and thrown, a quick squeeze is still USE. Children are never held. A
+  script hears of it: `handled(self, what, by)`, `what` being `"touch"`, `"take"`, `"let"` or `"loose"`; `self.grip`
+  isn't `None` while a hand has it (its `update` isn't called then).
 - `environment["gravity"]`: `"none"` in a first-person level, and the player and what's loose drift: hands pull along by
   what they hold, the stick is little jets, JUMP kicks off from what's near.
 - `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
@@ -1301,7 +1306,7 @@ Run on its own, a 3D or space game pauses on Esc, the II button or a gamepad's S
 `andopy_gui.pausing`; None in the editor, where Esc stops the play). Scripts' `update` isn't called while it's
 paused; friends playing together don't wait.
 
-Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
+Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `handled(what, by)`, `hurt(amount, by)`, `died()`. Their
 fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,
 `visible`, `clip` and `team`. Their helpers are:
 - `say(text, every=None)`

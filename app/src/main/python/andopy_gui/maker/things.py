@@ -15,6 +15,7 @@ import numpy as np
 
 from andopy_gui import afoot, physics, procgen, vr
 from andopy_gui.leaves import Leaf, Leaves
+from andopy_gui.maker.grasp import Grasp
 
 __all__ = ["Things", "loose_parts"]
 
@@ -126,6 +127,7 @@ class Things:
         self.game, self.world, self.level = game, None, None
         self.loose, self._still, self._foes, self._struck, self._doors = [], None, {}, {}, []
         self.blocks, self.leaves, self.drawers = None, None, []
+        self.grasp = Grasp(self)                         # hands on people and creatures
 
     @property
     def wanted(self):
@@ -237,6 +239,7 @@ class Things:
         e._put = e.pos.copy(), e.yaw
 
     def close(self):
+        self.grasp.close()
         if self.world is None:
             return
         for e in self.entities:
@@ -272,12 +275,14 @@ class Things:
                     body.put(procgen.yaw_matrix(*e.pos, e.yaw))
         for e in [e for e in self._foes if not e.alive or e not in g.entities]:
             self._foes.pop(e).remove()
+        eye = g.player.pos + np.array((0.0, 1.6 + g.player.lift, 0.0))
+        self.grasp.step(dt, eye)
         self._swing(dt)
         if self.blocks is not None:
             self.blocks.step(g.player.pos)
-        eye = g.player.pos + np.array((0.0, 1.6 + g.player.lift, 0.0))
         w.step(dt, eye)
         self.leaves.after()
+        self.grasp.after()
         for e in g.entities:
             body = e.body
             if body is not None and not body.asleep:
@@ -377,7 +382,7 @@ class Things:
                 if e.kind == "pickup" and e.alive and np.linalg.norm(e.pos + (0, 0.35, 0) - p) < 0.4:
                     with g.company.acting(e):
                         g._safe(e.touched, g.player)
-            if "grip" not in hand.pressed or side.held is not None:
+            if "grip" not in hand.pressed or side.held is not None or self.grasp.has(hand.side):
                 continue
             climber = getattr(g.mode, "climber", None)
             got = self.use_of(side) if climber is None or not climber.held else None

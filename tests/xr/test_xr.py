@@ -2090,6 +2090,166 @@ def test_by_hand():
     play(view, steps(), draw)
 
 
+def test_people_in_a_made_game():
+    """The Game Maker's people and creatures under a hand: they turn round, come along, are picked up and thrown, and
+    get loose; a quick squeeze is still USE, and a child's only touched."""
+    from andopy_gui import handson
+    from andopy_gui.maker import grasp, project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import work
+    d = proj.default_data("first_person", "Hands")
+    lv = proj.new_level("The green", "region/medieval", "temperate", 11, {"size": 40})
+    d["levels"], d["player"]["viewmodel"] = [lv], None
+    lv["encounters"]["on"] = False
+    person = {"asset": "characters/everyday", "seed": 1}
+    lv["entities"] = [
+        proj.new_entity("npc", name="Wren", model=person, entity_id="wren", lines=["Good day."]),
+        proj.new_entity("npc", name="Pip", model={"asset": "characters/children", "seed": 2}, entity_id="pip"),
+        proj.new_entity("animal", name="Hen", entity_id="hen", animal="speckled_hen", wander=0,
+                        model={"asset": work.world_asset("speckled_hen")[0], "variant": "speckled_hen"}),
+        proj.new_entity("enemy", name="Bandit", model=person, entity_id="foe", aggro=0.5, damage=0)]
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-hands-")), view, imgui.Renderer(view),
+                        editor=True)
+    says, told, done = [], [], []
+
+    def shot(name):
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            eye = picture(head.textures[0].id, *head.sizes[0])[..., :3].astype(np.uint8)
+            Image.fromarray(eye).save(os.path.join(os.environ["ANDOPY_SHOTS"], name + ".png"))
+
+    def wait(seconds):
+        t = game.time
+        while game.time - t < seconds:
+            yield
+
+    def steps():
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        who = {e.id: e for e in game.entities}
+        g, say = game.things.grasp, game.say
+        game.say = lambda text, *a: (says.append(text), say(text, *a))
+        here = game.player.pos.copy()
+        for e in who.values():
+            e.handled = lambda what, by, e=e: told.append((e.id, what))
+        away = game.level.floor(here + (6.0, 1.0, 6.0), radius=8.0)
+
+        def ahead():
+            v = np.asarray(s.world.origin, float)[:3, :3] @ (0.0, 0.0, -1.0) * (1.0, 0.0, 1.0)
+            return v / np.linalg.norm(v)
+
+        def stage_for(e, far=0.75):
+            """Just that one, before the player."""
+            for o in who.values():
+                o.pos = away.copy()
+            e.pos = game.level.floor((here + ahead() * far + (0.0, 0.5, 0.0)).astype(np.float32))
+            told.clear()
+
+        def hand(p):
+            """The left hand to a place in the level."""
+            eye = game.player.pos + np.array((0.0, 1.6 + game.player.lift, 0.0))
+            q = s.world.origin[:3, :3].T @ (np.asarray(p, float) - eye)
+            head.grip[0] = head.aim[0] = vr.Pose(q)
+
+        head.grip[1] = head.aim[1] = vr.Pose((0.4, -0.7, 0.0))
+        wren, pip, hen, foe = (who[k] for k in ("wren", "pip", "hen", "foe"))
+        check("made people: who's a child", grasp.small_child(pip.model) and not grasp.small_child(wren.model))
+        vr.keep(people={handson.afar.game(): True})
+        stage_for(wren)
+        shoulder = wren.pos + (0.0, 1.3, 0.0)
+        hand(shoulder)
+        yield from wait(0.3)
+        check("made people: not where the level doesn't have it", not told and not handson.allowed(False), told)
+        lv["environment"]["touch"] = True
+        hand(here + (0.0, 1.9, 0.0))
+        yield from wait(0.1)
+        hand(shoulder)
+        yield from wait(0.2)
+        check("made people: a touch, and they turn round", told == [("wren", "touch")] and
+              any(q.startswith("Wren: ") for q in says), (told, says))
+        head.squeeze[0] = 1.0
+        yield from wait(0.15)
+        shot("made_people")
+        check("made people: held", wren.grip is not None and wren.grip.how == "limb" and game.talking is None, told)
+        head.squeeze[0] = 0.0
+        yield from wait(0.15)
+        check("made people: a quick squeeze is USE", wren.grip is None and game.talking is not None, told)
+        game.talking = None
+        yield from wait(0.2)
+        was = wren.pos.copy()
+        head.squeeze[0] = 1.0
+        for k in range(30):
+            hand(shoulder + (0.012 * k, 0.0, 0.0))
+            yield from wait(0.03)
+        moved = wren.pos - was
+        check("made people: they come along", 0.05 < moved[0] < 0.5 and game.talking is None, moved)
+        head.squeeze[0] = 0.0
+        yield from wait(0.2)
+        check("made people: let go of, there they stay", wren.grip is None and game.talking is None and
+              near(wren.pos, was + moved, 0.1) and wren.led is not None, (wren.pos, wren.led))
+
+        stage_for(pip)
+        hand(pip.pos + (0.0, 0.7, 0.0))
+        yield from wait(0.2)
+        head.squeeze[0] = 1.0
+        yield from wait(0.2)
+        check("made people: a child's touched, never held", told[0] == ("pip", "touch") and pip.grip is None and
+              ("pip", "take") not in told and g.hands.held[0] is None, told)
+        head.squeeze[0] = 0.0
+        game.talking = None
+        yield from wait(0.2)
+
+        stage_for(hen)
+        hand(hen.pos + (0.0, 0.25, 0.0))
+        yield from wait(0.2)
+        head.squeeze[0] = 1.0
+        yield from wait(0.5)
+        check("made people: a hen's picked up", hen.grip is not None and hen.grip.how == "carry", (told, g._size(hen)))
+        up = hen.pos + (0.0, 1.1, 0.0)
+        for k in range(12):
+            hand(up + (0.0, 0.25 - 1.1 * (1 - k / 11), 0.0))
+            yield from wait(0.03)
+        check("made people: and comes along", abs(hen.pos[1] - up[1]) < 0.15, (hen.pos, up))
+        shot("made_people_hen")
+        way = ahead() + (0.0, 0.4, 0.0)
+        at = np.array(up, float) + (0.0, 0.25, 0.0)
+        for k in range(6):
+            hand(at + way * 0.1 * k)
+            yield
+        head.squeeze[0] = 0.0
+        yield
+        yield
+        check("made people: thrown", hen.grip is not None and hen.grip.how == "flies", (hen.grip, told))
+        yield from wait(2.5)
+        floor = game.level.floor(hen.pos)
+        check("made people: it lands on its feet", hen.grip is None and floor is not None and
+              abs(hen.pos[1] - floor[1]) < 0.05 and math.dist(hen.pos, up) > 1.0, (hen.pos, floor))
+
+        stage_for(foe)
+        check("made people: asleep", not foe.awake)
+        hand(foe.pos + (0.0, 1.3, 0.0))
+        yield from wait(0.15)
+        check("made people: a touch wakes a foe", foe.awake, told)
+        hand(foe.pos + (0.0, 1.3, 0.0))
+        head.squeeze[0] = 1.0
+        yield from wait(0.3)
+        check("made people: it's held", foe.grip is not None and foe.blow is None, told)
+        yield from wait(2.6)
+        check("made people: and gets loose", foe.grip is None and g.hands.held[0] is None and ("foe", "loose") in told,
+              told)
+        head.squeeze[0] = 0.0
+        done.append(True)
+
+    play(view, steps(), game.frame)
+    vr.settings().pop("people", None)
+    check("made people: all of it", done)
+    game.finish()
+
+
 def test_by_hand_in_a_made_game():
     """The Game Maker's first person: a shotgun's pumped, a clip and a pull load a rifle, and an arrow flies as far as
     it was drawn."""

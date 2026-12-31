@@ -69,11 +69,12 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
         encounters        {"on", "level", "difficulty", "density"}: foes, loot, keys and locks placed by
                           procibattle.encounters (they become entities when the level is played)
         environment       {"sky", "weather", "music", "ambient", "dark", "temp", "surface", "hazards",
-                          "gravity", "afar"}: "auto"
+                          "gravity", "afar", "touch"}: "auto"
                           picks for the level; temp is the air in C, surface the snow and ice on the ground,
                           hazards the cold and heat that drain the player's warmth (maker.climate); gravity
                           "none": in first person you drift, and pull yourself along by what's there; afar:
-                          in a headset, the player may choose to take things from a distance (andopy_gui.afar)
+                          in a headset, the player may choose to take things from a distance (andopy_gui.afar); touch:
+                          and to touch people and creatures, and take hold of them (maker.grasp)
         goal              "exit" (reach an exit entity, or the level's far end), "objectives" (the
                           placed objectives: slay the boss, find the relic), "all_foes", "work" (its
                           work_goal is met), "none"
@@ -1077,7 +1078,7 @@ def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, param
             "encounters": {"on": True, "level": 1, "difficulty": "normal", "density": 0.6},
             "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto",
                             "temp": "auto", "surface": "auto", "hazards": "auto", "gravity": "normal",
-                            "afar": False},
+                            "afar": False, "touch": False},
             "goal": "exit", "entities": [], "resources": {"rocks": 0, "herbs": 0, "level": 1},
             "work_goal": {"gold": 0, "have": {}, "skills": {}, "made": {}, "text": ""}}
 

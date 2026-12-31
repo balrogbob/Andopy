@@ -1030,6 +1030,11 @@ class Editor:
                 imgui.set_tooltip("In a headset: point at something, squeeze the grip, and it comes to the hand. "
                                   "It's for the player to choose,\nin the headset's options; whoever hosts has it, "
                                   "and says whether guests do.")
+            _, env["touch"] = imgui.checkbox("People and creatures may be touched and held", bool(env.get("touch")))
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("In a headset: a hand on somebody has them turn round, a squeeze takes them along, "
+                                  "and small\ncreatures are picked up. It's for the player to choose, as taking "
+                                  "things from afar is.")
             changed, none = imgui.checkbox("Nothing weighs anything", env.get("gravity") == "none")
             if changed:
                 env["gravity"] = "none" if none else "normal"

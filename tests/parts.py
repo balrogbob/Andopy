@@ -27,7 +27,8 @@ SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "t
            "test_voyage_belt": 120, "test_voyage_way_back": 37, "test_way_back": 60,
            "test_climbing_game": 60, "test_voyage_lockers": 100, "test_blocks_crawl": 30,
            "test_sneaking_crypt": 20, "test_crouch_key": 20,
-           "test_blocks_crawl_by_key": 30, "test_prizes_cabinets": 17, "test_voyage_ears": 45,
+           "test_blocks_crawl_by_key": 30, "test_prizes_cabinets": 17,
+           "test_dive_out_of_time": 16, "test_voyage_ears": 45,
             "test_backrooms_game": 150, "test_backrooms_pools": 180, "test_backrooms_play": 90,
             "test_backrooms_aside": 200, "test_editor_backrooms": 45, "test_underhum": 70}
 USUAL = 10

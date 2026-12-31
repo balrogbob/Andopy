@@ -16101,6 +16101,17 @@ def test_prizes_outdoors():
     _prized("rpg_village.py", village, lambda g: g["game"].update(hp=0, gold=100), lambda g: g["game"]["gold"] == 100)
 
 
+def test_prizes_lanternwick():
+    """The nickel in Lanternwick Tales: up where you fell, with your gold."""
+    def tale(g):
+        g["begin"](arc="any", seed=3)
+        yield
+        g["game"]["ward"].up = False
+        g["game"]["st"].gold = 100
+    _prized("lanternwick_tales.py", tale, lambda g: g["hurt"](999, "It went badly."),
+            lambda g: g["game"]["st"].gold == 100 and g["game"]["hp"] == g["game"]["max_hp"])
+
+
 def test_prizes_underhum():
     """The nickel in the backrooms: the last chance gone, one wakes where it's light after all."""
     def begin(g):

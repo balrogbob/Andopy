@@ -16,7 +16,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import awards, controls, gl, hud, imgui, pausing, procgen, rumble, saves, scene, talk
+from andopy_gui import awards, controls, gl, hud, imgui, pausing, prizes, procgen, rumble, saves, scene, talk
 from procibattle import puzzles, shields, story, voices
 
 CALLINGS = {  # hit points, might (fights), charm (persuading), gold, about
@@ -222,12 +222,25 @@ def hurt(amount, why):
     sound("hurt", 0.6)
     rumble.play("hurt")
     if s["hp"] <= 0:
-        lost = s["st"].gold // 2
-        s["st"].gold -= lost
-        s["hp"], s["at"] = s["max_hp"] // 2, "town"
-        s["ghost"] = hud.GhostBar(s["hp"], s["max_hp"])
-        s["feed"].add(f"{why} You wake in {place_name('town')}, {lost} gold lighter.", (235, 120, 100))
-        sound("fail")
+        s["hp"] = 0
+        prizes.death(lambda: carried_home(why), risen)
+
+
+def carried_home(why):
+    s = game
+    lost = s["st"].gold // 2
+    s["st"].gold -= lost
+    s["hp"], s["at"] = s["max_hp"] // 2, "town"
+    s["ghost"] = hud.GhostBar(s["hp"], s["max_hp"])
+    s["feed"].add(f"{why} You wake in {place_name('town')}, {lost} gold lighter.", (235, 120, 100))
+    sound("fail")
+
+
+def risen():
+    # bought back with a nickel (andopy_gui.prizes): up again, where you fell
+    s = game
+    s["hp"] = s["max_hp"]
+    s["ghost"] = hud.GhostBar(s["hp"], s["max_hp"])
 
 
 def chore(kind, o):

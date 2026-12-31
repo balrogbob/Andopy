@@ -468,7 +468,8 @@ class FirstPerson(Walker):
         want /= max(1.0, math.hypot(mx, my))
         if not c.off:
             self.safe = p.pos.copy()
-        free = [g.things.use_of(side) is None for side in world.hands.sides] if world.hands is not None else ()
+        free = [g.things.use_of(side) is None and not g.things.grasp.has(i)
+                for i, side in enumerate(world.hands.sides)] if world.hands is not None else ()
         if adrift:                                       # (little jets, the way you look)
             want = (forward(p.yaw, p.pitch) * -my + right_of(p.yaw) * mx) * 1.6
             stage = vr.stage(g.view)
