@@ -758,6 +758,8 @@ A house of your own, on a street that has no end (`your_home.py`, or the arch in
 - **On a screen** the left button uses the tool and the right one looks. W A S D, Q and X move you, R turns, the wheel turns or raises, Z and Y undo and redo.
 - **It's a program.** Each house is kept in `vrworlds/homes` as a Python file that builds it, a line for each thing, made with `procibattle.joinery`. Change it there and it's changed on the street.
 - **The time** is yours to choose, in the menu: noon, a red evening, a violet dusk, the middle of the night with the street lamps lit.
+- **Friends over.** With friends in the hub, *Friends* there has *Ask them to my home* beside each name. You go home first, and they're asked as soon as you're there (at home, F4 or the menu's *Friends* asks more of them over). They say yes in their own *Friends* window, from the hub or out of any game, and stand on your street: they see what you've built, and whatever you build while they watch, and you see each other with heads, hands and names. Everybody opens doors; only you build. It's your device that hosts it, whoever's hub you met in, and only those with your invitation get in. The hub's room stays open all the while for talking, for words, and for more invitations. When you leave, or a friend goes through the arch, they're back in the hub. Their own home is always on their own device, whichever hub they're in.
+- **What's sent** is a house's steps: numbers, colours and names, checked when they come. No program of anybody's is run by it.
 
 ## Exporting apps
 

@@ -19,6 +19,7 @@ desk.py and app.py (the computer, and what's on it), assistant.py, avatar.py (wh
 armoury.py and workshop.py (what's behind the mist; bench.py has the tools), tv.py and arcade.py (the game room's TV,
 and its cabinets), playhall.py (the fun hall) and fun.py (being in it).
 """
+import json
 import math
 import os
 import time
@@ -30,6 +31,7 @@ from andopy_gui import afar, belt, carried, controls, ears, friends, gl, imgui, 
 from andopy_gui import vr, wayback, wrist, wristmenu
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, shown, tv, upright, \
     workshop, worlds
+from andopy_gui.homes import company
 from andopy_gui.homes.shelf import FOLDER as HOMES
 from andopy_gui.maker import hifi_view
 from andopy_gui.maker.modes import forward, right_of
@@ -202,6 +204,12 @@ class Hub:
             door, self.meet.enter, self.menu_open = self.meet.enter, None, False
             self._to(door)
             return self._going(f, 0.0) if self.mode != "house" else None
+        if self.meet.visit is not None or self.meet.homeward:
+            way, self.meet.visit, self.meet.homeward = self.meet.visit, None, False
+            if "home" in self.ways:
+                self.go(self.ways["home"], house.HOME, way)
+                return self._going(f, 0.0)
+            self.meet.note("Your home's program isn't here")
         if self.keys.tap("escape") and not (self.report == "says" and self.stage is None):       # (that's its own)
             if self.menu_open and self.meet.offer is not None:
                 self.meet.offer = None
@@ -539,7 +547,7 @@ class Hub:
         if not self.meet.on:
             return None
         if self.mode in ("going", "away", "back"):
-            return meet.here(f"in {self.world.title}", (0, 0, 0), (0, EYE, 0))
+            return meet.here(self._off, (0, 0, 0), (0, EYE, 0))
         floor = self.fun.p[1] if self.fun.on else 0.0
         at, s, W = (self.at[0], floor, self.at[1]), self.stage, None
         if s is not None and s.world.on:
@@ -837,8 +845,8 @@ class Hub:
         return self.fun.on or house.to_the_fun_hall(p[0], p[2])
 
     # ------------------------------------------------------------------ into a world, and back
-    def go(self, world, arch=None):
-        """Off to a world, through an arch if that's how."""
+    def go(self, world, arch=None, visit=None):
+        """Off to a world, through an arch if that's how. visit: the way to a friend's home (meet.Meet.visit)."""
         if isinstance(world, meet.Door):
             if world.mine is None:                       # (nothing of theirs is run before you've said yes to it)
                 return self.meet.ask(world)
@@ -857,9 +865,12 @@ class Hub:
         self.sound("warp_in", 0.5)
         if self.fire:
             self.fire.volume = 0.0
-        self.run = worlds.Run(world, vr.stage(self.view) is not None, {wayback.PICTURE: self._own_picture()},
+        home = world is self.ways.get("home")
+        self._off = f"at {visit['name']}'s home" if visit else "at home" if home else f"in {world.title}"
+        self.run = worlds.Run(world, vr.stage(self.view) is not None, {
+            wayback.PICTURE: self._own_picture(), **({company.VISIT: json.dumps(visit)} if visit else {})},
                               page=True, friends=self.meet.on)
-        self.meet.gone(world, self.run.folder)
+        self.meet.gone(world, self.run.folder, home)
         self.pane = pane.Pane(self.run) if self.run.term is not None else None
 
     def _own_picture(self):

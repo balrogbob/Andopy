@@ -7,6 +7,9 @@ hands, in a headset or on a screen.
 It's a level of the backrooms, and it has an arch to the hub: there's a way out of there. Some plots are free, and yours
 for the building. While you've no home on it, and have come from the backrooms, there's somebody else about (walks.py).
 
+Friends who've been asked over are company.py's: they come with the hub's invitation, and in a friend's home nothing's
+built or kept by you.
+
 What's kept is shelf.py's: each house is a program that builds it. The tools are builder.py's, and their window is
 panel.py's; what stands on a plot is a site.py Site.
 """
@@ -21,8 +24,8 @@ import numpy as np
 from procibattle import joinery
 from procibattle.joinery import JoineryError
 
-from andopy_gui import afoot, controls, imgui, physics, procgen, scene, touch, vr, wayback
-from andopy_gui.homes import builder, ghosts, panel, scenery, shelf as shelves, site, street, walks
+from andopy_gui import afoot, controls, friends, imgui, physics, procgen, scene, touch, vr, wayback
+from andopy_gui.homes import builder, company, ghosts, panel, scenery, shelf as shelves, site, street, walks
 from andopy_gui.leaves import Leaves
 from andopy_gui.maker import hifi_view, planet_view
 from andopy_gui.maker.modes import forward, right_of
@@ -97,13 +100,14 @@ class Plot:
 class Home:
     """See the module's doc. mode: "loading", "street"; building: whether you are; p: your feet."""
 
-    def __init__(self, view, came="hub", who=None, shelf=None, seed=None):
+    def __init__(self, view, came="hub", who=None, shelf=None, seed=None, visit=None):
+        """visit: whose home it is, if it isn't yours (company.visiting())."""
         self.view, self.ui, self.keys, self.pad = view, imgui.Renderer(view), controls.Controls(view), touch.layer(view)
         self.stick = self.pad.stick((0.0, 0.45, 0.4, 1.0), radius=70, name="move")
         self.drag = self.pad.drag((0.4, 0.0, 1.0, 1.0), name="look")
         self.cam = scene.Camera(near=0.05, far=200.0, fov=72.0)
         self.cam.kind, self.cam.position = "inside", np.zeros(3, np.float32)
-        self.came, self.who, self.shelf = came, who, shelf or shelves.Shelf()
+        self.came, self.who, self.shelf = came, who, company.Theirs() if visit else shelf or shelves.Shelf()
         self.rng = random.Random(seed)
         self.mode, self.running, self.hub, self.time, self.shut = "loading", True, None, 0.0, 1.0
         self.menu_open, self.building, self.said, self._said_at = False, False, "", -99.0
@@ -117,7 +121,7 @@ class Home:
         self.yaw, self.pitch, self._was, self._stepped = 0.0, 0.0, None, 0.0
         self.plots, self._asked, self._todo, self._made = {}, set(), queue.Queue(), queue.Queue()
         self.houses, self.changed, self._saved = {}, set(), 0.0
-        if came != "backrooms" and not self.shelf.homes:         # (what's there the first time)
+        if came != "backrooms" and not visit and not self.shelf.homes:         # (what's there the first time)
             b = shelves.cottage(self.shelf.new_name("cottage"))
             self.houses[0], self.shelf.homes[0] = b, b.name
             self.changed.add(0)
@@ -131,6 +135,7 @@ class Home:
         self._name, self._both, self._mouse = "", None, None
         self.scenery = self.look = self.art = None
         self._shade, self._version, self._wind = None, 0, None
+        self.company, self._lost = company.Company(self, visit), None
         self._start()
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -197,6 +202,20 @@ class Home:
             self.houses[n] = b
         return self.houses[n]
 
+    def arrive(self, n, b):
+        """(in a friend's home) What stands on a plot from now on."""
+        self.houses[n] = b
+        q = self.plots.get(n)
+        if q is not None and q.own and q.sites:
+            q.sites[0].begin(b)
+        self._version += 1
+
+    def at_hour(self, h):
+        self.shelf.hour = h
+        if self.scenery is not None:
+            self.scenery.at_hour(h)
+            self._version += 1
+
     # ------------------------------------------------------------------ what's round you
     def _round(self, dt):
         """Houses come and go as you walk: a little of it each frame."""
@@ -254,8 +273,14 @@ class Home:
         inside = self.mode == "street" and not self.menu_open
         self.keys.update(playing=inside)
         self.stick.enabled = self.drag.enabled = inside
+        self.company.step(dt)
         getattr(self, "_" + self.mode)(f, dt)
         self.keys.end_frame()
+        if self.company.lost and self.hub is None:       # (there's a moment to read why)
+            self._lost = self._lost or self.time
+            if self.time - self._lost > 3.5:
+                self.company.lost = ""
+                self.leave()
         return self.running
 
     def _loading(self, f, dt):
@@ -267,11 +292,13 @@ class Home:
         near = street.near(float(self.p[0]), SOLID - 1.0)
         self.done = sum(0.6 * (n in self.plots) + 0.4 * (n in self.plots and bool(self.plots[n].sites)) for n in near)
         self.done /= len(near)
-        if self.ready:
+        if self.ready and self.company.ready:
             self.mode, self.shut = "street", 1.0
         scene.clear((0.03, 0.035, 0.05, 1))
         self.ui.new_frame(f)
-        self._words(f, "Your home" if self.came != "backrooms" else "The street", 0.44, 1.6)
+        self._words(f, f"{self.company.host}'s home" if not self.company.own else
+                    "Your home" if self.came != "backrooms" else "The street", 0.44, 1.6)
+        self._words(f, self.company.lost, 0.64, 1.0)
         w, h = f.width * 0.3, 8 * self.pad.scale
         x, y, dl = (f.width - w) / 2, f.height * 0.56, imgui.get_background_draw_list()
         dl.add_rect_filled((x, y), (x + w, y + h), imgui.color_u32(1, 1, 1, 0.12), h / 2)
@@ -461,6 +488,8 @@ class Home:
         """Begins to, or is done with it."""
         if on == self.building:
             return
+        if on and not self.company.own:
+            return self.say(f"It's {self.company.host}'s home: only they build here")
         self.building, s = on, vr.stage(self.view)
         self.builder.drop()
         self._both = self._mouse = None
@@ -710,9 +739,7 @@ class Home:
         h = self.shelf.hour
         changed, h = imgui.slider_float("The time", h, 0.0, 23.99, f"{int(h):02d}:{int(h % 1 * 60):02d}")
         if changed:
-            self.shelf.hour = h
-            self.scenery.at_hour(h)
-            self._version += 1
+            self.at_hour(h)
 
     def say(self, words):
         self.said, self._said_at = str(words), self.time
@@ -746,8 +773,8 @@ class Home:
         else:
             self._hint(f)
             self.keys.hint(f, "Click to look about  -  Esc for the menu")
-        if self.time - self._said_at < 7.0:
-            self._words(f, self.said, 0.70, 1.0)
+        if self.company.lost or self.time - self._said_at < 7.0:
+            self._words(f, self.company.lost or self.said, 0.70, 1.0)
 
     def _hint(self, f):
         s, k = self.stage, self.keys
@@ -761,6 +788,8 @@ class Home:
         q = self.plots.get(street.plot_at(self.p[0], self.p[2]))
         if q is not None and q.own and self.time - self._said_at > 7.0:
             b = self.houses.get(q.n)
+            if not self.company.own:
+                return self._words(f, b.name.capitalize() if b is not None and b.steps else "", 0.82, 1.1)
             if b is None or not b.steps or self.time < 25.0:
                 self._words(f, "Nobody's plot. It could be yours" if b is None or not b.steps else b.name.capitalize(),
                             0.82, 1.1)
@@ -773,13 +802,18 @@ class Home:
         em, F = imgui.get_font_size(), imgui.WindowFlags_
         imgui.set_next_window_pos((f.width / 2, f.height / 2), imgui.Cond_.always, (0.5, 0.5))
         imgui.set_next_window_size((min(f.width * 0.94, em * 32), 0), imgui.Cond_.always)
-        imgui.begin("Your home###home", None, F.no_collapse | F.no_move | F.no_resize | F.no_saved_settings)
+        own = self.company.own
+        imgui.begin(f"{'Your' if own else self.company.host + chr(39) + 's'} home###home", None,
+                    F.no_collapse | F.no_move | F.no_resize | F.no_saved_settings)
         if imgui.button("Go on", (-1, em * 2.2)):
             self.menu_open = False
-        if imgui.button("Done building" if self.building else "Build", (-1, em * 2.0)):
+        if own and imgui.button("Done building" if self.building else "Build", (-1, em * 2.0)):
             self.menu_open = False
             self.build(not self.building)
-        self._hour(imgui.get_content_region_avail()[0])
+        if friends.active() and imgui.button("Friends, and asking them over" if own else "Friends", (-1, em * 2.0)):
+            self.menu_open, friends.showing = False, True
+        if own:
+            self._hour(imgui.get_content_region_avail()[0])
         if vr.stage(self.view) is not None:
             vr.likes()
         else:
@@ -837,12 +871,16 @@ class Home:
         v.draw([(*r, {"lit": 0.25 + 0.75 * now["night"]}) for r in near + rows], 0.05, 200.0)
         if self.strays is not None and self.strays.all:
             v.draw(self.strays.rows(back), 0.05, 200.0)
+        some = self.company.rows(back)
+        if some:
+            v.draw(some, 0.05, 200.0)
         m = back @ self.arch
         at = (np.linalg.inv(np.asarray(look.view, float) @ m) @ (0, 0, 0, 1))[:3]
         near_ = max(0.0, 1.0 - math.dist(self.p, self.arch[:3, 3]) / 2.6)
         if np.linalg.norm(at) < 140.0:
             self.art.draw(look.view, look.projection(0.05, 200.0), m, at, near_, (0.35 + 0.5 * (1 - now["night"])) *
                           bright, self.time, colour=COLOUR, tint=TINT)
+        self.company.tags(look, back, eye, friends.link().its.get("talks") or () if friends.active() else ())
         if self.building and self.plots.get(self.on) is not None and not self.menu_open:
             self.ghosts.draw(v, back @ self.plots[self.on].base, self._beam if self.stage is not None else None)
 
@@ -879,6 +917,7 @@ class Home:
             self._wind[1].volume = 0.22 * float(self.scenery.now["night"])
 
     def _shut_down(self):
+        self.company.close()
         self._todo.put(None)
         for q in self._wind or ():
             if q:
@@ -923,7 +962,7 @@ def play(title="Your home"):
     """Opens a window on it, and stays till it's left."""
     from andopy_gui import gl
     view = gl.window(title)
-    home = Home(view)
+    home = Home(view, visit=company.visiting())
     try:
         gl.run(view, home.frame)
     finally:

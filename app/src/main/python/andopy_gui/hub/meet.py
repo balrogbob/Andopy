@@ -13,6 +13,9 @@ so it's kept and run only once you've said yes (hub/lent.py). Everybody runs a w
 host's in the same one, theirs is the game that all of you are in (andopy_gui.friends: gone() and home() say where you
 are, and _games() passes it on). What somebody's made is steps and numbers
 (andopy_gui.pieces), and it's on your shelf only when you say so.
+
+Whoever's here can be asked over to your own home: ask_over(). You go there, it opens a room of its own (homes.company),
+and they've an invitation to it. This room stays as it is, for the voices, the words and more invitations.
 """
 import base64
 import collections
@@ -32,6 +35,7 @@ from procibattle.hifi.geo import place as put
 from andopy_gui import friends, net, pieces, presence, programs, scene, vr
 from andopy_gui.hub import avatar, house, lent, playhall, shown, voice
 from andopy_gui.hub import place as P
+from andopy_gui.homes import company
 
 GAME = "andopy-hub/1"
 SEATS = 8
@@ -131,10 +135,11 @@ class Friend:
         self.wants, self.parts = {}, {}                  # what they wear: {use: mark}; {use: [mark, n, the parts]}
         self.going, self.head = 0.0, None
         self.world = ""                                  # the mark of the one they're in, or ""
+        self.far = 200_000                               # millimetres: they're no further from the middle than that
 
     def heard_at(self, where, feet, row, sits):
         if type(where) is not str or type(sits) is not bool or type(feet) is not list or len(feet) != 3 or \
-                any(type(v) is not int or abs(v) > 200_000 for v in feet) or row is None:
+                any(type(v) is not int or abs(v) > self.far for v in feet) or row is None:
             raise ValueError("nowhere in the hub")
         self.seen.heard(row)
         to = np.array(feet, float) / 1000
@@ -167,6 +172,21 @@ class Friend:
         if self.who.who is not None:                     # (they've been made)
             self.who.matrix[1, 3] += self.at[1]
 
+    def wear(self, now, worn):
+        """What they say they look like, and the marks of what they've made to wear."""
+        now = looks(now)
+        if type(worn) is not dict or any(u not in USES[:2] or not MARK.fullmatch(k) for u, k in worn.items()):
+            raise ValueError("nothing anybody wears")
+        self.who.choose(**now)
+        self.wants = worn
+        self.who.parcels = {u: p for u, p in self.who.parcels.items() if worn.get(u) == p[0]}
+
+    def worn(self, use, mark, i, n, text):
+        """A part of something they wear."""
+        whole = self.part(use, mark, i, n, text)
+        if whole is not None and self.wants.get(use) == mark:
+            self.who.parcels = {**self.who.parcels, use: (mark, whole)}
+
     def part(self, use, mark, i, n, text):
         """A part of a piece. All its bytes, once they're all here."""
         if use not in USES or type(mark) is not str or not MARK.fullmatch(mark) or type(i) is not int or \
@@ -196,6 +216,45 @@ def _mark(data):
 NONSENSE = (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError, RecursionError)
 
 
+class Tags:
+    """Friends' names, over their heads."""
+
+    def __init__(self):
+        self._boards, self._quads = {}, None
+
+    def _board(self, words, wide, colour):
+        k = words, wide, colour
+        if k not in self._boards:
+            while len(self._boards) > 40:                # (the oldest; it's hardly the one that's being shown)
+                self._boards.pop(next(iter(self._boards))).delete()
+            self._boards[k] = scene.Texture(plate(P.lettered(words, wide, 80, colour, "rounded")), repeat=False)
+        return self._boards[k]
+
+    def draw(self, some, glow, back, eye, talks=lambda q: False):
+        """some: Friends; glow: a place.Glow that's begun; back: from the world to the eye's own axes; talks(q):
+        whether they're heard just now."""
+        eye = np.asarray(eye, float)
+        for q in some:
+            to = eye - q.head
+            far = float(np.linalg.norm(to))
+            if not 0.5 < far < 40.0:
+                continue
+            k = max(1.0, far / 5.0)                      # (one that's far off can be read, too)
+            turn = math.degrees(math.atan2(to[0], to[2]))
+            m = back @ put(q.head + (0, 0.27, 0), turn) @ np.diag([k, k, 1.0, 1.0])
+            if self._quads is None:
+                self._quads = P.quad(0.72, 0.12), P.quad(1.44, 0.12, 0.13)
+            glow.draw("sign", self._quads[0], m, self._board(
+                q.name, 480, (255, 255, 255) if talks(q) else _colour(q.id)), clear=True)
+            if q.age < SPOKEN:
+                glow.draw("sign", self._quads[1], m, self._board(q.words, 960, (240, 244, 250)), clear=True)
+
+    def close(self):
+        for t in self._boards.values():
+            t.delete()
+        self._boards = {}
+
+
 # --------------------------------------------------------------------------- the room
 
 class Meet(net.Lobby):
@@ -214,7 +273,7 @@ class Meet(net.Lobby):
         self._worn, self._pics, self._waving = {}, {}, None
         self._jobs, self._done = queue.SimpleQueue(), queue.SimpleQueue()
         self._worker = None
-        self._boards = {}
+        self._tags = Tags()
         self.box, self.lends = lent.Box(shelf.folder), False     # worlds lent to you; whether the host lends any
         self.offer = None                                # (the Door, its lent.Lent) to say yes or no to
         self.enter = None                                # a Door to go in
@@ -224,6 +283,9 @@ class Meet(net.Lobby):
         self.screens, self.voices = shown.Screens(), voice.Voices(cam or scene.Camera())
         self.asks, self.sharer = [], None                # who'd like the big screen, and who has it
         self.wish, self._list = None, None               # the window you'd like to show there, and those there are
+        self.over, self._asked_over = set(), {}          # who's asked to your home; {who: what they've been told of it}
+        self.invites, self.visit = {}, None              # {who: a company.Invitation}; the way to one's home, to go to
+        self.homeward = False                            # whether you're to go to your own (the hub sees to both)
 
     on = property(lambda self: self.room is not None and self.room.state in ("open", "away"),
                   doc="Whether you're in a room.")
@@ -310,7 +372,7 @@ class Meet(net.Lobby):
     def _mouth(self, who):
         """Where somebody talks from, if they're in the same room; or None."""
         q = self.friends.get(who)
-        same = q is not None and self._last is not None and not self.world and q.where == self._last[1]
+        same = q is not None and self._last is not None and self.link is None and q.where == self._last[1]
         return tuple(float(v) for v in q.head) if same else None
 
     def _begin(self):
@@ -327,6 +389,7 @@ class Meet(net.Lobby):
         self.asks, self.sharer, self.wish, self._list = [], None, None, None
         self.lends, self.offer, self.enter, self._asked, self._coming = False, None, None, None, None
         self.play, self._game, self._said_in = None, None, ""
+        self.over, self._asked_over, self.invites, self.homeward = set(), {}, {}, False
         if self.room is not None:
             self.room.raw = True
         self._t = self._look_t = 0.0
@@ -442,14 +505,48 @@ class Meet(net.Lobby):
             self.notes.append([f"You: {words}", 0.0])      # (in a game, it says so there)
 
     # ------------------------------------------------------------------ in the same world
-    def gone(self, world, folder):
-        """You're off to a world: its program finds what it's to know of friends in this folder."""
-        self.world, self.link = world.mark, friends.Pipe(folder, "hub.json", "game.json")
+    def gone(self, world, folder, home=False):
+        """You're off to a world: its program finds what it's to know of friends in this folder. home: it's somebody's,
+        and no two of those are the same."""
+        self.world, self.link = "" if home else world.mark, friends.Pipe(folder, "hub.json", "game.json")
         self._games()
 
     def home(self):
         """You're back."""
         self.world, self.link = "", None
+        for who, at in self._asked_over.items():
+            if at is not None and self.on:
+                self.room.send(["home", None], to=who)
+        self.over, self._asked_over = set(), {}
+
+    # ------------------------------------------------------------------ to each other's homes
+    def ask_over(self, who):
+        """To your own home: it's you who hosts there, so you go first."""
+        if who not in self.friends:
+            return
+        self.over.add(who)
+        if self.link is None:
+            self.homeward = True
+        self.note(f"{self.friends[who].name} is asked over, as soon as you're at home")
+
+    def visit_them(self, who):
+        """Yes to an invitation."""
+        q = self.invites.pop(who, None)
+        if q is not None and self.on:
+            host = "" if self.room.hosting or who else net._split(self.room.target or "", 0)[0]
+            self.visit = q.way(self.room.relay, "" if self.room.relay else host)
+
+    def _over(self):
+        """Each frame: those who are asked over know where your home is, once it's open."""
+        d = self.link.its.get("home") if self.link is not None else None
+        at = d.get("at") if isinstance(d, dict) else None
+        for who in list(self.over):
+            if who not in self.friends:
+                self.over.discard(who)
+                self._asked_over.pop(who, None)
+            elif self._asked_over.get(who) != at:
+                self._asked_over[who] = at
+                self.room.send(["home", at], to=who)
 
     def _told_game(self, mark, port, code, id, room):
         """The host has opened a room in the game they're in, and there's a place in it (room), or there isn't now."""
@@ -471,6 +568,8 @@ class Meet(net.Lobby):
             if now != self._game:
                 self._game = now
                 self.room.send(["game", self.world, *(now or (0, "", "", False))])
+        if on:
+            self._over()
         if link is None:
             return
         same = [q.name for q in self.friends.values() if q.world and q.world == self.world] if on else []
@@ -479,6 +578,9 @@ class Meet(net.Lobby):
              "name": self.host, "me": me.name if me is not None else "",
              "here": same, "room": None,
              "relay": self.room.relay if on else "",
+             "guests": [[q.id, q.name] for q in self.friends.values()] if on else [], "over": sorted(self.over),
+             "invites": [[who, q.name] for who, q in self.invites.items()],
+             "talks": [q.name for q in self.friends.values() if self.voices.talks(q.id)] if on else [],
              "all": [[q.name, WHERE.get(q.where, q.where) + (", talking" if self.voices.talks(q.id) else "")]
                      for q in self.friends.values()] if on else []}
         if on and self.play is not None and self.play[0] == self.world and 0 in self.friends and \
@@ -493,6 +595,10 @@ class Meet(net.Lobby):
                 self.say(str(what[1]))
             elif what[0] == "mic" and len(what) > 1:
                 self.voices.listen(what[1] is True)
+            elif what[0] == "over" and len(what) > 1:
+                self.ask_over(what[1])
+            elif what[0] == "visit" and len(what) > 1:
+                self.visit_them(what[1])
 
     # ------------------------------------------------------------------ worlds that are lent
     lending = property(lambda self: vr.settings().get("lends") is True,
@@ -627,25 +733,17 @@ class Meet(net.Lobby):
         if what == "at":
             q.heard_at(*m[1:])
         elif what == "who":
-            now, worn = looks(m[1]), m[2]
-            if type(worn) is not dict or any(u not in USES[:2] or not MARK.fullmatch(k) for u, k in worn.items()):
-                raise ValueError("nothing anybody wears")
-            q.who.choose(**now)
-            q.wants = worn
-            q.who.parcels = {u: p for u, p in q.who.parcels.items() if worn.get(u) == p[0]}
+            q.wear(m[1], m[2])
         elif what == "say":
             if type(m[1]) is not str:
                 raise ValueError("no words")
             q.words, q.age = net.clean(m[1], 80), 0.0
             self.note(f"{q.name}: {q.words}", "discovery")
+        elif what == "piece" and m[1] != "gift":
+            q.worn(*m[1:])
         elif what == "piece":
             whole = q.part(*m[1:])
-            if whole is None:
-                return
-            if m[1] != "gift":
-                if q.wants.get(m[1]) == m[2]:
-                    q.who.parcels = {**q.who.parcels, m[1]: (m[2], whole)}
-            elif len(self.gifts) < 8:
+            if whole is not None and len(self.gifts) < 8:
                 def then(name, by=q.name):
                     self.gifts.append((by, name, whole))
                     self.note(f"{by} would like you to have a {name}: it's in Friends, in the menu", "discovery")
@@ -661,6 +759,12 @@ class Meet(net.Lobby):
             self.asks = [a for a in self.asks if a != who]
             if who == self.sharer:
                 self.clear()
+        elif what == "home":                             # (they ask you over; or it's no use going any more)
+            was = self.invites.pop(who, None)
+            if m[1] is not None:
+                self.invites[who] = company.Invitation(q.name, m[1])
+                if was is None:
+                    self.note(f"{q.name} asks you to their home: it's in Friends, in the menu", "discovery")
         elif what == "in":
             if type(m[1]) is not str or m[1] and not MARK.fullmatch(m[1]):
                 raise ValueError("no such world")
@@ -820,31 +924,9 @@ class Meet(net.Lobby):
     def rows(self, where):
         return [r for q in self.there(where) for r in q.who.rows()]
 
-    def _board(self, words, wide, colour):
-        k = words, wide
-        if k not in self._boards:
-            while len(self._boards) > 40:                # (the oldest; it's hardly the one that's being shown)
-                self._boards.pop(next(iter(self._boards))).delete()
-            self._boards[k] = scene.Texture(plate(P.lettered(words, wide, 80, colour, "rounded")), repeat=False)
-        return self._boards[k]
-
     def tags(self, where, glow, back, eye):
         """Their names, over their heads, and what they've just said. (In a picture that shines: Place.draw's glows.)"""
-        eye = np.asarray(eye, float)
-        for q in self.there(where):
-            to = eye - q.head
-            far = float(np.linalg.norm(to))
-            if not 0.5 < far < 40.0:
-                continue
-            k = max(1.0, far / 5.0)                      # (one that's far off can be read, too)
-            turn = math.degrees(math.atan2(to[0], to[2]))
-            m = back @ put(q.head + (0, 0.27, 0), turn) @ np.diag([k, k, 1.0, 1.0])
-            if not hasattr(self, "_quads"):
-                self._quads = P.quad(0.72, 0.12), P.quad(1.44, 0.12, 0.13)
-            glow.draw("sign", self._quads[0], m, self._board(
-                q.name, 480, (255, 255, 255) if self.voices.talks(q.id) else _colour(q.id)), clear=True)
-            if q.age < SPOKEN:
-                glow.draw("sign", self._quads[1], m, self._board(q.words, 960, (240, 244, 250)), clear=True)
+        self._tags.draw(self.there(where), glow, back, eye, lambda q: self.voices.talks(q.id))
 
     # ------------------------------------------------------------------ the window
     def _wait(self, im, k):
@@ -876,6 +958,21 @@ class Meet(net.Lobby):
                 im.same_line()
                 if im.small_button(f"Send away##{p.id}"):
                     room.kick(p.id)
+            if q is not None and q.id not in self.over:
+                im.same_line()
+                if im.small_button(f"Ask them to my home##{q.id}"):
+                    self.ask_over(q.id)
+        for who, q in list(self.invites.items()):
+            im.text(f"{q.name} asks you to their home")
+            im.same_line()
+            if im.small_button(f"Go there##home{who}"):
+                self.visit_them(who)
+                return "back"
+            im.same_line()
+            if im.small_button(f"Not now##home{who}"):
+                del self.invites[who]
+        if self.homeward:
+            return "back"
         self._gifts(im)
         if room.hosting:
             changed, on = im.checkbox("They may have copies of my worlds, to go through my portals", self.lending)

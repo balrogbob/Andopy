@@ -407,6 +407,13 @@ def test_the_other_ways():
     h = v.hub
     v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
     check("home isn't put on the gallery's walls", "your_home" in worlds.LEFT_OUT)
+    words, folder = [], worlds.examples_folder()
+    for file in sorted(os.listdir(folder)):
+        if file.endswith(".py"):
+            with open(os.path.join(folder, file), encoding="utf-8") as f:
+                w = worlds.World(os.path.join(folder, file), False, f.read())
+            words += [w.name] if w.kind == "words" else []
+    check("only those that talk are on a page", words == ["guess_the_number", "hello", "primes", "web_request"], words)
     for k, arch, start in (("pools", hub.house.POOLS, "poolrooms"), ("home", hub.house.HOME, None)):
         p = arch.at + arch.matrix[:3, 2] * 1.5
         if k == "pools":
@@ -1745,6 +1752,80 @@ def test_through_a_portal_together():
     o.home()
     v.until(lambda: not o.friends[1].world and not m.friends[0].world and m.play is None, 10, "both are back", step)
     run.close()
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
+def test_asked_over():
+    """You ask a friend to your home, and they're there with you; then you're in theirs, till they go."""
+    from types import SimpleNamespace as Some
+
+    from andopy_gui import net
+    from andopy_gui.homes import company, shelf
+    from andopy_gui.hub import meet
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"talk": TALK}, vr_=False)
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    m, o = h.meet, _another(theirs)
+    m.open(net.host(meet.GAME, "Wren", meet.SEATS))
+    v.until(lambda: m.on, 10, "the room's open")
+    port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
+    o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
+    houses = {}
+    there = Some(stage=None, strays=None, on=None, yaw=0.0, pitch=0.0, plots={}, houses=houses, shelf=company.Theirs(),
+                 walker=Some(at=np.array((0.0, 0.0, 9.0))), builder=Some(busy=False), _house=houses.get,
+                 head=lambda: np.array((0.0, 1.65, 9.0)), say=lambda *a: None, sound=lambda *a: None,
+                 arrive=houses.__setitem__, at_hour=lambda h: None)
+    some = []
+
+    def step(f):
+        o.step(min(f.dt, 0.05), ["at", "hall", [0, 0, 2500], [[0, 1650, 0, 0, 1000, 0, 0], None, None], False])
+        for q in some:
+            q.step(min(f.dt, 0.05))
+    v.until(lambda: m.friends and o.friends, 20, "a friend", step)
+    m.ask_over(1)
+    v.until(lambda: 0 in o.invites, 90, "you go home, and they're asked", step)
+    v.until(lambda: h.mode == "away", 10, "it's a world, and no page of words", step)
+    check("where you are", h.world.title == "Your home" and o.friends[0].where == "at home" and not o.friends[0].world,
+          o.friends[0].where)
+    o.visit_them(0)
+    ada = company.Company(there, o.visit)
+    some.append(ada)
+    v.until(lambda: ada.ready and ada.there, 60, "they're with you", step)
+    check("there's your cottage", houses and houses[0].name == "cottage" and ada.there[0].name == "Wren", houses)
+    o.say("Nice place")
+    v.until(lambda: any("Nice place" in n[0] for n in m.notes), 10, "the hub's words go on", step)
+    h.run.child.terminate()
+    v.until(lambda: h.mode == "house" and ada.lost and not ada.room, 60, "you're back, and it's shut", step)
+    check("nobody's asked any more", not m.over)
+    some.clear()
+    # and to hers
+    houses.clear()
+    houses[0] = shelf.cottage("gull cottage")
+    there.shelf.homes[0] = "gull cottage"
+    ada = company.Company(there)
+    ada.room = net.host(company.GAME, "Ada", company.SEATS, find=False)
+    some.append(ada)
+    v.until(ada.details, 10, "hers is open", step)
+    o.room.send(["home", ada.details()], to=0)
+    v.until(lambda: 1 in m.invites, 10, "she asks you", step)
+    for bad in (["home", 5], ["home", [["a b"], 1, "", "x"]], ["home", [[], 1, "", None]]):
+        o.room.send(bad, to=0)
+    v.until(lambda: 1 not in m.invites, 10, "(nonsense is no invitation)", step)
+    o.room.send(["home", ada.details()], to=0)
+    v.until(lambda: 1 in m.invites, 10, "she asks you again", step)
+    m.visit_them(1)
+    v.until(lambda: ada.there, 90, "you're there", step)
+    v.until(lambda: h.mode == "away", 10, "the hub waits", step)
+    check("at hers", o.friends[0].where == "at Ada's home", o.friends[0].where)
+    ada.close()
+    v.until(lambda: h.mode == "house", 60, "she's gone, and you're in the hub", step)
+    check("before the arch", math.dist(h.at, house.HOME.matrix[[0, 2], 3]) < 2.0 and h.report is None and m.on,
+          (h.at, h.report))
+    check("your own home's as it was", not os.path.exists(os.path.join(v.folder, "homes", "gull_cottage.py")))
     o.close()
     v.close()
     shutil.rmtree(theirs, ignore_errors=True)

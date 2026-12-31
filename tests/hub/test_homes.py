@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -23,8 +24,8 @@ import andopy_pc  # noqa: E402
 andopy_pc.setup()
 
 import numpy as np  # noqa: E402
-from andopy_gui import gl, vr, wayback  # noqa: E402
-from andopy_gui.homes import home, shelf, street  # noqa: E402
+from andopy_gui import friends, gl, net, vr, wayback  # noqa: E402
+from andopy_gui.homes import company, home, shelf, street  # noqa: E402
 from andopy_gui.homes.builder import Builder  # noqa: E402
 from procibattle import joinery  # noqa: E402
 
@@ -194,7 +195,7 @@ def test_the_street():
 class Visit:
     """Somebody at home."""
 
-    def __init__(self, vr_=False, came="hub", shelf_=None, **more):
+    def __init__(self, vr_=False, came="hub", shelf_=None, step=None, **more):
         os.environ["ANDOPY_VR"] = "pretend" if vr_ else ""
         vr.settings()["inside"] = True
         self.view = gl.window("home")
@@ -204,7 +205,7 @@ class Visit:
         self.head = vr.Pretend(size=(480, 480))
         if vr_:
             vr.start(self.view, self.head, canvas=(960, 600), scale=1.2)
-        self.until(lambda: self.home.mode == "street" and not self.home.shut, 60, "it's there")
+        self.until(lambda: self.home.mode == "street" and not self.home.shut, 60, "it's there", step)
 
     def until(self, when, most=20.0, what="", step=None):
         until, end = self.time + most, time.perf_counter() + max(60.0, most * 5)
@@ -413,6 +414,175 @@ def test_the_way_out():
     v.home.leave()
     v.until(lambda: v.home.hub.mode == "house", 60, "a hub of its own")
     v.close()
+
+
+class There:
+    """Somebody else's end: as much of a Home as a Company needs."""
+    stage = strays = on = None
+    yaw = pitch = 0.0
+
+    def __init__(self, houses=(), at=(0.0, 0.0, 9.0)):
+        self.houses, self.plots, self.said, self.p = dict(houses), {}, [], np.array(at, float)
+        self.shelf, self.hours = company.Theirs(), []
+        self.shelf.homes = {n: b.name for n, b in self.houses.items()}
+        self.walker, self.builder = types.SimpleNamespace(at=self.p), types.SimpleNamespace(busy=False)
+
+    def _house(self, n):
+        return self.houses[n]
+
+    def head(self):
+        return self.p + (0.0, 1.65, 0.0)
+
+    def say(self, words):
+        self.said.append(words)
+
+    def sound(self, *a):
+        pass
+
+    def arrive(self, n, b):
+        self.houses[n] = b
+
+    def at_hour(self, h):
+        self.hours.append(h)
+
+
+class Hubs:
+    """The hub's end of the files between it and a home's program."""
+
+    def __init__(self, **d):
+        self.folder = tempfile.mkdtemp(prefix="andopy-hub-")
+        os.environ["ANDOPY_FRIENDS"] = self.folder
+        friends._link.clear()
+        self.pipe = friends.Pipe(self.folder, "hub.json", "game.json")
+        self.pipe.mine = {"here": [], "all": [], "me": "Wren", "relay": "", "guests": [[3, "Ada"]], "over": [], **d}
+
+    def way(self, name="Wren"):
+        return company.Invitation(name, self.pipe.its["home"]["at"]).way()
+
+    def close(self):
+        del os.environ["ANDOPY_FRIENDS"]
+        friends._link.clear()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def test_a_friend_comes():
+    """Your home's open to whoever's been asked, and to nobody else: they see what stands there, and you them."""
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    k = Hubs()
+    v = Visit()
+    h, c, seen = v.home, v.home.company, []
+
+    def step(f):
+        k.pipe.step()
+        for q in seen:
+            q.step(min(f.dt, 0.05))
+    v.frames(30, step)
+    check("nobody's asked, and it's shut", c.room is None and k.pipe.its.get("home") == {"at": None}, k.pipe.its)
+    k.pipe.mine["over"] = [3]
+    v.until(lambda: (k.pipe.its.get("home") or {}).get("at"), 15, "it's open", step)
+    # somebody who only knows where it is
+    way = k.way()
+    bad = company.Company(There(), {**way, "key": "0" * 16})
+    seen.append(bad)
+    v.until(lambda: bad.lost, 20, "not without the key", step)
+    check("and they've seen nothing", not bad.home.houses and not c.friends and "asked over" in bad.lost, bad.lost)
+    # and Ada, who has it
+    ada = company.Company(There(), way)
+    seen[:] = [ada]
+    v.until(lambda: ada.ready and c.there and c.there[0].who.rows(), 60, "she's there", step)
+    check("she sees the house", ada.home.houses[0].text() == h.houses[0].text(), ada.home.houses)
+    check("and what time it is", abs(ada.home.hours[-1] - h.shelf.hour) < 0.02, ada.home.hours)
+    check("each knows where the other is", np.allclose(c.there[0].at, ada.home.p, atol=0.05) and ada.there and
+          np.allclose(ada.there[0].head, h.head(), atol=0.1), (c.there[0].at, ada.there))
+    v.stand(-3.0, 13.0, 143.0)
+    v.frames(5, step)
+    check("she's drawn", c.rows(np.eye(4)))
+    v.shot("home_friend")
+    # what's built, she sees; and a door that's opened
+    h.build(True)
+    v.frames(3, step)
+    n = len(h.houses[0].steps)
+    h.houses[0].box((5, 0, 5), (1, 1, 1), "red")
+    h.changed.add(0)
+    v.until(lambda: len(ada.home.houses[0].steps) == n + 1, 15, "what's new", step)
+    h.build(False)
+    door = next(iter(h.plots[0].sites[0].doors.values()))
+    said, was = [], ada._door
+    ada._door = lambda *a: (said.append(a), was(*a))
+    h.plots[0].sites[0].touch(door)
+    v.until(lambda: said, 10, "she hears of the door", step)
+    check("which one", said and said[0][:3] == (0, 0, door.step) and said[0][4] == 100, said)
+    v.until(lambda: door.share > 0.95 and door.want is None, 10, "it's open", step)
+    ada.room.send(["door", *said[0][:4], 0])
+    v.until(lambda: door.share < 0.05, 10, "she shuts it", step)
+    # what nobody's program ought to say
+    was = {n: b.text() for n, b in h.houses.items()}, h.shelf.hour, len(c.friends)
+    for m in (None, 5, [], ["street", {"0": "0" * 20}, 5], ["house", 0, "0" * 20, 0, 1, "AAAA"],
+              ["door", 0, 0, 0, 0, 101], ["door", "a", None, 1, 1, 1], ["at", "street", [9 ** 12, 0, 0], None, False],
+              ["who", {}, 5], ["_open"], ["piece", "gift", 1, 1, 1, 1]):
+        ada.room.send(m)
+        c.room.send(m)
+    v.frames(20, step)
+    check("nonsense changes nothing", was == ({n: b.text() for n, b in h.houses.items()}, h.shelf.hour,
+                                              len(c.friends)) and c.on and ada.on, h.houses)
+    ada.close()
+    v.until(lambda: not c.friends, 40, "she's gone home", step)
+    seen.clear()
+    v.close()
+    k.close()
+
+
+def test_at_a_friends():
+    """In somebody else's home: what they've built stands there, it's theirs alone to build, and it ends with them."""
+    net._settings.clear()
+    net._settings.update(name="Ada", relay="", password="", address="")
+    k = Hubs(over=[1])
+    b, ivy = shelf.cottage("gull cottage"), shelf.cottage("ivy")
+    host = company.Company(There({0: b, 3: ivy}))
+
+    def pump(*_):
+        friends.link().step()
+        k.pipe.step()
+        host.step(0.02)
+    until = time.time() + 20
+    while not (k.pipe.its.get("home") or {}).get("at") and time.time() < until:
+        pump()
+        time.sleep(0.01)
+    kept = shelf.Shelf(tempfile.mkdtemp(prefix="andopy-shelf-"))
+    v = Visit(shelf_=kept, visit=k.way("Wren"), step=pump)
+    h = v.home
+    check("theirs, and not yours", h.houses[0].name == "gull cottage" and h.houses[3].name == "ivy" and
+          h.shelf is not kept, h.houses)
+    v.until(lambda: h.company.there, 30, "they're there", pump)
+    v.tap("b")
+    check("nothing's built", not h.building and "Wren" in h.said, h.said)
+    b.box((3, 0, 6), (1, 2, 1), "red")
+    v.until(lambda: len(h.houses[0].steps) == len(b.steps) and h.plots[0].sites[0].painted, 20, "but by them", pump)
+    v.shot("home_at_a_friends")
+    got, land, was = [], wayback.land, os.environ.get(wayback.HUB)
+    wayback.land = lambda *a, **q: got.append(a[1:])
+    os.environ[wayback.HUB] = "1"
+    try:
+        host.close()
+        v.until(lambda: got, 40, "they've gone, and you're back in the hub")
+        v.frames(10)
+        check("once", len(got) == 1 and got[0][0] == "home", got)
+    finally:
+        wayback.land = land
+        os.environ.pop(wayback.HUB) if was is None else os.environ.update({wayback.HUB: was})
+    v.close()
+    check("nothing's kept", not kept.homes and not os.path.exists(os.path.join(kept.where, shelf.NOTE)), kept.homes)
+    k.close()
+    for row in (None, [], [["8.8.8.8"], 1, "", "0" * 15], [["x"], 1, "", "0" * 16], [[], 70000, "", "0" * 16],
+                [[], 1, "a b", "0" * 16]):
+        try:
+            company.Invitation("x", row)
+            check("no invitation", False, row)
+        except (ValueError, TypeError):
+            pass
+    check("only to somewhere near", company.Invitation("x", [["8.8.8.8", "10.0.0.2"], 1, "", "0" * 16]).ats ==
+          ["10.0.0.2"])
 
 
 def test_by_hand():
