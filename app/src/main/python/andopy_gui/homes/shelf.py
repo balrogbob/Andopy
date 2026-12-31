@@ -1,6 +1,6 @@
-"""Buildings on disk: each a program that builds it (cottage.py), and what's sent to others (cottage.house: names of steps
-and numbers, signed with the player's own key, andopy_gui.pieces). A .house alone is checked, and has its .py written
-here: no code of anybody else's is ever run.
+"""Buildings on disk: each a program that builds it (cottage.py), and what's sent to others (cottage.house: names of
+steps and numbers, signed with the player's own key, andopy_gui.pieces). A .house alone is checked, and has its .py
+written here: no code of anybody else's is ever run.
 
     shelf = Shelf()                           # the "homes" folder in vrworlds
     shelf.names, shelf.open("cottage"), shelf.keep(building)

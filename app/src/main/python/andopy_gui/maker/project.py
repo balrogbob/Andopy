@@ -156,6 +156,8 @@ DIFFICULTIES = ("easy", "normal", "hard")
 # kind -> (what it is, its props and their defaults)
 ENTITY_KINDS = {
     "prop": ("Scenery: a model that stands there (it blocks the way if solid)", {"solid": True}),
+    "building": ("A building of your own, from the Buildings tab: part of the level, with floors to walk on, stairs "
+                 "to climb and doors that open", {}),
     "enemy": ("A foe: wakes when you come near, chases and attacks; drops gold",
               {"health": 30, "damage": 8, "speed": 2.8, "range": 1.6, "aggro": 12.0, "gold": 5, "boss": False,
                "team": "red"}),
@@ -209,7 +211,7 @@ DEFAULT_MODELS = {
     "npc": {"asset": "characters/fantasy", "variant": "peasant", "seed": 1},
     "pickup": {"asset": "items/consumable", "variant": "health_potion", "seed": 0},
     "chest": {"asset": "items/treasure", "variant": "chest", "seed": 3},
-    "exit": None, "light": None, "start": None,
+    "exit": None, "light": None, "start": None, "building": None,
     "base": {"asset": "rts/building", "variant": "hq", "seed": 0},
     "unit": {"asset": "rts/soldier", "variant": None, "seed": 0},
     "rock": {"asset": "work/rock", "variant": "copper_vein", "seed": 0},

@@ -153,8 +153,8 @@ class Level:
                     continue
                 if far < 3 and abs(k) < 3:
                     p.what[i, j], p.floor[i, j], p.top[i, j] = OPEN, self.dry, max(p.top[i, j], self.dry + high)
-                elif p.what[i, j] == OPEN and p.floor[i, j] < self.dry - 0.4:
-                    p.floor[i, j] = max(p.floor[i, j], self.dry - 0.36 * (far - 1 if far > 2 else 1))
+                elif p.what[i, j] == OPEN and p.floor[i, j] < self.dry - 0.34:      # (a step anybody can climb)
+                    p.floor[i, j] = max(p.floor[i, j], self.dry - 0.34 * (far - 1 if far > 2 else 1))
 
     def fixture(self, p, rng, what, x, z, dx, dz):
         """Something let into the wall towards (dx, dz) of a cell. Its spot faces away from the wall."""

@@ -103,6 +103,9 @@ SPEC = {
 NAMES = tuple(SPEC)
 PRIMITIVES, PARTS = NAMES[:NAMES.index("floor")], NAMES[NAMES.index("floor"):]
 WHOLE = ("sides", "steps", "panes")
+# materials that show on a building's model, and how many of their pictures (hifi.surfaces) go across a tile of its
+# atlas
+COVERS = {"brick": 2, "blocks": 1, "boards": 1, "tiles": 1, "shingles": 1, "concrete": 1, "rock": 1}
 TRIMMED = ("door", "window", "roof", "column", "rail")   # those have a second colour
 _ASSET = re.compile(r"(?!mine/)[a-z0-9_]{1,40}/[a-z0-9_]{1,60}")
 
@@ -810,7 +813,9 @@ class Building:
         return out
 
     def made(self):
-        """A made.Made: the building is one part, and each door's leaf another, with a clip "open"."""
+        """A made.Made: the building is one part, a roof that slopes is another, so are the doors' frames, and so is
+        each door's leaf, with a clip "open" and a joint (where it hangs straight), so that who walks about in it can
+        open it."""
         from .made import Made
         colours, kits = dict(self.colours), {}
         for t in self.things():
@@ -821,7 +826,7 @@ class Building:
                     kits[asset, k] = f"{asset.split('/')[-1]} {k}"
                     colours[kits[asset, k]] = c
         m = Made(self.name.replace(" ", "_").replace("-", "_"), colours, smooth=30)
-        body, doors, names = m.part("building"), {}, list(self.colours)
+        body, top, frames, doors, names = m.part("building"), None, None, {}, list(self.colours)
         for t in self.things():
             if t.mesh is not None:
                 asset = self.steps[t.step].asset
@@ -832,7 +837,11 @@ class Building:
                         p = tris.reshape(-1, 3) @ (at @ place)[:3, :3].T + (at @ place)[:3, 3]
                         body.mesh(p, np.arange(len(p)).reshape(-1, 3), kits[asset, c])
                 continue
-            part, off = body, (0.0, 0.0, 0.0)
+            part, off, s = body, (0.0, 0.0, 0.0), self.steps[t.step]
+            if s.name == "roof" and s["kind"] != "flat":
+                part = top = top or m.part("roof")
+            elif s.name == "door":                       # (nobody gets stuck on one)
+                part = frames = frames or m.part("frames")
             if t.hinge is not None:
                 off = t.hinge[0]
                 part = m.part(f"door {len(doors) + 1}", at=off)
@@ -841,17 +850,30 @@ class Building:
             for f in t.shape.faces:
                 rows.setdefault(f.look or 0, []).append(f)
             for look, faces in rows.items():
-                pts, polys = [], []
+                pts, polys, uv, over = [], [], [], COVERS.get(self.colours[names[look]][0])
+                if over:
+                    m.covered[names[look]] = over
+                    size = surfaces.MATERIALS[self.colours[names[look]][0]][0] * over
                 for f in faces:
-                    polys.append(tuple(range(len(pts), len(pts) + len(f.points))))
-                    pts += [tuple(a - b for a, b in zip(p, off)) for p in f.points]
-                part.mesh(pts, polys, names[look])
+                    for piece in _tiled(f.points, _laid(f), size) if over else [[(p, (0.5, 0.5)) for p in f.points]]:
+                        polys.append(tuple(range(len(pts), len(pts) + len(piece))))
+                        pts += [tuple(a - b for a, b in zip(p, off)) for p, _ in piece]
+                        uv += [q for _, q in piece]
+                part.mesh(pts, polys, names[look], uv=uv)
         if doors:
             from .made import turn_of
             tracks = {}
             for n, (_, way, far) in doors.items():
                 tracks[n] = [(0.6 * k / 4, None, turn_of(_about(way, far * k / 4))) for k in range(5)]
+                if way[1] > 0.999:
+                    m.meta.setdefault("joints", []).append({"part": n, "type": "rotate", "axis": "y",
+                                                            "range": [0.0, math.radians(far)]})
             m.clip("open", tracks, loop=False)
+        if top is not None:
+            m.meta["not_floor"] = [top.name]
+        if frames is not None:
+            m.meta["not_solid"] = [frames.name]
+        m.building = self
         return m
 
     # ------------------------------------------------------------------ its program
@@ -888,6 +910,42 @@ def _laid(f):
         return [(a, csg._dot(v, p)) for a, p in zip(along, f.points)]
     r = wide / bent * (1 if (along[turn.index(max(turn))] > along[turn.index(min(turn))]) else -1)
     return [((mid + t) * r, csg._dot(v, p)) for t, p in zip(turn, f.points)]
+
+
+def _tiled(points, laid, size):
+    """A face cut up along the edges of a picture that's size metres across: [[(point, where on the picture, 0 to 1),
+    ...], ...]. The picture's bigger on one that would be in more than a thousand bits."""
+    wide = [max(q[a] for q in laid) - min(q[a] for q in laid) for a in (0, 1)]
+    size *= max(1, math.ceil(math.sqrt(wide[0] * wide[1]) / size / 32), math.ceil(max(wide) / size / 1000))
+    out = [[(tuple(p), tuple(v / size for v in q)) for p, q in zip(points, laid)]]
+    for a in (0, 1):
+        cut, out = out, []
+        for piece in cut:
+            lo, hi = min(q[a] for _, q in piece), max(q[a] for _, q in piece)
+            first, last = math.floor(lo + 1e-6), max(math.floor(lo + 1e-6) + 1, math.ceil(hi - 1e-6))
+            for k in range(first, last):
+                bit = piece
+                for edge, way in ((k, 1), (k + 1, -1)):
+                    if (edge > first or way < 0) and (edge < last or way > 0):
+                        bit = _side(bit, a, edge, way)
+                if len(bit) > 2:
+                    out.append([(p, tuple(min(max(v - k, 0.0), 1.0) if b == a else v for b, v in enumerate(q)))
+                                for p, q in bit])
+    return out
+
+
+def _side(piece, a, edge, way):
+    """What of a convex piece is on one side of a line."""
+    out = []
+    for i, (p, q) in enumerate(piece):
+        o, r = piece[i - 1]
+        d, e = (r[a] - edge) * way, (q[a] - edge) * way
+        if (d > 0) != (e > 0) and abs(d) > 1e-9 and abs(e) > 1e-9:
+            t = d / (d - e)
+            out.append((tuple(u + (v - u) * t for u, v in zip(o, p)), tuple(u + (v - u) * t for u, v in zip(r, q))))
+        if e >= -1e-9:
+            out.append((p, q))
+    return out
 
 
 def _primitive(kind):

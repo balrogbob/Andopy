@@ -11,9 +11,9 @@ or the hand, and of a press, a drag and letting go; what comes of it are steps o
     b.grab(hand), b.carry(hand), b.stretch(k), b.let_go()      # by hand: 4x4 matrices, that point along -z
 
 Walls and rails are drawn from one end to the other, and find the ends of those that are there. Floors, roofs and simple
-shapes are drawn from corner to corner; with no more than a press they're of the usual size, and a roof or a floor that's
-put on a wall is as big as the room is. Doors and windows set themselves in the wall they're put on. Moving a wall takes
-along what's in it. Metres, +Y up.
+shapes are drawn from corner to corner; with no more than a press they're of the usual size, and a roof or a floor
+that's put on a wall is as big as the room is. Doors and windows set themselves in the wall they're put on. Moving a
+wall takes along what's in it. Metres, +Y up.
 """
 import math
 import time
@@ -75,8 +75,9 @@ def _less(a):
 
 
 class Builder:
-    """See the module's doc. tool, kind, how ("add", "cut", "join", "common"), grid, angle, facing (degrees); chosen:
-    the step that's being looked at more closely, or None; spot: (how far, where, its side's way, which step or None)."""
+    """See the module's doc. tool, kind, how ("add", "cut", "join", "common"), grid, angle, facing (degrees);
+    chosen: the step that's being looked at more closely, or None; spot: (how far, where, its side's way, which step
+    or None)."""
 
     def __init__(self, building, sound=lambda name, volume=0.5, pitch=1.0: None):
         self.sound = sound
@@ -599,8 +600,8 @@ class Builder:
         s = steps[0]
         foot = np.array(s["at"])
         copy = self.tool == "copy" if copy is None else copy
-        self._held = dict(who=who if not copy else [], steps=steps, now=steps, at=at, by=by, turn=0.0, up=0.0, copy=copy,
-                          fits=True, size=1.0, rests=self._under(foot, who) is not None)
+        self._held = dict(who=who if not copy else [], steps=steps, now=steps, at=at, by=by, turn=0.0, up=0.0,
+                          copy=copy, fits=True, size=1.0, rests=self._under(foot, who) is not None)
         self.sound("ui_click", 0.35, 0.9)
 
     def _under(self, p, but, up=0.05, down=0.05):

@@ -126,7 +126,8 @@ def frame_of(world, chunk, spot):
 class Run:
     """See the module's doc. state: "in", "won", "lost", "funrooms" (down the slide) or "aside" (out of it all by
     another way than the way out: to says which, "playrooms" or "pools" by the arch there, or "street"). hub: whether
-    there's a hub, and a street of houses, for those ways to lead to. start: "funrooms" or "poolrooms", to begin there."""
+    there's a hub, and a street of houses, for those ways to lead to. start: "funrooms" or "poolrooms", if it's
+    to begin there."""
 
     def __init__(self, spec, clock=None, kept=None, start=None, hub=False):
         self.hub, self.to, self._clear = bool(hub and spec["hub"]), None, False

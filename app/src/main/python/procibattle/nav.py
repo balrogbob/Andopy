@@ -19,6 +19,8 @@ Parts that move (doors, hatches, lids: the model's joints) are left out by
 default, since they open; pass skip_joints=False to keep them. Parts the
 model lists in meta["not_floor"] (roofs over solid rock, wall caps: tops no
 walker gets onto) are never floors, though they still count as overhead.
+Those in meta["not_solid"] (doors' frames) aren't in anybody's way, and
+whoever goes through one may brush its sides: it's never too narrow.
 """
 
 import heapq
@@ -309,6 +311,8 @@ def from_model(model, cell=0.25, agent_height=1.8, agent_radius=0.3, max_step=0.
     """Build the NavGrid of a model (see the module doc). bounds: ((x0, z0),
     (x1, z1)) to limit it to part of the model."""
     roofs = [p for p in model.meta.get("not_floor", []) if p in model.parts]
+    frames = [p for p in model.meta.get("not_solid", []) if p in model.parts]
+    skip = [*skip, *frames]
     tris, roof = _triangles(model, skip_joints, skip, mask=roofs)
     agent = {"height": agent_height, "radius": agent_radius, "max_step": max_step, "max_slope": max_slope}
     if bounds is None:
@@ -389,6 +393,22 @@ def from_model(model, cell=0.25, agent_height=1.8, agent_radius=0.3, max_step=0.
         nwalk = np.where(has, walk[np.maximum(nbr, 0)], False)
         ok &= nwalk.all(axis=1)
         walk = ok
+    if frames:                                           # (doorways: whatever's clear, and the step on either side)
+        around, marks = _triangles(model, False, mask=frames)
+        pts = _samples(around[marks], cell * 0.5)
+        sx, sz = np.floor((pts[:, 0] - x0) / cell).astype(int), np.floor((pts[:, 2] - z0) / cell).astype(int)
+        near = {}                                        # cell: how high the lowest and highest bits of a frame are
+        for k in np.unique(np.stack([sx, sz]), axis=1).T:
+            y = pts[(sx == k[0]) & (sz == k[1]), 1]
+            for dx in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    c = (int(k[0]) + dx, int(k[1]) + dz)
+                    lo, hi = near.get(c, (math.inf, -math.inf))
+                    near[c] = min(lo, float(y.min())), max(hi, float(y.max()))
+        for c, (lo, hi) in near.items():
+            for m in idx.get(c, ()):
+                if not blocked[m] and lo - 2 * max_step < node_y[m] < hi - agent_height * 0.5:
+                    walk[m] = True
     return NavGrid((x0, z0), cell, (w, d), node_ix, node_iz, node_y, walk, nbr, agent)
 
 

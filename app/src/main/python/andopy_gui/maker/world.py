@@ -37,16 +37,73 @@ def cell_for(model):
 
 
 def _cache_path(spec, cell):
-    key = json.dumps({"generator": spec["generator"], "encounters": spec["encounters"], "cell": cell, "v": 2},
-                     sort_keys=True)
+    key = {"generator": spec["generator"], "encounters": spec["encounters"], "cell": cell, "v": 2}
+    if there := _standing(spec):
+        key["buildings"] = there
+    key = json.dumps(key, sort_keys=True)
     folder = os.path.join(procgen.cache_dir(), "maker")
     os.makedirs(folder, exist_ok=True)
     return os.path.join(folder, hashlib.sha1(key.encode()).hexdigest()[:20] + ".pkl")
 
 
 def level_key(spec):
-    """What a built level depends on (its generator and encounters): levels with the same key are the same."""
-    return json.dumps([spec["generator"], spec["encounters"]], sort_keys=True)
+    """What a built level depends on (its generator and encounters, and the buildings that stand in it): levels with the
+    same key are the same."""
+    there = _standing(spec)
+    return json.dumps([spec["generator"], spec["encounters"]] + ([there] if there else []), sort_keys=True)
+
+
+def buildings(spec):
+    """[(entity, its asset)]: the level's entities that are buildings of the project's own (models/*.py, made in the
+    Buildings tab), and part of the level. A block world has none."""
+    rows = [e for e in spec.get("entities", ()) if e.get("kind") == "building" and e.get("model")]
+    if not rows or spec["generator"]["asset"].split("/")[0] == "voxel":
+        return []
+    from procibattle import registry
+    out = []
+    for e in rows:
+        try:
+            a = registry.get(e["model"].get("asset"))
+        except (KeyError, ValueError):                   # (it's been deleted)
+            continue
+        if getattr(a, "made", None) is not None:
+            out.append((e, a))
+    return out
+
+
+def _standing(spec):
+    return [[e["model"]["asset"], a.made.mark, [round(float(v), 3) for v in e["pos"]],
+             round(float(e.get("yaw", 0.0)), 2), round(float(e.get("scale", 1.0)), 3)] for e, a in buildings(spec)]
+
+
+def with_buildings(model, spec):
+    """(the level's model with its buildings in it, [(what one's parts are under, its own model, where: 4x4)]). In the
+    whole one a building has the level's materials: it's for walking about in, and for other engines."""
+    there = buildings(spec)
+    if not there:
+        return model, []
+    from procibattle import assembly
+    from procibattle.mesh import Model
+    whole = Model(model.name, dict(model.meta))
+    whole.parts.update(model.parts)
+    for k in ("joints", "not_floor", "not_solid"):
+        whole.meta[k] = list(model.meta.get(k, ()))
+    placed = []
+    for i, (e, a) in enumerate(there):
+        own = a.build()
+        size = float(e.get("scale", 1.0))
+        if size != 1.0:
+            own = assembly.scaled(own, size)
+        name = f"building {i + 1}"
+        assembly.place(whole, own, [float(v) for v in e["pos"]], math.radians(float(e.get("yaw", 0.0))), name)
+        for k in ("not_floor", "not_solid"):
+            whole.meta[k] += [f"{name}/{p}" for p in own.meta.get(k, ())]
+        placed.append((name, own, np.array(whole.world_matrix(name), dtype=np.float32)))
+    for k in ("colliders", "instances", "sockets"):      # (what place() notes isn't said of the level's own parts)
+        whole.meta.pop(k, None)
+        if k in model.meta:
+            whole.meta[k] = model.meta[k]
+    return whole, placed
 
 
 def make_model(gen):
@@ -54,9 +111,9 @@ def make_model(gen):
 
 
 def pack(model, spec, cell=None):
-    """(data, grid) for a built level model and its spec, from the cache when it's there."""
+    """(data, grid) for a built level model (with_buildings) and its spec, from the cache when it's there."""
     from procibattle import levelpack
-    cell = cell or cell_for(model)
+    cell = cell or (FINE if buildings(spec) else cell_for(model))     # (a house's doors are no wider than a door)
     path = _cache_path(spec, cell)
     if os.path.exists(path):
         try:
@@ -102,12 +159,14 @@ def _world_matrices(model):
 
 class Movers:
     """The parts of a level that move along joints (doors, gates, lids, hatches), each drawn on its own so it
-    can open. items: [{"part", "kind" ("door" or "lid"), "pos" (world), "open" 0..1, "target" 0..1}]."""
+    can open. items: [{"part", "kind" ("door" or "lid"), "pos" (world), "open" 0..1, "target" 0..1}]. placed:
+    with_buildings()'s, whose doors look as they do in their own models."""
 
-    def __init__(self, model):
+    def __init__(self, model, placed=()):
         from procibattle.mesh import euler
         self._euler = euler
         self.layout = procgen._layout(model)
+        whose = {f"{name}/{n}": (p, procgen._layout(own)) for name, own, _ in placed for n, p in own.parts.items()}
         joints = model.meta.get("joints", [])
         world = _world_matrices(model) if joints else {}
         children = {}
@@ -131,12 +190,12 @@ class Movers:
             inv = np.linalg.inv(world[name])
             meshes = []
             for n in sub:
-                part = model.parts[n]
+                part, layout = whose.get(n) or (model.parts[n], self.layout)
                 if part.mesh is None:
                     continue
-                arrays = procgen._arrays(part.mesh.tris, self.layout)
+                arrays = procgen._arrays(part.mesh.tris, layout)
                 if arrays is not None:
-                    meshes.append((procgen._gpu(arrays), (inv @ world[n]).astype(np.float32)))
+                    meshes.append((procgen._gpu(arrays), (inv @ world[n]).astype(np.float32), layout))
             lo, hi = (part_bounds(model, sub, world))
             self.items.append({
                 "part": name, "kind": "door" if any(w in low for w in DOOR_WORDS) else "lid",
@@ -167,11 +226,10 @@ class Movers:
     def draw(self, r, team="blue"):
         if not self.items:
             return
-        tex = procgen.texture(self.layout, team=team)
         for it in self.items:
             m = self.matrix(it)
-            for mesh, rel in it["meshes"]:
-                r.draw(mesh, m @ rel, tex)
+            for mesh, rel, layout in it["meshes"]:
+                r.draw(mesh, m @ rel, procgen.texture(layout, team=team))
 
 
 def part_bounds(model, names, world):
@@ -215,15 +273,16 @@ class Level:
 
     step_up = STEP_UP   # metres a walker steps up or down in one move
 
-    def __init__(self, spec, model, data, grid, team="blue"):
-        from procibattle.views import without_parts
-        self.model, self.data, self.grid = model, data, grid
+    def __init__(self, spec, model, data, grid, team="blue", placed=()):
+        """model, placed: with_buildings()'s."""
+        self.model, self.data, self.grid, self.placed = model, data, grid, placed
+        self.standing = {e["id"] for e, _ in buildings(spec)} if placed else set()       # the buildings in it
         self.key = level_key(spec)
         self.asset = spec["generator"]["asset"]
         self.outdoor = proj.is_outdoor(self.asset) or self.asset.split("/")[0] == "castle"
-        self.movers = Movers(model)
-        self.static = procgen.Static(without_parts(model, sorted(self.movers.parts)) if self.movers.parts else model,
-                                     team=team)
+        self.movers = Movers(model, placed)
+        self._houses = self.houses()
+        self.static = self.still(self.movers.parts, team)
         self.lights = _uncrowded([(np.array(li["pos"], dtype=np.float32),
                                    tuple(min(2.0, c * (0.6 + 0.6 * li.get("energy", 1.0))) for c in li["color"]),
                                    float(li.get("range", 6.0))) for li in data.get("lights", [])])
@@ -232,6 +291,49 @@ class Level:
         self.centre = (self.bounds[0] + self.bounds[1]) / 2
         self.markers = data.get("markers", [])
         self.refresh(spec)
+
+    def houses(self):
+        """The buildings in it, but for their doors: [(model, where)]."""
+        from procibattle.views import without_parts
+        out = []
+        for name, own, at in self.placed:
+            doors = [n for n in own.parts if f"{name}/{n}" in self.movers.parts]
+            out.append((without_parts(own, doors) if doors else own, at))
+        return out
+
+    def still(self, but=(), team="blue"):
+        """A Static of the level without some of its parts: its buildings are in their own colours."""
+        from procibattle.views import without_parts
+        but = sorted({*but, *(name for name, _, _ in self.placed)})
+        out = procgen.Static(without_parts(self.model, but) if but else self.model, team=team)
+        if self._houses:
+            more = procgen.Static.merge(self._houses, team=team)
+            out.meshes += more.meshes
+            out.triangles += more.triangles
+            out.bounds = np.minimum(out.bounds[0], more.bounds[0]), np.maximum(out.bounds[1], more.bounds[1])
+        return out
+
+    def ground(self, x, z, y):
+        """How high the level itself is at x, z, whatever's been built there: what's nearest to y. None where there's
+        nothing."""
+        if getattr(self, "_land", None) is None:
+            from procibattle.views import without_parts
+            but = sorted({name for name, _, _ in self.placed} | self.movers.parts)
+            tris = (without_parts(self.model, but) if but else self.model).world_mesh().tris
+            self._land = np.array([t[0] + t[1] + t[2] for t in tris], dtype=float).reshape(-1, 3, 3)
+        a, b, c = (self._land[:, k][:, [0, 2]] - (x, z) for k in range(3))
+
+        def side(p, q):
+            return p[:, 0] * q[:, 1] - p[:, 1] * q[:, 0]
+        u, v, w = side(b, c), side(c, a), side(a, b)
+        much = u + v + w
+        flat = np.abs(much) > 1e-7                       # (what's upright has nothing to stand on)
+        by = np.stack([u, v, w]) / np.where(flat, much, 1.0)
+        on = flat & (by.min(0) > -1e-4)                  # (nor is there a gap between two of them)
+        if not on.any():
+            return None
+        high = (self._land[on, :, 1].T * by[:, on]).sum(0)
+        return float(high[np.argmin(np.abs(high - y))])
 
     def refresh(self, spec):
         """Takes up spec's settings that don't need a rebuild (the start entity, darkness), and shuts every
@@ -401,8 +503,11 @@ class Level:
         return self.start[0].copy()
 
     def place(self, entity):
-        """Where an entity stands: its pos (plus its anchor's position, if it has one), on the nearest floor."""
+        """Where an entity stands: its pos (plus its anchor's position, if it has one), on the nearest floor. A
+        building stands where it's been put: it has floors of its own."""
         p = np.array(entity["pos"], dtype=np.float32)
+        if entity.get("kind") == "building":
+            return p
         if entity.get("anchor"):
             p = p + self.anchor(entity["anchor"])
         q = self.floor(p, radius=6.0)
@@ -470,10 +575,13 @@ def build(spec, team="blue"):
     model = make_model(gen)
     yield 0.25, "Painting its textures"
     procgen.texture(procgen._layout(model), team=team)
+    if buildings(spec):
+        yield 0.3, "Putting up its buildings"
+    model, placed = with_buildings(model, spec)
     yield 0.35, "Finding the floors, placing foes and loot"
     data, grid = pack(model, spec)
     yield 0.8, "Making the meshes"
-    level = Level(spec, model, data, grid, team)
+    level = Level(spec, model, data, grid, team, placed)
     if seafloor.wanted(gen["asset"]):
         yield 0.92, "Letting the sea in, outside"
         level.outside = seafloor.Seafloor(model, gen.get("seed", 0))

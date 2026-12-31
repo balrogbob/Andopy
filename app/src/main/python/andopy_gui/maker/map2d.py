@@ -716,6 +716,8 @@ class Preview:
         e = self.ed.spec["entities"][index]
         here = self.ed.where(e)
         wx, wz = self._sync().to_world(sx, sy)
+        if e["kind"] == "building":
+            return self.ed.move_building(e, wx, wz)
         if e["kind"] in FACTORY_KINDS:       # on the grid: tile centres (machines: tile corners)
             wx, wz = math.floor(wx) + 0.5, math.floor(wz) + 0.5
         q = level.floor(np.array((wx, float(here[1]) + 0.5, wz), dtype=np.float32), radius=2.0) if level else None

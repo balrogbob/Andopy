@@ -1189,6 +1189,190 @@ def test_guide_wanders():
     check("guide: a change of mode begins again", seen.get("turned") == len(guide.LEVELS), seen)
 
 
+def test_editor_buildings():
+    """The Buildings tab: one's made on the bench, stands in a level as part of it, and is walked into."""
+    games = os.path.join(WORK, "games_buildings")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+        ed = g["app"].editor
+        ed.spec["generator"].update(asset="region/western", variant=None, seed=3, params={})
+        ed.spec["encounters"]["on"] = False
+        ed.spec["entities"].clear()
+        ed.project.data["mode"] = "first_person"
+
+    def finger(bench, f0, *way):
+        """Draws from a place on the land to another."""
+        from andopy_gui import procgen, touch
+        eye = bench.eye()
+
+        def px(p):
+            q = procgen.project(bench.cam, bench.frame_, np.asarray(np.array(p) - eye, np.float32))
+            return q[0], q[1]
+        x, y = px(way[0])
+        f = touch.Finger(f0, x, y, 0.0)
+        bench._down(f)
+        for p in way[1:]:
+            f._px, f._py = f.x, f.y
+            f.x, f.y = px(p)
+            bench._move(f)
+        f.down = False
+        bench._up(f)
+
+    def bench(view, g):
+        ed = g["app"].editor
+        ed.tab = "Buildings"
+        seen["none"] = ed.buildings.all() == {}
+        ed.add_entity("building")
+        seen["asked"] = not any(e["kind"] == "building" for e in ed.spec["entities"])
+        name = ed.buildings.new()
+        ed.buildings.edit(name)
+        seen["name"] = name
+
+    def draw(view, g):
+        b = g["app"].editor.buildings.bench
+        b.builder.pick_kind("floor")
+        finger(b, 3, (-3, 0, -3), (0, 0, 0), (3, 0, 3))
+        b.builder.pick_kind("wall")
+        for i, (p, q) in enumerate((((-3, 0.2, -3), (3, 0.2, -3)), ((-3, 0.2, 3), (3, 0.2, 3)),
+                                    ((-3, 0.2, -3), (-3, 0.2, 3)))):
+            finger(b, 4 + i, p, q)
+        seen["steps"] = [s.name for s in b.b.steps]
+        yaw = b.yaw
+        from andopy_gui import touch
+        a, c = touch.Finger(20, 300, 300, 0.0), touch.Finger(21, 340, 300, 0.0)
+        b._down(a)
+        b._down(c)
+        c.x += 6
+        b._move(c)
+        b._up(a)
+        b._up(c)
+        seen["two fingers"] = b.yaw != yaw and [s.name for s in b.b.steps] == seen["steps"]
+
+    def house(view, g):
+        """The rest of it isn't drawn: it's the cottage."""
+        from andopy_gui.homes import shelf
+        ed = g["app"].editor
+        b = ed.buildings.bench
+        b.b.all(shelf.cottage().steps)
+        b.b.colours.update(shelf.cottage().colours)
+
+    def done(view, g):
+        ed = g["app"].editor
+        b = ed.buildings.bench
+        b.close()
+        b.done(b.b)
+        seen["kept"] = ed.buildings.bench is None and os.path.exists(ed.buildings.path(seen["name"])) and \
+            len(ed.buildings.all()[seen["name"]].made.building.steps) == len(b.b.steps)
+        seen["renamed"] = ed.buildings.rename(seen["name"], "Mill House") and list(ed.buildings.all()) == ["mill_house"]
+        ed.buildings.copy("mill_house")
+        seen["copied"] = sorted(ed.buildings.all()) == ["mill_house", "mill_house_2"]
+        ed.buildings.delete("mill_house_2")
+        seen["deleted"] = list(ed.buildings.all()) == ["mill_house"] and not os.path.exists(
+            ed.buildings.path("mill_house_2"))
+        lv = ed.built[ed.k]
+        seen["bare"] = lv.placed == [] and lv.standing == set()
+        # where it's flat: the start, a house's length off
+        ed.target = lv.start[0].copy()
+        e = ed.buildings.place("mill_house")
+        e["yaw"] = 90.0
+        seen["stale"] = ed.level is None
+        x, z = float(e["pos"][0]), float(e["pos"][2])
+        seen["ground"] = abs(e["pos"][1] - float(lv.start[0][1])) < 0.3
+        ed.move_building(e, x + 0.5, z)
+
+    def stands(view, g):
+        ed = g["app"].editor
+        lv = ed.level
+        seen["built"] = lv is not None
+        if lv is None:
+            return
+        e = ed.spec["entities"][0]
+        seen["part of it"] = e["id"] in lv.standing and np.allclose(ed.where(e), e["pos"])
+        doors = [it for it in lv.movers.items if it["part"].startswith("building 1/door")]
+        seen["doors"] = len(doors)
+        b = ed.buildings.all()["mill_house"].made.building
+        at = np.array(lv.model.world_matrix("building 1"))
+        door = b.steps[next(i for i, s in enumerate(b.steps) if s.name == "door")]
+        inside, out = ((at @ door.matrix @ (0, 0, z, 1))[:3] for z in (-1.0, 1.6))
+        a, c = lv.floor(inside, 1.0), lv.floor(out, 1.5)
+        seen["floor"] = a is not None and abs(a[1] - inside[1]) < 0.4
+        way = lv.path(c, a) if a is not None and c is not None else None
+        seen["way in"] = way is not None and len(way) > 0
+        seen["reached from the start"] = a is not None and bool(lv.path(lv.start[0], a))
+        n = lv.grid.nearest(*(at @ (0, b.bounds[1][1], 0, 1))[:3], radius=0.4)       # (over the ridge)
+        seen["not the roof"] = n is not None and lv.grid.node_y[n] < e["pos"][1] + 1.0
+        seen["ground under it"] = abs(lv.ground(e["pos"][0], e["pos"][2], e["pos"][1]) - e["pos"][1]) < 0.6
+        seen["layouts"] = len({k for k, _ in lv.static.meshes})
+        ed.target, ed.dist, ed.yaw, ed.pitch = np.array(e["pos"], np.float32) + (0, 1.5, 0), 17.0, 60.0, 25.0
+        seen["in"], seen["out"] = a, c
+
+    def play(view, g):
+        g["app"].editor.play(0)
+
+    def walk(view, g):
+        gm = g["app"].editor.game
+        seen["playing"] = gm.state
+        e = next(e for e in gm.entities if e.kind == "building")
+        seen["unseen"] = not e.visible and not e.solid
+        gm.player.pos = np.array(seen["out"], np.float32)
+        d = np.array(seen["in"]) - seen["out"]
+        gm.player.yaw = math.degrees(math.atan2(d[0], d[2]))
+        seen["open"] = 0.0
+
+    def inside(view, g):
+        gm = g["app"].editor.game
+        to = np.array(seen["in"], np.float32) - gm.player.pos
+        if np.linalg.norm(to[[0, 2]]) > 0.15:
+            gm.player.pos = gm.level.walk(gm.player.pos, to / np.linalg.norm(to) * 0.05)
+        seen["open"] = max(seen["open"], max(it["open"] for it in gm.level.movers.items))
+        seen["left"] = float(np.linalg.norm(to[[0, 2]]))
+
+    def back(view, g):
+        g["app"].editor.game.running = False
+
+    def exported(view, g):
+        ed = g["app"].editor
+        out = os.path.join(WORK, "with_house")
+        list(export.levels(ed.project, out))
+        d = next(n for n in sorted(os.listdir(out)) if n.startswith("01"))
+        with open(os.path.join(out, d, "level.json")) as f:
+            data = json.load(f)
+        seen["exported"] = any(j["part"].startswith("building 1/door") for j in data["doors"])
+        ed.save()
+        kept = proj.load(ed.project.folder)
+        seen["saved"] = world.level_key(kept.levels[0]) == ed.level.key
+
+    r = harness.run(program("edit_buildings.py", EDIT % {"games": games}), frames=262, size=(1000, 620),
+                    save={60: shot("maker_bench.png"), 70: shot("maker_bench_house.png"),
+                          150: shot("maker_building_placed.png"), 172: shot("maker_building_door.png"),
+                          248: shot("maker_building_inside.png")},
+                    script={5: [start], 50: [bench], 55: [draw], 63: [house], 75: [done], 145: [stands], 155: [play],
+                            168: [walk], **{k: [inside] for k in range(170, 250)}, 250: [back], 258: [exported]})
+    del r
+    print("  ", {k: v for k, v in seen.items() if k not in ("in", "out")})
+    check("buildings: none to begin with, and one's asked for", seen.get("none") and seen.get("asked"), seen)
+    check("buildings: drawn on the bench", seen.get("steps") == ["floor", "wall", "wall", "wall"], seen.get("steps"))
+    for k, words in (("two fingers", "two fingers look about"), ("kept", "it's a program among the game's models"),
+                     ("renamed", "renamed"), ("copied", "copied"), ("deleted", "deleted"),
+                     ("bare", "none in the level"),
+                     ("stale", "a level with one is another level"), ("ground", "it stands on the ground"),
+                     ("built", "the level's built with it"), ("part of it", "it's part of the level"),
+                     ("doors", "its doors open"), ("floor", "it has a floor"), ("way in", "there's a way in"),
+                     ("reached from the start", "from where the player starts too"),
+                     ("not the roof", "nobody's put on the roof"), ("ground under it", "the ground's still known"),
+                     ("unseen", "its entity draws nothing"), ("exported", "it's in what's exported"),
+                     ("saved", "it's saved")):
+        check("buildings: " + words, seen.get(k), (k, seen.get(k)))
+    check("buildings: its colours are its own", seen.get("layouts", 0) > 1, seen.get("layouts"))
+    check("buildings: played", seen.get("playing") == "play", seen.get("playing"))
+    check("buildings: walked in through its door", seen.get("left", 9) < 0.5 and seen.get("open", 0) > 0.5,
+          (seen.get("left"), seen.get("open")))
+    for n in ("maker_bench", "maker_building_placed", "maker_building_inside"):
+        check(f"buildings: {n} shows something", busy(shot(n + ".png")) > 8)
+
+
 def test_editor_map():
     games = os.path.join(WORK, "games2d")
     seen = {}

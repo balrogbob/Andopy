@@ -158,7 +158,7 @@ class Scenery:
         rows = ((-FAR, z0, 0.0, 0.0), (z0 - e, z0 - e, 0.0, low), (z0 - e, z1 + e, low, low),
                 (z1 + e, z1 + e, low, 0.0), (z1, FAR + z1, 0.0, 0.0))
         pos, idx = [], []
-        for a, b, y, y1 in rows:                             # (in strips: a point that's far off is a point that's inexact)
+        for a, b, y, y1 in rows:                             # (in strips: far-off points are inexact ones)
             for k in range(12):
                 n, x = len(pos), -FAR + k * FAR / 6
                 pos += [(x, y, a), (x + FAR / 6, y, a), (x + FAR / 6, y1, b), (x, y1, b)]

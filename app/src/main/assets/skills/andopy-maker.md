@@ -304,6 +304,36 @@ d.dig(x, y, z)                             # takes a block out now: {resource: n
 digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 ```
 
+## Buildings: houses and halls of your own
+
+A building is a Python file in the game's `models` folder whose `build()` returns a `procibattle.joinery.Building`
+(see that module: walls, floors, doors, windows, roofs, stairs, primitives, cuts, kit models). The editor's
+**Buildings** tab makes them on a workbench, copies one of the player's homes, and puts them in the level.
+
+```python
+from procibattle.joinery import Building
+
+def build():
+    b = Building("mill", {"stone": ("rock", (0.5, 0.48, 0.44)), "oak": ("boards", (0.45, 0.3, 0.18))})
+    b.floor((0, 0, 0), (6, 0.2, 5), "oak")
+    for at, wide, turn in (((0, 0.2, 2.4), 6, 0), ((0, 0.2, -2.4), 6, 0), ((2.9, 0.2, 0), 5, 90), ((-2.9, 0.2, 0), 5, 90)):
+        b.wall(at, (wide, 2.7, 0.2), "stone", turn=turn)
+    b.door((0, 0.2, 2.4), (1.0, 2.1, 0.2), "oak")              # it makes its own hole
+    b.roof((0, 2.9, 0), (6, 1.8, 5), "oak")
+    return b
+```
+
+```python
+p.add_entity(lv, "building", [12, 0, -4], model={"asset": "mine/mill"}, yaw=90)      # models/mill.py
+level.standing                             # the ids of the "building" things that are part of the level
+level.ground(x, z, y)                      # how high the level itself is there, whatever's been built on it
+```
+
+A `building` thing is built into its level: its floors and stairs are walked on, its doors open for whoever comes
+near, nobody's put on a roof that slopes, and it's exported with the rest. So to move one is to build the level again
+(the editor does it by itself). `pos` is the middle of its foot; give the ground's height. They're for 3D levels, not
+block worlds. Allow a doorway 0.9 m or more, and nothing right in front of it.
+
 ## Ships: shipyards, refits and blueprints
 
 `andopy_gui.maker.ships` gives a game ships (`procibattle.shipyard` designs, edited in

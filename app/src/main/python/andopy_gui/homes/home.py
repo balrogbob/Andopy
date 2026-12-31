@@ -22,8 +22,7 @@ from procibattle import joinery
 from procibattle.joinery import JoineryError
 
 from andopy_gui import afoot, controls, imgui, physics, procgen, scene, touch, vr, wayback
-from andopy_gui.gl import gles as g
-from andopy_gui.homes import builder, panel, scenery, shelf as shelves, site, street, walks
+from andopy_gui.homes import builder, ghosts, panel, scenery, shelf as shelves, site, street, walks
 from andopy_gui.leaves import Leaves
 from andopy_gui.maker import hifi_view, planet_view
 from andopy_gui.maker.modes import forward, right_of
@@ -128,7 +127,8 @@ class Home:
         self.panel = panel.Panel(self.builder, ("House", self._page))
         self.tools = vr.Panel(None, None, 0.40, near=True)
         self.tools.arm = 0
-        self._name, self._ghost, self._both, self._mouse = "", {}, None, None
+        self.ghosts = ghosts.Ghosts(self.builder, (-street.WIDE / 2, street.BACK, street.WIDE / 2, street.LAWN))
+        self._name, self._both, self._mouse = "", None, None
         self.scenery = self.look = self.art = None
         self._shade, self._version, self._wind = None, 0, None
         self._start()
@@ -844,7 +844,7 @@ class Home:
             self.art.draw(look.view, look.projection(0.05, 200.0), m, at, near_, (0.35 + 0.5 * (1 - now["night"])) *
                           bright, self.time, colour=COLOUR, tint=TINT)
         if self.building and self.plots.get(self.on) is not None and not self.menu_open:
-            self._draw_tools(v, back @ self.plots[self.on].base)
+            self.ghosts.draw(v, back @ self.plots[self.on].base, self._beam if self.stage is not None else None)
 
     def _shadows(self, v, eye, near, rows):
         """The sun's: they're drawn again when there's something new, or you've gone some way."""
@@ -859,75 +859,6 @@ class Home:
             by = np.eye(4, dtype=np.float32)
             by[:3, 3] = eye - was[0]
             v.shade_at, v.wide_at, v.dark = was[1] @ by, was[2] @ by, True
-
-    def _part(self, key, steps):
-        """Steps as a Thing, by themselves: kept as long as they're the same."""
-        b = self.builder.b
-        now = tuple(steps), tuple(b.colours.values())
-        was = self._ghost.get(key)
-        if was is None or was[0] != now:
-            if was is not None and was[1] is not None:
-                was[1].delete()
-            t = None
-            try:
-                rows = [s.but(how="add") if "how" in s.fields else s for s in steps]
-                rows = [s if s.colour >= 0 or s.name == "kit" else s.but(colour=0) for s in rows]
-                a = joinery.Building("part", b.colours, rows).solid().arrays() if rows else None
-                t = hifi_view.Thing(a) if a is not None and len(a["idx"]) else None
-            except JoineryError:
-                pass
-            self._ghost[key] = was = now, t
-        return was[1]
-
-    def _draw_tools(self, v, back):
-        """What there'd be, what would be changed, the plot's edges, and where it's pointed."""
-        b, rows = self.builder, []
-        t = self._part("ghost", b.ghosts())
-        if t is not None:
-            cut = any(s.how == "cut" for s in b.ghosts())
-            burn = (1.0, 0.15, 0.08, 0.55) if not b.fits or cut else (0.45, 0.75, 1.0, 0.22)
-            rows.append((t, back @ _swollen(b.ghosts()[0]), {"burn": burn}))
-        i = b.marked()
-        t = self._part("marked", [b.b.steps[i]] if i is not None and i < len(b.b.steps) else [])
-        if t is not None:
-            burn = (1.0, 0.25, 0.1, 0.6) if b.tool == "away" else (1.0, 0.75, 0.25, 0.45)
-            rows.append((t, back @ _swollen(b.b.steps[i]), {"burn": burn}))
-        if rows:
-            v.draw(rows, 0.05, 200.0, seeing=0.55)
-        lit, over = [(self._simple("edge"), back)], []
-        for p, _, _ in b.handles() if b.tool == "size" else ():
-            m = np.eye(4)
-            m[:3, 3] = p
-            far = float(np.linalg.norm((back @ m)[:3, 3]))
-            over.append((self._simple("ball"), back @ m @ np.diag((*[0.05 + 0.014 * far] * 3, 1.0))))
-        if self.stage is not None and self._beam is not None:
-            far = b.spot[0] if b.spot is not None else 6.0
-            lit.append((self._simple("beam"), back @ self._beam @ np.diag((1.0, 1.0, max(0.05, far), 1.0))))
-        if b.spot is not None and not b.busy:
-            m = np.eye(4)
-            m[:3, 3] = b.spot[1]
-            lit.append((self._simple("ball"), back @ m @ np.diag((*[0.02 + 0.004 * b.spot[0]] * 3, 1.0))))
-        v.draw(lit, 0.03, 200.0)
-        if over:                                         # (its handles are in the middle of its sides: seen through it)
-            g.glDepthFunc(g.GL_ALWAYS)
-            v.draw(over, 0.03, 200.0)
-            g.glDepthFunc(g.GL_LESS)
-
-    def _simple(self, kind):
-        if kind not in self._ghost:
-            q = joinery.Building(kind, {"lit": ("lit", (1.0, 0.72, 0.34), 1.6)})
-            if kind == "ball":
-                q.ball((0, -0.5, 0), (1, 1, 1), "lit", sides=12)
-            elif kind == "beam":
-                q.box((0, -0.0015, -0.5), (0.003, 0.003, 1.0), "lit")
-            else:
-                w, d = street.WIDE, street.LAWN - street.BACK
-                for x in (-w / 2, w / 2):
-                    q.box((x, 0, street.BACK + d / 2), (0.05, 0.03, d), "lit")
-                for z in (street.BACK, street.LAWN):
-                    q.box((0, 0, z), (w, 0.03, 0.05), "lit")
-            self._ghost[kind] = None, hifi_view.Thing(q.solid().arrays())
-        return self._ghost[kind][1]
 
     # ------------------------------------------------------------------ sounds, and the end of it
     def sound(self, name, volume=0.5, pitch=1.0, at=None):
@@ -956,10 +887,7 @@ class Home:
         for q in self.plots.values():
             q.delete()
         self.plots = {}
-        for _, t in self._ghost.values():
-            if t is not None:
-                t.delete()
-        self._ghost = {}
+        self.ghosts.delete()
         if self.strays is not None:
             self.strays.delete()
             self.strays = None
@@ -978,14 +906,6 @@ def _within(s, p):
     q = (np.linalg.inv(s.base) @ (*p, 1.0))[:3]
     return s.b.ray(q, (0.0, 1.0, 0.0), 9.0) is not None and s.b.ray(q, (0.0, -1.0, 0.0), 3.0) is not None
 
-
-def _swollen(s, by=0.012):
-    """What makes a step a hair bigger about its middle, so that it's seen over what's in the same place."""
-    lo, hi = builder.box_of(s)
-    k = 1.0 + by / np.maximum(hi - lo, 0.05)
-    m = np.diag((*k, 1.0))
-    m[:3, 3] = (lo + hi) / 2 * (1.0 - k)
-    return s.matrix @ m @ np.linalg.inv(s.matrix)
 
 
 def _nothing():

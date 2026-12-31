@@ -1,5 +1,5 @@
-"""A building that's stood in (a procibattle.joinery.Building): solid, drawn, and its doors open. Whatever's changed about
-it is so at the next update(), and only that's made again: it can be built while somebody's in it.
+"""A building that's stood in (a procibattle.joinery.Building): solid, drawn, and its doors open. Whatever's changed
+about it is so at the next update(), and only that's made again: it can be built while somebody's in it.
 
     site = Site(building, world)              # world: a physics.World, or None for one that's only looked at
     site.update()                             # each frame (it does nothing if nothing's changed)

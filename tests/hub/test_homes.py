@@ -446,7 +446,8 @@ def test_by_hand():
     m = np.linalg.inv(h.plots[0].sites[0].base) @ h._hand(s.hands[1])
     to = b.steps[-1]["at"] + np.array((0, b.steps[-1]["size"][1] / 2, 0)) - m[:3, 3]
     back = np.linalg.inv(h._seat())[:3, :3] @ h.plots[0].sites[0].base[:3, :3] @ to
-    yaw, tilt = math.degrees(math.atan2(-back[0], -back[2])), math.degrees(math.atan2(back[1], math.hypot(*back[[0, 2]])))
+    yaw = math.degrees(math.atan2(-back[0], -back[2]))
+    tilt = math.degrees(math.atan2(back[1], math.hypot(*back[[0, 2]])))
     head.aim[1] = vr.Pose((0.25, -0.2, -0.3), vr.turned(yaw, tilt))
     v.frames(3)
     head.squeeze[1] = 1.0

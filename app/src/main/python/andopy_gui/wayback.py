@@ -144,10 +144,10 @@ def leave(view, save=None):
 
 
 def land(view, where, who=None, save=None, by=None):
-    """leave(), but you come back somewhere else in the hub than you went from: before the arch in its fun hall that goes
-    to the playrooms ("fun"), the one to the poolrooms ("pools"), or the one to your home ("home"). by: "arch", if that's
-    how, and not down a slide. who: who you are there from now on, as the hub's mirror has it ({"people", "parts",
-    "role", "looks"}), till you're yourself again before that mirror."""
+    """leave(), but you come back somewhere else in the hub than you went from: before the arch in its fun hall that
+    goes to the playrooms ("fun"), the one to the poolrooms ("pools"), or the one to your home ("home"). by: "arch", if
+    that's how, and not down a slide. who: who you are there from now on, as the hub's mirror has it ({"people",
+    "parts", "role", "looks"}), till you're yourself again before that mirror."""
     path = os.environ.get(LAND)
     if path:
         try:

@@ -47,8 +47,8 @@ Friends -> friends
 The hub's menu -> menu
 """                                                      # what's on your arm (andopy_gui.wristmenu)
 CARD, EDGE = (470, 640), 3                               # pixels of the panel by the mirror, and between it and the HUD
-WAYS = {  # the arches that have their own place, and lead there whoever's house this is: (its arch; the example, what it's
-    # called, and what that's told; its picture; its light, and its clouds'; what's said before it)
+WAYS = {  # the arches that have their own place, and lead there whoever's house this is: (its arch; the example,
+    # what it's called, and what that's told; its picture; its light, and its clouds'; what's said before it)
     "fun": (house.BELOW, "underhum", "The playrooms", {"ANDOPY_START": "funrooms"}, "playrooms.png",
             (0.98, 0.52, 0.80), (0.42, 0.12, 0.34), "They go on for ever, and they aren't always where you left them"),
     "pools": (house.POOLS, "underhum", "The poolrooms", {"ANDOPY_START": "poolrooms"}, "poolrooms.png",

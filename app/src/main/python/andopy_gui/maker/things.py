@@ -159,7 +159,7 @@ class Things:
                 layout = procgen._layout(model)
                 gpu = {n: procgen._gpu(procgen._arrays(m.tris, layout)) for n, (_, m, _, _) in loose.items()}
                 kept = {n: (at, gpu[n], shapes, mass) for n, (at, _, shapes, mass) in loose.items()}, \
-                    procgen.Static(rest, team="blue"), _mesh(rest.world_mesh())
+                    lv.still(set(loose) | set(movers) | set(drawers)), _mesh(rest.world_mesh())
                 same = {}                                # (one desk's drawers are like another's)
                 for mesh, *_ in drawers.values():
                     if id(mesh) not in same:

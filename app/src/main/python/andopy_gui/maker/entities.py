@@ -215,6 +215,17 @@ class Prop(Behaviour):
         self.radius = 0.9 * self.scale
 
 
+class Building(Prop):
+    """A building of the project's own (maker.building_edit). It's part of the level, with its doors, and draws nothing
+    itself; in a block world it's a prop."""
+    kind = "building"
+
+    def __init__(self, game, spec, pos):
+        super().__init__(game, spec, pos)
+        if spec.get("id") in getattr(game.level, "standing", ()):
+            self.visible = self.solid = False
+
+
 class Start(Behaviour):
     kind = "start"
 
@@ -778,7 +789,7 @@ class Seat(Behaviour):
 
 KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Chest, "exit": Exit,
          "light": Light, "base": Base, "unit": Unit, "start": Start, "shipyard": Shipyard, "lift": Lift,
-         "seat": Seat}
+         "seat": Seat, "building": Building}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
 FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")
