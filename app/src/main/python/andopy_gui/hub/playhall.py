@@ -514,7 +514,9 @@ class Hall:
         for at, turn, colour in CABINETS:
             m = place(at, turn)
             self.solid.merge(upright.solid(colour), m)
-            self.box((upright.WIDE, 2.0, 0.84), None, (0, 1.0, 0.0), matrix=m, seen=False)
+            for y0, y1, z0, z1 in upright.HARD:
+                self.box((upright.WIDE, y1 - y0, z1 - z0), None, (0, (y0 + y1) / 2, (z0 + z1) / 2), matrix=m,
+                         seen=False)
         x, y, _ = CABINETS[0][0]
         z = (CABINETS[0][0][2] + CABINETS[-1][0][2]) / 2
         self.solid.box((0.10, 0.62, 3.5), DARK, 0.02, (X0 + 0.06, y + 2.42, z))

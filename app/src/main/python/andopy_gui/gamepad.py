@@ -85,6 +85,16 @@ class State:
         k = min(1.0, (n - DEAD) / (0.97 - DEAD)) / n
         return x * k, y * k
 
+    @staticmethod
+    def slowed(x, y, k):
+        """The axes for a stick at x and y to give k (0 to 1) of what it would: that's not k of the axes, most of which
+        its dead zone would take."""
+        n = math.hypot(x, y)
+        if n <= DEAD or k >= 1.0:
+            return x, y
+        to = (DEAD + min(1.0, (n - DEAD) / (0.97 - DEAD)) * (0.97 - DEAD) * k) / n
+        return x * to, y * to
+
     def __repr__(self):
         return f"<State {self.name} {sorted(self.buttons)}>"
 

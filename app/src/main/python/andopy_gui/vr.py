@@ -1177,7 +1177,7 @@ class Stage:
             blinks = self.blink.on
             x, y = axes.get("lx", 0.0), -axes.get("ly", 0.0)
             x, y = self.blink.stick(x, y) if blinks else self.world.walk(x, y)
-            axes["lx"], axes["ly"] = x * self.posture.pace, -y * self.posture.pace
+            axes["lx"], axes["ly"] = gamepad.State.slowed(x, -y, self.posture.pace)
             going = 0.0 if blinks else math.hypot(x, y)
             going = min(1.0, max(going * 1.2 - 0.2, 1.3 * abs(self.world._sweep)))
         going = going if settings().get("edges") else 0.0

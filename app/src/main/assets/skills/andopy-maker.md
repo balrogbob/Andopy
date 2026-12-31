@@ -1161,7 +1161,7 @@ backrooms_play.play(p)                     # start="funrooms" (or ANDOPY_START=f
 `game.clock` is one function that gives hours since 1970: give every player the host's, and they walk through the same
 rooms. `game.funrooms()` is called once, when the player goes down the slide in the playrooms: on a computer that lets
 them out in the hub's fun hall, as who they were. Override it to have something else at the bottom. Scripts get `on_wander(game, spec)`, `on_level(game, name)`, `on_took(game, kind)`, `on_note(game, text)`,
-`on_worked(game, kind, n)`, `on_lamps(game, on)`, `on_lurker(game, kind, state)`, `on_caught(game, kind)`,
+`on_worked(game, kind, n)`, `on_lamps(game, on)`, `on_lurker(game, kind, state)`, `on_caught(game, kind)` (who by; `"dark"`, or `"balls"` in the deep of the playrooms),
 `on_anchor(game, at)`, `on_funrooms(game)`, `on_out(game, stars)`, `on_lost(game)`, `on_update(game, dt)`,
 `on_won(game)`, and `on_save`/`on_load`. `game.run` is the `backrooms.Run`: bag, nerves, battery, level, world.
 A level of your own is a class: `procibattle.backrooms.Level`'s module shows one.

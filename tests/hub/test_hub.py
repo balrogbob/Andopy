@@ -1118,6 +1118,45 @@ def test_the_arcade_upstairs():
     v.close()
 
 
+def test_the_arcade_upstairs_by_hand():
+    """Up there hands are solid, and so are the cabinets: but not where their buttons are."""
+    from andopy_gui.hub import playhall
+    v = Visit({"echo": ECHO})
+    h, A, head = v.hub, v.hub.arcade, v.heads[-1]
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    c = A.all[-1]
+    p = (c.at @ (0, 0, 0.9, 1))[:3]
+    h.yaw, h.pitch = math.degrees(math.atan2(c.at[0, 2], c.at[2, 2])), 0.0
+    h.at = float(p[0]), float(p[2])
+    h.fun.enter((p[0], playhall.UP, p[2]), v.view)
+    v.until(lambda: A.near is c, 5, "before it")
+
+    def at(f):
+        W = np.array(v.view._vr.world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        name = list(upright.BUTTONS)[int(v.time * 3) % len(upright.BUTTONS)]
+        _, _, x, z, r = upright.BUTTONS[name]
+        s, y = v.view._vr, 0.06 if v.time * 3 % 1 < 0.5 else 0.004
+        R = vr.turned(0.0, -35.0)
+        off = s.hands[1].tip - s.hands[1].grip.p
+        head.grip[1] = head.aim[1] = vr.Pose((np.linalg.inv(W) @ c.at @ upright.PANEL @ (x, y, z, 1.0))[:3] - off, R)
+        hand = h.fun.world.hands
+        hand = hand[1].body if hand is not None else None
+        if hand is not None:
+            held.update(c.held)
+            apart.append(math.dist(hand.matrix[:3, 3], (W @ (*s.hands[1].grip.p, 1.0))[:3]))
+    held, apart, end = set(), [], v.time + 5
+    v.until(lambda: v.time > end, 20, "every button's been tried", at)
+    check("its buttons go down", len(held) >= 5, held)
+    check("and nothing keeps the hand from them", len(apart) > 9 and np.median(apart) < 0.06, np.median(apart))
+    head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.5, -0.2))
+    v.until(lambda: v.time > end + 1.5, 20, "and walked at it",
+            lambda f: setattr(head, "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)}))
+    q = np.linalg.inv(c.at) @ (*h.fun.p, 1.0)
+    check("one doesn't walk into it", q[2] > 0.55, q)
+    v.close()
+
+
 def test_round_the_furniture():
     """Who walks straight at a chair goes round it, however it's turned; and up to a cabinet as near as it's played."""
     h = house.House(8)

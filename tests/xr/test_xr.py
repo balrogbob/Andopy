@@ -734,7 +734,14 @@ def test_crouching():
         check("crouched", abs(posture.low(view) - 0.5) < 1e-3 and posture.crouched(view) and posture.quiet(view) < 1)
         check("the head's there", near(posture.head(view), (0.1, -0.5, -0.2)), posture.head(view))
         check("and the view", near(sees["eye"], (0.1, 1.1, 3.8), 1e-3), sees["eye"])
-        check("it walks slowly", abs(s._pad().axes["ly"] + 0.5) < 0.01, s._pad().axes)
+        check("it walks slowly", abs(s._pad().stick("l")[1] + 0.5) < 0.01, s._pad().stick("l"))
+        head.stick[0] = (0.0, 0.4)
+        yield
+        full = gamepad.State({"ly": -0.4}).stick("l")[1]
+        check("a stick that's pushed a little isn't lost", abs(s._pad().stick("l")[1] - full / 2) < 0.01
+              and full < -0.2, (s._pad().stick("l"), full))
+        head.stick[0] = (0.0, 1.0)
+        yield
         head.stick[0] = (0.0, 0.0)
         head.stick[1] = (0.0, -1.0)
         for _ in range(12):
@@ -4279,6 +4286,29 @@ def test_backrooms_pools():
             most = max(most, r.y)
         head.buttons[1], head.head = set(), vr.Pose()
         check("and from low down", low and most > was + 0.15, (low, was, most))
+
+        # in among the balls, by somebody who sits: with the stick pushed halfway they still get on
+        w = r.world
+        x, z = next(((c[0] * 32 + i + 0.5) * w.cell, (c[1] * 32 + j + 0.5) * w.cell) for c in w.recipes
+                    for p in [w.plan(*c)] for i in range(4, 28) for j in range(4, 28)
+                    if (p.what[i - 3:i + 4, j - 3:j + 4] == 0).all() and p.floor[i - 3:i + 4, j - 3:j + 4].max() < -0.6
+                    and p.floor[i, j] > -0.7)
+        r.x, r.z, r.y = x, z, w.floor(x, z)
+        head.head = vr.Pose((0.0, -0.6, 0.0))
+        for _ in range(4):
+            yield
+        yield from bot.lit()
+        r.x, r.z, r.y, took, pops = x, z, w.floor(x, z), r.took, 0
+        head.stick[0] = (0.0, 0.55)
+        while r.took - took < 2.0:
+            yield
+            pops = max(pops, len(game.pops.all))
+        head.stick[0] = (0.0, 0.0)
+        gone = math.hypot(r.x - x, r.z - z)
+        check("they wade through the balls, sitting", r.crouched and 0.7 < gone < 2.4, (r.crouched, gone))
+        check("and some jump up about them", 1 <= pops <= backrooms_play.POPS, pops)
+        yield from eye_picture("vr_pit")
+        head.head = vr.Pose()
         for _ in range(60):
             yield
         yield from bot.find("slide", 1.4)

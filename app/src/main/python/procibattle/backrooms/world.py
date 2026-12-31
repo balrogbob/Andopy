@@ -495,8 +495,9 @@ class World:
     def path(self, a, b, wide=1, most=4000, doors=False, partly=False, deep=0.0):
         """Places from a to b (metres) that can be walked, the first being the next to go to; [] if there's no way
         within `most` cells. wide=2 for what doesn't fit through a gap of one cell; doors: for somebody who opens them;
-        partly: as near as one can get, if one can't get there; deep: only where the water's that deep."""
-        c = self.cell
+        partly: as near as one can get, if one can't get there; deep: only where the water's that deep. Nobody goes
+        where they'd be in over their head (Level.over)."""
+        c, over = self.cell, self.level.over
         cache = {}
 
         def ok(i, j):
@@ -504,7 +505,8 @@ class World:
                 p = self.plan(i // N, j // N)
                 cache[i, j] = p is not None and p.what[i % N, j % N] == OPEN and \
                     not p.low[i % N, j % N] and (not p.shut[i % N, j % N] or doors and bool(p.blind[i % N, j % N])) \
-                    and (deep <= 0 or self.level.water - p.floor[i % N, j % N] >= deep)
+                    and (deep <= 0 or self.level.water - p.floor[i % N, j % N] >= deep) \
+                    and (over is None or p.floor[i % N, j % N] > over)
             return cache[i, j]
 
         def fits(i, j):

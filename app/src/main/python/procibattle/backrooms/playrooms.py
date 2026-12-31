@@ -9,6 +9,7 @@ from .surfaces import COMMON
 from .world import N, OPEN
 
 DECK, EDGE, PIT, BALLS = 0.0, -0.34, -0.68, -0.05
+DEEP, SLOPE, RIM = -2.38, 0.34, 4       # off the paths: how deep, a cell's step down, how wide it's shallow round that
 HEAD = 2.2                              # how high over a deck the slides keep: nobody walks into one, or jumps into it
 ROSE = (0.80, 0.36, 0.36)
 FADED = ((0.62, 0.78, 0.66), (0.74, 0.80, 0.68), (0.80, 0.62, 0.56), (0.66, 0.76, 0.78))
@@ -29,7 +30,7 @@ class Playrooms(Level):
     ambient = (0.055, 0.060, 0.060)
     fog, fog_far = (0.17, 0.235, 0.205), 48.0
     exposure = 1.15
-    balls, mire = BALLS, 0.75
+    balls, mire, over = BALLS, 0.75, BALLS - 1.62
     step, hum, hum_volume = "footstep_carpet", "hum_office", 0.20
     lurker = None
     exits = "slide"
@@ -86,6 +87,14 @@ class Playrooms(Level):
         near[:, 1:] |= dry[:, :-1]
         near[:, :-1] |= dry[:, 1:]
         p.floor[near & ~dry] = EDGE
+        # out in the middle of the balls there's less and less of a floor: never by a deck, a wall or another chunk, so
+        # that one can always wade round it
+        far, deep = np.zeros((N, N), int), (p.floor <= PIT + 1e-6) & (p.what == OPEN)
+        while deep.any():
+            far += deep
+            wide = np.pad(deep, 1)
+            deep = np.all([wide[1 + a:N + 1 + a, 1 + b:N + 1 + b] for a in (-1, 0, 1) for b in (-1, 0, 1)], axis=0)
+        p.floor[:] = np.where(far > RIM, np.maximum(DEEP, PIT - SLOPE * (far - RIM)), p.floor)
 
     def fits(self, p, x, z, dx, dz):
         return p.floor[x, z] > EDGE - 0.01 and p.what[x - dx, z - dz] == OPEN if 0 <= x - dx < N and 0 <= z - dz < N \

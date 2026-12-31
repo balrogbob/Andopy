@@ -27,6 +27,7 @@ class Level:
     looks = COMMON
     height, ground, tall = 2.7, 0.0, 2.7    # its ceiling, its floor, and its highest ceiling anywhere
     deep = 0.0                          # its lowest floor
+    over = None                         # a floor lower than this is under what's waded in, over one's head
     slices = 4                          # how many layers of light it has from top to bottom
     # its walls: from, to (None: the top), of what, how far it stands out[, tint]
     bands = [(0.0, None, "plain", 0.0)]

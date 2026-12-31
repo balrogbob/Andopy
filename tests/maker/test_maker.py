@@ -8240,7 +8240,56 @@ def test_backrooms_aside():
     r.out()
     check("and there's a way on for whoever came in that way", r.next[0] == "yellow", r.next)
     again = backrooms.Run(walker.spec(seed=2, creatures=0), lambda: 100.0, kept=json.loads(json.dumps(kept)))
-    check("a wander's kept there too", again.level.name == "playrooms" and abs(again.x - (x + gone)) < 0.01)
+    check("a wander's kept there too, but one comes to on dry ground", again.level.name == "playrooms"
+          and again.world.floor(again.x, again.z) > again.level.balls and again.y == again.world.floor(again.x, again.z)
+          and math.hypot(again.x - (x + gone), again.z - r.z) < 8.0, (again.x, again.y, again.z))
+    q = [r.x, r.z]
+    r = again
+    r.x, r.z, r.y = x, z, w.floor(x, z)
+    for _ in range(20):                                  # (somebody who sits, in a headset, has their head low)
+        r.step(0.05, (1.0, 0.0), crouch=True)
+    check("no slower for whoever's low down", 0.8 < r.x - x < 1.6, (r.x - x, q))
+
+    # in the middle of them there's no floor to speak of: in over one's head, the playrooms have one
+    r = backrooms.Run(walker.spec(seed=2, creatures=0, chances=2), lambda: 100.0, start="funrooms")
+    w, L = r.world, r.level
+    dry = r.safe
+    over = lambda p, i, j: p.floor[i, j] < L.over and p.floor[i, j - 1] >= L.over    # noqa: E731
+    for a in range(60):
+        got = next(cells(over), None)
+        if got is not None:
+            break
+        w.walk([(a * 19.2, 0.0)])
+    x, z = got
+    for a in range(1, 12):                               # (from where it's shallow)
+        if w.floor(x, z - a * w.cell) > -0.7:
+            break
+    r.x, r.z = x, z - a * w.cell
+    w.walk([(r.x, r.z)])
+    r.y, r.events = w.floor(r.x, r.z), []
+    shut = lambda: r.y + backrooms.TALL < L.balls        # noqa: E731
+    for _ in range(400):
+        r.step(0.05, (0.0, 1.0))
+        if shut():
+            break
+    said = [e[1] for e in r.events if e[0] == "say"]
+    check("it's waded into, step by step, and one's told", shut() and r.caught == 0 and any("floor" in s for s in said),
+          (r.y, r.caught, said))
+    t = r.took
+    for _ in range(200):                                 # (and back out, for whoever thinks better of it)
+        r.step(0.05, (0.0, -1.0))
+        if r.y > -0.7:
+            break
+    check("one can still turn round", r.caught == 0 and r.y > -0.7 and r.took - t < 8, (r.caught, r.y, r.took - t))
+    for _ in range(400):
+        r.step(0.05, (0.0, 1.0 if not shut() else 0.0))
+        if r.caught:
+            break
+    check("who stays under is taken", r.caught == 1 and ("caught", "balls") in r.events and r.state == "in"
+          and w.floor(r.x, r.z) > L.balls and math.dist((r.x, r.z), dry) < 1.0, (r.caught, r.state, r.x, r.z, dry))
+    r.shut = 0.0
+    r.taken_by("balls")
+    check("and the last time that's that", r.state == "lost" and r.why == "The playrooms have you.", (r.state, r.why))
 
     seen = {}
 
