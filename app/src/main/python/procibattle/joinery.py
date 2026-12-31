@@ -25,12 +25,17 @@ about Y, or about Y, X and Z. What there is (SPEC has every number, and how far 
     primitives    box, wedge, pyramid, can, ball, dome, torus, tube, prism, stairs, slab (any outline)
     parts         floor, wall, door, window, roof, column, rail
     kit           any of procibattle's models, by its name: kit("kitbash/pipe", at)
+    mesh          a form that's none of these, one of the building's own shapes: mesh("statue", at, colour)
 
 how     "add" (it's just there), "cut" (it's taken out of all that came before), "join" (one solid with what came just
         before), "common" (of what came just before, only what's in this too). of="chimney" does that to the things of
         that name instead. A cut with no colour shows what it's cut out of
 scale   so much bigger, each way: (2, 1, 1)
 name    things of one name go together
+
+b.prop("chair") says that the things named chair, together, stand there loose: they can be picked up and thrown.
+shapes={"statue": text} are the free forms, in short texts (b.shape(name, points, triangles) makes one): housein.py
+brings houses from other programs, and those are what's neither box nor slab in them.
 
 A door or a window makes a hole in whatever its middle's in, whether that was there first or not.
 
@@ -44,18 +49,23 @@ A roof's foot is the top of the walls, and its size what they stand round; a dom
 
 For building it: b.do(step), b.put(i, step), b.take(i), b.undo(), b.redo(), b.ray(at, way). Needs numpy.
 """
+import base64
 import json
 import math
 import re
+import struct
+import zlib
 
 import numpy as np
 
-from . import csg, signing
+from . import csg, made, signing
 from .hifi import surfaces
 
 FAR = 200.0                                              # metres: nothing's further off, or bigger, than that
 MOST_STEPS, MOST_COLOURS, MOST_POINTS, MOST_FACES = 3000, 64, 64, 400_000
 MOST_WORK = 3_000_000                                    # sides looked at, for all that's cut and joined
+MOST_SHAPES, MOST_TRIANGLES, MOST_TEXT = 1000, 60_000, 1_200_000           # free forms: how many; all together
+CRUST, SOLID = 0.02, 160                                 # what's hollow is so thick, and to walk into, of so many sides
 HOWS = ("add", "cut", "join", "common")
 DOORS, WINDOWS = ("plain", "panelled", "glazed", "double", "opening", "arch"), ("plain", "arched", "round")
 ROOFS = ("flat", "shed", "gable", "hip", "arched", "dome", "cone")
@@ -99,6 +109,7 @@ SPEC = {
     "column": (*_SHAPE, _whole("sides", 3, 64, 20), _TURN),
     "rail": (*_SHAPE, ("every", 1, 0.03, 10.0, 0.12), _TURN),
     "kit": (_AT, _TURN, _SCALE),
+    "mesh": (_AT, _TURN, _SCALE),
 }
 NAMES = tuple(SPEC)
 PRIMITIVES, PARTS = NAMES[:NAMES.index("floor")], NAMES[NAMES.index("floor"):]
@@ -150,8 +161,7 @@ class Step:
 
 
 def _turned(turn):
-    from .made import turned
-    return turned(turn)
+    return made.turned(turn)
 
 
 def step(name, colour=-1, trim=-1, label="", of="", asset="", **fields):
@@ -185,6 +195,8 @@ def step(name, colour=-1, trim=-1, label="", of="", asset="", **fields):
         raise JoineryError(f"{name} has no {', '.join(fields)}")
     if name == "kit" and not _ASSET.fullmatch(str(asset)):
         raise JoineryError(f"{str(asset)[:40]!r} is none of the kits' models")
+    if name == "mesh" and not _label(asset):
+        raise JoineryError("mesh: which of the building's shapes?")
     if name == "tube" and got["thick"] >= min(got["size"][0], got["size"][2]) / 2 - 1e-4:
         raise JoineryError("tube: it's thicker than there's room for")
     if name == "torus" and got["size"][1] >= min(got["size"][0], got["size"][2]) / 2:
@@ -200,7 +212,7 @@ def step(name, colour=-1, trim=-1, label="", of="", asset="", **fields):
     if of and how == "add":
         raise JoineryError(f"{name}: of what, to do what to it?")
     return Step(name, int(colour) if name != "kit" else -1, int(trim) if name in TRIMMED else -1, got,
-                _label(label), _label(of), str(asset) if name == "kit" else "")
+                _label(label), _label(of), str(asset) if name in ("kit", "mesh") else "")
 
 
 def _label(s):
@@ -455,6 +467,67 @@ def _prim(row):
 
 # --------------------------------------------------------------------------- the building
 
+def unpacked(text):
+    """(points, triangles) of a free form's text (made.pack's), from whoever it is: a JoineryError if it's none."""
+    try:
+        z = zlib.decompressobj()
+        d = z.decompress(base64.b85decode(re.sub(r"\s", "", text)), 24 * MOST_TRIANGLES)
+        flags, n, many = struct.unpack_from("<BII", d)
+        if flags or z.unconsumed_tail or not 3 <= n <= 3 * MOST_TRIANGLES or not 1 <= many <= MOST_TRIANGLES or \
+                len(d) != struct.calcsize("<BII6f") + 6 * n + 12 * many:
+            raise ValueError
+        p, tris = made.unpack(text)[:2]
+        if not np.isfinite(p).all() or np.abs(p).max() > FAR or tris.min() < 0 or tris.max() >= n:
+            raise ValueError
+    except (ValueError, TypeError, struct.error, zlib.error):
+        raise JoineryError("a shape's text is none") from None
+    return p, tris
+
+
+def _free(p, tris):
+    """A free form's csg.Shape: what's seen are its triangles, and what's solid is a crust under them (or all of it, if
+    it bulges nowhere inwards)."""
+    n = np.cross(p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]])
+    size = np.linalg.norm(n, axis=1)
+    tris, n, size = tris[size > 1e-9], n[size > 1e-9], size[size > 1e-9]
+    if not len(tris):
+        raise JoineryError("a shape has nothing to it")
+    way = n / size[:, None]
+    # round where it bends little: a corner's normal is that of the faces round it that lie much as this one does
+    order = np.argsort(tris.ravel(), kind="stable")
+    ends = np.searchsorted(tris.ravel()[order], np.arange(len(p) + 1))
+    faces = []
+    for k, t in enumerate(tris.tolist()):
+        nor, bent = [], False
+        for v in t:
+            near = order[ends[v]:ends[v + 1]] // 3
+            near = near[way[near] @ way[k] > 0.8]
+            q = n[near].sum(0)
+            q = q / max(float(np.linalg.norm(q)), 1e-12)
+            bent |= float(q @ way[k]) < 0.9999
+            nor.append(tuple(q.tolist()))
+        faces.append(csg.Face([tuple(p[v].tolist()) for v in t], 0, nor if bent else None))
+    far = (way * p[tris[:, 0]]).sum(1)
+    size = float(np.linalg.norm(np.ptp(p, 0)))
+    if len(tris) <= 400 and (way @ p.T <= far[:, None] + 2e-4 * size).all() and \
+            abs((n * p[tris[:, 0]]).sum()) / 6 > 1e-3 * float(np.prod(np.ptp(p, 0))):
+        return csg.Shape(faces, [csg.Convex(faces)])
+    if len(tris) > SOLID:
+        from .convert import thin
+        tris = thin(p, tris, SOLID)
+    pieces = []
+    for t in tris.tolist():
+        a = p[t]
+        n = np.cross(a[1] - a[0], a[2] - a[0])
+        long = float(np.linalg.norm(n))
+        if long < 1e-5:
+            continue
+        b = a - n / long * CRUST
+        pieces += csg.convex([tuple(q) for q in np.concatenate([a, b]).tolist()],
+                             [(0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)], 0).pieces
+    return csg.Shape(faces, pieces)
+
+
 class Thing:
     """Something in a building: step (which one it's from), label, shape (a csg.Shape, in the building's metres), and
     if it moves, hinge: (a place on it, the way it goes, how far it opens in degrees). mesh: a kit's model instead of a
@@ -492,17 +565,63 @@ def _kit(asset):
 
 
 class Building:
-    """See the module's doc. steps, colours: [Step], {name: (material, colour) or (material, colour, glow)}."""
+    """See the module's doc. steps, colours: [Step], {name: (material, colour) or (material, colour, glow)}. shapes:
+    {name: text}; props: the names of what stands there loose."""
 
-    def __init__(self, name, colours, steps=()):
+    def __init__(self, name, colours, steps=(), shapes=None):
         self.name = _label(name) or "house"
+        self.shapes, self.props, self._free = {}, set(), {}
         self.colours, self.steps = {}, []
         for k, c in colours.items():
             self.colour(k, *c)
         self._undone, self._did, self._memo, self._things = [], [], {}, None
+        for k, v in (shapes or {}).items():
+            self.shape(k, v)
         for s in steps:
             self.do(s)
         self._did.clear()
+
+    def copy(self, name=None, steps=None):
+        """Another one just like it: by another name, or of other steps, if they're given."""
+        b = Building(name or self.name, self.colours)
+        b.shapes, b._free, b.props = dict(self.shapes), dict(self._free), set(self.props)
+        b.steps, b._memo = [b._of(s) for s in (self.steps if steps is None else steps)], dict(self._memo)
+        return b
+
+    # ------------------------------------------------------------------ free forms, and what's loose
+    def shape(self, name, points, triangles=None):
+        """A free form of its own, for mesh(): its points and triangles, or their text. Its name."""
+        text = re.sub(r"\s", "", points) if triangles is None else made.pack(points, triangles)
+        name = _label(name)
+        if not name:
+            raise JoineryError("a shape has a name")
+        if self.shapes.get(name) == text:
+            return name
+        got = unpacked(text)
+        if name not in self.shapes and len(self.shapes) >= MOST_SHAPES:
+            raise JoineryError(f"at most {MOST_SHAPES} shapes")
+        if sum(len(q[1]) for k, q in self._free.items() if k != name) + len(got[1]) > MOST_TRIANGLES or \
+                sum(len(q) for k, q in self.shapes.items() if k != name) + len(text) > MOST_TEXT:
+            raise JoineryError("those shapes are too much for one building")
+        self.shapes[name], self._free[name] = text, got
+        self._memo, self._things = {k: v for k, v in self._memo.items() if k[0] != "mesh" or k[1].asset != name}, None
+        return name
+
+    def points(self, shape):
+        """The points of one of its shapes."""
+        return self._free[shape][0]
+
+    def mesh(self, shape, at, colour, **more):
+        """One of the building's own shapes."""
+        return self.add("mesh", at, colour=colour, asset=shape, **more)
+
+    def prop(self, name, loose=True):
+        """The things of that name, together, stand there loose (or no longer do)."""
+        name = _label(name)
+        if name and loose:
+            self.props.add(name)
+        else:
+            self.props.discard(name)
 
     # ------------------------------------------------------------------ colours
     def colour(self, name, material, rgb, glow=0.0):
@@ -568,6 +687,8 @@ class Building:
         for c in (s.colour, s.trim):
             if c >= len(self.colours):
                 raise JoineryError(f"there's no colour {c}")
+        if s.name == "mesh" and s.asset not in self.shapes:
+            raise JoineryError(f"there's no shape {s.asset!r} here")
         return s
 
     def do(self, s):
@@ -642,6 +763,9 @@ class Building:
         for i, s in enumerate(self.steps):
             if s.name == "kit":
                 out.append([i, s.label, None, None, self._kept(("kit", s), lambda s=s: self._model(s)), (s, ), False])
+            elif s.name == "mesh":
+                q = self._kept(("mesh", s), lambda s=s: _free(*self._free[s.asset]).moved(s.matrix))
+                out.append([i, s.label, q, None, None, (s, ), False])
             elif s.name == "roof":
                 for k, q in enumerate(self._kept(("roof", s), lambda s=s: [q.moved(s.matrix) for q in _roof(s)])):
                     out.append([i, s.label, q, None, None, (s, k), True])
@@ -658,7 +782,7 @@ class Building:
                     out.append([i, s.label, q, None, None, (s, ), True])
                     continue
                 some = [t for t in out if t[2] is not None and t[1] == s.of] if s.of else \
-                    [t for t in out if t[2] is not None]
+                    [t for t in out if t[2] is not None and self.steps[t[0]].name != "mesh"]
                 if s.how != "cut" and not s.of:
                     last = max((t[0] for t in some), default=-1)
                     some = [t for t in some if t[0] == last]
@@ -876,17 +1000,30 @@ class Building:
         m.building = self
         return m
 
+    def _loose(self):
+        names = {s.label for s in self.steps}
+        return sorted(k for k in self.props if k in names)
+
     # ------------------------------------------------------------------ its program
     def text(self, by=None):
         """The program that builds it."""
         out = [f'"""{self.name.capitalize()}: built with Andopy' + (f", by {_person(by)}" if by else "") +
                '. Change it, and that\'s how it is."""', "from procibattle.joinery import Building", "", "COLOURS = {"]
         out += [f"    {_quoted(k)}: {_code(c)}," for k, c in self.colours.items()]
-        out += ["}", "", "", "def build():", f"    b = Building({_quoted(self.name)}, COLOURS)"]
+        used = {s.asset: self.shapes[s.asset] for s in self.steps if s.name == "mesh"}
+        out += ["}", "", "", "def build():",
+                f"    b = Building({_quoted(self.name)}, COLOURS{', shapes=SHAPES' if used else ''})"]
         names = list(self.colours)
         for s in self.steps:
             out += ["    " + r for r in _line(s, names)]
-        return "\n".join(out + ["    return b", "", "", 'if __name__ == "__main__":',
+        out += [f"    b.prop({_quoted(k)})" for k in self._loose()] + ["    return b", "", ""]
+        if used:                                         # (made.pack's texts: points and triangles)
+            out.append("SHAPES = {")
+            for k, v in used.items():
+                rows = [v[i:i + 108] for i in range(0, len(v), 108)]
+                out += [f"    {_quoted(k)}:"] + [f'        "{q}"' for q in rows[:-1]] + [f'        "{rows[-1]}",']
+            out += ["}", "", ""]
+        return "\n".join(out + ['if __name__ == "__main__":',
                                 "    from procibattle import made", "    made.show(lambda: build().made())", ""])
 
 
@@ -958,7 +1095,7 @@ def _primitive(kind):
 
 
 for _kind in NAMES:
-    if _kind not in ("slab", "kit"):
+    if _kind not in ("slab", "kit", "mesh"):
         setattr(Building, _kind, _primitive(_kind))
 
 
@@ -991,11 +1128,11 @@ def _code(v):
 
 def _line(s, names):
     """A step as a line of the program, or more if it's long."""
-    words = [_quoted(s.asset)] if s.name == "kit" else []
+    words = [_quoted(s.asset)] if s.name in ("kit", "mesh") else []
     words.append(_code(s["at"]))
     if s.name == "slab":
         words += ["[" + ", ".join(_code(q) for q in s["outline"]) + "]", _code(s["high"])]
-    elif s.name != "kit":
+    elif s.name not in ("kit", "mesh"):
         words.append(_code(s["size"]))
     if s.colour >= 0:
         words.append(_quoted(names[s.colour]))
@@ -1027,6 +1164,11 @@ def strip(b, by="", secret=None):
     d = {"joinery": 1, "name": b.name,
          "colours": [[k, surfaces.INDEX[c[0]], *c[1], c[2] if len(c) > 2 else 0.0] for k, c in b.colours.items()],
          "steps": [_row(s) for s in b.steps]}
+    shapes = {s.asset: b.shapes[s.asset] for s in b.steps if s.name == "mesh"}
+    if shapes:
+        d["shapes"] = [[k, v] for k, v in shapes.items()]
+    if b._loose():
+        d["props"] = b._loose()
     if by:
         d["by"] = _person(by)
     if secret is not None:
@@ -1071,7 +1213,7 @@ def rebuild(d):
         return v
     if not isinstance(d, dict) or d.get("joinery") != 1:
         raise JoineryError("that's no building, or one from a newer Andopy")
-    extra = set(d) - {"joinery", "name", "colours", "steps", "by", "key", "mark"}
+    extra = set(d) - {"joinery", "name", "colours", "steps", "by", "key", "mark", "shapes", "props"}
     if extra:
         raise JoineryError(f"there's something in it that doesn't belong: {sorted(map(str, extra))[0][:20]}")
     if not isinstance(d.get("name"), str) or not isinstance(d.get("by", ""), str):
@@ -1088,6 +1230,17 @@ def rebuild(d):
         if m not in range(len(surfaces.NAMES)):
             raise JoineryError("a colour's of no material")
         b.colour(row[0], surfaces.NAMES[int(m)], (red, green, blue), glow)
+    shapes, props = d.get("shapes", []), d.get("props", [])
+    if not isinstance(shapes, list) or len(shapes) > MOST_SHAPES or not isinstance(props, list) or \
+            len(props) > MOST_STEPS or not all(isinstance(k, str) and k for k in props):
+        raise JoineryError("its shapes or its props are none")
+    for row in shapes:
+        if not isinstance(row, list) or len(row) != 2 or not all(isinstance(v, str) for v in row) or \
+                row[0] in b.shapes or len(row[1]) > MOST_TEXT:
+            raise JoineryError("a shape is a name of its own and a text")
+        b.shape(*row)
+    for k in props:
+        b.prop(k)
     if not isinstance(d.get("steps"), list) or len(d["steps"]) > MOST_STEPS:
         raise JoineryError(f"at most {MOST_STEPS} things")
     steps = []

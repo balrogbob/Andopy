@@ -23,9 +23,10 @@ import numpy as np
 
 from procibattle import joinery
 from procibattle.joinery import JoineryError
+from procibattle.made import turned
 
 from andopy_gui import afoot, controls, friends, imgui, physics, procgen, scene, touch, vr, wayback
-from andopy_gui.homes import builder, company, ghosts, panel, scenery, shelf as shelves, site, street, walks
+from andopy_gui.homes import brought, builder, company, ghosts, panel, scenery, shelf as shelves, site, street, walks
 from andopy_gui.leaves import Leaves
 from andopy_gui.maker import hifi_view, planet_view
 from andopy_gui.maker.modes import forward, right_of
@@ -129,6 +130,8 @@ class Home:
         self.builder = builder.Builder(shelves.plot(), self.sound)
         self.on = None                                   # the number of the plot that's being built on
         self.panel = panel.Panel(self.builder, ("House", self._page))
+        self.bringer = brought.Bringer([self.shelf.where] if not visit else [], self._brought, self.panel.packs)
+        self.fist, self._far = physics.Grip(self.world), 1.2
         self.tools = vr.Panel(None, None, 0.40, near=True)
         self.tools.arm = 0
         self.ghosts = ghosts.Ghosts(self.builder, (-street.WIDE / 2, street.BACK, street.WIDE / 2, street.LAWN))
@@ -247,6 +250,7 @@ class Home:
                            for b in ([self._house(q.n)] if q.own else [q.b]) + [q.front]]
                 for s in q.sites:
                     s.update(draw=False)
+                    s.let(not self.building)
                 return
             if q.sites and not all(s.painted for s in q.sites):
                 for s in q.sites:
@@ -389,12 +393,17 @@ class Home:
         jump, use = not typing and k.tap("space"), not typing and k.tap("e")
         if use:
             d = self._door()
-            if d is not None:
+            if self.fist.held is not None:
+                self._let_go()
+            elif (t := self._takeable()) is not None:
+                self._take(*t)
+            elif d is not None:
                 d[0].touch(d[1])
             else:
                 jump = jump or self.stage is not None or k.pads.active
         was, on = w.p.copy(), w.on
         w.go(dt, forward(self.yaw), go, jump)
+        self._carry(dt)
         if w.landed > 1.5:
             self.sound("footstep_stone", min(0.4, w.landed * 0.06))
         if on:
@@ -420,6 +429,43 @@ class Home:
         p = w.p + v * fast * dt
         p[1] = max(_low(p), min(40.0, p[1]))
         w.p, w.v, w.slack, w.on, self._was = p, np.zeros(3), np.zeros(3), False, None
+
+    # what's loose, by a hand that isn't seen (in a headset they're your own)
+    def _takeable(self):
+        """What's before you that can be taken: (the body, how far off), or None."""
+        if self.stage is not None or self.fist.held is not None:
+            return None
+        got = self.world.ray(self.eye(), self.ahead(), 2.2, physics.THINGS)
+        return got[:2] if got is not None and got[0].kind == physics.FREE and got[0].carry else None
+
+    def _fist(self, far):
+        m = np.eye(4)
+        m[:3, :3] = turned((self.yaw + 180.0, 0.0, 0.0))
+        m[:3, 3] = self.eye() + self.ahead() * far
+        return m
+
+    def _take(self, body, far):
+        self._far = max(0.9, min(1.6, far))
+        self.fist.at(self._fist(far), 1 / 60)
+        self.fist.take(body)
+        body.like(friction=0.6, layer=physics.HAND)      # (it's in nobody's way)
+        self.sound("piece_tap", 0.4)
+
+    def _let_go(self, throw=0.0):
+        body = self.fist.drop()
+        if body is not None and body.i in self.world.bodies:
+            body.like(friction=0.6)
+            if throw:
+                body.go(self.ahead() * throw + (0.0, 1.0, 0.0))
+
+    def _carry(self, dt):
+        if self.fist.held is not None:
+            self.fist.at(self._fist(self._far), dt)
+            if self.stage is not None or self.fist.held is not None and \
+                    math.dist(self.fist.held.p, self.fist.matrix[:3, 3]) > 2.5:
+                self._let_go()                           # (it's caught on something)
+            elif self.keys.mouse and self.keys.tap(1):
+                self._let_go(7.0)
 
     def _door(self):
         eye, way, best = self.head(), self.ahead(), None
@@ -491,6 +537,10 @@ class Home:
         if on and not self.company.own:
             return self.say(f"It's {self.company.host}'s home: only they build here")
         self.building, s = on, vr.stage(self.view)
+        self._let_go()
+        for q in self.plots.values():
+            for t in q.sites:
+                t.let(not on)
         self.builder.drop()
         self._both = self._mouse = None
         if on:
@@ -704,6 +754,15 @@ class Home:
         if b.steps:
             self.changed.add(n)
 
+    def _brought(self, b):
+        """A building from another program, on the plot."""
+        b.name = self.shelf.new_name(b.name)
+        self.put(b)
+        if b.steps:
+            lo, hi = b.bounds
+            if lo[0] < -street.WIDE / 2 or hi[0] > street.WIDE / 2 or lo[2] < street.BACK or hi[2] > street.LAWN:
+                self.say("It's bigger than the plot. It can be made smaller: House, From another program")
+
     def _page(self, size, wide):
         """The tools' last page: which house it is, and what time."""
         b = self.builder.b
@@ -717,6 +776,8 @@ class Home:
                 b.name = self._name = joinery._label(self._name) or b.name
                 self.changed.add(self.on)
         self._hour(wide)
+        if imgui.collapsing_header("From another program"):
+            self.bringer.draw(size, wide, self.stage is None)
         imgui.text("On this plot")
         half = (wide - size * 0.4) / 2
         if imgui.button("A cottage", (half, size * 1.9)):
@@ -783,6 +844,13 @@ class Home:
         if far < 2.6:
             self._words(f, "The hub", 0.74, 1.25)
             return self._words(f, "Always here: this street has a way out", 0.82, 0.9, 0.8)
+        if self.fist.held is not None:
+            return self._words(f, f"{'A' if pad else 'E'}: put it down" + ("" if pad else ".  Left button: throw it"),
+                               0.90)
+        t = self._takeable()
+        if t is not None:
+            name = str(t[0].data or "").rstrip("0123456789 ") or "thing"
+            return self._words(f, f"{'A' if pad else 'E'}: take the {name}", 0.90)
         if s is None and self._door() is not None:
             return self._words(f, f"{'A' if pad else 'E'}: the door", 0.90)
         q = self.plots.get(street.plot_at(self.p[0], self.p[2]))
@@ -886,8 +954,9 @@ class Home:
 
     def _shadows(self, v, eye, near, rows):
         """The sun's: they're drawn again when there's something new, or you've gone some way."""
-        moving = any(d.want is not None or any(h is not None for h in d.leaf.hold)
-                     for q in self.plots.values() for s in q.sites for d in s.doors.values())
+        some = [s for q in self.plots.values() for s in q.sites]
+        moving = any(s.stirring for s in some) or \
+            any(d.want is not None or any(h is not None for h in d.leaf.hold) for s in some for d in s.doors.values())
         was = self._shade
         if was is None or was[3] != self._version or moving or was[4] or math.dist(was[0], eye) > 3.0:
             things = [r[:2] for r in near + rows]

@@ -11,6 +11,7 @@ import numpy as np
 from procibattle import joinery
 
 from andopy_gui import imgui
+from andopy_gui.homes import brought
 from andopy_gui.homes import builder as B
 
 PARTS = (("wall", "Wall"), ("floor", "Floor"), ("roof", "Roof"), ("door", "Door"), ("window", "Window"),
@@ -36,7 +37,7 @@ class Panel:
 
     def __init__(self, builder, more=None):
         self.of, self.more, self.page = builder, more, "Build"
-        self._kits, self._kit = None, 0
+        self._kits, self._kit, self.packs = None, 0, brought.Packs()
 
     def window(self, at, size, done=None, title="Building"):
         F, C, b = imgui.WindowFlags_, imgui.Cond_, self.of
@@ -106,7 +107,7 @@ class Panel:
             if b.kind in joinery.PRIMITIVES:
                 b.how = self._grid(HOWS, b.how, wide, size, 4, 1.8) or b.how
                 imgui.text_disabled(SAID[b.how])
-            if b.kind != "kit":
+            if b.kind not in ("kit", "own"):
                 got = self._about(b.kind, b.usual[b.kind], size, wide)
                 if got:
                     b.usual[b.kind].update(got)
@@ -196,6 +197,11 @@ class Panel:
             if changed:
                 turn[i] = round(x / 5.0) * 5.0 if b.grid else round(x, 1)
                 b.change(turn=tuple(turn))
+        if s.name not in B.SET and s.how == "add":
+            is_ = s.label in b.b.props
+            got = self._grid(((False, "Stands fast"), (True, "Can be taken")), is_, wide, size, 2, 1.8)
+            if got is not None and got != is_:
+                b.loose(got)
         by, w = b.grid or 0.05, (wide - size * 0.25 * 2) / 3
         for i, (word, do) in enumerate((("Down", lambda: b.raise_(-by)), ("Up", lambda: b.raise_(by)),
                                         ("Take away", b.remove))):
@@ -267,14 +273,19 @@ class Panel:
             b.pick_colour(f"colour {k}")
 
     def _models(self, size, wide):
-        """procibattle's kits: chairs, lamps, crates."""
+        """What came with your own buildings, and procibattle's kits: chairs, lamps, crates."""
         from procibattle import registry
         if self._kits is None:
             self._kits = {}
             for a in registry.assets():
                 self._kits.setdefault(a.kit, []).append(a.id)
             self._kit = list(self._kits).index("interiors") if "interiors" in self._kits else 0
-        kits = list(self._kits)
+        own = {f"From {n}": n for n in self.packs.names}
+        kits = [*own, *self._kits]
+        if list(own) != self._owns:                      # (a new one is what's looked at)
+            new = [i for i, n in enumerate(own) if n not in self._owns]
+            self._kit = new[0] if new and self._seen else self._kit + len(own) - len(self._owns)
+            self._owns, self._seen = list(own), True
         if not kits:
             return imgui.text("There are none")
         for sign, by in (("<", -1), (">", 1)):
@@ -284,6 +295,8 @@ class Panel:
         kit = kits[self._kit % len(kits)]
         imgui.align_text_to_frame_padding()
         imgui.text(kit.replace("_", " ").capitalize())
+        if kit in own:
+            return self._own(own[kit], size)
         rows = [(n, n.split("/", 1)[-1].replace("_", " ")) for n in self._kits[kit]]
         if imgui.begin_child("kit", (0, 0)):
             b = self.of
@@ -296,3 +309,23 @@ class Panel:
                 except Exception as e:  # noqa: BLE001  (not every asset is a model)
                     b.say(f"{got}: {e}")
         imgui.end_child()
+
+    _owns, _seen = [], False
+
+    def _own(self, pack, size):
+        """The things of one of your own packs."""
+        if imgui.begin_child("own", (0, 0)):
+            b = self.of
+            rows = self.packs.things(pack)
+            got = self._grid([(n, n.capitalize()) for n, _ in rows],
+                             self._last if b.tool == "put" and b.kind == "own" else None,
+                             imgui.get_content_region_avail()[0], size, 2)
+            if got:
+                try:
+                    b.pick_own(got, self.packs.open(pack, got), dict(rows)[got])
+                    self._last = got
+                except Exception as e:  # noqa: BLE001  (it's a program of the player's own)
+                    b.say(f"{got}: {e}")
+        imgui.end_child()
+
+    _last = None

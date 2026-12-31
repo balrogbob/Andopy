@@ -372,7 +372,8 @@ class Meet(net.Lobby):
     def _mouth(self, who):
         """Where somebody talks from, if they're in the same room; or None."""
         q = self.friends.get(who)
-        same = q is not None and self._last is not None and self.link is None and q.where == self._last[1]
+        here = self.link is None and not self.world
+        same = here and q is not None and self._last is not None and q.where == self._last[1]
         return tuple(float(v) for v in q.head) if same else None
 
     def _begin(self):

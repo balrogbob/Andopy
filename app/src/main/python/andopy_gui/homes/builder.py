@@ -10,6 +10,10 @@ or the hand, and of a press, a drag and letting go; what comes of it are steps o
     b.turn(1), b.undo(), b.redo()
     b.grab(hand), b.carry(hand), b.stretch(k), b.let_go()      # by hand: 4x4 matrices, that point along -z
 
+    b.pick_own("chair", building)             # a thing of your own (another Building) is put there next, loose
+
+What stands loose (a Building's props) goes about, and goes away, as one thing, however many steps it has.
+
 Walls and rails are drawn from one end to the other, and find the ends of those that are there. Floors, roofs and simple
 shapes are drawn from corner to corner; with no more than a press they're of the usual size, and a roof or a floor
 that's put on a wall is as big as the room is. Doors and windows set themselves in the wall they're put on. Moving a
@@ -20,7 +24,7 @@ import time
 
 import numpy as np
 
-from procibattle import joinery
+from procibattle import housein, joinery
 from procibattle.joinery import JoineryError
 
 TOOLS = (("put", "Build", "Puts one there: press, or draw it out"),
@@ -37,7 +41,8 @@ USUAL = {  # how big they are to begin with, and what else there's to them
     "stairs": dict(size=(1.0, 2.7, 3.4), steps=14), "box": dict(size=(1.0, 1.0, 1.0)),
     "wedge": dict(size=(1.0, 1.0, 1.0)), "pyramid": dict(size=(1.0, 1.0, 1.0)), "can": dict(size=(1.0, 1.0, 1.0)),
     "prism": dict(size=(1.0, 1.0, 1.0)), "ball": dict(size=(1.0, 1.0, 1.0)), "dome": dict(size=(1.0, 0.5, 1.0)),
-    "torus": dict(size=(1.0, 0.2, 1.0)), "tube": dict(size=(1.0, 1.0, 1.0)), "kit": {}
+    "torus": dict(size=(1.0, 0.2, 1.0)), "tube": dict(size=(1.0, 1.0, 1.0)), "kit": {},
+    "own": {}
 }
 LOOKS = {  # what they're of, if the building has such: (the thing itself, its frame)
     "wall": ("plaster", None), "floor": ("oak", None), "door": ("door", "white"), "window": ("glass", "white"),
@@ -48,8 +53,11 @@ FAR, NEAR = 60.0, 0.35                                   # how far off things ca
 HANDLES = ((0, -1), (0, 1), (1, 1), (2, -1), (2, 1), (1, -1))         # which way (x, y, z), and which end
 
 
-def box_of(s):
-    """What a step takes up, in its own metres: (least corner, most corner)."""
+def box_of(s, b=None):
+    """What a step takes up, in its own metres: (least corner, most corner). b: the Building, for its free forms."""
+    if s.name == "mesh":
+        p = b.points(s.asset)
+        return p.min(0).astype(float), p.max(0).astype(float)
     if s.name == "kit":
         p = joinery._kit(s.asset)[1]["pos"]
         return p.min(0).astype(float), p.max(0).astype(float)
@@ -58,6 +66,30 @@ def box_of(s):
         return np.array((p[:, 0].min(), 0.0, p[:, 1].min())), np.array((p[:, 0].max(), s["high"], p[:, 1].max()))
     x, y, z = s["size"]
     return np.array((-x / 2, 0.0, -z / 2)), np.array((x / 2, y, z / 2))
+
+
+def box_all(steps, b):
+    """What steps take up together, in the building's metres."""
+    rows = []
+    for s in steps:
+        lo, hi = box_of(s, b)
+        rows += [(s.matrix @ (*[(lo, hi)[c >> a & 1][a] for a in range(3)], 1.0))[:3] for c in range(8)]
+    return np.min(rows, 0), np.max(rows, 0)
+
+
+def moved(steps, m, yaw, size=1.0):
+    """Steps taken elsewhere by a matrix, that turns them by yaw and makes them so many times as big."""
+    out = []
+    for q in steps:
+        y, x, z = q["turn"]
+        more = {"at": tuple((m @ (*q["at"], 1.0))[:3]), "turn": (_less(y + yaw), x, z)}
+        if size != 1.0:
+            if "size" in q.fields:
+                more["size"] = tuple(np.array(q["size"]) * size)
+            else:
+                more["scale"] = tuple(np.array(q["scale"]) * size)
+        out.append(q.but(**more))
+    return out
 
 
 def _yaw(way):
@@ -83,6 +115,7 @@ class Builder:
         self.sound = sound
         self.tool, self.kind, self.how, self.grid, self.angle = "put", "wall", "add", 0.25, 90
         self.facing, self.asset, self.frame = 0.0, "", False           # frame: it's their frames that are painted
+        self.own = None                                  # (its name, its steps in this building, what they take up)
         self.usual = {k: dict(v) for k, v in USUAL.items()}
         self.said, self._said_at = "", -99.0
         self.begin(building)
@@ -90,7 +123,9 @@ class Builder:
     def begin(self, building):
         """Another one."""
         self.b, self.chosen, self.spot, self.fits, self.changed = building, None, None, True, False
-        self._from = self._held = self._side = None
+        self._from = self._held = self._side = self.own = None
+        if self.kind == "own":
+            self.kind = "wall"
         names = list(building.colours)
         self.looks = {k: tuple(names.index(n) if n in names else -1 for n in LOOKS.get(k, (None, None)))
                       for k in USUAL}
@@ -148,6 +183,25 @@ class Builder:
             self.drop()
         self.kind, self.asset, self.tool = kind, asset or self.asset, "put"
 
+    def pick_own(self, name, other, loose=True):
+        """A Building that's to be put into this one next, as one thing: it brings its colours and its shapes."""
+        self.drop()
+        b, n = self.b.copy(), len(self.b.steps)
+        try:
+            label = housein.add(b, other, (0, 0, 0), 0.0, name)
+        except JoineryError as e:
+            self.sound("ui_error", 0.4)
+            return self.say(f"{name}: {e}")
+        for k, c in b.colours.items():
+            if k not in self.b.colours:
+                self.b.colour(k, *c)
+        for k, v in b.shapes.items():
+            self.b.shape(k, v)
+        steps = b.steps[n:]
+        if steps:
+            self.own = label, steps, box_all(steps, self.b), loose
+            self.kind, self.tool = "own", "put"
+
     def pick_tool(self, tool):
         if tool != self.tool:
             self.drop()
@@ -188,6 +242,16 @@ class Builder:
             return self._carried()
         if self.chosen is not None:
             x, y, z = self.b.steps[self.chosen]["at"]
+            who = self.whole(self.chosen)
+            if len(who) > 1:
+                steps = list(self.b.steps)
+                try:
+                    for k in who:
+                        x, y, z = steps[k]["at"]
+                        steps[k] = steps[k].but(at=(x, y + by, z))
+                except JoineryError as e:
+                    return self.say(e)
+                return self._all(steps, self.chosen)
             self.change(at=(x, y + by, z))
 
     def change(self, colour=None, trim=None, **fields):
@@ -222,16 +286,56 @@ class Builder:
     def with_it(self, i):
         """Which other steps go where that one goes: doors and windows that are in it, and what's cut out of it."""
         s = self.b.steps[i]
+        if s.label in self.b.props or s.of in self.b.props:
+            return [k for k in self.whole(i) if k != i]
         if s.name in SET or s.how == "cut":
             return []
-        back, (lo, hi), out = np.linalg.inv(s.matrix), box_of(s), []
+        back, (lo, hi), out = np.linalg.inv(s.matrix), box_of(s, self.b), []
         for k, q in enumerate(self.b.steps):
-            if k != i and (q.name in SET or q.how == "cut" and k > i):
-                a, b = box_of(q)
+            if k != i and (q.name in SET or q.how == "cut" and k > i) and q.of not in self.b.props:
+                a, b = box_of(q, self.b)
                 mid = (back @ q.matrix @ (*((a + b) / 2), 1.0))[:3]
                 if (mid > lo - 0.02).all() and (mid < hi + 0.02).all():
                     out.append(k)
         return out
+
+    def whole(self, i):
+        """The steps of the loose thing that a step's part of; or that one alone."""
+        s, all_ = self.b.steps[i], self.b.props
+        name = s.label if s.label in all_ else s.of if s.of in all_ else None
+        return [i] if not name else [k for k, q in enumerate(self.b.steps) if name in (q.label, q.of)]
+
+    def loose(self, on):
+        """Whether the chosen one can be picked up, or stands where it's been put."""
+        i = self.chosen
+        s = self.b.steps[i] if i is not None else None
+        if s is None or s.name in SET or s.how != "add":
+            return
+        if on and not s.label:
+            name = self._name(name_of(s))
+            steps = list(self.b.steps)
+            steps[i] = s.but(label=name)
+            if not self._all(steps, i):
+                return
+            s = self.b.steps[i]
+        self.b.prop(s.label, on)
+        self.changed = True
+
+    def _name(self, name):
+        """That, or if there's something of that name already, another like it."""
+        there, n, to = {q.label for q in self.b.steps} | self.b.props, 2, name
+        while to in there:
+            to, n = f"{name} {n}", n + 1
+        return to
+
+    def _another(self, steps):
+        """A loose thing's steps, by a name of their own."""
+        name = next((q.label for q in steps if q.label in self.b.props), None)
+        if name is None:
+            return steps
+        to = self._name(name.rstrip("0123456789 ") or name)
+        self.b.prop(to)
+        return [q.but(label=to if q.label == name else None, of=to if q.of == name else None) for q in steps]
 
     # ------------------------------------------------------------------ where it's pointed
     def aim(self, eye, way):
@@ -296,6 +400,8 @@ class Builder:
     def _step(self, at, size=None, turn=None, **more):
         """The step there'd be."""
         f = {**self.usual[self.kind], **more, "at": tuple(at), "turn": self.facing if turn is None else turn}
+        if self.kind == "own":                           # (a box that stands for it till it's there)
+            return joinery.step("box", 0, size=(1, 1, 1), **f)
         if size is not None:
             f["size"] = tuple(size)
         if self.kind == "kit":
@@ -311,8 +417,24 @@ class Builder:
 
     def planned(self):
         """The steps that a press (or letting go) would put there. fits: whether they can be."""
+        return self._all_of(self._plan())
+
+    def _all_of(self, steps):
+        """What a step stands for: itself, or all of a thing of your own."""
+        if self.kind != "own" or not steps:
+            return steps
+        s, m = steps[0], np.eye(4)
+        m[:3, :3], m[:3, 3] = _turned(s["turn"][0]), s["at"]
+        try:
+            return moved(self.own[1], m, s["turn"][0])
+        except JoineryError:
+            self.fits = False
+            return []
+
+    def _plan(self):
         self.fits = True
-        if self.spot is None and self._from is None or self.kind == "kit" and not self.asset:
+        if self.spot is None and self._from is None or self.kind == "kit" and not self.asset or \
+                self.kind == "own" and self.own is None:
             return []
         try:
             s = self._drawn() if self._from is not None else self._usual()
@@ -347,6 +469,8 @@ class Builder:
         if self.kind == "kit":
             lo, hi = joinery._kit(self.asset)[1]["pos"].min(0), joinery._kit(self.asset)[1]["pos"].max(0)
             size = hi - lo
+        if self.kind == "own":
+            size = self.own[2][1] - self.own[2][0]
         if self.kind in RUN:
             p = self._foot(p)
             end = self._end(p)
@@ -429,15 +553,15 @@ class Builder:
             back = _turned(turn).T
             for k in self.room(i):
                 q = self.b.steps[k]
-                lo, hi = box_of(q)
+                lo, hi = box_of(q, self.b)
                 for c in range(8):
                     rows.append(back @ (q.matrix @ (*[(lo, hi)[c >> a & 1][a] for a in range(3)], 1.0))[:3])
             rows = np.array(rows)
             lo, hi = rows.min(0), rows.max(0)
-        elif s.name in ("floor", "roof", "stairs", "kit") or s["turn"][1:] != (0.0, 0.0):
+        elif s.name in ("floor", "roof", "stairs", "kit", "mesh") or s["turn"][1:] != (0.0, 0.0):
             return None
         else:
-            lo, hi = box_of(s)
+            lo, hi = box_of(s, self.b)
             turn, k = s["turn"][0], np.array(s.fields.get("scale", (1, 1, 1)))
             off = _turned(turn).T @ np.array(s["at"])
             lo, hi = lo * k + off, hi * k + off
@@ -490,10 +614,10 @@ class Builder:
             return False
         i = spot[3]
         if self.tool == "put":
-            one = self.planned()
+            one = self._plan()
             if not one:
                 return False
-            wall = self.kind in SET or self.kind in ("column", "kit") or \
+            wall = self.kind in SET or self.kind in ("column", "kit", "own") or \
                 abs(spot[2][1]) < 0.5 and self.kind not in RUN
             fits = self.fits
             at = np.array(one[0]["at"]) if self.kind in RUN else self._snapped(spot[1])
@@ -509,7 +633,7 @@ class Builder:
         elif self.tool == "paint":
             s = self.b.steps[i]
             frame = self.frame and s.name in joinery.TRIMMED
-            q = s.but(trim=self.colour) if frame else s.but(colour=self.colour)
+            q = s if s.name == "kit" else s.but(trim=self.colour) if frame else s.but(colour=self.colour)
             if s.name == "kit":
                 self.say("Those have colours of their own")
             elif q != s:
@@ -563,7 +687,12 @@ class Builder:
                 self.say(f"A {self.kind} goes in a wall")
                 self.sound("ui_error", 0.4)
             elif s is not None:
-                done = self._all([*self.b.steps, s])
+                rows = self._all_of([s])
+                if self.kind == "own" and self.own[3]:
+                    name = self._name(self.own[0].rstrip("0123456789 ") or self.own[0])
+                    self.b.prop(name)
+                    rows = [q.but(label=name if q.label else None, of=name if q.of else None) for q in rows]
+                done = bool(rows) and self._all([*self.b.steps, *rows])
         elif self._side is not None:
             q, i = self._side["now"], self.chosen
             self._side = None
@@ -579,7 +708,7 @@ class Builder:
                 self.sound("ui_error", 0.4)
             elif h["copy"]:
                 if h["now"] != h["steps"]:
-                    done = self._all(steps + h["now"])
+                    done = self._all(steps + self._another(h["now"]))
             elif h["now"] != h["steps"]:
                 for k, s in zip(h["who"], h["now"]):
                     steps[k] = s
@@ -645,20 +774,10 @@ class Builder:
         m = np.eye(4)
         m[:3, :3] = _turned(yaw) * h["size"]
         m[:3, 3] = to - m[:3, :3] @ foot
-        out = []
-        for q in h["steps"]:
-            y, x, z = q["turn"]
-            more = {"at": tuple((m @ (*q["at"], 1.0))[:3]), "turn": (_less(y + yaw), x, z)}
-            if h["size"] != 1.0:
-                if "size" in q.fields:
-                    more["size"] = tuple(np.array(q["size"]) * h["size"])
-                else:
-                    more["scale"] = tuple(np.array(q["scale"]) * h["size"])
-            try:
-                out.append(q.but(**more))
-            except JoineryError:
-                return                                   # (further off, or bigger, than can be: it stays)
-        h["now"] = out
+        try:
+            h["now"] = moved(h["steps"], m, yaw, h["size"])
+        except JoineryError:                             # (further off, or bigger, than can be: it stays)
+            pass
 
     def _off_grid(self, p):
         return bool(self.grid) and np.abs(self.on_grid(p) - p)[[0, 2]].max() > 1e-3
@@ -724,10 +843,10 @@ class Builder:
         if self.chosen is None or self.chosen >= len(self.b.steps):
             return []
         s = self._side["now"] if self._side is not None else self.b.steps[self.chosen]
-        m, (lo, hi) = s.matrix, box_of(s)
+        m, (lo, hi) = s.matrix, box_of(s, self.b)
         mid, out = (lo + hi) / 2, []
         for a, end in HANDLES:
-            if s.name in SET and a == 2 or s.name == "kit" and end < 0:
+            if s.name in SET and a == 2 or s.name in ("kit", "mesh") and end < 0:
                 continue
             p = mid.copy()
             p[a] = (lo, hi)[end > 0][a]
@@ -757,7 +876,7 @@ class Builder:
         if k < 1e-3:
             return
         far = float((b * e - d) / k) * end
-        lo, hi = box_of(s)
+        lo, hi = box_of(s, self.b)
         size = (hi - lo)[a] * float(np.linalg.norm(m[:3, a]))
         want = size + far
         want = float(self.on_grid(want)) if self.grid else want
@@ -776,7 +895,7 @@ class Builder:
                 v = np.array(s["scale"])
                 v[a] *= want / size
                 at = np.array(s["at"])                   # (a model's foot isn't in its middle)
-                v = v if s.name != "kit" else np.array(s["scale"]) * want / size
+                v = v if s.name not in ("kit", "mesh") else np.array(s["scale"]) * want / size
                 q["now"] = s.but(at=tuple(at), scale=tuple(v))
         except JoineryError as e:
             self.say(e)
@@ -797,6 +916,7 @@ class Builder:
                 out = [self._drawn()]
             except JoineryError:
                 out = []
+            out = self._all_of(out)
             self.fits = self._from["fits"] or self._from["out"]
             return out
         return self.planned()
@@ -827,6 +947,8 @@ def name_of(s):
     """What a step's called, for people."""
     if s.label:
         return s.label
+    if s.name == "mesh":
+        return s.asset
     if s.name == "kit":
         return s.asset.split("/")[-1].replace("_", " ")
     return {"can": "cylinder", "torus": "ring", "tube": "pipe", "ball": "sphere"}.get(s.name, s.name)

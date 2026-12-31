@@ -14,9 +14,9 @@ from procibattle import joinery
 from procibattle.joinery import JoineryError
 
 
-def _swollen(s, by=0.012):
+def _swollen(s, b, by=0.012):
     """What makes a step a hair bigger about its middle, so that it's seen over what's in the same place."""
-    lo, hi = making.box_of(s)
+    lo, hi = making.box_of(s, b)
     k = 1.0 + by / np.maximum(hi - lo, 0.05)
     m = np.diag((*k, 1.0))
     m[:3, 3] = (lo + hi) / 2 * (1.0 - k)
@@ -41,7 +41,7 @@ class Ghosts:
             try:
                 rows = [s.but(how="add") if "how" in s.fields else s for s in steps]
                 rows = [s if s.colour >= 0 or s.name == "kit" else s.but(colour=0) for s in rows]
-                a = joinery.Building("part", b.colours, rows).solid().arrays() if rows else None
+                a = b.copy("part", rows).solid().arrays() if rows else None
                 t = hifi_view.Thing(a) if a is not None and len(a["idx"]) else None
             except JoineryError:
                 pass
@@ -71,12 +71,12 @@ class Ghosts:
         if t is not None:
             cut = any(s.how == "cut" for s in b.ghosts())
             burn = (1.0, 0.15, 0.08, 0.55) if not b.fits or cut else (0.45, 0.75, 1.0, 0.22)
-            rows.append((t, back @ _swollen(b.ghosts()[0]), {"burn": burn}))
+            rows.append((t, back @ _swollen(b.ghosts()[0], b.b), {"burn": burn}))
         i = b.marked()
-        t = self.part("marked", [b.b.steps[i]] if i is not None and i < len(b.b.steps) else [])
+        t = self.part("marked", [b.b.steps[k] for k in b.whole(i)] if i is not None and i < len(b.b.steps) else [])
         if t is not None:
             burn = (1.0, 0.25, 0.1, 0.6) if b.tool == "away" else (1.0, 0.75, 0.25, 0.45)
-            rows.append((t, back @ _swollen(b.b.steps[i]), {"burn": burn}))
+            rows.append((t, back @ _swollen(b.b.steps[i], b.b), {"burn": burn}))
         if rows:
             v.draw(rows, 0.05, 200.0, seeing=0.55)
         lit, over = [(self.simple("edge"), back)], []

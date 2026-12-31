@@ -24,10 +24,10 @@ import andopy_pc  # noqa: E402
 andopy_pc.setup()
 
 import numpy as np  # noqa: E402
-from andopy_gui import friends, gl, net, vr, wayback  # noqa: E402
+from andopy_gui import friends, gl, net, physics, vr, wayback  # noqa: E402
 from andopy_gui.homes import company, home, shelf, street  # noqa: E402
 from andopy_gui.homes.builder import Builder  # noqa: E402
-from procibattle import joinery  # noqa: E402
+from procibattle import housein, joinery, made  # noqa: E402
 
 failures = []
 
@@ -583,6 +583,174 @@ def test_at_a_friends():
             pass
     check("only to somewhere near", company.Invitation("x", [["8.8.8.8", "10.0.0.2"], 1, "", "0" * 16]).ats ==
           ["10.0.0.2"])
+
+
+def villa(path):
+    """A house as another program writes one: a hut with a doorway, a door, a table, two stools and a picture."""
+    def box(size, at, turn=0):
+        p, t = made.shape_box(size)
+        return np.array(p) @ made.turned((turn, 0, 0)).T + at, np.array(t)
+
+    def both(*some):
+        n = np.cumsum([0] + [len(p) for p, _ in some])
+        return np.concatenate([p for p, _ in some]), np.concatenate([t + k for (_, t), k in zip(some, n)])
+
+    def stool(x, z):
+        return both(box((0.4, 0.05, 0.4), (x, 0.6, z)),
+                    *(box((0.05, 0.42, 0.05), (x + a, 0.385, z + b)) for a in (-0.15, 0.15) for b in (-0.15, 0.15)))
+    rows = [("Floor", "Oak", box((6, 0.2, 5), (0, 0.1, 0))), ("Roof", "Slate", box((6.4, 0.2, 5.4), (0, 2.9, 0))),
+            ("Wall_1", "Brick", box((6, 2.6, 0.2), (0, 1.5, -2.4))),
+            ("Wall_2", "Brick", box((0.2, 2.6, 4.6), (-2.9, 1.5, 0))),
+            ("Wall_3", "Brick", box((0.2, 2.6, 4.6), (2.9, 1.5, 0))),
+            ("Wall_4", "Brick", box((2.4, 2.6, 0.2), (-1.8, 1.5, 2.4))),
+            ("Wall_5", "Brick", box((2.4, 2.6, 0.2), (1.8, 1.5, 2.4))),
+            ("Door", "Green", box((1.18, 2.58, 0.06), (0, 1.5, 2.4))),
+            ("Table", "Oak", both(box((1.2, 0.05, 0.8), (-1.5, 0.95, -1)), box((0.1, 0.72, 0.1), (-1.5, 0.565, -1)))),
+            ("Stool", "Pine", stool(1.0, 0.0)), ("Stool.001", "Pine", stool(1.8, -1.2)),
+            ("Picture", "Red", box((0.8, 0.6, 0.04), (0, 1.7, -2.28)))]
+    out, n = [], 1
+    for name, mat, (p, t) in rows:
+        out += [f"o {name}", f"usemtl {mat}"] + ["v %.5f %.5f %.5f" % tuple(q * 100) for q in p]
+        out += ["f " + " ".join(str(k + n) for k in q) for q in t]
+        n += len(p)
+    with open(path, "w") as f:
+        f.write("\n".join(out))
+
+
+def test_from_another_program():
+    """A file in the folder becomes a house on the plot, with what was in it: to pick up, and to put elsewhere."""
+    v = Visit()
+    h = v.home
+    os.makedirs(v.shelf.where, exist_ok=True)
+    villa(os.path.join(v.shelf.where, "Summer House.obj"))
+    with open(os.path.join(v.shelf.where, "broken.glb"), "wb") as f:
+        f.write(b"glTF nothing of the kind")
+    v.stand(0.0, 9.0, 180.0)
+    h.build(True)
+    v.frames(2)
+    q = h.bringer
+    q._at = -99.0
+    check("both are there to choose", [os.path.basename(p) for p in q.files] == ["broken.glb", "Summer House.obj"],
+          q.files)
+    q.start(q.files[0])
+    h.panel.page = "House"
+    v.until(lambda: not q.busy, 20)
+    q.look()
+    check("a broken one", q.pack is None and "broken.glb" in q.said, q.said)
+    q.start(q.files[1])
+    v.until(lambda: not q.busy, 30)
+    q.look()
+    check("its size is guessed", q.pack is not None and q.pack.unit == "centimetres" and abs(q.pack.size[1] - 3) < 0.05,
+          (q.pack, q.said))
+    q.start(q.path, up="z")                              # (lying down, and stood up again)
+    v.until(lambda: not q.busy, 30)
+    q.look()
+    check("lying", q.pack is not None and q.pack.up == "z" and q.pack.size[1] > 4.9, (q.pack, q.said))
+    q.start(q.path)
+    v.until(lambda: not q.busy, 30)
+    q.look()
+    # the page itself: what came of it, and then the files there are
+    imgui = home.imgui
+    folds, page, pack = imgui.collapsing_header, h.panel.page, q.pack
+    imgui.collapsing_header = lambda words, *a: words == "From another program" or folds(words, *a)
+    try:
+        h.panel.page = "House"
+        v.frames(3)
+        v.shot("home_import")
+        q.pack = None
+        v.frames(3)
+        v.shot("home_import_files")
+        check("the page is drawn", q.pack is None and not q.busy, q.said)
+    finally:
+        imgui.collapsing_header, h.panel.page, q.pack = folds, page, pack
+    check("put there", q.put() and h.houses[0].name == "summer house", h.houses[0].name)
+    b = h.houses[0]
+    check("what's loose", b.props == {"table", "stool", "stool 2"}, b.props)
+    v.until(lambda: h.ready, 20, "it's drawn")
+    site_ = h.plots[0].sites[0]
+    check("while building it all stands fast", all(k.body.kind == physics.FIXED for k in site_.loose.values()))
+    v.shot("home_brought")
+    # its things are to be had again
+    check("a pack of it", h.panel.packs.names == ["summer house"] and h.panel.packs.things("summer house") == [
+        ("picture", False), ("stool", True), ("table", True), ("shell", False)], h.panel.packs.things("summer house"))
+    h.panel.page = "Models"
+    v.frames(2)
+    n = len(b.steps)
+    h.builder.pick_own("stool", h.panel.packs.open("summer house", "stool"))
+    h.builder.aim((0, 3, 9), (0.0, -1.0, -0.2))
+    check("before it's put there", len(h.builder.ghosts()) == 5 and h.builder.fits)
+    h.builder.press()
+    check("another stool", h.builder.let_go() and len(b.steps) == n + 5 and "stool 3" in b.props, b.props)
+    v.frames(3)
+    i = len(b.steps) - 1
+    h.builder.pick_tool("away")
+    h.builder.remove(i)
+    check("gone, all of it", len(b.steps) == n)
+    h.builder.undo()
+    was = [np.array(s["at"]) for s in b.steps[n:]]
+    h.builder.chosen = i
+    h.builder.raise_(0.5)
+    check("up, all of it", all(abs(s["at"][1] - w[1] - 0.5) < 1e-3 for s, w in zip(b.steps[n:], was)))
+    h.builder.undo()
+    # in and out of the house, with a stool in one's hands
+    h.build(False)
+    v.until(lambda: h.walker.on, 8, "on one's feet")
+    kept = shelf.Shelf(v.shelf.where).open("summer house")
+    check("kept", kept.text() == b.text() and kept.props == b.props)
+    stool = site_.loose["stool"]
+    check("it can be taken now", stool.body.kind == physics.FREE and stool.body.asleep and not site_.stirring)
+    at = stool.body.p.copy()
+    v.stand(at[0] + 0.0, at[2] + 1.0, 180.0)
+    h.pitch = -50.0
+    v.frames(3)
+    check("the stool's before one", h._takeable() is not None and h._takeable()[0] is stool.body, h._takeable())
+    v.shot("home_take")
+    v.tap("e")
+    check("taken", h.fist.held is stool.body)
+    h.pitch = 0.0
+    v.frames(40)
+    check("held up", stool.body.p[1] > 1.0, stool.body.p)
+    h._let_go(5.0)
+    v.until(lambda: stool.body.asleep, 12, "it lies still again")
+    check("it's gone some way", np.linalg.norm(stool.body.p - at) > 0.5 and stool.body.p[1] < 1.2, stool.body.p)
+    v.shot("home_thrown")
+    h.build(True)
+    v.frames(2)
+    check("back where it was put", np.allclose(site_.loose["stool"].body.p, at, atol=1e-3))
+    # and it can be said that it stands fast
+    h.builder.chosen = next(k for k, s in enumerate(b.steps) if s.label == "stool")
+    h.builder.loose(False)
+    v.frames(3)
+    check("fast", "stool" not in b.props and "stool" not in site_.loose, b.props)
+    h.builder.loose(True)
+    v.frames(3)
+    check("and loose", "stool" in site_.loose)
+    v.close()
+
+
+def test_taken_by_hand():
+    """What's loose in the house, with a hand of one's own."""
+    where = shelf.Shelf(tempfile.mkdtemp(prefix="andopy-shelf-"))
+    villa(os.path.join(where.where, "hut.obj"))
+    where.keep(housein.read(os.path.join(where.where, "hut.obj")).whole())
+    where.homes[0] = "hut"
+    v = Visit(True, shelf_=where)
+    h, head = v.home, v.head
+    v.until(lambda: h.ready, 30, "it's there again")
+    body = h.plots[0].sites[0].loose["stool"].body
+    v.stand(body.p[0], body.p[2] + 0.6, 180.0)
+    v.frames(3)
+    p = (np.linalg.inv(h._seat()) @ (*(body.p + (0, 0.22, 0.12)), 1.0))[:3]
+    head.grip[1] = vr.Pose(p, vr.turned(tilt=-40))
+    head.aim[1] = head.grip[1]
+    v.frames(4)
+    head.squeeze[1] = 1.0
+    v.frames(6)
+    head.grip[1] = vr.Pose(p + (0, 0.6, 0), head.grip[1].R)
+    v.frames(30)
+    check("in the hand", bool(body.held) and body.p[1] > 0.6, (body.p, body.held))
+    v.shot("home_in_hand")
+    v.close()
 
 
 def test_by_hand():

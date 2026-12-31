@@ -43,6 +43,7 @@ class Material:
                  both=False, clear=False):
         self.name, self.colour, self.metal, self.rough, self.glow = name, tuple(colour), metal, rough, glow
         self.picture, self.mask, self.both, self.clear = picture, mask, both, clear
+        self.known = True                                # (or there's nothing but its name)
 
 
 class Clip:
@@ -524,6 +525,11 @@ def _obj(path):
     vc = np.array(vc, float) if len(vc) == len(v) and len(v) else None
     nodes = {}
     from .made import cut
+    for mat in dict.fromkeys(q for _, q in groups):      # (the file that says what they're like isn't there)
+        if mat and mat not in found and not shaded:
+            found[mat] = len(scene.materials)
+            scene.materials.append(Material(mat, both=True))
+            scene.materials[-1].known = False
     for (name, mat), faces in groups.items():
         both = {}
         rows = [[both.setdefault(c, len(both)) for c in f] for f in faces]

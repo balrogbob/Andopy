@@ -1271,6 +1271,7 @@ def test_editor_buildings():
         ed.buildings.delete("mill_house_2")
         seen["deleted"] = list(ed.buildings.all()) == ["mill_house"] and not os.path.exists(
             ed.buildings.path("mill_house_2"))
+        brought(ed)
         lv = ed.built[ed.k]
         seen["bare"] = lv.placed == [] and lv.standing == set()
         # where it's flat: the start, a house's length off
@@ -1281,6 +1282,34 @@ def test_editor_buildings():
         x, z = float(e["pos"][0]), float(e["pos"][2])
         seen["ground"] = abs(e["pos"][1] - float(lv.start[0][1])) < 0.3
         ed.move_building(e, x + 0.5, z)
+
+    def brought(ed):
+        """One from another program, by its .obj."""
+        from andopy_gui.homes import brought as from_
+        path, out, n = os.path.join(games, "Old Barn.obj"), [], 1
+        for name, mat, (x, y, z), (a, b, c) in (("Wall", "Brick", (4, 3, 0.2), (0, 1.5, 0)),
+                                                ("Floor", "Oak", (4, 0.2, 4), (0, -0.1, 2)),
+                                                ("Crate", "Pine", (0.6, 0.6, 0.6), (1, 0.3, 2))):
+            out += [f"o {name}", f"usemtl {mat}"]
+            out += [f"v {a + i * x / 2} {b + j * y / 2} {c + k * z / 2}" for i in (-1, 1) for j in (-1, 1)
+                    for k in (-1, 1)]
+            out += ["f " + " ".join(str(q + n) for q in f) for f in (
+                (0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+            n += 8
+        with open(path, "w") as f:
+            f.write("\n".join(out))
+        q, end = ed.buildings.bringer, time.time() + 30
+        q.packs = from_.Packs(os.path.join(games, "packs"))
+        q.start(path)
+        while q.busy and time.time() < end:
+            time.sleep(0.02)
+        q.look()
+        put = q.put()
+        b = ed.buildings.all().get("old_barn")
+        seen["brought"] = put and b is not None and b.made.building.props == {"crate"} and \
+            q.packs.things("old barn") == [("crate", True), ("shell", False)]
+        if b is not None:
+            ed.buildings.delete("old_barn")
 
     def stands(view, g):
         ed = g["app"].editor
@@ -1356,7 +1385,7 @@ def test_editor_buildings():
     check("buildings: drawn on the bench", seen.get("steps") == ["floor", "wall", "wall", "wall"], seen.get("steps"))
     for k, words in (("two fingers", "two fingers look about"), ("kept", "it's a program among the game's models"),
                      ("renamed", "renamed"), ("copied", "copied"), ("deleted", "deleted"),
-                     ("bare", "none in the level"),
+                     ("bare", "none in the level"), ("brought", "one from another program"),
                      ("stale", "a level with one is another level"), ("ground", "it stands on the ground"),
                      ("built", "the level's built with it"), ("part of it", "it's part of the level"),
                      ("doors", "its doors open"), ("floor", "it has a floor"), ("way in", "there's a way in"),

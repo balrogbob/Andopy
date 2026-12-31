@@ -7,6 +7,9 @@ about it is so at the next update(), and only that's made again: it can be built
     view.draw(site.rows(back), 0.05, 200.0)   # view: a maker.hifi_view.View; back: the matrix to the picture's axes
     site.lamps(eye)                           # what glows in it, for view.lamps()
 
+What the building says is loose (its props) lies there as a body of its own that can be taken, pushed and thrown, after
+site.let(True); after let(False) each is back where it was put, and stays there.
+
 base: where it stands (a 4x4 matrix, from the building's axes to the world's).
 """
 import math
@@ -17,6 +20,7 @@ from andopy_gui import physics
 from andopy_gui.leaves import Leaves
 
 SOME = 16                                                # things that are drawn in one go
+PIECES, DENSE, HEAVY, DEEP = 12, 400.0, 30.0, -6.0       # of a loose body; kg a cubic metre, kg; m
 SWING = 1.5                                              # how fast a door opens that nobody has hold of, in a second
 
 
@@ -61,6 +65,26 @@ class Door:
     share = property(lambda self: self.leaf.share)
 
 
+class Loose:
+    """A thing that isn't fixed: keys (which Things it's of), body, gpu, home (where it was put)."""
+
+    def __init__(self, keys, middle):
+        self.keys, self.middle, self.body, self.gpu, self.home = keys, middle, None, None, None
+        self.away = np.eye(4)
+        self.away[:3, 3] = -middle
+
+    def drop(self):
+        if self.body is not None:
+            self.body.remove()
+            self.body = None
+
+    def delete(self):
+        self.drop()
+        if self.gpu is not None:
+            self.gpu.delete()
+            self.gpu = None
+
+
 class Site:
     """See the module's doc."""
 
@@ -72,6 +96,7 @@ class Site:
         self.shared = leaves is not None
         self.leaves = leaves or (Leaves(world) if world is not None else None)
         self.things, self.bodies, self.lots, self.doors, self.of = {}, {}, [], {}, {}
+        self.loose, self.free, self._props = {}, False, None               # {label: Loose}
         self._steps = self._colours = self._lamps = None
         self.changed = False                             # whether the last update() found anything new
 
@@ -85,9 +110,9 @@ class Site:
             body.remove()
         for d in self.doors.values():
             self._off(d)
-        for lot in self.lots:
+        for lot in [*self.lots, *self.loose.values()]:
             lot.delete()
-        self.things, self.bodies, self.lots, self.doors, self.of = {}, {}, [], {}, {}
+        self.things, self.bodies, self.lots, self.doors, self.of, self.loose = {}, {}, [], {}, {}, {}
         self._steps = self._colours = None
 
     def _off(self, d):
@@ -103,11 +128,14 @@ class Site:
     def update(self, draw=True):
         """What's new is there, and what's gone isn't. draw: False with nothing to draw on."""
         colours = tuple(self.b.colours.values())
-        if self._steps is not self.b.steps or self._colours != colours:
+        if self._steps is not self.b.steps or self._colours != colours or self._props != self.b.props:
+            if self._props is not None and self._props != self.b.props:
+                self.clear()
+            self._props = set(self.b.props)
             if self._colours is not None and self._colours != colours:
                 for lot in self.lots:
                     lot.stale = True
-                for d in self.doors.values():
+                for d in [*self.doors.values(), *self.loose.values()]:
                     if d.gpu is not None:
                         d.gpu.delete()
                         d.gpu = None
@@ -119,12 +147,16 @@ class Site:
             self._paint()
 
     def _again(self):
-        now = {}
+        now, loose = {}, {}
         for t in self.b.things():
             k = _key(self.b, t)
             while k in now:                              # (two just alike, in one place)
                 k = (*k, 0)
             now[k] = t
+            if t.label in self.b.props and t.hinge is None:
+                loose.setdefault(t.label, []).append(k)
+        self._lay(loose, now)
+        some = {k for keys in loose.values() for k in keys}
         for k in [k for k in self.things if k not in now]:
             if k in self.bodies:
                 self.bodies.pop(k).remove()
@@ -145,6 +177,8 @@ class Site:
             if t.hinge is not None:
                 self.doors[k] = self._hang(t)
                 continue
+            if k in some:
+                continue
             if self.world is not None:
                 body = self._solid(t)
                 if body is not None:
@@ -156,6 +190,54 @@ class Site:
             lot.keys.append(k)
             lot.stale, self.of[k] = True, lot
         self.things = now
+
+    # ------------------------------------------------------------------ what's loose
+    def _lay(self, loose, now):
+        """Loose things that are new, or are of something else now."""
+        for name in [n for n, q in self.loose.items() if loose.get(n) != q.keys]:
+            self.loose.pop(name).delete()
+        for name, keys in loose.items():
+            if name not in self.loose:
+                rows = [now[k] for k in keys]
+                lo, hi = np.min([t.box[0] for t in rows], 0), np.max([t.box[1] for t in rows], 0)
+                q = self.loose[name] = Loose(keys, (lo + hi) / 2)
+                self._embody(name, q, rows)
+
+    def _embody(self, name, q, rows):
+        q.drop()
+        if self.world is None:
+            return
+        m = np.eye(4)
+        m[:3, 3] = q.middle
+        q.home = self.base @ m
+        some = [p for t in rows if t.mesh is None for p in t.shape.pieces]
+        if len(some) == 0 or len(some) > PIECES or any(t.mesh is not None for t in rows):
+            a = self.b.solid(rows).arrays()
+            shapes = physics.fit(a["pos"] - q.middle, a["idx"], PIECES)
+        else:
+            shapes = [physics.Solid(np.array(p.points) - q.middle) for p in some]
+        big = sum(float(np.prod(np.ptp(np.array(p.points), axis=0))) for p in some) or \
+            0.2 * float(np.prod(np.ptp([c for t in rows for c in t.box], axis=0)))
+        try:
+            if self.free:
+                q.body = self.world.free(shapes, q.home, mass=max(0.15, min(HEAVY, big * DENSE)), friction=0.6)
+                q.body.data = name
+                q.body.rest()
+            else:
+                q.body = self.world.fixed(shapes, q.home, friction=0.7)
+        except (ValueError, RuntimeError):
+            pass
+
+    def let(self, free):
+        """Whether what's loose can be taken; if it can't, it's all where it was put."""
+        if free != self.free:
+            self.free = free
+            for name, q in self.loose.items():
+                self._embody(name, q, [self.things[k] for k in q.keys])
+
+    stirring = property(lambda self: self.free and any(q.body is not None and not q.body.asleep
+                                                       for q in self.loose.values()),
+                        doc="Whether anything loose is on the move.")
 
     def _solid(self, t):
         if t.mesh is not None:
@@ -199,18 +281,23 @@ class Site:
         for k, d in self.doors.items():
             if d.gpu is None:
                 d.gpu = hifi_view.Thing(self.b.solid([self.things[k]]).arrays())
+        for q in self.loose.values():
+            if q.gpu is None:
+                q.gpu = hifi_view.Thing(self.b.solid([self.things[k] for k in q.keys]).arrays())
 
     @property
     def painted(self):
         """Whether all of it can be drawn."""
         return self._steps is self.b.steps and not any(q.stale for q in self.lots) and \
-            all(d.gpu is not None for d in self.doors.values())
+            all(d.gpu is not None for d in [*self.doors.values(), *self.loose.values()])
 
     def rows(self, back=np.eye(4)):
         """[(Thing, matrix)] of it all."""
         m = back @ self.base
         return [(q.gpu, m) for q in self.lots if q.gpu is not None] + \
-            [(d.gpu, back @ d.leaf.matrix @ d.away) for d in self.doors.values() if d.gpu is not None]
+            [(d.gpu, back @ d.leaf.matrix @ d.away) for d in self.doors.values() if d.gpu is not None] + \
+            [(q.gpu, back @ (q.body.matrix @ q.away if q.body is not None else self.base))
+             for q in self.loose.values() if q.gpu is not None]
 
     def lamps(self, eye):
         """[(place from the eye, colour, reach)] of what glows."""
@@ -249,6 +336,9 @@ class Site:
             for what, leaf in self.leaves.events:
                 if what == "end" and leaf.share < 0.01 and any(d.leaf is leaf for d in self.doors.values()):
                     self.sound("footstep_wood", 0.4, 0.6, leaf.base[:3, 3])
+        for q in self.loose.values() if self.free else ():
+            if q.body is not None and q.body.p[1] < DEEP:                # (it's fallen out of the world)
+                q.body.put(q.home)
         for d in self.doors.values():
             if any(h is not None for h in d.leaf.hold):
                 d.want = None

@@ -1883,9 +1883,9 @@ def test_voices():
         return 1 in m.voices.people and m.voices.people[1].last > since
     mouth.talks, now = True, time.monotonic()
     v.until(lambda: heard(now), 10, "they're heard", step)
-    end, had = time.monotonic() + 2.0, o.voices.sent
-    v.until(lambda: time.monotonic() > end, 10, step=step)
-    much = (o.voices.sent - had) / 2.0
+    now, had = time.monotonic(), o.voices.sent
+    v.until(lambda: time.monotonic() > now + 2.0, 10, step=step)
+    much = (o.voices.sent - had) / (time.monotonic() - now)          # (the last frame may have been a long one)
     q = m.voices.people[1]
     check("at 8 KB a second", 6000 < much < 11000, much)
     check("from where they are", q.at is not None and math.dist(q.at, m.friends[1].head) < 0.2 and

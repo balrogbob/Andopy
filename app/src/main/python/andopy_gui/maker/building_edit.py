@@ -15,7 +15,7 @@ import shutil
 import numpy as np
 
 from andopy_gui import imgui, procgen, scene
-from andopy_gui.homes import builder, ghosts, panel, site
+from andopy_gui.homes import brought, builder, ghosts, panel, site
 from andopy_gui.homes import shelf as shelves
 from andopy_gui.maker import hifi_view, planet_view
 from procibattle import joinery
@@ -30,6 +30,7 @@ class Buildings:
 
     def __init__(self, editor):
         self.ed, self.bench, self.sel, self.said, self._homes, self._name = editor, None, None, "", None, ""
+        self.bringer = brought.Bringer([], self.new)
 
     # ------------------------------------------------------------------ which there are
     @staticmethod
@@ -81,8 +82,8 @@ class Buildings:
 
     def new(self, b=None):
         name = self._free(self._word(b.name) if b is not None else "house")
-        b = joinery.Building(name.replace("_", " "), b.colours if b is not None else shelves.COLOURS,
-                             b.steps if b is not None else ())
+        word = name.replace("_", " ")
+        b = b.copy(word) if b is not None else joinery.Building(word, shelves.COLOURS)
         self.keep(name, b)
         return name
 
@@ -115,7 +116,7 @@ class Buildings:
             if f.read() != b.text():                     # (it stays as it's been written)
                 self.said = f"{os.path.basename(path)} is written by hand: change its name in there"
                 return False
-        self.keep(to, joinery.Building(to.replace("_", " "), b.colours, b.steps))
+        self.keep(to, b.copy(to.replace("_", " ")))
         os.remove(path)
         registry._ASSETS.pop("mine/" + name, None)
         for _, e in self.placed(name):
@@ -168,7 +169,7 @@ class Buildings:
                 self.ed.say(f"{b.name.capitalize()} is as you've made it, wherever it stands.")
         b = a.made.building
         self.bench = Bench(self.ed.view, self.ed.ui, self.ed.keys, self.ed.pad,
-                           joinery.Building(b.name, b.colours, b.steps), done)
+                           b.copy(), done)
         return self.bench
 
     # ------------------------------------------------------------------ the tab
@@ -197,6 +198,9 @@ class Buildings:
             if imgui.button(f"{n.capitalize()}##home"):
                 self.from_home(n)
                 self._homes = None
+        if imgui.collapsing_header("From another program"):
+            self.bringer.folders = [q for q in (ed.project.folder and ed.project.path("models"), shelves.folder()) if q]
+            self.bringer.draw(imgui.get_font_size(), imgui.get_content_region_avail()[0])
         if self.sel in there:
             n = self.sel
             if imgui.button("Edit##b"):
