@@ -8288,6 +8288,13 @@ def test_backrooms_play():
             yield
         game.keys.held.discard("w")
         seen["walked"] = math.hypot(r.x - x, r.z - z)
+        x0, y0, x1, y1 = game.buttons["torch"].rect()    # (a finger's tap on TORCH, twice: on and off)
+        seen["taps"] = []
+        for how in ("down", "up", "down", "up"):
+            harness.touch(view, how, (x0 + x1) / 2, (y0 + y1) / 2, 7)
+            yield
+            yield
+            seen["taps"].append(r.torch)
         game.keys.tapped.add("f")
         yield
         yield
@@ -8338,6 +8345,8 @@ def test_backrooms_play():
         save={3: shot("maker_backrooms_title.png"), 40: shot("maker_backrooms.png")}, drive=drive)
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
+    check("backrooms: a tap on TORCH is the torch's, in the middle of where one looks round",
+          seen["taps"] == [True, True, False, False], seen["taps"])
     check("backrooms: W walks", seen.get("title") == "title" and seen.get("walked", 0) > 0.8, seen)
     check("backrooms: F is the torch", seen.get("torch") == (True, True), seen)
     check("backrooms: a note's read, and put away", seen.get("aim") == "note" and seen.get("note") and seen["read"] == 1
@@ -9242,6 +9251,20 @@ def test_gamepad_walk():
     def crypt(view, g, p):
         game = g["game"]
         yield from ready(game, p)
+        x0, y0, x1, y1 = game.mode.low_btn.rect()
+        for how in ("down", "up", "down", "up"):         # (a tap of the screen's own button, and another)
+            harness.touch(view, how, (x0 + x1) / 2, (y0 + y1) / 2, 7)
+            for _ in range(20):
+                yield
+            seen.setdefault("button", []).append(game.mode.pace)
+        x0, y0, x1, y1 = game.mode.jump_btn.rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 7)
+        for _ in range(8):
+            yield
+            seen["hop"] = max(seen.get("hop", 0.0), game.player.lift)
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 7)
+        for _ in range(40):
+            yield
         yield from p.wake()
         at, yaw = game.player.pos.copy(), game.player.yaw
         yield from p.hold(12, ly=-1.0)
@@ -9310,6 +9333,8 @@ def test_gamepad_walk():
         harness.pad_run(program(f"pad_{name}.py", PLAY % {"work": WORK, "name": name}), play_, size=(640, 400))
     check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
           and seen["attack"] and seen["prompt"] == "X", seen)
+    check("touch: JUMP jumps", 0.1 < seen["hop"] < 1.5, seen["hop"])
+    check("touch: CROUCH goes down, and gets up again", seen["button"][1::2] == [0.5, 1.0], seen["button"])
     check("gamepad: A jumps", 0.1 < seen["up"] < 1.5, seen)
     check("gamepad: the left stick crouches, and gets up again", seen["down"] == (0.9, 0.5, 0.5, -0.7) and
           seen["stood"] == (1.6, 1.0, 1.0, 0.0), seen)

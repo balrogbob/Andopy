@@ -17,7 +17,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import presence, scene
+from andopy_gui import posture, presence, scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
@@ -1592,8 +1592,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return
         w = m.made
         pose = w.pose(clip, self.strides("you", clip, speed), speed=speed)
-        cast = pose.copy()
         k = high / w.eye[1]  # (your eyes are where the picture's are)
+        low = posture.sink(game.gl)
+        if low > 0.01:  # (a crouch by key: knees bend, and what they can't do is under the ground)
+            was = pose[0, 1, 3]
+            presence.crouch(w, pose, low / k)
+            M = M @ place((0.0, (was - pose[0, 1, 3]) * k - low, 0.0))
+        cast = pose.copy()
         M = M @ place((0.0, 0.0, -0.09))
         M[:3, :3] = M[:3, :3] * k
         w.within(pose, pitch)

@@ -59,13 +59,14 @@ NAMES = {
         "i": "USE", "j": "ROCKET", "k": "DRONES", "l": "POWER", "m": "RADAR", "menu": "MENU"
     }, "foot": {
         "a": "FIRE", "b": "DIG", "c": "JUMP", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "GUN", "h": "VIEW",
-        "i": "USE", "k": "SHIP", "menu": "MENU"
+        "i": "USE", "j": "CROUCH", "k": "SHIP", "menu": "MENU"
     }, "mech": {
         "a": "FIRE", "b": "SECOND", "c": "JETS", "d": "RUN", "e": "SCAN", "f": "BUILD", "g": "BLOW", "h": "VIEW",
         "i": "USE", "k": "SHIP", "menu": "MENU"
     }, "race": {"a": "GO", "b": "BRAKE", "c": "HOP", "d": "BOOST", "h": "VIEW", "menu": "MENU"},
-    "deck": {"a": "HUNT", "c": "JUMP", "i": "USE", "h": "VIEW", "d": "RUN", "menu": "MENU"}, "raid": {
-        "a": "FIRE", "b": "HEAL", "c": "JUMP", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "menu": "MENU"
+    "deck": {"a": "HUNT", "c": "JUMP", "i": "USE", "h": "VIEW", "j": "CROUCH", "d": "RUN", "menu": "MENU"}, "raid": {
+        "a": "FIRE", "b": "HEAL", "c": "JUMP", "d": "RUN", "g": "GUN", "h": "VIEW", "i": "USE", "j": "CROUCH",
+        "menu": "MENU"
     }
 }
 PADS = {
@@ -78,7 +79,8 @@ PADS = {
         "rt": ("@a", "Fire"), "lt": ("@b", "Cut and dig"), "a": ("space", "Jump, jets"), "x": ("e", "Use"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "Build"), "rb": ("x", "Next gun"),
         "lb": ("r", "Turn a piece"), "up": ("v", "View"), "down": ("l", "Torch"), "select": ("tab", "Pack"),
-        "left": ("t", "Your ship fires there"), "right": ("g", "Grenade"), "start": ("Escape", "Menu")
+        "left": ("t", "Your ship fires there"), "right": ("g", "Grenade"), "rs": ("z", "Crouch"),
+        "start": ("Escape", "Menu")
     }, "mech": {
         "rt": ("@a", "Fire"), "lt": ("@b", "Shoulders"), "a": ("space", "Jets"), "x": ("e", "Climb out"),
         "ls": ("shift_l", "Run"), "y": ("q", "Scan"), "b": ("b", "What to build"), "rb": ("r", "Strike"),
@@ -1087,6 +1089,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return k * max(-1.0, min(1.0, x)), k * max(-1.0, min(1.0, z))
 
     pace = 1.0                                           # how much of your speed you walk at (crouched, half)
+    ducks = False                                        # and whether there's any crouching, just now
 
     def _ducks(self, dt):
         """At a screen: a key to crouch, on your own feet and seen from your own eyes."""
@@ -1095,7 +1098,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             afoot = afoot and L is not None and L.mech is None and not L.riding
         else:
             afoot = afoot and self.mode in ("deck", "aboard", "raid") and self.seat is None
-        self.pace = posture.keys(self.gl, self.ctl, dt, afoot and self.state == "play")
+        self.ducks = afoot and self.state == "play"
+        self.pace = posture.keys(self.gl, self.ctl, dt, self.ducks, "j" in self.hits)
 
     def _shoots(self, name, *keys):
         c = self.ctl
@@ -3073,6 +3077,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 continue
             if n == "i" and kind != "fly" and self.near is None and not (kind == "foot" and self.land.riding):
                 continue
+            if label == "CROUCH":
+                if not self.ducks:
+                    continue
+                label = "UP" if posture.crouched(self.gl) else label
             if n == "m":  # (it's drawn as what it is)
                 continue
             b = self.btn[n]

@@ -254,6 +254,7 @@ All of it is 0 (`quiet`: 1) in a cockpit and seen from outside. On a flat screen
 (Ctrl held, or Z to go down and to get up), in a game that asks for one each frame:
 ```python
 speed *= posture.keys(view, ctl, dt)             # ctl: its controls.Controls; can=False: nothing to crouch for just now
+                                                 # tap=crouch_btn.pressed: a touch screen's own button for it
 camera.position = pos + (0, EYE - posture.sink(view), 0)     # lower: 0 in a headset, where the view goes down by itself
 ```
 A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches

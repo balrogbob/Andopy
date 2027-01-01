@@ -152,6 +152,7 @@ view = gl.window(TITLE)
 ui = imgui.Renderer(view)
 pad = touch.layer(view)
 jump_btn = pad.button((0.70, 0.78, 0.84, 1.0), name="jump")    # buttons first: they win over the look area
+low_btn = pad.button((0.70, 0.56, 0.84, 0.76), name="crouch")
 mine_btn = pad.button((0.86, 0.56, 1.0, 0.76), name="mine")
 place_btn = pad.button((0.86, 0.78, 1.0, 1.0), name="place")
 use_btn = pad.button((0.86, 0.34, 1.0, 0.54), name="use")
@@ -172,7 +173,8 @@ keys, tapped = ctl.held, ctl.tapped
 
 
 def how_to_play():
-    return ("Left thumb moves, right thumb looks; JUMP, MINE, PLACE, USE and BAG are on the right, II pauses. "
+    return ("Left thumb moves, right thumb looks; JUMP, CROUCH, MINE, PLACE, USE and BAG are on the "
+            "right, II pauses. "
             "Keys: WASD, arrows, space, F mine, R place, T use, E bag, 1-9, P pause." if not ctl.mouse else
             "WASD moves, the mouse looks, space jumps, Ctrl (or Z) crouches. Left button mines, "
             "right places, middle (or T) uses, the wheel or 1-9 picks; E opens the bag, P or Esc pauses.")
@@ -634,7 +636,7 @@ def physics(dt):
     # on ice, feet hardly grip: you speed up and slow down slowly, and slide on when you stop
     hold = grip(s["pos"], HALF, s["ground"])
     speed = 1.6 if burning else 2.4 if wet else 4.3 * (1.3 if hold < 0.5 else 1.0)
-    speed *= carried.pace() * posture.keys(view, ctl, dt)
+    speed *= carried.pace() * posture.keys(view, ctl, dt, tap=low_btn.pressed)
     amount = min(1.0, math.hypot(mx, my))
     wish = scene.normalize(fwd * -my + right * mx) * speed * amount if amount > 0.05 else np.zeros(3)
     v = s["vel"]
@@ -1361,7 +1363,8 @@ def hud(f):
     cx, cy = scene.middle(w, h)
     dl.add_line((cx - 10, cy), (cx + 10, cy), imgui.color_u32(1, 1, 1, 0.8), 2)
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.8), 2)
-    buttons = ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"), (bag_btn, "BAG"))
+    buttons = ((jump_btn, "JUMP"), (mine_btn, "MINE"), (place_btn, "PLACE"), (use_btn, "USE"), (bag_btn, "BAG"),
+               (low_btn, "UP" if posture.crouched(view) else "CROUCH"))
     for btn, label in buttons if ctl.touch else ():
         x0, y0, x1, y1 = btn.rect()
         dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.36,

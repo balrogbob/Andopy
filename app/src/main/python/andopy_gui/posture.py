@@ -136,10 +136,10 @@ class Ducking:
     def __init__(self):
         self.low, self.crouched, self.down, self._held = 0.0, False, False, 0.0
 
-    def step(self, ctl, dt, can=True):
+    def step(self, ctl, dt, can=True, tap=False):
         if not can:
             self.down = False
-        elif ctl.tap("z"):
+        elif ctl.tap("z") or tap:
             self.down = not self.down
         want = CROUCH if can and (self.down or ctl.down("control_l", "control_r")) else 0.0
         want = max(want, self._held)
@@ -148,9 +148,10 @@ class Ducking:
         self._held = 0.0
 
 
-def keys(view, ctl, dt, can=True):
+def keys(view, ctl, dt, can=True, tap=False):
     """Each frame of a game that's seen from the player's own eyes: they crouch while Ctrl's held (ctl: the
-    controls.Controls), or from a Z till the next. can: False when there's nothing to crouch for (in a seat, say). How
+    controls.Controls), or from a Z till the next, or from one tap of the game's own button on a touch screen (tap: its
+    pressed) till the next. can: False when there's nothing to crouch for (in a seat, say). How
     much of their speed they walk at. In a headset it's 1, and nothing: there the player crouches."""
     if getattr(view, "_vr", None) is not None:
         view._ducking = None
@@ -158,7 +159,7 @@ def keys(view, ctl, dt, can=True):
     d = getattr(view, "_ducking", None)
     if d is None:
         d = view._ducking = Ducking()
-    d.step(ctl, dt, can)
+    d.step(ctl, dt, can, tap)
     return SLOW if d.crouched else 1.0
 
 

@@ -34,7 +34,6 @@ pad = touch.layer(view)
 walk = pad.stick((0.0, 0.45, 0.4, 1.0), radius=70, name="move")
 look = pad.drag((0.0, 0.0, 1.0, 1.0), name="look")
 fetch = pad.button((0.80, 0.68, 0.98, 0.94), name="fetch")
-pad.bring_forward(fetch)
 ctl = controls.Controls(view)
 ctl.pads.bind({"rt": ("@fetch", "Fetch"), "start": ("Escape", "Menu")})
 

@@ -12213,6 +12213,46 @@ def test_crouch_key():
               (True, False), seen)
 
 
+def test_crouch_button():
+    """On a touch screen a tap of CROUCH goes down, and another gets up."""
+    from andopy_gui import posture
+
+    def blocks(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def crypt(g):
+        g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+
+    for name, start in (("fps_crypt", crypt), ("ashen_spiral", lambda g: g["start_run"]()),
+                        ("cinderhill_vigil", lambda g: g["begin"](3)), ("voxel_survival", blocks)):
+        seen = {}
+
+        def play(view, g):
+            yield from _played(start)(view, g)
+            for _ in range(5):
+                yield
+            x0, y0, x1, y1 = g["low_btn"].rect()
+            seen["fits"] = [n.name for n in g["pad"]._regions if n.name not in ("crouch", "drag") and _over(
+                n.rect(), (x0, y0, x1, y1))]
+            for what in ("up", "down", "again"):
+                if what != "up":
+                    for how in ("down", "up"):
+                        harness.touch(view, how, (x0 + x1) / 2, (y0 + y1) / 2, 7)
+                        for _ in range(20):
+                            yield
+                seen[what] = posture.crouched(view), posture.sink(view) > 0.4
+                if what == "down":
+                    yield "down.png"
+        _pictures(f"{name}.py", play, f"{name}_crouch", 4000, size=(960, 540))
+        check(f"crouch button: {name}", seen == {"fits": [], "up": (False, False), "down": (True, True),
+                                                 "again": (False, False)}, seen)
+
+
+def _over(a, b):
+    """Whether two rects (x0, y0, x1, y1) have any of the screen in common."""
+    return min(a[2], b[2]) - max(a[0], b[0]) > 1 and min(a[3], b[3]) - max(a[1], b[1]) > 1
+
+
 def test_blocks_crawl_by_key():
     """At a screen Ctrl gets you through a gap one block high; let go of in there, you stay down till you're out."""
     seen = {}
@@ -14141,6 +14181,8 @@ def test_voyage_on_the_ground():
     """A space game: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json
 
+    from andopy_gui import posture
+    from andopy_gui.maker import cosmos_game
     from procibattle import deepspace as ds, universe
     seen, held = {}, {}
 
@@ -14165,6 +14207,18 @@ def test_voyage_on_the_ground():
                 off, view._ducking = round(float((np.array(game.eye()[0], float) - eye) @ up), 1), kept
                 yield off, round(what.low, 1), game.pace
         seen["crouch"] = list(crouches())
+        ctl, x = g["ctl"], game.btn["j"].rect()                  # a tap of the button; and the right stick, pressed
+        ctl.set_mode("touch", save_it=False)
+        for how in ("down", "up", "down", "up"):
+            harness.touch(view, how, (x[0] + x[2]) / 2, (x[1] + x[3]) / 2, 7)
+            for _ in range(15):
+                yield
+            if how == "up":
+                seen.setdefault("button", []).append(posture.crouched(view))
+                if len(seen["button"]) == 1:
+                    yield "crouched.png"
+        ctl.set_mode("mouse", save_it=False)
+        seen["pad"] = cosmos_game.PADS["foot"]["rs"]
         house = next(t for t in land.things.values() if t.kind == "door")
         was = land.p                                             # up to it on your own feet, first
         land.p = land._outside(house.p, 0.6)
@@ -14241,6 +14295,8 @@ def test_voyage_on_the_ground():
         yield
         yield "landed"
     _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("ground: a button crouches and gets up again, and the right stick does on a gamepad",
+          seen.get("button") == [True, False] and seen["pad"] == ("z", "Crouch"), (seen.get("button"), seen.get("pad")))
     for name in ("crouch", "crouch in"):
         check(f"on the ground: {name}, by a key", seen.get(name) == [(0.0, 0.0, 1.0), (0.7, 0.7, 0.5),
                                                                           (0.0, 0.0, 1.0)], seen)

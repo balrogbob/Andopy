@@ -135,6 +135,7 @@ use_btn = pad.button((0.8, 0.35, 1, 0.58), name="use")
 flask_btn = pad.button((0.62, 0.78, 0.8, 1), name="flask")
 ward_btn = pad.button((0.62, 0.55, 0.8, 0.76), name="ward")
 jump_btn = pad.button((0.62, 0.33, 0.8, 0.53), name="jump")
+low_btn = pad.button((0.47, 0.8, 0.61, 1), name="crouch")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.03, far=40)
@@ -152,7 +153,8 @@ pause = pausing.Pause(
     how=lambda: ("WASD moves, the mouse looks. Left button fires, right button (or F) uses, Space (or C) jumps, Ctrl "
                  "(or Z) crouches, R reloads, H drinks a flask, middle button (or G) raises a ward. "
                  "P or Esc pauses." if ctl.mouse else
-                 "Left thumb moves, right thumb looks. FIRE, USE, JUMP, FLASK and WARD are on the right, II pauses."))
+                 "Left thumb moves, right thumb looks. FIRE, USE, JUMP, CROUCH, FLASK and "
+                     "WARD are on the right, II pauses."))
 
 gpu = {}
 bubbles = procgen.Shields()  # draws the ward (its GL parts are made the first time it's drawn)
@@ -876,7 +878,7 @@ def step(dt):
     swung()
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
-    speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt)
+    speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt, tap=low_btn.pressed)
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
     if feet.jumped or feet.landed:
@@ -1281,7 +1283,9 @@ def hud(f):
     dl.add_line((cx, cy - 10), (cx, cy + 10), imgui.color_u32(1, 1, 1, 0.7), 2)
     ward = run["ward"]
     ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
-    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (jump_btn, "JUMP"), (flask_btn, f"FLASK {run['flasks']}"),
+    buttons = ((fire_btn, "FIRE"), (use_btn, "USE"), (jump_btn, "JUMP"),
+               (low_btn, "UP" if posture.crouched(view) else "CROUCH"),
+               (flask_btn, f"FLASK {run['flasks']}"),
                (ward_btn, ward_label)) if ctl.touch else ()
     for btn, label in buttons:
         x0, y0, x1, y1 = btn.rect()
