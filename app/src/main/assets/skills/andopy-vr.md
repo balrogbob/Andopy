@@ -292,6 +292,7 @@ if b is not None and melee:
         foe.hp -= damage * power           # 0.06 (tapping away) to 1.5 (as fast as it goes)
 what = b.guard(foe.pos + (0, 1.2, 0))      # as their blow lands: "parry", "block" or None
 hp -= damage * blows.LEFT[what]            # and after a parry, have the foe reel for blows.REELS seconds
+dug = b.digs(solid)                        # the ground or wall it was swung into: (place, way, power), or None
 what = b.stops(was, now)                   # each shot of theirs, each frame: where it was and is. "parry": send it back
 ```
 

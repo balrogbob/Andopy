@@ -370,6 +370,8 @@ class FirstPerson(Walker):
                 loot.strike(g, e, power)
             else:
                 g.struck(e, power)
+        if g.digging is not None:
+            g.digging.swung(b)
 
     def guard(self, by):
         """A blow of theirs lands: how much of it gets through (andopy_gui.blows)."""

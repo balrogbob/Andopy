@@ -16151,6 +16151,129 @@ def test_carried_blockhaven():
         lambda g: sum(m["hp"] for m in g["game"]["mobs"]), before)
 
 
+def test_blockhaven_headset():
+    """Blockhaven in a headset: what you hold is in your hand; a pickaxe swung into a block breaks it, a sword hits who
+    it's swung through, and held across it stops blows and arrows."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        st = vr.start(view, head, samples=1)
+        st.world.want = True
+        s = g["game"]
+
+        def hand(tipped, turned=0.0, at=(0.1, -0.35, -0.3)):
+            head.grip[1] = head.aim[1] = vr.Pose(at, vr.turned(turned, tipped))
+
+        def wait(seconds):
+            t = st.time
+            while st.time - t < seconds:
+                s["clock"], s["hp"] = 0.4, 20.0
+                yield
+
+        def swing(a, b, seconds=0.25):
+            """From one angle to another, and there it stays a moment."""
+            t = st.time
+            while (k := (st.time - t) / seconds) < 1.0:
+                hand(*(p + (q - p) * k for p, q in zip(a, b)))
+                yield
+            hand(*b)
+            yield from wait(0.15)
+
+        try:
+            yield
+            hand(0.0)
+            s.update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+            while s["state"] != "play":
+                yield
+            w = s["world"]
+            x, z = (int(math.floor(c)) for c in s["pos"][[0, 2]])
+            y = w.top(x, z)
+            for dx in range(-5, 6):                      # (a clearing, whatever grew there)
+                for dz in range(-5, 6):
+                    for dy in range(1, 6):
+                        w.set(x + dx, y + dy, z + dz, 0)
+                    w.set(x + dx, y, z + dz, "stone")
+            s["pos"], s["vel"] = np.array((x + 0.5, y + 1.01, z + 0.5), np.float32), np.zeros(3, np.float32)
+            s["mobs"], s["spawn_t"] = [], 1e9
+            way = (st.world.origin[:3, :3] @ (0.0, 0.0, -1.0)).round().astype(np.float32)        # where the seat faces
+            s["inv"][:3] = [["wood_pickaxe", 1], ["iron_sword", 1], ["bread", 2]]
+            s["sel"], rock = 0, (x + int(way[0]), y + 2, z + int(way[2]))
+            w.set(*rock, "stone")
+            s["pos"] -= way * 0.2
+            yield from wait(1.0)
+            b = st.blows
+            seen["armed"] = st.world.armed, b.on, [round(float(np.linalg.norm(e)), 2) for e in b.ends]
+            yield "hand.png"
+            yield from swing((40.0,), (38.0,), 0.3)
+            seen["still"] = s["mine"] is None and w.block(*rock).name == "stone"
+            blows_ = 0
+            while w.block(*rock).name == "stone" and blows_ < 12:
+                yield from swing((20.0,), (-75.0,))
+                if blows_ == 0:
+                    seen["chipped"] = s["mine"] is not None and s["mine"][0] == rock
+                    yield "chip.png"
+                blows_ += 1
+                yield from swing((-75.0,), (20.0,), 0.5)
+            seen["broken"] = w.block(*rock).name, blows_, len(s["drops"]) + g["count"]("cobblestone")
+            s["sel"] = 1
+            g["spawn_mob"]("zombie", s["pos"] + way)
+            m = s["mobs"][0]
+
+            def put():
+                m.update(pos=s["pos"] + way, hp=60.0, cool=99.0, vel=np.zeros(3, np.float32))
+            put()
+            hand(-70.0, -60.0)
+            yield from wait(0.6)
+            put()
+            yield from swing((-70.0, -60.0), (-70.0, 60.0), 0.3)
+            seen["cut"] = m["hp"]
+            yield "cut.png"
+
+            def theirs(tipped, turned, at):
+                """They strike: what it costs."""
+                hand(tipped, turned, at)
+                yield from wait(1.2)
+                put()
+                lost, m["cool"] = [], 0.0
+                hurt, g["hurt"] = g["hurt"], lambda n, why: lost.append(n)
+                for _ in range(20):
+                    m["pos"] = s["pos"] + way * 0.9
+                    yield
+                    if lost:
+                        break
+                g["hurt"] = hurt
+                seen.setdefault("lost", []).append(lost[:1])
+            yield from theirs(-150.0, 0.0, (0.35, -0.6, -0.1))
+            yield from theirs(-70.0, 75.0, (0.35, -0.3, -0.4))
+            s["mobs"] = []
+            mid = b.middle.astype(float)
+            s["arrows"] = [{"pos": (mid + way * 3.0).astype(np.float32), "vel": way * -16.0 + np.float32((0, 0.9, 0)),
+                            "t": 0.0}]
+            for _ in range(12):
+                yield
+            seen["arrow"] = len(s["arrows"]), s["hp"]
+            s["sel"] = 2
+            yield from wait(0.3)
+            seen["bread"] = st.world.armed, b.on
+            yield "bread.png"
+        finally:
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "haven", 20000, size=(640, 400))
+    check("haven, headset: the pickaxe is in the hand", seen["armed"][:2] == (1, True), seen)
+    check("haven, headset: resting, it breaks nothing", seen["still"], seen)
+    check("haven, headset: a swing chips at the block it runs into", seen["chipped"], seen)
+    check("haven, headset: a few break it", seen["broken"][0] == "air" and 1 <= seen["broken"][1] < 8 and
+          seen["broken"][2] > 0, seen)
+    check("haven, headset: a sword cuts who it goes through", 40 < seen["cut"] < 60, seen)
+    check("haven, headset: a blow's felt, or stopped", seen["lost"][0] and seen["lost"][1] and
+          seen["lost"][1][0] < 0.3 * seen["lost"][0][0], seen)
+    check("haven, headset: an arrow's stopped", seen["arrow"] == (0, 20.0), seen)
+    check("haven, headset: bread's in the hand too", seen["bread"] == (1, False), seen)
+
+
 def test_prizes_crypts():
     """The nickel and the cube in Crypt Crawler and the Ashen Spiral."""
     def crypt(g):

@@ -152,6 +152,7 @@ class Digging:
         self.game, self.level, self.world = game, level, level.voxels
         self.hit = None          # what aim() found this frame
         self.dug = 0
+        self.beaten = None, 0.0  # the block that's being worked with swings, and how many it has had
 
     @classmethod
     def make(cls, game, level):
@@ -236,6 +237,37 @@ class Digging:
         what = f"Mining: {W.label(name)}" if src else f"Digging: {W.label(name)}"
         A.start_job(self.game, target, act, n, A.STROKE, target.stroke, target.done, what)
         return True
+
+    def swung(self, blade):
+        """In a headset: what the player swings (a blows.Blows) works the block it runs into, a stroke a blow."""
+        from andopy_gui.maker import activities as A
+        def solid(p):
+            b = self.world.block(*np.floor(p).astype(int).tolist())
+            return b is not None and b.solid
+
+        got = blade.digs(solid)
+        if got is None:
+            return
+        place, way, power = got
+        cell = tuple(np.floor(place + way * 0.01).astype(int).tolist())
+        if self.world.block(*cell) is None:
+            return
+        name = self.world.block(*cell).name
+        rule = self.rule(name)
+        why = "" if rule is None else "First take up what's on it." if self.under_piece(*cell) is not None \
+            else self.blocked(name)
+        self.game.effect("debris" if source_of(name) else "dust", place, 0.5)
+        self.game.play("footstep_stone", 0.6, 0.9, at=place)
+        if rule is None or why:
+            return self.game.say(why) if why else None
+        src, tool, strokes = rule
+        n = W.hits(src, self.game.player.skills) if src is not None else \
+            strokes[1] if tool and A.has(self.game, tool) else strokes[0]
+        had = (self.beaten[1] if self.beaten[0] == cell else 0.0) + max(0.5, power)
+        self.beaten = cell, had
+        if had >= n:
+            self.beaten = None, 0.0
+            self.dig(*cell)
 
     def dig(self, x, y, z, give=True):
         """Takes block (x, y, z) out: gives what it holds (if give) and lets the walk grid, ice and drills

@@ -2625,6 +2625,66 @@ def test_blows_in_a_made_game():
         vr.stop(view)
 
 
+def test_digging_by_hand():
+    """A world of blocks in the Game Maker: what's swung into a block works it, a stroke a blow, till it comes out."""
+    from andopy_gui.maker import loot, project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import gear
+    d = proj.default_data("first_person", "Digging")
+    d["levels"] = [proj.new_level("The hills", "voxel/world", "hills", 7, {"size": "small"})]
+    d["player"]["viewmodel"] = None
+    d["levels"][0]["encounters"]["on"] = False
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-dig-")), view, imgui.Renderer(view),
+                        editor=True)
+
+    def hand(tipped):
+        head.grip[1] = head.aim[1] = vr.Pose((0.1, -0.35, -0.3), vr.turned(0.0, tipped))
+
+    def over(a, b, seconds):
+        t = s.time
+        while s.time - t < seconds:
+            hand(a + (b - a) * (s.time - t) / seconds)
+            yield
+        hand(b)
+
+    def steps():
+        hand(20.0)
+        for _ in range(3000):
+            if game.state == "play":
+                break
+            yield
+        p, dig = game.player, game.digging
+        loot.take(game, gear.roll("melee", "fantasy", 1, "common", seed=3))
+        yield from over(20.0, 20.0, 1.0)
+        way = (s.world.origin[:3, :3] @ np.array([0.0, 0.0, -1.0])).round()
+        cell = tuple(int(math.floor(c)) for c in p.pos + way * 0.95 + (0, 1.2, 0))
+        w = dig.world
+        for dx in range(-2, 3):                          # (room to swing, whatever the hills are like there)
+            for dz in range(-2, 3):
+                for dy in range(0, 4):
+                    w.set(int(p.pos[0]) + dx, int(p.pos[1]) + dy, int(p.pos[2]) + dz, 0)
+        w.set(*cell, "dirt")
+        p.pos = (p.pos - way * 0.3).astype(np.float32)
+        w.step(None)
+        yield
+        yield from over(20.0, 15.0, 0.5)
+        check("digging by hand: nothing by holding it", w.block(*cell).name == "dirt" and dig.beaten[0] is None,
+              dig.beaten)
+        n, beaten = 0, []
+        while w.block(*cell).name == "dirt" and n < 12:
+            yield from over(15.0, -80.0, 0.25)
+            yield from over(-80.0, -80.0, 0.1)
+            beaten.append(dig.beaten)
+            n += 1
+            yield from over(-80.0, 15.0, 0.6)
+        check("digging by hand: each swing's a stroke", beaten[0][0] == cell and beaten[0][1] >= 0.5, beaten)
+        check("digging by hand: and it comes out", w.block(*cell).name == "air" and 1 < n < 10, (n, beaten))
+
+    play(view, steps(), game.frame)
+
+
 def test_a_panel_of_the_headsets():
     """What the headset puts together from the panel it shows itself and the eyes' pictures is what was in those alone,
     with the hands before it; and it's tried before it's kept."""

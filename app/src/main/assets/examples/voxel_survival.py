@@ -17,7 +17,8 @@ pour a pail, trade with a villager), BAG (your bag and crafting). Tap the hotbar
 Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T to use, E for the bag,
 1-9 for the hotbar. With keyboard and mouse (on the menu: Chromebooks and PCs) the mouse looks, the left button
 mines, the right places, the middle uses and the wheel picks from the hotbar. II (P or Esc; Start on a gamepad)
-pauses. In a headset, squeeze a grip on a block's edge that juts out to hold on to it, and climb.
+pauses. In a headset, squeeze a grip on a block's edge that juts out to hold on to it, and climb. What you hold is in
+your hand: swing a tool at a block or a monster (the trigger works too), and hold it across to block a blow or an arrow.
 """
 import io
 import math
@@ -26,7 +27,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble, vr
+from andopy_gui import afoot, awards, blows, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen
+from andopy_gui import rumble, vr
 from andopy_gui import saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
@@ -60,6 +62,9 @@ TIER_MATERIAL = ("planks", "cobblestone", "iron_ingot")
 TIER_MARK = ((0.62, 0.45, 0.25), (0.55, 0.55, 0.55), (0.92, 0.92, 0.98))
 TOOL_SHOW = {"pickaxe": ("items/tool", "pickaxe"), "shovel": ("items/tool", "shovel"),
              "axe": ("items/melee", "axe"), "sword": ("items/melee", "sword")}
+TOOL_WEIGHS = {"pickaxe": "pickaxe", "shovel": "axe", "axe": "axe", "sword": "sword"}
+TOOL_ENDS = {"pickaxe": (0.15, 0.58), "shovel": (0.2, 0.75), "axe": (0.15, 0.58), "sword": (0.1, 0.84)}  # from the fist
+LEAN = scene.rotate_x(-20)                                # how what's held leans ahead, out of a fist, in a headset
 TOOL_DAMAGE = {"pickaxe": 2.0, "shovel": 1.5, "axe": 3.0, "sword": 4.0}
 for _tier, _mat in enumerate(TIERS):
     for _kind, (_asset, _variant) in TOOL_SHOW.items():
@@ -748,6 +753,7 @@ def act(dt):
         mining = False
     if mob and mob[0]["tame"] and mining:
         mob = None
+    chipping = swung(dt)                                  # (in a headset: with what's in the hand)
     if mining and mob and s["cool"] <= 0:
         m = mob[0]
         it = ITEMS[held()] if held() else None
@@ -765,20 +771,8 @@ def act(dt):
                 s["swing"] = 1.0
                 sound("footstep_stone", 0.3, 1.5)
             if s["mine"][1] >= need:
-                got = drops_of(block)
-                for name, n in got:
-                    drop(name, n, np.array(hit.block, np.float32) + 0.5, 1.0)
-                trained(block, got)
-                out = (np.array(hit.before, float) - hit.block) * 1.3      # its cubes come out the way you got in
-                w.smash(*hit.block, push=out, leave=block.props.get("thaws", "air"))  # broken ice leaves water
-                rumble.play("tap")
-                CUPS.add("mine")
-                if hit.block[1] <= 2:
-                    CUPS.unlock("deep")
-                s["tired"] += 0.025
-                sound("footstep_stone", 0.6, 0.8)
-                s["mine"] = None
-    else:
+                breaks(hit.block, np.array(hit.before, float) - hit.block)
+    elif not chipping:
         s["mine"] = None
     if place_btn.pressed or ctl.tap(3, "r"):
         place(hit)
@@ -787,6 +781,66 @@ def act(dt):
     if bag_btn.pressed or "e" in tapped:
         s["bag"] = not s["bag"]
         s["trade"] = None
+
+
+def breaks(at, out):
+    """The block at a place comes to bits, which come out the way you got in."""
+    s, w = game, game["world"]
+    block = w.block(*at)
+    got = drops_of(block)
+    for name, n in got:
+        drop(name, n, np.array(at, np.float32) + 0.5, 1.0)
+    trained(block, got)
+    w.smash(*at, push=out * 1.3, leave=block.props.get("thaws", "air"))  # broken ice leaves water
+    rumble.play("tap")
+    CUPS.add("mine")
+    if at[1] <= 2:
+        CUPS.unlock("deep")
+    s["tired"] += 0.025
+    sound("footstep_stone", 0.6, 0.8)
+    s["mine"] = None
+
+
+def swung(dt):
+    """In a headset, what's in the hand hits who it's swung through, and wears down the block it runs into. Whether
+    there's one that it has been at, a moment ago."""
+    s, w, b, name = game, game["world"], blows.of(view), held()
+    s["chip"] = max(0.0, s.get("chip", 0.0) - dt)
+    tool = ITEMS[name]["tool"] if name else None
+    if b is None or tool is None or arms.out is not None:
+        s["chip"] = 0.0
+        return False
+    b.hold(None, blows.WEIGHTS[TOOL_WEIGHS[tool[0]]], 1.8, [(LEAN @ (0, y, 0, 1))[:3] for y in TOOL_ENDS[tool[0]]])
+    foes = [(m, m["pos"], gpu["mobs"][m["kind"]].half, gpu["mobs"][m["kind"]].height) for m in s["mobs"]
+            if m["state"] != "die" and not m["tame"] and MOBS[m["kind"]]["kind"] != "villager"]
+    for m, _, power in b.hits(foes):
+        strike(m, ITEMS[name]["damage"] * power * carried.strength(), scene.normalize(m["pos"] - s["pos"]))
+
+    def solid(p):
+        block = w.block(*(int(math.floor(c)) for c in p))
+        return block is not None and block.solid
+
+    got = b.digs(solid)
+    if got is not None:
+        place_, way, power = got
+        at = tuple(int(math.floor(c)) for c in place_ + way * 0.01)
+        block = w.block(*at)
+        need = break_time(block) if block is not None and block.solid else None
+        sound("footstep_stone", 0.5, 1.3, at=place_)
+        if need is not None:
+            had = s["mine"][1] if s["mine"] is not None and s["mine"][0] == at else 0.0
+            s["mine"], s["chip"] = [at, had + 0.75 * power], 3.0
+            if s["mine"][1] >= need:
+                k = int(np.argmax(np.abs(way)))
+                breaks(at, -np.sign(way[k]) * np.eye(3)[k])
+    return s["chip"] > 0 and s["mine"] is not None
+
+
+def guarded(source, harm):
+    """What's left of a blow from there, if a tool's held across it in a headset (andopy_gui.blows), and how."""
+    b = blows.of(view)
+    what = b.guard(source) if b is not None and b.on else None
+    return harm * blows.LEFT[what], what
 
 
 def place(hit):
@@ -1031,9 +1085,13 @@ def mob_step(m, dt):
             want = to / dist * spec["speed"] * (2.0 if m["angry"] > 0 else 1.0)
             clip = "run"
         if dist < 1.0 + vm.half and abs(to[1]) < 1.6 and m["cool"] <= 0 and not spec.get("ranged"):
-            hurt(spec["damage"], f"A {m['kind']} got you.")
-            s["vel"] += np.array([to[0] / dist * 5, 3.5, to[2] / dist * 5], np.float32)
-            m["cool"] = 1.0
+            harm, what = guarded(m["pos"] + (0, 0.7 * vm.height, 0), spec["damage"])
+            hurt(harm, f"A {m['kind']} got you.")
+            if what is None:
+                s["vel"] += np.array([to[0] / dist * 5, 3.5, to[2] / dist * 5], np.float32)
+            else:
+                m["vel"] -= np.array([to[0] / dist * 4, -2.0, to[2] / dist * 4], np.float32)
+            m["cool"] = 1.0 + (blows.REELS if what == "parry" else 0.0)
             m["state"], m["t"] = "attack", 0.0
     elif m["flee"] > 0:
         want = -to / dist * spec["speed"] * 1.6
@@ -1103,14 +1161,31 @@ def mob_step(m, dt):
 
 
 def arrows_step(dt):
-    s, w = game, game["world"]
+    s, w, blade = game, game["world"], blows.of(view)
     keep = []
     for a in s["arrows"]:
         a["t"] += dt
         a["vel"][1] -= 9.8 * dt
-        a["pos"] = a["pos"] + a["vel"] * dt
+        was, a["pos"] = a["pos"], a["pos"] + a["vel"] * dt
         p = a["pos"]
+        what = blade.stops(was, p) if blade is not None and blade.on and not a.get("back") else None
+        if what == "block":
+            continue
+        if what == "parry":                               # (met with a swing, it goes back where it came from)
+            a.update(vel=-a["vel"] * 1.2, back=True, t=0.0)
+            keep.append(a)
+            continue
         if a["t"] > 4 or w.block(*(int(math.floor(c)) for c in p)).solid:
+            continue
+        if a.get("back"):
+            hit = next((m for m in s["mobs"] if m["state"] != "die" and all(
+                np.abs(p - m["pos"] - (0, gpu["mobs"][m["kind"]].height / 2, 0)) <
+                np.array((0.15, 0.1, 0.15)) + (gpu["mobs"][m["kind"]].half, gpu["mobs"][m["kind"]].height / 2,
+                                               gpu["mobs"][m["kind"]].half))), None)
+            if hit is not None:
+                strike(hit, 4.0, scene.normalize(a["vel"]))
+            else:
+                keep.append(a)
             continue
         me = s["pos"]
         if abs(p[0] - me[0]) < HALF + 0.1 and abs(p[2] - me[2]) < HALF + 0.1 and \
@@ -1309,9 +1384,14 @@ def draw_world(f):
         mine = s["mine"]
         k = mine[1] / max(1e-3, break_time(blocks[hit.id]) or 1e9) if mine and mine[0] == hit.block else 0
         r.draw_outline(hit.block, (k, 0, 0, 0.55 + 0.45 * k))
+    if s["state"] == "play" and s.get("chip") and s["mine"] and (not hit or hit.block != s["mine"][0]):
+        k = min(1.0, s["mine"][1] / max(1e-3, break_time(w.block(*s["mine"][0])) or 1e9))      # what a swing's been at
+        r.draw_outline(s["mine"][0], (k, 0, 0, 0.55 + 0.45 * k))
     # what you hold, in front of the camera and never inside a wall
     name = held()
     if s["state"] == "play" and arms.draw(cam, f, 0.25 + 0.65 * sky.daylight):
+        name = None
+    if s["state"] == "play" and name and in_hand(r, name, e):
         name = None
     if name and s["state"] == "play":
         g.glClear(g.GL_DEPTH_BUFFER_BIT)
@@ -1325,6 +1405,25 @@ def draw_world(f):
         else:
             draw_item(r, name, hand @ scene.rotate_y(-80) @ scene.rotate_z(30), 0.45, light)
     r.end()
+
+
+def in_hand(r, name, e):
+    """In a headset what's held is in the player's own hand, as big as it is. Whether there is one."""
+    through = scene.through
+    m = through.carry(1, swings=True) if hasattr(through, "carry") else None
+    if m is None:
+        return False
+    through.fits(np.asarray(LEAN, float))
+    m = (m @ LEAN).astype(np.float32)
+    light = np.maximum(0.2, game["world"].light_rgb(e, r.time))
+    tool = ITEMS[name]["tool"]
+    if tool is None:
+        draw_item(r, name, m @ scene.translate(0, 0.09, 0), 0.2, light)
+    elif tool[0] == "shovel":                             # (its blade's at the other end of a long handle)
+        gpu["models"][ITEMS[name]["show"]].draw(r, m @ scene.rotate_x(180) @ scene.scale(0.75), light=light)
+    else:
+        gpu["models"][ITEMS[name]["show"]].draw(r, m @ scene.rotate_y(180), light=light)
+    return True
 
 
 def slot_button(i, size=44):
