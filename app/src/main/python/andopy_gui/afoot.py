@@ -127,6 +127,7 @@ class Climber:
         self.p, self.v, self.slack, self.landed = np.zeros(3), np.zeros(3), np.zeros(3), 0.0
         self._past, self._since = [], 0.0
         self.low = 0.0                                   # how far the player's crouching (andopy_gui.posture)
+        self.hop = JUMP                                  # m/s off the floor (less where there's little to weigh)
         self.tucked = False                              # weightless: with legs drawn in, for a tight place
 
     at = property(lambda self: self.p + self.slack, doc="Where your feet would be, for your eyes to be where they are.")
@@ -228,7 +229,7 @@ class Climber:
             if jump:                                     # a push off with the legs
                 self.holds = [None, None]
                 self._past = []
-                self.v = UP * JUMP + ahead * (1, 0, 1) * 1.2
+                self.v = UP * self.hop + ahead * (1, 0, 1) * 1.2
             else:
                 self._hang(dt, reach, eye)
                 for i, s in enumerate(hands.sides):
@@ -364,7 +365,7 @@ class Climber:
         if self.on:
             self.v = np.array([want[0], 0.0, want[2]])
             if jump:
-                self.v[1], self.on = JUMP, False
+                self.v[1], self.on = self.hop, False
         else:
             self.v += np.array([want[0] - self.v[0], 0.0, want[2] - self.v[2]]) * min(1.0, dt * 1.5) * \
                 (1.0 if want.any() else 0.0)

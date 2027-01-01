@@ -27,7 +27,7 @@ from . import anchorage, arcology, automata
 from . import citylife, cybercity
 from . import bailing, berthing
 from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import hideout, holdings, hollow, prometheus, prototypes, radar, rockwork, storming, workships
+from . import hideout, holdings, hollow, perching, prometheus, prototypes, radar, rockwork, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -224,7 +224,7 @@ class Mover:
 class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites,
             prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
             genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
-            rockwork.Rocks, hideout.Bases, anchorage.Moorings):
+            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -269,7 +269,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
         self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
-        self.target, self.near, self.tow = None, [], None
+        self.target, self.near, self.tow, self.setting = None, [], None, None
         self._suits_start()
         u._lend()
         self.finds = finds(u, system)
@@ -319,7 +319,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self.in_bays()
         self.ship = ds.Ship(c.kind, self.space, at=old.at, ahead=old.ahead, **c.spec())
         self.pilot = ds.Pilot(self.ship)
-        self.hull, self.shield, self.tow = c.hull, 1.0, None
+        self.hull, self.shield, self.tow, self.setting = c.hull, 1.0, None, None
         self._follow()
 
     def rel(self, at):
@@ -610,6 +610,10 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         hands = any(abs(v) > 0.2 for v in (*thrust, *turn))
         if self.tow is not None:
             thrust, turn, hands, self.auto = ZERO, ZERO, False, None
+        down = self.setting is not None
+        if down:
+            held = any(abs(v) > 0.5 for v in (*thrust, *turn))
+            thrust, turn, hands, stride = ZERO, ZERO, False, False
         if self.auto and hands and self.auto[0] != "match":
             self.auto = None
             self.events.append(("auto", ""))
@@ -632,6 +636,10 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         strolls = self.stroll is not None and self.suited
         if self.tow is not None:
             self._tow_step(dt)
+        elif down:
+            self._setting_step(dt, held)
+        elif self.perched is not None and self._perch_step(thrust):
+            pass
         elif self.clamped is None and not strolls:
             s.step(dt, busy=bool(foes), carry=False, **want)
             if self.space.wall:
@@ -771,9 +779,13 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                         self.solid(p, q):
                     n = unit(sub(self.rel(p.at), ZERO))
                     self._knock(p.at, size(s.vel), n)
+        on = self.perched
         for k in self.rocks:
             v = self.rel(k.at)
-            if size(v) < k.size * 0.42 + r and k is not self.hugs:
+            if k.size >= perching.BIG:
+                if size(v) < k.size * 0.75 + r + 10.0 and k is not on and k is not self.hugs and self.setting is None:
+                    self._on_rock(k, dt)
+            elif size(v) < k.size * 0.42 + r and k is not self.hugs:
                 self._knock(k.at, max(0.0, dot(s.vel, unit(v))), unit(v))
         for m in self.movers.values():
             v = self.rel(m.ship.at)

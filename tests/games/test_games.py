@@ -13569,6 +13569,145 @@ def test_voyage_blinking():
     check("the legs go at once, and never jump", np.abs(feet[:4]).max() > 0.05 and np.abs(feet).max() < 0.3, seen)
 
 
+def test_voyage_big_asteroid():
+    """Landing on a big asteroid by asking, a walk in its faint pull with long slow jumps, and off again."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, perching
+        game = g["game"]
+        k = yield from _by_a_rock(g, game, perching.BIG, 1e9)
+        sc, w, c = game.sc, game.walk, game.u.ship
+
+        def wait(n, until=lambda: False):
+            for _ in range(n):
+                sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+                if until():
+                    return
+                yield
+        seen["asks"] = game._rock_below() is k
+        yield from wait(4)
+        yield "big_rock_over.png"
+        game.ctl.tapped.add("f")
+        yield from wait(3)
+        seen["setting"] = sc.setting is not None
+        low = []
+        yield from wait(5000, lambda: low.append(sc.off_face(k)[0]) or sc.perched is not None)
+        seen["down"] = sc.perched is k, min(low) > 0.3, sc.hull
+        game.view = "chase"
+        game.free = [0.6, -0.15]
+        yield from wait(40)
+        yield from _made(game)
+        yield "big_rock_down.png"
+        at = sc.ship.at
+        up = ds.qturn(sc.rock_turned(k), perching.up_at(k, sc.work_on(k), sc.off_face(k)[1]))
+        game.go_outside()
+        yield from wait(3)
+        seen["out"] = sc.suited, w.out
+        yield from wait(600, lambda: w.light > 0 and w.climber.on)
+        yield from wait(60)
+        seen["stands"] = w.on is k, w.climber.on, len(w.also), round(sc.off_face(k)[0], 1)
+        seen["upright"] = round(ds.dot(tuple(map(float, w.axes @ (0.0, 1.0, 0.0))), up), 2)
+        w.face(sc.rel(at))
+        yield from wait(5)
+        seen["ship_stays"] = ds.size(sc.space.look(at, sc.walked.ship.at)) < 0.1
+        w.face(ds.mul(sc.rel(at), -1.0))                 # (away from her, on foot)
+        was = np.array(sc.ship.at)
+        for _ in range(240):
+            game.ctl.held.add("w")
+            yield from wait(1)
+        game.ctl.held.discard("w")
+        far = sc.space.look(tuple(was), sc.ship.at)
+        seen["walked"] = round(ds.size(far), 1), round(sc.off_face(k)[0], 1)
+        yield from wait(30)
+        w.face(sc.rel(at))
+        yield from wait(10)
+        yield "big_rock_walk.png"
+        high, t = [w.climber.p[1]], 0
+        game.ctl.tapped.add("space")
+        yield from wait(2)
+        while not w.climber.on and t < 900:
+            high.append(sc.off_face(k)[0])
+            t += 1
+            yield from wait(1)
+        seen["jump"] = round(max(high[1:]) - 1.0, 1), t
+        for _ in range(150):
+            game.ctl.held.add("r")
+            yield from wait(1)
+        game.ctl.held.discard("r")
+        seen["jets"] = round(sc.off_face(k)[0], 1)
+        sc.walk_in(True)
+        yield from wait(10)
+        seen["back"] = sc.perched is k, game.u.ship is c
+        for _ in range(90):
+            game.ctl.held.add("r")
+            yield from wait(1)
+        game.ctl.held.discard("r")
+        seen["away"] = sc.perched is None, sc.off_face(k)[0] > 6.0, sc.hull
+        yield "big_rock_away.png"
+    _pictures(VOYAGE, play, "voyage", 9000, size=(960, 540))
+    print(seen)
+    assert seen["asks"] and seen["setting"] and seen["down"] == (True, True, 1.0)
+    assert seen["out"] == (True, True) and seen["stands"][:2] == (True, True) and seen["upright"] > 0.85
+    assert seen["ship_stays"] and seen["walked"][0] > 4.0 and seen["walked"][1] < 4.0
+    assert 1.5 < seen["jump"][0] < 5.0 and seen["jets"] > 5.0
+    assert seen["back"] == (True, True) and seen["away"] == (True, True, 1.0)
+
+
+def test_voyage_big_asteroid_by_hand():
+    """The same rock with a headset on: upright on it, walking by stick, a jump, and a hand on it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        from procibattle import deepspace as ds, perching
+        k = seen["rock"] = yield from _by_a_rock(g, game, perching.BIG, 1e9)
+        sc = game.sc
+        game._tall()
+        assert sc.alight(k)
+        sc.setting.t = sc.setting.times[0]               # (over the spot already)
+        for _ in range(3000):
+            sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+            if sc.perched is not None:
+                break
+            yield
+        game.go_outside()
+        yield
+
+    def play(game, head, s):
+        from procibattle import deepspace as ds, perching
+        sc, w, k = game.sc, game.walk, seen.pop("rock")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(900):
+            yield
+            if w.light > 0 and w.climber.on:
+                break
+        for _ in range(60):
+            yield
+        up = ds.qturn(sc.rock_turned(k), perching.up_at(k, sc.work_on(k), w._from(k)))
+        top = w.axes @ s.world.ground.T @ s.world.origin[:3, :3] @ (0.0, 1.0, 0.0)
+        seen["stands"] = w.climber.on, w.on is k, round(float(top @ up), 2)
+        was = w._from(k)
+        head.stick[0] = (0.0, 1.0)
+        for _ in range(120):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        yield
+        seen["walked"] = round(float(np.linalg.norm(w._from(k) - was)), 1)
+        yield "big_rock_vr.png"
+        w.kick, high = True, 0.0
+        for _ in range(500):
+            yield
+            high = max(high, sc.off_face(k)[0])
+            if w.climber.on:
+                break
+        seen["jump"] = round(high, 1)
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("big asteroid: a headset's wearer stands upright on it, walks and jumps", seen["stands"][:2] == (True, True) and
+          seen["stands"][2] > 0.85 and seen["walked"] > 1.5 and 2.0 < seen["jump"] < 7.0, seen)
+
+
 def test_voyage_climbing_rocks():
     """By hand, on a planet: up a boulder, and a cliff."""
     from andopy_gui import vr

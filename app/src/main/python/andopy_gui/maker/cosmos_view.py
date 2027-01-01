@@ -664,13 +664,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.mode == "foot" and game.land.mech is not None and game.land.mech.get("craft"):
             return  # (she's what you're walking in, or driving)
         far = float(np.linalg.norm(M[:3, 3]))
-        flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
+        flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed and sc.perched is None
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
             return  # (you're in its rooms)
         if game.walk.climber is not None and game.walk.out:  # (it's what you wear)
             fast = float(np.linalg.norm(game.walk.climber.v))
-            clip = "idle" if fast < 1.0 else "fall" if not game.walk.pulls else "walk" if fast < 3.5 else "run"
-            return self.held(game, game.stones.tool(), game.walk.stands(), clip, fast if game.walk.pulls else None,
+            clip = "idle" if fast < 1.0 else "fall" if not game.walk.walks else "walk" if fast < 3.5 else "run"
+            return self.held(game, game.stones.tool(), game.walk.stands(), clip, fast if game.walk.walks else None,
                              game.walk.pitch)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
@@ -682,7 +682,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             aim = mul(sc.gun, 3000.0)
         if sc.unseen(0) and flying:
             burn = (0.5, 0.3, 1.0, 0.8)
-        low = sc.tow is not None or s.body is not None and s.height < 6000 and self.pv is not None and \
+        down = sc.tow is not None or sc.setting is not None or sc.perched is not None
+        low = down or s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
         first = len(self.outs)
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,

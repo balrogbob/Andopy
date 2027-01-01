@@ -35,7 +35,7 @@ from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
 from procibattle import outland as O
 from procibattle import citycars, citylife, colossus, cybercity, cybernetics, genomeships, mechs, prototypes
-from procibattle import prometheus, skirmish, strongholds, voices
+from procibattle import perching, prometheus, skirmish, strongholds, voices
 from procibattle.convoy import Told
 from procibattle.hifi.geo import place
 from procibattle.universe import GOODS
@@ -990,6 +990,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             E = add(mul(ahead, -back), top, high)
             if s.body is not None and s.height < 4000:  # (over the ground, and the water)
                 E = self._clear_eye(s.at, E, s.n)
+            elif (k := sc.big_rock(100.0)) is not None and k.key in sc.works:
+                far, p = sc.off_face(k, sc.space.move(s.at, E))
+                if far < 3.0:
+                    E = add(E, ds.qturn(sc.rock_turned(k), perching.up_at(k, sc.work_on(k), p)), 3.0 - far)
             p = self.u.places.get(self.u.you.place)
             p = p if sc.tow is None else self.u.places.get(sc.tow.place)
             if (self.parked or sc.tow is not None) and p is not None and p.dock and \
@@ -1168,6 +1172,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if sc.tow.out and sc.tow.stage == "out":     # (and ahead again by the time she's yours)
                 self.free = [v * math.exp(-dt * 2.0) for v in self.free]
             return
+        if sc.setting is not None or sc.perched is not None:
+            self._on_a_rock(dx, dy, x, rise, z)
+            return
         if self.walk.out:
             self.stride = False
             if self.helm.stage is not None and self.stones.tool():
@@ -1248,6 +1255,36 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.aim_low()
         if c.tap("u"):
             self._aboard()
+
+    def _on_a_rock(self, dx, dy, x, rise, z):
+        """Your ship stands on an asteroid, or is letting herself down on it: you look round, till you lift off."""
+        c, sc = self.ctl, self.sc
+        self.free[0] = math.remainder(self.free[0] + dx, 2 * math.pi)
+        self.free[1] = max(-1.2, min(1.2, self.free[1] - dy))
+        self.near, self.stride, self.aim = None, False, [0.0, 0.0]
+        self.acts.update(dict.fromkeys(("boost", "fire", "beam", "scan", "missile"), False), thrust=(-x, rise, z),
+                         turn=ZERO)
+        if sc.setting is not None:
+            return
+        if c.tap("space"):
+            self.acts["thrust"] = (0.0, 1.0, 0.0)
+        if c.tap("u"):
+            self._aboard()
+        elif c.tap("f", "e") or "i" in self.hits:
+            self._dim(lambda: self.go_outside() and None, "The lock")
+        elif c.tap("o"):
+            self.open("Fleet")
+
+    def _rock_below(self):
+        """The asteroid you could land on by asking, with nothing nearer to be asked: or None."""
+        sc = self.sc
+        if sc.combat or sc.ship.stride or sc.auto:
+            return None
+        why, k = sc.may_alight()
+        if why or k is None or k.key not in sc.works or any(
+                (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 6000 for p in sc.near):
+            return None
+        return k
 
     def _gunning(self, dx, dy):
         """The turret you've taken, turned."""
@@ -1416,6 +1453,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if big is not None:
             if self.switch_to(big):
                 self.say(f"Aboard the {big.name}")
+            return
+        k = self._rock_below()
+        if k is not None:
+            self._tall()
+            if not sc.alight(k):
+                self.say("Nowhere flat enough to land here: try another side")
             return
         near = [p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000]
         if sc.suited:
@@ -2293,6 +2336,18 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 if not e[2]:
                     self.say("The dock has the helm", 2.5)
                 self.sound("lever", 0.4, 0.55)
+            elif k == "settling":
+                self.say("She's letting herself down. Push the controls to take her back", 3.0)
+                self.sound("lever", 0.4, 0.55)
+            elif k == "perched":
+                self.say("Down on the asteroid", 3.0)
+                self.sound("lever", 0.45, 0.7)
+                self.did("perch")
+                if not self.committed:
+                    self.save()
+            elif k == "lifted":
+                self.free = [0.0, 0.0]
+                self.sound("lever", 0.35, 0.9)
             elif k == "cast":
                 self.say(f"The {u.ship.name} is away", 2.0)
                 self.free = [0.0, 0.0]
@@ -2860,6 +2915,15 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 f"{self._ahead_words()}"
                 f"{self.press('tab', 'Tab', 'MENU')}: {'the market, jobs and yard' if p else 'pages'}", k)
             return
+        if sc.perched is not None:
+            up, out, rooms = self.press("r", "R", "UP"), self.press("f", "F", "USE"), ""
+            if self.helm.fly:
+                rooms = "Stand up: walk about her"
+            elif not self.ctl.touch and not self.ctl.pads.active:
+                rooms = "U: stand up"
+            self._places(dl, f, k)
+            self.prompt(dl, f"{up}: lift off      {out}: step outside      {rooms}", k)
+            return
         self._places(dl, f, k)
         # where the nose points, and where the stick is
         ahead = add(mul(unit(sc.gun) if sc.manned else s.ahead, 5000.0), E, -1.0)
@@ -2911,6 +2975,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: call to be picked up", k)
         elif carrier is not None:
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: go aboard the {carrier.name}", k)
+        elif self._rock_below() is not None:
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: land on the asteroid", k)
         elif near is not None and not sc.combat and not s.stride and not sc.auto and sc.tow is None:
             what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {near.name}", k)
