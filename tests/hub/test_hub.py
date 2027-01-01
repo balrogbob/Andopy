@@ -1514,7 +1514,7 @@ def test_movie_night():
     from andopy_gui import net, programs
     from andopy_gui.hub import meet, playhall, shown
     net._settings.clear()
-    net._settings.update(name="Wren", relay="", password="", address="")
+    net._settings.update(name="Wren", relay="", password="", address="", pace="450")
     v = Visit({"talk": TALK}, vr_=False)
     h, theirs, T = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-"), v.hub.tv
     other = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "pc", "other.py"), "Four colours"],
@@ -1523,6 +1523,10 @@ def test_movie_night():
     m, o = h.meet, _another(theirs)
     m.open(net.host(meet.GAME, "Wren", meet.SEATS))
     v.until(lambda: m.on, 10, "the room's open")
+    check("at what was let out last time", m.screens.most == 450_000, m.screens.most)
+    net.settings()["pace"] = "lots"
+    o.open(net.host(meet.GAME, "Ada", meet.SEATS))
+    check("or as it comes", o.screens.most == shown.MOST, o.screens.most)
     port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
     o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
     at = [8.85, -5.5]

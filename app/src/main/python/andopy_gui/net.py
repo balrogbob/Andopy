@@ -86,9 +86,10 @@ _settings = {}
 
 
 def settings():
-    """{"name", "relay" (its address), "password" (the relay's), "address" (joined last)}, saved for every game."""
+    """{"name", "relay" (its address), "password" (the relay's), "address" (joined last), "pace" (the KB a second that
+    the hub's big screens may take, in words: "" for as it comes)}, saved for every game."""
     if not _settings:
-        _settings.update(name="Player", relay="", password="", address="")
+        _settings.update(name="Player", relay="", password="", address="", pace="")
         try:
             with open(_path(), encoding="utf-8") as f:
                 got = json.load(f)

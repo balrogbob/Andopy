@@ -711,6 +711,13 @@ def wait(seconds):
         yield
 
 
+def till(when, most=20.0):
+    """Frames, until it's so: for what glides there, however long a frame takes."""
+    t = time.perf_counter()
+    while not when() and time.perf_counter() - t < most:
+        yield
+
+
 def test_crouching():
     """Standing up: down is down, for the game's rules too; the stick has nothing to do with it."""
     view = window()
@@ -753,15 +760,14 @@ def test_crouching():
         head.head = vr.Pose((0.0, -0.1, 0.0))
         yield
         check("up again", not posture.crouched(view))
-        t = time.perf_counter()
-        while time.perf_counter() - t < 0.6:
+        for _ in till(lambda: near(s.head.p[1], -0.9, 0.01)):
             posture.hold(view, 0.9)
             yield
         check("a low roof", near(s.head.p[1], -0.9, 0.01) and abs(posture.low(view) - 0.9) < 0.01, s.head.p)
-        yield from wait(0.6)
+        yield from till(lambda: near(s.head.p[1], -0.1, 0.01))
         check("and out from under it", near(s.head.p[1], -0.1, 0.01), s.head.p)
         s.posture.measure()
-        yield from wait(0.8)
+        yield from till(lambda: near(s.head.p[1], 0.0, 1e-3))
         check("that's how high I am", near(s.head.p[1], 0.0, 1e-3) and posture.low(view) == 0.0, s.head.p)
 
     play(view, steps(), draw)
@@ -2763,7 +2769,7 @@ def test_blinking():
 
 
 def test_the_keyboard():
-    """A text field anywhere brings up a keyboard: fingers and pointed triggers type on it, and it goes with the field."""
+    """A text field anywhere brings up a keyboard: fingers and triggers type on it, and it goes with the field."""
     for playing in (False, True):
         view = window()
         vr.settings().update(inside=playing, keyboard=True, wrist="off")

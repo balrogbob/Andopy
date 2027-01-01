@@ -291,6 +291,14 @@ class Meet(net.Lobby):
                   doc="Whether you're in a room.")
     host = property(lambda self: self.friends[0].name if 0 in self.friends else "your host")
 
+    def open(self, room):
+        super().open(room)
+        if room is not None and room.hosting:            # (at what you let out last time)
+            try:
+                self.screens.most = max(50, min(2000, int(net.settings().get("pace") or shown.MOST // 1000))) * 1000
+            except ValueError:
+                self.screens.most = shown.MOST
+
     def note(self, words, sound="ui_click"):
         """Says something to the player, for a while."""
         if not any(n[0] == words for n in self.notes):
@@ -1065,6 +1073,9 @@ class Meet(net.Lobby):
             changed, most = im.slider_int("##most", int(self.screens.most / 1000), 50, 2000, "%d KB a second at most")
             if changed:
                 self.throttle(most * 1000)
+            if im.is_item_deactivated_after_edit():
+                net.settings()["pace"] = str(most)
+                net.save_settings()
 
     def throttle(self, most):
         """(the host's) What goes out to friends for both screens, in bytes a second; and what may come in for one."""
