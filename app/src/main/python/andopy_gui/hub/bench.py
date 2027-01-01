@@ -139,9 +139,7 @@ class Bench:
         if self.part is None:
             self.part = piece.part("body")
         for part in piece.parts:
-            part._touch("clay", part.clay.chunks)
-            part._touch("cubes", part.cubes.chunks)
-            part.dirty.add(("hard", None))
+            part.all_dirty()
         self.reset()
         self.sound("discovery", 0.3)
         return True
@@ -282,12 +280,7 @@ class Bench:
     def _back(self):
         """All as it was before the stroke."""
         for (grid, k), c in self._stroke["was"].items():
-            chunks = getattr(self.part, grid).chunks
-            if c is None:
-                chunks.pop(k, None)
-            else:
-                chunks[k] = c
-            self.part._touch(grid, [k])
+            self.part.put_back(grid, k, c)
         self._stroke["was"] = {}
 
     def let_go(self):
