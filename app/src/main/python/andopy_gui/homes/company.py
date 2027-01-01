@@ -10,7 +10,8 @@ hub's stays open beside it: that's where the voices, the words and the invitatio
     Invitation(name, row)                     # what a friend's hub says of their home: a ValueError if it's nonsense
 
 Only those who know the invitation's key are let in. A house is sent as its steps (shelf.pack): numbers and names, and
-nobody's program is ever run by it. Guests build nothing; doors open for everybody.
+nobody's program is ever run by it. Guests build nothing; doors open for everybody, and loose things are everybody's to
+take (moving.py).
 """
 import base64
 import collections
@@ -27,7 +28,7 @@ import time
 import numpy as np
 
 from andopy_gui import friends, net, pieces, vr
-from andopy_gui.homes import shelf as shelves
+from andopy_gui.homes import moving, shelf as shelves
 
 GAME, SEATS = "andopy-home/1", 8
 VISIT = "ANDOPY_HOME_VISIT"                              # set by the hub: whose home it is, and how to get there
@@ -108,6 +109,7 @@ class Company:
         self._doors, self._doors_t = {}, 0.0
         self._mine, self._worn, self._packing = None, {}, None
         self._glow, self._tags = None, None
+        self.things = moving.Moving(self)
         self._to = [] if self.own else [str(q) for q in visit["to"][:5]]
         if not self.own:
             self._next()
@@ -177,6 +179,7 @@ class Company:
             self._t = 0.0
             self.room.send(self._me(), key="at")
         self._tell_doors(dt)
+        self.things.step(dt)
         self._can = min(PACE, self._can + PACE * dt)
         while self._out and self._can > 0:
             to, msg = self._out.popleft()
@@ -228,6 +231,7 @@ class Company:
         elif what == "left":
             self.let.discard(who)
             self._knocked.pop(who, None)
+            self.things.gone(who)
             q = self.friends.pop(who, None)
             if q is not None:
                 q.who.close()
@@ -266,6 +270,8 @@ class Company:
             return self._house(*m[1:])
         if what == "door":
             return self._door(*m[1:])
+        if what == "lies":
+            return self.things.heard(who, m[1])
         q = self._friend(who)
         if what == "at":
             q.heard_at(*m[1:])
@@ -320,6 +326,7 @@ class Company:
         for (n, k, step, i), d in self._all_doors():
             if d.share > 0.02:
                 self.room.send(["door", n, k, step, i, int(100 * d.share)], to=who)
+        self.things.greet(who)
 
     def _look(self, dt):
         """(the host's) Whether anything's been built since: a house at a time."""
