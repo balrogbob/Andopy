@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from . import (anchorage, arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets,
                founding, genome,
                genomeships, hollow, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
-from . import cybernetics, features, prometheus, raceways, robots
+from . import clans, cybernetics, features, prometheus, raceways, robots
 from .names import Names
 
 # what's bought and sold: name, usual price a tonne, and what sort of thing it is
@@ -77,7 +77,7 @@ for _g, _n in (("water", 14), ("biomass", 20), ("food", 12), ("metal", 10), ("fu
     LINES["line_" + _g] = ({"energy": max(1, round(_v * 0.10 / 30)), "manufacture": max(1, round(_v * 0.48 / 110))},
                            {_g: _n}, 45 + round(_v / 25))
 WORKS.update(LINES)
-ARMED = ("raid", "fleet", "patrol", "police", "mark", "grey")  # those that are out for a fight, or ready for one
+ARMED = ("raid", "fleet", "patrol", "police", "mark", "den", "grey")  # those that are out for a fight, or ready for one
 MOST_LINES = 4  # to a factory
 FITS_OUT = ("plates", "arms", "circuits", "construction", "manufacture")  # what yards and citadels want
 WORK_PRICE.update({k: 120000 + 40 * round(sum(n * GOODS[g][1] for g, n in v[1].items())) for k, v in LINES.items()})
@@ -619,7 +619,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
                genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies, emporium.Emporia,
                lodgings.Lodgings, cybernetics.Surgeons, robots.Robots, raceways.Racing, features.Switches,
-               hollow.Hollows, prometheus.Flagship, anchorage.Anchorages):
+               hollow.Hollows, prometheus.Flagship, anchorage.Anchorages, clans.Clans):
     """See the module doc. size: how many systems."""
     _watched = 0.0
     heard = None  # a game's own: called with whatever's noted, (kind, key, how many)
@@ -678,6 +678,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             self.wars.append(k)
             self.feel[k] = -0.8
         self._know(0)
+        if self.grows and len(self.systems) >= 4:
+            self._first_clans()
         for _ in range(len(self.systems) * 9):
             self._crew()
         if self.allows("cities") and self.grows:
@@ -1216,6 +1218,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                     self._strongholds_step(self._watched)
                     self._arcology_step(self._watched)
                     self._anchorages_step(self._watched)
+                    self._clans_step(self._watched)
                     self._hollow_step(self._watched)
                     self._public = False
                 self._regrow()
@@ -1341,6 +1344,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 yard = next((p for p in self.places.values() if p.kind == "yard" and p.owner == s.owner), None)
                 for g, n in build_cost(next(reversed(self.agents.values())).kind).items() if yard else ():
                     yard.stock[g] = max(0.0, yard.stock.get(g, 0.0) - n * 0.4)
+        if self.has_clans:
+            return self._clans_crew(s)
         raiders = [a for a in self.agents.values() if a.job == "raid" and a.system == s.id]
         reach = self.reaving(s)
         if r.random() < s.danger * 0.8 * reach and len(raiders) < 1 + round(3 * s.danger * reach):
@@ -1398,6 +1403,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                 self._send(a, a.goal)
                 continue
             a.goal = ""
+            if a.plan.get("clan") and self._clan_home(a):
+                continue
             if self.time < a.plan.get("until", 0.0):
                 self._stay(a, dt)
                 continue
@@ -1657,6 +1664,10 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             return
         self.live.discard(a.id)
         self._was_lost(a)
+        if a.plan.get("clan"):
+            self.clan_lost(a.plan["clan"], len(a.wing), by)
+        elif by == "reavers" and self.has_clans:
+            self.clan_robs(a)
         if a.own:
             c = self.craft(a.own)
             if c is not None:
@@ -2402,6 +2413,8 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         if "cities" not in u.you.more and u.allows("cities") and u.grows and len(u.systems) >= 4:  # (from before)
             u._raise_cities()
         u.you.likes.setdefault("grey", -1.0)
+        if "clans" not in u.you.more and u.grows and len(u.systems) >= 4:
+            u._first_clans()
         if u.grows and len(u.systems) >= 4:
             u._hide_hollow()
         return u

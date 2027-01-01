@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 from . import anchorage, arcology, automata
 from . import citylife, cybercity
-from . import bailing, berthing
+from . import bailing, berthing, clans
 from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
 from . import hideout, holdings, hollow, perching, prometheus, prototypes, radar, rockwork, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
@@ -224,7 +224,7 @@ class Mover:
 class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites,
             prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
             genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
-            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches):
+            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches, clans.Dens):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -241,6 +241,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self.turrets, self.heat, self.scanning, self.combat = 0.0, 0.0, 0.0, 0.0
         self.mined, self.gone, self.scold, self.beam, self.trouble = {}, set(), {}, None, 240.0
         self._start_rocks()
+        self._start_dens()
         self._start_drones()
         self._start_fleet()
         self._start_bailing()
@@ -498,7 +499,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                     m.lead, m.mode = lead.id, "follow"
             self._errand(lead, a)
             u.live.add(a.id)
-            if a.job == "raid" and r.random() < 0.5 or a.job == "mark":
+            if a.job == "raid" and r.random() < 0.5 or a.job in ("mark", "den"):
                 self.events.append(("contact", lead.id))
         for m in list(self.movers.values()):
             if m.agent and m.agent not in u.agents:
@@ -606,6 +607,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             self.near = sorted(u.spots(), key=lambda p: math.dist(p.at, self.ship.at))[:4]
             self._realise()
             self._belts()
+            self._dens()
             self._look_out()
         hands = any(abs(v) > 0.2 for v in (*thrust, *turn))
         if self.tow is not None:
@@ -673,6 +675,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self._pods(dt)
         self._drifting(dt)
         self._raids(dt)
+        self._sallies(dt)
         self._hacked()
         self._sites(dt)
         self._outworks_step(dt)
@@ -712,6 +715,14 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
     def ambush(self, wing=None, far=9000.0, name="Reaver", side="reavers", says=None):
         """Reavers (or another people's ships) come out of nowhere."""
         r, big = self.rng, self.ship.spec["size"]
+        if wing is None and side == "reavers" and self.u.has_clans:
+            near = self.u.clans_near(self.system)
+            if not near:
+                return []
+            c = self.u.clans[near[0]]
+            wing, name = clans.wing_of(r, c["stage"]), c["name"]
+            while len(wing) < {"S": 2, "M": 3}.get(big, 5):
+                wing += clans.wing_of(r, 1)[:1]
         wing = wing or r.choice({
             "S": [["interceptor", "interceptor"], ["fighter", "interceptor"]],
             "M": [["fighter", "fighter", "interceptor"], ["corvette", "interceptor"]]
@@ -1509,7 +1520,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
 
     def _struck_off(self, m, side):
         """A ship's no longer anybody's: what comes of it for whoever did it. Gives its Agent, if it had one."""
-        u = self.u
+        u, last = self.u, False
         a = u.agents.get(m.agent)
         mark = a.name if a is not None and a.job == "mark" and m.kind == a.wing[0] else ""
         if side == "you" and self.credit is not None:  # (a friend's shot)
@@ -1524,7 +1535,10 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                 a.wing.remove(m.kind)
             if not a.wing:
                 a.wing = [m.kind]
+                last = True
                 u.lost(a, side)
+        if not last:
+            self._reaver_gone(m, side, a)
         return a
 
     # ------------------------------------------------------------------ what's adrift

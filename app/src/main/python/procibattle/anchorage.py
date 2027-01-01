@@ -16,8 +16,8 @@ it can be carried in as many loads as it takes.
 
 A station's own axes: the middle of its first dock is at 0, the rock is below, and ships lie along z, off the ends of
 the arms (along x). There's no hangar: small ships come alongside too. Anchorages is what a Universe has of it,
-Moorings a
-Scene. G's pirates use the same. Standard library only, but for what a rock's shape is asked of."""
+Moorings a Scene. Pirates have them too (procibattle.clans). Standard library only, but for what a rock's shape is
+asked of."""
 import math
 from dataclasses import dataclass
 
@@ -172,6 +172,37 @@ def shape_of(p, size="L"):
     q = dock_for(p, size) or parts_of(p)[0]
     return {"mouth": q.at[2] + PARTS[q.kind]["long"] / 2, "bay": None, "pads": [], "arms": ARMS[q.kind],
             "long": 2 * reach_of(p), "core": PARTS[q.kind]["half"], "at": q.at}
+
+
+def stand(P, size, kind, foot, ahead):
+    """Where a dock would stand on a rock: (why not, how high its neck is, how it's turned in the rock's axes).
+    P: places of the rock's face; ahead: which way its arms shouldn't point, more or less."""
+    import numpy as np
+    up = np.asarray(foot, float)
+    out = float(np.linalg.norm(up))
+    if out < 1.0:
+        return "Not in the middle of it", 0.0, None
+    up /= out
+    ahead = np.asarray(ahead, float)
+    ahead = ahead - up * float(ahead @ up)
+    if np.linalg.norm(ahead) < 0.1:
+        ahead = np.cross(up, (up[1], up[2], up[0]))
+    q = ds.facing(tuple(map(float, ahead / np.linalg.norm(ahead))), tuple(map(float, up)))
+    R = np.array([ds.qturn(q, e) for e in ((1.0, 0, 0), (0, 1.0, 0), (0, 0, 1.0))])
+    rock = P @ R.T - (0.0, out, 0.0)                     # its face, from the foot
+    over = float(rock[:, 1].max())
+    if over > size * RISE:
+        return "There's too much rock round about: find somewhere that stands out", 0.0, None
+    high = max(0.0, over) - LOW + CLEAR
+    for long in (420.0,) if kind == "dock" else (620.0, 1150.0, 2400.0):  # (and the ships have to have room)
+        x = ARMS[kind] + long * 0.25 + GAP
+        size_ = np.array((long * 0.2, long * 0.12, long * 0.52)) + 6.0
+        while high < 400.0:
+            v = (np.abs(rock - (0.0, high, 0.0)) - (x, 0.0, 0.0)) / size_
+            if not ((v**2).sum(1) < 1.0).any():
+                break
+            high += 10.0
+    return "", math.ceil(high), q
 
 
 def _apart(a, b):
@@ -373,33 +404,8 @@ class Moorings:
 
     def _stand(self, k, kind, foot):
         """(why not, how high the neck is, how it's turned in the rock's axes) for a dock there."""
-        import numpy as np
-        up = np.asarray(foot, float)
-        out = float(np.linalg.norm(up))
-        if out < 1.0:
-            return "Not in the middle of it", 0.0, None
-        up /= out
-        b = self.base_on(k)
-        ahead = np.asarray(ds.qturn(b.q, (0.0, 0.0, 1.0)), float)
-        ahead = ahead - up * float(ahead @ up)
-        if np.linalg.norm(ahead) < 0.1:
-            ahead = np.cross(up, (up[1], up[2], up[0]))
-        q = ds.facing(tuple(map(float, ahead / np.linalg.norm(ahead))), tuple(map(float, up)))
-        R = np.array([ds.qturn(q, e) for e in ((1.0, 0, 0), (0, 1.0, 0), (0, 0, 1.0))])
-        rock = self.work_on(k).P.reshape(-1, 3) @ R.T - (0.0, out, 0.0)   # its face, from the foot
-        over = float(rock[:, 1].max())
-        if over > k.size * RISE:
-            return "There's too much rock round about: find somewhere that stands out", 0.0, None
-        high = max(0.0, over) - LOW + CLEAR
-        for long in (420.0,) if kind == "dock" else (620.0, 1150.0, 2400.0):  # (and the ships have to have room)
-            x = ARMS[kind] + long * 0.25 + GAP
-            size_ = np.array((long * 0.2, long * 0.12, long * 0.52)) + 6.0
-            while high < 400.0:
-                v = (np.abs(rock - (0.0, high, 0.0)) * (1.0, 1.0, 1.0) - (x, 0.0, 0.0)) / size_
-                if not ((v**2).sum(1) < 1.0).any():
-                    break
-                high += 10.0
-        return "", math.ceil(high), q
+        ahead = ds.qturn(self.base_on(k).q, (0.0, 0.0, 1.0))
+        return stand(self.work_on(k).P.reshape(-1, 3), k.size, kind, foot, ahead)
 
     def may_anchor(self, k, kind="dock", foot=None):
         """Why a dock can't be put up on a rock (its foot at a place in the rock's axes), or ""."""

@@ -239,7 +239,8 @@ class Founders:
                 p.stock[g] = p.room[g] * 0.1 if g in ("energy", "food", "water") else 0.0
             self.note("built", p.kind)
         done = "done" if p.kind in holdings.OUTWORKS else "open"
-        self.say(f"{p.name} is {done}, in {self.systems[p.system].name}.")
+        if p.owner != "reavers":
+            self.say(f"{p.name} is {done}, in {self.systems[p.system].name}.")
 
     def ruin(self, p, by=""):
         """A station's destroyed. by: whose doing it was ("you", a people)."""

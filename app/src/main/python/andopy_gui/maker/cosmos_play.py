@@ -28,6 +28,7 @@ on_prototype(game, kind), on_genome(game, what), on_realm(game), on_annexed(game
 on_ally(game, people). Of the hollow world: on_woken(game), on_lance_built(game), on_lance(game, "ship" or "place"),
 on_warp(game, system), on_grey(game, wave) as they come, on_world_lost(game), on_world_retaken(game),
 on_grey_beaten(game), then on_prize(game) as the Prometheus is yours, and on_beam(game, class) as she beams a ship.
+on_clan_beaten(game, name) as the last ship of a pirate clan is gone.
 Whatever else procibattle.universe notes comes to on_note(game, what, which), as all of these
 do. game.allow("racing", False) leaves a feature out from then on, and game.allow("racing") puts it back.
 
@@ -53,7 +54,7 @@ NOTES = {
     "annex": "on_annexed", "fell": "on_fell", "ally": "on_ally",
     "wake": "on_woken", "armed": "on_lance_built", "lance": "on_lance", "warp": "on_warp", "grey_came": "on_grey",
     "lost_hollow": "on_world_lost", "retook": "on_world_retaken", "beat_grey": "on_grey_beaten",
-    "prometheus": "on_prize", "beam": "on_beam"
+    "prometheus": "on_prize", "beam": "on_beam", "clan": "on_clan_beaten"
 }  # what the universe notes: whose hook it is
 PLAIN = {"on_tamed", "on_cave", "on_dug", "on_cleared", "on_friend", "on_arrested", "on_realm",
          # (told no more)

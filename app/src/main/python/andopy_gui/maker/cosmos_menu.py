@@ -151,7 +151,7 @@ class Pages(Reign, Drafts, Assets):
             pages.append(("Mechs", self.page_mechs))
         pages = self._city_pages() + pages + self._arc_pages() + self._anchor_pages() + self._base_pages()
         pages += self._toil_pages() + self._world_pages() + self._flag_pages()
-        pages += self._cyber_pages()
+        pages += self._cyber_pages() + self._clan_pages()
         pages = self._race_pages() if self.mode == "race" else pages + self._race_pages()
         if self.mates is not None:
             pages.append(("Friends", self.mates.page))

@@ -12941,6 +12941,78 @@ def test_voyage_asteroid():
           seen["kept"] == seen["digs"], seen)
 
 
+def test_voyage_clans():
+    """The pirates: their page in the menu, a big base of theirs from near to, and its clan got rid of."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import anchorage, clans, deepspace as ds
+        yield from _set_out(g, "pilot")
+        yield from _made(g["game"])
+        game = g["game"]
+        u, sc = game.u, game.sc
+        game._leave()
+        seen["some"] = len(u.clans), {c["stage"] for c in u.clans.values()}
+        game.open("Pirates")
+        for _ in range(12):
+            yield
+        yield "page.png"
+        game.shut()
+        i, c = next(iter(u.clans.items()))
+        while c["stage"] < 5:
+            c["ships"], c["hoard"] = clans.FULL[c["stage"]], clans.HOARD[c["stage"] + 1] + 1.0
+            u._clans_step(5.0)
+        for _ in range(40):
+            u._clan_base_step(i, c)
+        p = u.clan_base(i)
+        u.you.ships[0].hull = 1e6
+        seen["parts"] = sorted(r[0] for r in anchorage.rows(p))
+        off = ds.mul(ds.unit((0.55, 0.35, 0.9)), 1500.0)
+        u.you.system = p.system
+        sc.enter(p.system, at=ds.add(p.at, off), ahead=ds.unit(ds.mul(off, -1.0)))
+        sc.spared = True
+        for _ in range(200):
+            sc.ship.at, sc.ship.vel = ds.add(p.at, off), (0.0, 0.0, 0.0)
+            yield
+            k = sc.rock_of(p)
+            if k is not None:
+                break
+        out = ds.unit(ds.sub(sc.rel(p.at), sc.rel(k.at)))  # (from its docks' side, with the sun on it)
+        sun = ds.unit(ds.mul(sc.rel((0.0, 0.0, 0.0)), 1.0))
+        off = ds.mul(ds.unit(ds.add(ds.add(out, sun, 0.7), (0.0, 1.0, 0.0), 0.25)), 1250.0)
+        for _ in range(120):
+            sc.ship.at, sc.ship.vel = ds.add(p.at, off), (0.0, 0.0, 0.0)
+            sc.ship.q = ds.facing(ds.unit(ds.mul(off, -1.0)), (0.0, 1.0, 0.0))
+            yield
+        for m in list(sc.movers.values()):
+            m.mode, m.quarry = "loop", -1
+        yield from _made(game)
+        game.view = "chase"
+        yield "base.png"
+        seen["rock"] = k is not None and round(k.size), sc.base_on(k) is not None
+        u.clan_lost(i, c["ships"], "you")
+        for _ in range(8):
+            yield
+        seen["won"] = u.rewards() == [i], bool(c["gone"])
+        game.open("Pirates")
+        for _ in range(12):
+            yield
+        yield "reward.png"
+        u.take_reward(i, "base")
+        seen["yours"] = p.owner, u.rewards()
+        game.shut()
+        for _ in range(10):
+            yield
+
+    _pictures(VOYAGE, play, "voyage_clans", 9000, size=(960, 540))
+    check("pirates: clans begin small", seen["some"][0] >= 1 and seen["some"][1] <= {1}, seen["some"])
+    check("pirates: a big clan's base has docks, a factory and a shipyard", {"factory", "yard"} <= set(seen["parts"]),
+          seen["parts"])
+    check("pirates: it stands on a big rock with rooms in it", seen["rock"][0] and seen["rock"][1], seen["rock"])
+    check("pirates: with its last ship gone it's yours to have", seen["won"] == (True, True) and seen["yours"] == ("you", []),
+          (seen["won"], seen["yours"]))
+
+
 def test_voyage_hideout():
     """A base on an asteroid and in it: begun from a spacewalk, its airlock gone through, and a house in a cavern."""
     seen = {}

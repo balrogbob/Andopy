@@ -42,6 +42,11 @@ class Lode:
     left: float
 
 
+def turned_by(seed, a):
+    """A rock's turning: so far round the axis it has."""
+    return ds.qabout(ds.unit((math.sin(seed), 1.0, math.cos(seed * 1.7))), a)
+
+
 def name_of(key):
     return ":".join(map(str, key))
 
@@ -452,7 +457,7 @@ class Rocks:
         """How a rock's turned (a quaternion): slowly, unless it's been worked on."""
         r = self.rock_kept(k)
         a = r["turn"] if r is not None else self._angle(k)
-        return ds.qabout(ds.unit((math.sin(k.seed), 1.0, math.cos(k.seed * 1.7))), a)
+        return turned_by(k.seed, a)
 
     def _angle(self, k):
         return (k.seed + self.u.time * min(0.02 + (k.seed % 5) * 0.008, CREEP / (k.size * 0.6))) % (2 * math.pi)

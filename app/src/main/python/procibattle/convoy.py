@@ -45,7 +45,8 @@ AGENT = ("job", "faction", "wing", "name", "system", "here", "to", "t0", "t1", "
 PLACE = ("name", "kind", "system", "at", "owner", "body", "way", "size", "seed", "to", "has", "works", "stock", "room",
          "wants", "hull", "known", "style", "was", "built")
 SYSTEM = ("name", "star", "owner", "danger", "gates", "seen", "held", "by", "taken", "bodies")
-MORE = ("realm", "hollow", "prototypes", "fought", "wrecked", "strays", "fallen", "karyon", "genome_plans", "off")
+MORE = ("realm", "hollow", "prototypes", "fought", "wrecked", "strays", "fallen", "karyon", "genome_plans", "off",
+        "clans", "clans_made", "clans_beaten")
 SIGNS = ("world_leapt", "burst", "lanced", "leapt")  # (told as they happen: a Scene takes them out of you.more)
 SPLIT = ("stock", "room")  # {what: how much}: told of one by one
 LOOSE = {"stock": 0.01, "room": 0.001, "hull": 0.01, "held": 0.05, "danger": 0.01, "built": 0.005, "likes": 0.004,

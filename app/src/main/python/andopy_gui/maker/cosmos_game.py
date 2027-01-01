@@ -27,7 +27,7 @@ from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, r
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow
-from andopy_gui.maker import cosmos_prometheus
+from andopy_gui.maker import cosmos_clans, cosmos_prometheus
 from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_rock,
                               cosmos_hideout, cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
@@ -157,7 +157,7 @@ def far_words(m):
 
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
              cosmos_radar.Scope, cosmos_arc.Warden, cosmos_anchor.Mooring, cosmos_city.Citizen, cosmos_cyber.Chrome,
-             cosmos_hollow.Worldly, cosmos_prometheus.Captain,
+             cosmos_hollow.Worldly, cosmos_prometheus.Captain, cosmos_clans.Outlaws,
              cosmos_race.Starter, cosmos_menu.Pages, cosmos_ears.Ears):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
@@ -2040,6 +2040,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.heard:
                 self.note(q[1])
         self.heard = len(u.news)
+        self._clans_said()
         if u.beaten():
             self.did("beat_grey")
             if u.prometheus() is not None:

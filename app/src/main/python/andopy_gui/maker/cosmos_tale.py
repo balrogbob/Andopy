@@ -29,6 +29,7 @@ A stage: {"title", "text", "who", "say", "goal": (what, which, how many), "pay",
     beat_grey  ""            see off all of those who come for it
     prometheus  ""           be given the ship there is for that
     beam       "" or a class  beam ships of yours into her, or out
+    clan       ""            get rid of a pirate clan
 
 (Whatever procibattle.universe notes can be asked for: its Universe.note.)
 
@@ -44,7 +45,7 @@ WHAT = ("leave", "visit", "scan", "kill", "find", "mine", "gather", "lore", "lan
         "foes", "build", "bring", "clear", "craft", "tame", "cave", "dig", "hire", "research", "claim", "seize",
         "built", "mech", "steal", "raised", "race", "won_race", "city", "friend", "augment", "prototype", "genome",
         "rebuilt", "realm", "annex", "ally", "stronghold", "wake", "lance", "warp", "beat_grey", "prometheus",
-        "beam")
+        "beam", "clan")
 
 
 class Tale:

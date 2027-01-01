@@ -1018,7 +1018,7 @@ Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, plac
 `on_arrested(game)`, `on_crime(game, people)`, `on_augment(game, slot)`, `on_borg(game, who)`, `on_prototype(game, kind)`,
 `on_genome(game, what)`, `on_realm(game)`, `on_annexed(game, system)`, `on_fell(game, system)`, `on_ally(game, people)`,
 `on_woken(game)`, `on_lance_built(game)`, `on_lance(game, what)`, `on_warp(game, system)`, `on_grey(game, wave)`,
-`on_world_lost(game)`, `on_world_retaken(game)`, `on_grey_beaten(game)`, `on_prize(game)`, `on_beam(game, kind)`,
+`on_world_lost(game)`, `on_world_retaken(game)`, `on_grey_beaten(game)`, `on_prize(game)`, `on_beam(game, kind)`, `on_clan_beaten(game, name)`,
 and `on_note(game, what, which)` for whatever the universe notes. `game.allow("racing", False)` leaves a feature out from
 then on. `game.u` is the Universe (`game.u.you` the player);
 `game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
