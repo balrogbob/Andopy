@@ -827,15 +827,20 @@ class Game(awards.Host):
                            "speed": 60.0 if big else 90.0})
         self.play("cannon" if big else "gunshot", 0.5, random.uniform(0.9, 1.1), at=shooter.pos)
 
-    def fling(self, shooter):
-        """A foe's shot at the player, from afar: it flies, so that they can step out of its way, or stop it."""
-        p = self.player
+    def fling(self, shooter, target=None):
+        """A foe's shot at the player (or at a friend: target), from afar: it flies, so that they can step out of its
+        way, or stop it."""
+        p, c = self.player, self.company
+        at = None if target is None or target is p else target
         start = shooter.pos + _np((0, 1.2 * shooter.scale, 0))
-        to = p.pos + p.head + _np((0, 1.25, 0)) - start
+        to = (p.pos + p.head if at is None else at.pos) + _np((0, 1.25, 0)) - start
         far = max(0.1, float(np.linalg.norm(to)))
         way = to / far
         self.darts.append({"pos": start + way * min(far * 0.5, 0.5 * shooter.scale), "vel": way * DART, "by": shooter,
-                           "life": (shooter.attack_range + 6.0) / DART, "back": False})
+                           "life": (shooter.attack_range + 6.0) / DART, "back": False, "at": at,
+                           "harm": shooter.roll_damage()})
+        if c.on:
+            c.flung(self.darts[-1], c.party.me if at is None else at.who)
         self.play("magic_bolt", 0.5, random.uniform(0.75, 0.9), at=start)
 
     def route(self, who, goal):
@@ -1093,10 +1098,13 @@ class Game(awards.Host):
         for d in list(self.darts):
             was, d["pos"] = d["pos"], d["pos"] + d["vel"] * dt
             d["life"] -= dt
-            now, by, end = d["pos"], d["by"], d["life"] <= 0
-            if d["back"]:                                # (it's on its way to who shot it)
+            now, by, end, at = d["pos"], d["by"], d["life"] <= 0, d["at"]
+            if at is not None:                           # (a friend's: theirs says what comes of it)
+                x = by if d["back"] else at
+                end = end or near_line(was, now, x.pos, x.pos + _np((0, 1.7 * x.scale, 0))) < 0.5 * x.scale
+            elif d["back"]:                                # (it's on its way to who shot it)
                 if by.alive and near_line(was, now, by.pos, by.pos + _np((0, 1.7 * by.scale, 0))) < 0.5 * by.scale:
-                    self.harm(by, by.roll_damage(), p)
+                    self.harm(by, d["harm"], p)
                     end = True
             elif p.alive:
                 what = self.mode.stops(was, now)
@@ -1105,11 +1113,12 @@ class Game(awards.Host):
                     if what == "parry" and by.alive:
                         way = by.pos + _np((0, 1.0 * by.scale, 0)) - now
                         d.update(vel=way / max(0.1, float(np.linalg.norm(way))) * DART * 1.4, back=True, life=3.0)
+                        self.company.flung(d)
                         continue
                     end = True
                 elif near_line(was, now, p.pos + _np((p.head[0], 0.2, p.head[2])),
                                p.pos + p.head + _np((0, 1.65, 0))) < 0.3:
-                    self._safe(p.hurt, by.roll_damage(), by)
+                    self._safe(p.hurt, d["harm"], by)
                     end = True
             if end or not self.level.open_to(now):
                 self.darts = [x for x in self.darts if x is not d]

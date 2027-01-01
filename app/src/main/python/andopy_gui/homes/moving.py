@@ -7,6 +7,7 @@ in their hand, or was the last to, says where it is until it lies still; for all
     m.greet(who)                              # (the host's) what isn't where it was built, for somebody new
 
 A place belongs to a house as it was built (its mark): in one that's been changed since, all is back where it was put.
+A Game Maker level's things go the same way (maker/company.py: Lying).
 """
 import math
 import time
@@ -20,6 +21,7 @@ ROWS, MOST = 24, 2000                                    # things in one message
 FAR, FAST, WHIRL = 5_000_000, 60_000, 200_000            # mm, mm/s and a thousandth of a radian a second, at most
 NEAR, TURNED = 0.004, 2e-5                               # what's no move at all
 LIES, MOVES, HELD = 0, 1, 2
+LONG = 160                                               # letters in a thing's name
 
 
 def _whole(v, n, most):
@@ -38,11 +40,27 @@ class Moving:
         self._theirs, self._mine = {}, set()             # {thing: [who moves it, when they said so, where to]}; yours
         self._seen, self._said, self._t = {}, set(), 0.0
 
+    @property
+    def own(self):
+        """Whether it's ours to say where all the rest is."""
+        return self.c.own
+
+    @property
+    def me(self):
+        return self.c.room.me
+
+    def mark(self, n):
+        return self.c.marks.get(n, "")
+
+    def tells(self, key, held):
+        """Whether it's ours to say where this one is."""
+        return self.own or key in self._mine
+
     def _all(self):
         """(thing, its house's mark, whether it can be taken, site.Loose) of all that are near."""
         c = self.c
         for n, plot in c.home.plots.items():
-            mark = c.marks.get(n, "")
+            mark = self.mark(n)
             if c.own or c._have.get(n) == mark:
                 for k, s in enumerate(plot.sites):
                     for name, q in s.loose.items():
@@ -83,7 +101,7 @@ class Moving:
                 continue
             elif by is not None:
                 del self._theirs[key]
-            if not say or key not in self.known or not (self.c.own or key in self._mine):
+            if not say or key not in self.known or not self.tells(key, held):
                 continue
             p, turn = b.p, b.q
             _, was_p, was_q = self.known[key]
@@ -132,7 +150,7 @@ class Moving:
 
     def greet(self, who):
         self._send([self._row(k, LIES) for k in sorted(self.off) if k in self.known and
-                    self.known[k][0] == self.c.marks.get(k[0], "")], to=who)
+                    self.known[k][0] == self.mark(k[0])], to=who)
 
     def gone(self, who):
         """They've left: what they were moving is everybody's again."""
@@ -143,7 +161,7 @@ class Moving:
             raise ValueError("no such things")
         bodies = {key: q.body for key, _, free, q in self._all() if free}
         for n, k, name, mark, p, q, v, w, how in rows:
-            if type(n) is not int or type(k) is not int or type(name) is not str or len(name) > 80 or \
+            if type(n) is not int or type(k) is not int or type(name) is not str or len(name) > LONG or \
                     type(mark) is not str or how not in (LIES, MOVES, HELD):
                 raise ValueError("no such thing")
             p, q = _whole(p, 3, FAR) / 1000, _whole(q, 4, 10001) / 10000
@@ -153,11 +171,11 @@ class Moving:
                 raise ValueError("no such way round")
             q /= size
             key = n, k, name
-            if mark != self.c.marks.get(n, ""):
+            if mark != self.mark(n):
                 continue                                 # (of a house that's been changed since)
             b = bodies.get(key)
             if b is not None and b.held:
-                if how != HELD or who > self.c.room.me:
+                if how != HELD or who > self.me:
                     continue
                 for g in list(b.held):                   # (both have it: it's the one's who was here first)
                     g.drop()

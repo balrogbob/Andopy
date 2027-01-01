@@ -602,7 +602,7 @@ In all fourteen, each stage is worth up to three stars and opens the next, and t
 
 **Friends** can play a game you've made together, on the same Wi-Fi or [over the internet](#playing-together), with nothing to write (`andopy_gui.maker.together`). Its title screen has *Play with friends*; the Game tab's *Friends can play it together* takes that away. Everybody needs the same copy of the game: only identical copies find each other, and no level, rule or script is ever sent.
 
-- *First person* and *third person* (up to 4, `andopy_gui.maker.company`): through the levels together. Foes go for whoever's nearest; keys, gold, chests, quests, digging and building are shared; weapons and healing lying about are each player's own. Whoever falls is up again beside a friend in a few seconds, and if nobody's standing the level begins again.
+- *First person* and *third person* (up to 4, `andopy_gui.maker.company`): through the levels together. Foes go for whoever's nearest; keys, gold, chests, quests, digging and building are shared; weapons and healing lying about are each player's own. A foe's shots are seen by everybody, and whoever they're meant for can step aside, or stop them with a blade; a thing somebody in a headset picks up, throws or knocks over lies where they left it for all of you, on a screen too. Whoever falls is up again beside a friend in a few seconds, and if nobody's standing the level begins again.
 - *Cards and board games* (up to 4): against each other, with the computer in the empty seats. Patience stays a game for one.
 - *Tactics* (up to 4): the band is shared out, and each commands their own.
 - *Racing* (up to 6): one track, with computer drivers in the other places.

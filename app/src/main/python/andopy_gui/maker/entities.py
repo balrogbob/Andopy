@@ -502,8 +502,8 @@ class Fighter(Behaviour):
         """One attack on target (a behaviour or the player)."""
         self.face(target)
         self.clip, self.t = "attack", 0.0
-        if target is self.game.player and self.attack_range > FAR:
-            self.game.fling(self)                        # (there's time to step aside)
+        if self.attack_range > FAR and (target is self.game.player or target.kind == "friend"):
+            self.game.fling(self, target)                        # (there's time to step aside)
             return
         if target is self.game.player and getattr(self.game.mode, "blade", None) is not None:
             self.blow = [0.45, target]                   # (time to get a blade in its way)

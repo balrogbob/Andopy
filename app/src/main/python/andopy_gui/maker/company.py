@@ -11,6 +11,8 @@ Everybody runs the level on their own device, from their own copy of the game:
                  their device; then the plain attributes it changed, and game.flags, are changed for everybody, and
                  the thing's shared(changes, who) is called. What give() gives in there everybody gets, and what
                  spawn() makes there everybody has.
+    loose things are where whoever moved them last left them (Lying), on a screen too.
+    shots        a foe's shot at somebody flies on everybody's device; whether it hits is found out on that one's.
     all the rest update(), died(), on_level(), on_update() and the like run on every device, each for its own player.
 
 So a project's scripts mostly work as they are. Weapons and healing that lie about are each player's own. Whoever
@@ -27,6 +29,7 @@ import math
 import numpy as np
 
 from andopy_gui import friends, imgui, net, presence, procgen, vr
+from andopy_gui.homes import moving
 from andopy_gui.maker import together
 from andopy_gui.maker.together import NONSENSE, number
 
@@ -38,6 +41,7 @@ KEEP = ("game", "spec", "id", "name", "kind", "key", "pos", "t", "clip", "flash"
         "info", "heard", "to", "gone", "bulk", "scale", "health", "max_health", "cool", "dead_t", "stuck", "goal",
         "wait", "call_t", "loot_status", "loot_speed")           # what a thing's owner doesn't tell of
 SHOTS = ("gunshot", "magic_bolt", "bow_shot", "missile_launch")
+DRIFTS = 4.0                    # seconds that a thing's followed for, where nothing ever lies still
 MANY = 600                      # things in a level that friends' messages may bring it to
 
 
@@ -116,6 +120,51 @@ class Friend:
             self.yaw += ((self.yaw_to - self.yaw + 180) % 360 - 180) * k
 
 
+class Lying(moving.Moving):
+    """Where a level's loose things are: a thing is (0, 0, its name) of the level's own, (0, 1, its key) of the rest."""
+
+    def __init__(self, company):
+        super().__init__(company)
+        self.visit, self._let_go = str(company.visit), {}
+
+    @property
+    def own(self):
+        return self.c.party.hosting
+
+    @property
+    def me(self):
+        return self.c.party.me
+
+    def mark(self, n):
+        return self.visit if n == 0 else ""
+
+    def _all(self):
+        g = self.c.game
+        if g.things.world is None or g.things.level is not g.level:
+            return
+        for q in g.things.loose:
+            yield (0, 0, q.key), self.visit, True, q
+        for key, e in self.c.things.items():
+            if getattr(e, "body", None) is not None:
+                yield (0, 1, key), self.visit, True, e
+
+    def tells(self, key, held):
+        if not self.c.game.level.weightless:
+            return super().tells(key, held)
+        now = self.c.game.time                           # (all of it drifts, on each device by itself)
+        if held:
+            self._let_go[key] = now
+        if key in self._mine and now - self._let_go.get(key, -99.0) < DRIFTS:
+            return True
+        self._mine.discard(key)
+        self._said.discard(key)
+        return False
+
+    def _send(self, rows, to=None):
+        for i in range(0, len(rows), moving.ROWS):
+            self.c.party.say(["lies", self.c.visit, rows[i:i + moving.ROWS]], to=to)
+
+
 class Company:
     """See the module doc."""
 
@@ -131,6 +180,7 @@ class Company:
         self.turn, self.down_t, self.moved = 0, 0.0, {}
         self.applying = False
         self.leaving = -9.0
+        self.lying = None                 # where the level's loose things are (Lying)
 
     # ------------------------------------------------------------------ who
     @property
@@ -247,6 +297,7 @@ class Company:
         self.visit += 1
         self.things, self.counts, self.hits, self.asked, self.moved = {}, {}, {}, set(), {}
         self.down_t, self.leaving = 0.0, -9.0
+        self.lying = Lying(self)
         p = self.game.player
         if not p.alive:
             p.alive, p.health = True, p.max_health
@@ -263,13 +314,17 @@ class Company:
 
     def party_left(self, who):
         self.friends.pop(who, None)
+        if self.lying is not None:
+            self.lying.gone(who)
         self.say(f"{self.party.names[who]} has left")
 
     def party_back(self, who):
         self.pose_t = 0.0
+        if self.lying is not None and self.party.hosting and who != self.party.me:
+            self.lying.greet(who)
 
     def party_out(self, why):
-        self.friends = {}
+        self.friends, self.lying = {}, None
         self.game.again()
         self.game.state = "lobby"
 
@@ -566,6 +621,23 @@ class Company:
                  round(float(b["life"]), 2), float(b.get("size", 0.07)),
                  [round(float(c), 2) for c in b.get("colour", (0.35, 0.6, 1.0))[:3]]] for b in bolts[:10]]])
 
+    @property
+    def shifted(self):
+        """Whether any of the level's loose things isn't where it was."""
+        return self.on and self.lying is not None and bool(self.lying.off)
+
+    def lies(self, dt):
+        """The loose things, each frame before their own step."""
+        if self.on and self.lying is not None:
+            self.lying.step(dt)
+
+    def flung(self, d, to=None):
+        """A foe's shot, for the others to see: at one of us (to: the host says so), or back at the foe."""
+        if self.on and getattr(d["by"], "key", None) in self.things:
+            self.party.say(["dart", self.visit, d["by"].key, to, [round(float(v), 2) for v in d["pos"]],
+                            [round(float(v), 2) for v in d["vel"]], round(float(d["life"]), 2),
+                            round(float(d["harm"]), 2)])
+
     def follow(self, e, dt):
         """A puppet, each frame: on towards where the host last had it."""
         to = getattr(e, "to", None)
@@ -637,6 +709,20 @@ class Company:
                for p, v, life, size, colour in m[3][:10]]
         self.game.bolts += got
         self.game.play(m[2] if m[2] in SHOTS else "gunshot", 0.5, at=self.friends[who].pos)
+
+    def _heard_lies(self, who, m):
+        if m[1] == self.visit and self.lying is not None:
+            self.lying.heard(who, m[2])
+
+    def _heard_dart(self, who, m):
+        by, to, g = self.things.get(m[2]), m[3], self.game
+        if m[1] != self.visit or g.state != "play" or by is None or len(g.darts) > 100 or \
+                to is not None and (who != 0 or to not in self.party.names):
+            return
+        g.darts.append({"pos": place(m[4]), "vel": place(m[5]), "life": number(m[6], 0, 20), "by": by,
+                        "harm": number(m[7], 0, 1e6), "back": to is None,
+                        "at": None if to == self.party.me else self.friends[who if to is None else to]})
+        g.play("magic_bolt", 0.5, at=g.darts[-1]["pos"])
 
     def _heard_works(self, who, m):
         w = self.game.works

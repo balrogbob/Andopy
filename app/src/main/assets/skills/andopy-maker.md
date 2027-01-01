@@ -1383,6 +1383,8 @@ screen (`"friends": false` in game.json takes it away). Nothing needs writing fo
   `game.player`: `give()` there gives only to that one, so a reward in `died()` reaches everybody once.
 - A foe's `update()` runs on the host's device alone. In it use `self.game.target_for(self)`, not `game.player`, and
   `self.strike(target)` or `target.hurt(n, self)`: the blow finds its way to the right device.
+- Nothing to write for foes' shots and loose things: a shot flies on every device, and whether it hits is found out
+  on that of the player it's meant for; a thing lies where whoever last held, threw or hit it left it.
 - `shared(changes, who)` is called when a friend's doing changed a thing: play its sound or start its animation there.
 - **Space simulation** (cosmos). Each device runs the hooks for what its own player did, so `game.pay()` in `on_kill()`
   pays whoever made the kill. The story's steps are everybody's: `on_step()` runs on every device. `game.send()` has
