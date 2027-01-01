@@ -1,5 +1,5 @@
-"""Buildings from other programs (.glb, .gltf, .obj), and what's kept of them: a pack of the shell and of each thing
-that was in it, to be used again in any building of yours.
+"""Buildings from other programs (.glb, .gltf, .fbx, .obj), and what's kept of them: a pack of the shell and of each
+thing that was in it, to be used again in any building of yours.
 
     packs = Packs()                           # the "packs" folder in vrworlds/homes
     packs.names, packs.things("villa"), packs.open("villa", "chair")      # [(name, whether it's loose)]; a Building
@@ -158,7 +158,7 @@ class Bringer:
         for p in self.files:
             if imgui.button(f"{os.path.basename(p)}##{p}", (-1, size * 1.9)):
                 self.start(p)
-        imgui.text_wrapped("A .glb, .gltf or .obj of a building that's put in this folder is here to choose:")
+        imgui.text_wrapped("A .glb, .gltf, .fbx or .obj of a building that's put in this folder is here to choose:")
         imgui.text_disabled("\n".join(self.folders))
         if typing:
             imgui.set_next_item_width(wide * 0.62)

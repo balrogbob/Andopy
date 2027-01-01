@@ -1,4 +1,4 @@
-"""Houses, and other buildings, from other programs (.glb, .gltf, .obj), as steps of joinery.py: to go on building.
+"""Houses, and other buildings, from other programs (.glb, .gltf, .fbx, .obj), as steps of joinery.py: to build on.
 
     from procibattle import housein
     pack = housein.read("villa.glb")
@@ -268,8 +268,8 @@ class _Reader(convert._Job):
 
 
 def read(path, name=None, unit=None, up=None, height=None):
-    """A Pack of a .glb, .gltf or .obj. unit: a name from UNITS, or how many metres one of the file's is; up: "y" or
-    "z"; height: metres it should be, instead. modelin.ModelError if there's no building to be made of it."""
+    """A Pack of a .glb, .gltf, .fbx or .obj. unit: a name from UNITS, or how many metres one of the file's is; up: "y"
+    or "z"; height: metres it should be, instead. modelin.ModelError if there's no building to be made of it."""
     scene = modelin.read(path)
     worlds = scene.worlds()
     if not any(len(p.tris) for n in scene.nodes for p in n.prims):
@@ -1172,7 +1172,7 @@ def _sheets(p, t, near, word):
 # --------------------------------------------------------------------------- the command line
 
 def arguments(sp):
-    sp.add_argument("model", help="a .glb, .gltf or .obj file")
+    sp.add_argument("model", help="a .glb, .gltf, .fbx or .obj file")
     sp.add_argument("-o", "--output", default="", help="the folder to write (default: its name, beside it)")
     sp.add_argument("--unit", default=None, help="what it's measured in: " + ", ".join(k for k, _ in UNITS))
     sp.add_argument("--up", choices=("y", "z"), default=None, help="which way is up in it (default: that's guessed)")

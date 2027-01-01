@@ -35,7 +35,7 @@ left button attacks, right button or F uses; Esc frees it); the commander select
 orders with the right and zooms with the wheel; in space the left button fires and the right uses.
 `game.keys` is the view's `controls.Controls` (`keys.any(...)`, `keys.tap(...)`, `keys.mouse`).
 
-Models from other programs: put a `.glb`, `.gltf` or `.obj` in the game's `models` folder, then, in any model's asset
+Models from other programs: put a `.glb`, `.gltf`, `.fbx` or `.obj` in the game's `models` folder, then, in any model's asset
 list ("..."), "Bring in a model". It becomes `models/<name>.py`, code that builds it and that you can edit, and the
 asset `mine/<name>`. In code: `project.bring_model(p.folder, "robot.glb", height=1.8)` returns (asset id, report). Every
 `models/*.py` with a `build()` is an asset when the game is loaded, ones written by hand too (see the andopy-procgen
@@ -309,7 +309,7 @@ digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 A building is a Python file in the game's `models` folder whose `build()` returns a `procibattle.joinery.Building`
 (see that module: walls, floors, doors, windows, roofs, stairs, primitives, cuts, kit models). The editor's
 **Buildings** tab makes them on a workbench, copies one of the player's homes, and puts them in the level.
-It reads a `.glb`, `.gltf` or `.obj` of a building too (`procibattle.housein.read(path)` in a program).
+It reads a `.glb`, `.gltf`, `.fbx` or `.obj` of a building too (`procibattle.housein.read(path)` in a program).
 What it says is loose (`b.prop("stool")`) can be picked up and thrown by a player in a headset.
 
 ```python

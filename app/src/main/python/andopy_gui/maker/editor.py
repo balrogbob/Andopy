@@ -871,7 +871,7 @@ class Editor:
 
     def bring_fields(self, m):
         """Another program's model, made into one of the project's own (models/*.py), for the model spec m."""
-        if not imgui.tree_node("Bring in a model (.glb, .gltf, .obj)"):
+        if not imgui.tree_node("Bring in a model (.glb, .gltf, .fbx, .obj)"):
             return
         s = self.bring
         imgui.push_text_wrap_pos(400 * self.pad.scale)

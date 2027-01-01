@@ -761,7 +761,7 @@ class Bench:
         if imgui.begin_child("models", (0, 0), True):
             if self._kit == "your files":
                 files = self.shelf.sources()
-                imgui.text_wrapped("A .glb, .gltf or .obj that's put in this folder is here to add:")
+                imgui.text_wrapped("A .glb, .gltf, .fbx or .obj that's put in this folder is here to add:")
                 imgui.text_wrapped(self.shelf.where)
                 for n in files:
                     if imgui.button(n, (-1, size * 1.8)):

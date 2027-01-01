@@ -1,4 +1,5 @@
-"""Reads other programs' models: glTF 2 (.glb, .gltf) and OBJ, into plain numpy arrays (convert.py makes code of them).
+"""Reads other programs' models: glTF 2 (.glb, .gltf), FBX (fbxin.py) and OBJ, into plain numpy arrays (convert.py
+makes code of them).
 
     scene = modelin.read("chair.glb")
     scene.nodes       [Node]: name, parent (an index or None), matrix (4x4, local), prims [Prim], skin, mesh
@@ -149,22 +150,38 @@ def picture(data):
                 f.write(data)
             try:
                 return pngio.read_png(path)
-            except (ValueError, struct.error):
+            except Exception:  # noqa: BLE001  (a broken one)
                 pass
     return None
 
 
 def read(path):
-    """A Scene from a .glb, .gltf or .obj file."""
+    """A Scene from a .glb, .gltf, .fbx or .obj file."""
     kind = os.path.splitext(path)[1].lower()
+    if kind not in (".glb", ".gltf", ".fbx", ".obj"):
+        raise ModelError(f"can't read {kind or 'that'} files: use .glb, .gltf, .fbx or .obj")
     if kind == ".fbx":
-        raise ModelError("FBX files can't be read yet: open it in Blender (free) and export it as glTF binary (.glb)")
-    if kind not in (".glb", ".gltf", ".obj"):
-        raise ModelError(f"can't read {kind or 'that'} files: use .glb, .gltf or .obj")
-    scene = _obj(path) if kind == ".obj" else _Gltf(path).scene()
+        from . import fbxin
+        scene = fbxin.scene(path)
+    else:
+        scene = _obj(path) if kind == ".obj" else _Gltf(path).scene()
     if not any(len(p.tris) for n in scene.nodes for p in n.prims):
         raise ModelError(f"{os.path.basename(path)} has no triangles in it")
     return scene
+
+
+def near_file(path, names, more=()):
+    """The first of some files named in another one that's there: in its folder or under it, and nowhere else; more:
+    folders beside it where such things are put."""
+    folder = os.path.dirname(os.path.abspath(path))
+    for name in names:
+        name = name.replace("\\", "/")
+        near = os.path.normpath(os.path.join(folder, name))
+        rows = [near] if near.startswith(os.path.join(folder, "")) else []  # (not elsewhere)
+        for file in rows + [os.path.join(folder, k, os.path.basename(name)) for k in ("", *more)]:
+            if os.path.isfile(file):
+                return file
+    return None
 
 
 # --------------------------------------------------------------------------- glTF
@@ -416,7 +433,6 @@ Material.uvset, Material.shift = 0, None
 # --------------------------------------------------------------------------- OBJ
 
 def _mtl(path, scene, found):
-    folder = os.path.dirname(os.path.abspath(path))
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
@@ -454,15 +470,10 @@ def _mtl(path, scene, found):
                 name = line.split(None, 1)[1].strip()
                 if name.startswith("-"):                 # (options first: the name's the last word)
                     name = rest[-1]
-                file = os.path.join(folder, os.path.basename(name.replace("\\", "/")))
-                near = os.path.normpath(os.path.join(folder, name.replace("\\", "/")))
-                if not os.path.relpath(near, folder).startswith("..") and os.path.exists(near):
-                    file = near
-                try:
+                file = near_file(path, [name])
+                if file:
                     with open(file, "rb") as f:
                         m.picture = picture(f.read())
-                except OSError:
-                    pass
                 if m.picture is None:
                     scene.note(f"the picture {name!r} isn't there or can't be read: its material is one colour")
                 elif max(m.colour) < 0.02:
