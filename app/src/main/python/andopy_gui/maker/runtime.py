@@ -48,10 +48,19 @@ from andopy_gui.maker import things
 from andopy_gui.maker import world
 
 TEAM = "blue"
+DART = 11.0                                              # metres a second, of what a foe shoots
 
 
 def _rgba(colour):
     return (colour[0] / 255, colour[1] / 255, colour[2] / 255, 1.0)
+
+
+def near_line(was, now, a, b):
+    """How near something that went from was to now came to the line from a to b."""
+    k = np.linspace(0.0, 1.0, 9)[:, None]
+    p, along = was + (now - was) * k, b - a
+    t = np.clip(((p - a) @ along) / max(1e-9, float(along @ along)), 0.0, 1.0)[:, None]
+    return float(np.linalg.norm(p - a - along * t, axis=1).min())
 
 
 def _np(v):
@@ -271,6 +280,7 @@ class Game(awards.Host):
         self.running = True
         self.on_seat = None                  # a function of a seat entity a game sets: taking the seat (USE)
         self.fx, self.bolts, self.flashes, self.shots = None, [], [], []
+        self.darts = []                                  # what foes have shot at the player
         self.sky = self.weather = self.music = self.air = None
         self.climate = None                  # maker.climate: snow, ice and exposure outdoors
         self.works = None                    # maker.factory: the level's belts and machines
@@ -369,7 +379,7 @@ class Game(awards.Host):
         lv, spec = self.level, self.spec
         lv.refresh(spec)
         self.level.name = spec["name"]
-        self.time, self.bolts, self.flashes, self.shots = 0.0, [], [], []
+        self.time, self.bolts, self.flashes, self.shots, self.darts = 0.0, [], [], [], []
         self.spared = -1.0
         self.fx = procgen.Effects()
         self.talking = self.shop = None
@@ -817,6 +827,17 @@ class Game(awards.Host):
                            "speed": 60.0 if big else 90.0})
         self.play("cannon" if big else "gunshot", 0.5, random.uniform(0.9, 1.1), at=shooter.pos)
 
+    def fling(self, shooter):
+        """A foe's shot at the player, from afar: it flies, so that they can step out of its way, or stop it."""
+        p = self.player
+        start = shooter.pos + _np((0, 1.2 * shooter.scale, 0))
+        to = p.pos + p.head + _np((0, 1.25, 0)) - start
+        far = max(0.1, float(np.linalg.norm(to)))
+        way = to / far
+        self.darts.append({"pos": start + way * min(far * 0.5, 0.5 * shooter.scale), "vel": way * DART, "by": shooter,
+                           "life": (shooter.attack_range + 6.0) / DART, "back": False})
+        self.play("magic_bolt", 0.5, random.uniform(0.75, 0.9), at=start)
+
     def route(self, who, goal):
         """The next point for who on its way to goal: straight there if the way is clear, else down a
         flow field over the level's floor."""
@@ -953,6 +974,7 @@ class Game(awards.Host):
         self.works.step(dt)
         self._bolts(dt)
         self._shots(dt)
+        self._darts(dt)
         self.level.movers.step(dt)
         self._doors()
         self.fx.step(dt)
@@ -1044,9 +1066,7 @@ class Game(awards.Host):
                     if float(np.linalg.norm(e.pos + _np((0, 0.9 * e.scale, 0)) - b["pos"])) < 0.7 * e.scale:
                         hit = e
                         break
-            floor = self.level.grid.height_at(float(b["pos"][0]), float(b["pos"][2]), float(b["pos"][1]))
-            wall = not self.level.can_stand(_np((b["pos"][0], floor if floor is not None else -1e3, b["pos"][2]))) \
-                or floor is None or b["pos"][1] < floor
+            wall = not self.level.open_to(b["pos"])
             if hit is not None or wall or b["life"] <= 0:
                 self.bolts = [x for x in self.bolts if x is not b]
                 at = b["pos"] - b["vel"] * dt
@@ -1067,6 +1087,33 @@ class Game(awards.Host):
             fl["t"] -= dt
             if fl["t"] <= 0:
                 self.flashes = [x for x in self.flashes if x is not fl]
+
+    def _darts(self, dt):
+        p = self.player
+        for d in list(self.darts):
+            was, d["pos"] = d["pos"], d["pos"] + d["vel"] * dt
+            d["life"] -= dt
+            now, by, end = d["pos"], d["by"], d["life"] <= 0
+            if d["back"]:                                # (it's on its way to who shot it)
+                if by.alive and near_line(was, now, by.pos, by.pos + _np((0, 1.7 * by.scale, 0))) < 0.5 * by.scale:
+                    self.harm(by, by.roll_damage(), p)
+                    end = True
+            elif p.alive:
+                what = self.mode.stops(was, now)
+                if what is not None:
+                    self.effect("sparks", self.mode.blade.middle, 0.9 if what == "parry" else 0.5)
+                    if what == "parry" and by.alive:
+                        way = by.pos + _np((0, 1.0 * by.scale, 0)) - now
+                        d.update(vel=way / max(0.1, float(np.linalg.norm(way))) * DART * 1.4, back=True, life=3.0)
+                        continue
+                    end = True
+                elif near_line(was, now, p.pos + _np((p.head[0], 0.2, p.head[2])),
+                               p.pos + p.head + _np((0, 1.65, 0))) < 0.3:
+                    self._safe(p.hurt, by.roll_damage(), by)
+                    end = True
+            if end or not self.level.open_to(now):
+                self.darts = [x for x in self.darts if x is not d]
+                self.effect("sparks", was, 0.6, color=(1.0, 0.6, 0.35, 1.0))
 
     def _shots(self, dt):
         for s in list(self.shots):
@@ -1293,6 +1340,8 @@ class Game(awards.Host):
         for s in self.shots:
             r.draw(self._ball, scene.translate(*s["pos"]) @ scene.scale(0.35 if s["big"] else 0.15), None,
                    (1.0, 0.85, 0.4), glow=1.5)
+        for d in self.darts:
+            r.draw(self._ball, scene.translate(*d["pos"]) @ scene.scale(0.08), None, (1.0, 0.5, 0.25), glow=1.6)
         for o in self.objectives:
             if not o["done"] and (o["kind"] != "reach" or self.objectives_done()) and \
                     self.project.levels[self.index]["goal"] == "objectives":

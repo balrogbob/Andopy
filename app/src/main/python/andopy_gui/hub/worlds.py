@@ -27,6 +27,7 @@ from andopy_gui import programs, terminal
 LEFT_OUT = ("gl_triangle", "imgui_demo", "scene_cubes", "touch_walk", "your_home")       # examples that are nothing to
                                                          # visit, or have an arch of their own
 KEPT = ".andopy.json"                                    # what the hub knows of its folder
+VIEWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "views")      # the example games', as they come
 PICTURES = ".pictures"                                   # what each world looked like, last time
 
 
@@ -93,6 +94,11 @@ class World:
         self.draws = self.kind != "words"
         self.mark = _mark(text)
         self.picture = os.path.join(os.path.dirname(path), PICTURES, self.name + ".png")
+
+    def seen(self):
+        """The file of what's to be seen of it: as it was last time, or as Andopy's own are before they're played."""
+        ours = os.path.join(VIEWS, self.name + ".png")
+        return ours if not self.own and not os.path.exists(self.picture) and os.path.exists(ours) else self.picture
 
     def __repr__(self):
         return f"World({self.name!r}, {self.title!r})"

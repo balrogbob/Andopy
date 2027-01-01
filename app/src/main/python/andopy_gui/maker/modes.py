@@ -210,6 +210,10 @@ class Walker(Mode):
         """How much of a blow of theirs gets through."""
         return 1.0
 
+    def stops(self, was, now):
+        """Whether what the player holds stops a shot that went from was to now: "parry", "block" or None."""
+        return None
+
     def pulled(self, fire):
         """Whether there's an attack, for a trigger that is or isn't pulled."""
         return fire
@@ -375,6 +379,10 @@ class FirstPerson(Walker):
         if what == "parry" and hasattr(by, "reel"):
             by.reel(blows.REELS)
         return blows.LEFT[what]
+
+    def stops(self, was, now):
+        """Whether the blade's in the way of a shot that went from was to now: "parry", "block" or None."""
+        return self.blade.stops(was, now) if self.blade is not None and self.blade.on else None
 
     def pulled(self, fire):
         w = self.handled

@@ -53,7 +53,7 @@ def write_png(path, image):
 
 
 def read_png(path):
-    """Decode an 8-bit RGB/RGBA/grey PNG to an HxWx4 uint8 array. Uses Pillow if present."""
+    """Decode an 8-bit RGB/RGBA/grey/palette PNG to an HxWx4 uint8 array. Uses Pillow if present."""
     import numpy as np
 
     try:
@@ -67,7 +67,7 @@ def read_png(path):
         data = f.read()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(f"{path} is not a PNG")
-    pos, idat, header = 8, [], None
+    pos, idat, header, table, clear = 8, [], None, b"", b""
     while pos < len(data):
         length, kind = struct.unpack(">I4s", data[pos:pos + 8])
         body = data[pos + 8:pos + 8 + length]
@@ -75,11 +75,15 @@ def read_png(path):
             header = struct.unpack(">IIBBBBB", body)
         elif kind == b"IDAT":
             idat.append(body)
+        elif kind == b"PLTE":
+            table = body
+        elif kind == b"tRNS":
+            clear = body
         pos += 12 + length
     w, h, depth, colour_type, _, _, interlace = header
-    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(colour_type)
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour_type)
     if depth != 8 or channels is None or interlace:
-        raise ValueError("only 8-bit, non-interlaced grey/RGB/RGBA PNGs are supported without Pillow")
+        raise ValueError("only 8-bit, non-interlaced grey/RGB/RGBA/palette PNGs are supported without Pillow")
     raw = zlib.decompress(b"".join(idat))
     stride = w * channels
     out = np.zeros((h, stride), dtype=np.int32)
@@ -110,7 +114,12 @@ def read_png(path):
         out[y] = cur
         prev = cur
     img = out.astype(np.uint8).reshape(h, w, channels)
-    if channels == 1:
+    if colour_type == 3:
+        rgba = np.full((256, 4), 255, np.uint8)
+        rgba[:len(table) // 3, :3] = np.frombuffer(table, np.uint8).reshape(-1, 3)
+        rgba[:len(clear), 3] = np.frombuffer(clear, np.uint8)
+        img = rgba[img[:, :, 0]]
+    elif channels == 1:
         img = np.concatenate([np.repeat(img, 3, axis=2), np.full((h, w, 1), 255, np.uint8)], axis=2)
     elif channels == 2:
         img = np.concatenate([np.repeat(img[:, :, :1], 3, axis=2), img[:, :, 1:]], axis=2)

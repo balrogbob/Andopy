@@ -1,7 +1,7 @@
 """Turns another program's model into code: a .py that builds it, to read, change and keep (made.py).
 
     from procibattle import convert
-    report = convert.convert("chair.glb", "chair.py")         # .glb, .gltf or .obj
+    report = convert.convert("chair.glb", "chair.py")         # .glb, .gltf, .fbx or .obj
     print(report)
 
     python -m procibattle convert chair.glb --height 0.9
@@ -103,7 +103,7 @@ def file_name(path):
 
 def arguments(sp):
     """Gives an argparse parser convert's options (procibattle convert, andopy import)."""
-    sp.add_argument("models", nargs="+", help=".glb, .gltf or .obj files")
+    sp.add_argument("models", nargs="+", help=".glb, .gltf, .fbx or .obj files")
     sp.add_argument("-o", "--output", default="", help="the .py to write, or a folder (default: beside the model)")
     sp.add_argument("--name", default="", help="what to call it (default: the file's name)")
     sp.add_argument("--height", type=float, default=0.0, help="metres it should be")

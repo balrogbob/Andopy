@@ -386,10 +386,40 @@ def test_import(_out=None):
         r = cli("run", made, os.path.join(d, "again.glb"))
         check("import: which builds it", r.returncode == 0 and os.path.exists(os.path.join(d, "again.glb")),
               r.stdout[-800:])
+        with open(os.path.join(d, "Slab.fbx"), "w") as f:
+            f.write("""; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+    FBXVersion: 7400
+}
+GlobalSettings:  {
+    Properties70:  {
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects:  {
+    Geometry: 1, "Geometry::", "Mesh" {
+        Vertices: *24 {
+            a: 0,0,0, 0,0,3, 0,1,0, 0,1,3, 2,0,0, 2,0,3, 2,1,0, 2,1,3
+        }
+        PolygonVertexIndex: *24 {
+            a: 0,1,3,-3, 4,6,7,-6, 0,4,5,-2, 2,3,7,-7, 0,2,6,-5, 1,5,7,-4
+        }
+    }
+    Model: 2, "Model::slab", "Mesh" {
+    }
+}
+Connections:  {
+    C: "OO",1,2
+    C: "OO",2,0
+}
+""")
+        r = cli("import", os.path.join(d, "Slab.fbx"))
+        check("import: an .fbx too", r.returncode == 0 and "box 1" in r.stdout and "2 x 1 x 3 m" in r.stdout,
+              r.stdout[-800:])
         with open(os.path.join(d, "old.fbx"), "wb") as f:
             f.write(b"Kaydara FBX Binary  \0")
         r = cli("import", os.path.join(d, "old.fbx"))
-        check("import: .fbx is told what to do", r.returncode != 0 and "Blender" in r.stdout
+        check("import: one that can't be read is told what to do", r.returncode != 0 and "Blender" in r.stdout
               and "Traceback" not in r.stdout, r.stdout[-800:])
     r = cli("--help")
     check("import: is in the help", "import" in r.stdout and r.returncode == 0, r.stdout[-800:])

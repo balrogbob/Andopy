@@ -407,7 +407,7 @@ gl.run(view, draw)
   Buy waits for a ship that flies and credits to pay. `yard.extra = fn(f)` adds ImGui windows. See
   `ship_designer.py`; maker games use it for their Ships tab and shipyards (andopy-maker).
 
-## Models from other programs (.glb, .gltf, .obj)
+## Models from other programs (.glb, .gltf, .fbx, .obj)
 ```python
 from andopy_gui import bringin
 robot = bringin.rig("robot.glb", height=1.8)       # inside draw: a procgen.Rig with its clips
@@ -448,7 +448,7 @@ build = p.made                                                 # so the file's a
   colours instead of pictures, `--triangles N`). It says what it found and how near the result is.
 - Boxes, cylinders, lathes, balls and prisms in the model become calls with numbers to change; moulded shapes stay as
   packed points. Joints, soft skins and clips come along; face morphs, clips that change a part's size, see-through
-  blending and glow pictures don't. .fbx files: open them in Blender and export as .glb first.
+  blending and glow pictures don't. .fbx: 7.0 (2010) and later; open older ones in Blender.
 
 ## Drawing
 - `procgen.Static(model)`: everything in one mesh per atlas. Cheapest: scenery, buildings, levels.

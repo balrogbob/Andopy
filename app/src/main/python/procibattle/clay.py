@@ -253,13 +253,17 @@ class Grid:
         self.chunks = {}                                 # {(x, y, z): [an array (C, C, C) of each kind]}
 
     def _over(self, lo, hi):
-        for x in range(lo[0] // C, (hi[0] - 1) // C + 1):
-            for y in range(lo[1] // C, (hi[1] - 1) // C + 1):
-                for z in range(lo[2] // C, (hi[2] - 1) // C + 1):
-                    k = np.array((x, y, z)) * C
-                    a, b = np.maximum(lo, k), np.minimum(hi, k + C)
-                    yield (x, y, z), tuple(slice(i, j) for i, j in zip(a - k, b - k)), \
-                        tuple(slice(i, j) for i, j in zip(a - lo, b - lo))
+        rows = []
+        for i, j in zip(lo.tolist(), np.asarray(hi).tolist()):
+            row = []
+            for n in range(i // C, (j - 1) // C + 1):
+                a, b = max(i, n * C), min(j, n * C + C)
+                row.append((n, slice(a - n * C, b - n * C), slice(a - i, b - i)))
+            rows.append(row)
+        for x, ix, ox in rows[0]:
+            for y, iy, oy in rows[1]:
+                for z, iz, oz in rows[2]:
+                    yield (x, y, z), (ix, iy, iz), (ox, oy, oz)
 
     def take(self, lo, hi):
         """Arrays of what's from lo up to hi (whole numbers)."""
@@ -475,11 +479,7 @@ class Part:
         self.undone.append(s)
         if self._was:
             for grid, key, c in self._was.pop():
-                if c is None:
-                    getattr(self, grid).chunks.pop(key, None)
-                else:
-                    getattr(self, grid).chunks[key] = c
-                self._touch(grid, [key])
+                self.put_back(grid, key, c)
             self.dirty.add(("hard", None))
         else:
             self.again()
@@ -502,11 +502,41 @@ class Part:
             self._was = (self._was + [self._apply(s)])[-60:]
         return self
 
-    def _touch(self, grid, keys):
-        for x, y, z in keys:                             # (a chunk's skin is made with a place or two of the next)
-            for i in (-1, 0, 1):
-                for j in (-1, 0, 1):
-                    for k in (-1, 0, 1):
+    def all_dirty(self):
+        """All of it's to be seen anew."""
+        for grid in ("clay", "cubes"):
+            self.dirty |= {(grid, (x + i, y + j, z + k)) for x, y, z in getattr(self, grid).chunks
+                           for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)}
+        self.dirty.add(("hard", None))
+
+    def put_back(self, grid, key, c):
+        """A chunk as it was: None if it wasn't there."""
+        chunks = getattr(self, grid).chunks
+        was = {key: chunks.get(key)}
+        if c is None:
+            chunks.pop(key, None)
+        else:
+            chunks[key] = c
+        self._touch(grid, was)
+
+    def _touch(self, grid, was):
+        """Chunks aren't what they were ({key: that}): they're dirty, and those beside them that it shows in."""
+        g = getattr(self, grid)
+        usual = [u for _, u in g.kinds]
+        for (x, y, z), old in was.items():
+            new = g.chunks.get((x, y, z))
+            other = False
+            for a, b in zip(old or usual, new or usual):
+                other = other | (a != b)
+            if not np.any(other):
+                continue
+            beside = []
+            for ax in ((1, 2), (0, 2), (0, 1)):          # (a chunk's skin is made with two places of the next)
+                row = np.broadcast_to(other, (C, C, C)).any(ax)
+                beside.append([0] + [-1] * bool(row[:2].any()) + [1] * bool(row[-2:].any()))
+            for i in beside[0]:
+                for j in beside[1]:
+                    for k in beside[2]:
                         self.dirty.add((grid, (x + i, y + j, z + k)))
 
     def _apply(self, s):
@@ -678,8 +708,9 @@ class Part:
             rows = cube_faces(self.cubes.take(lo, lo + C + 2)[0])
             return self._cubed(rows, lo) if rows else None
         lo = np.array(k) * C - 1
-        if not any((k[0] + i, k[1] + j, k[2] + h) in self.clay.chunks for i in (-1, 0, 1) for j in (-1, 0, 1)
-                   for h in (-1, 0, 1)):
+        near = [c[0] for c in (self.clay.chunks.get((k[0] + i, k[1] + j, k[2] + h)) for i in (-1, 0, 1)
+                               for j in (-1, 0, 1) for h in (-1, 0, 1)) if c is not None]
+        if not any(c.min() < 0 for c in near):
             return None
         return self._skin(lo - 1, lo + C + 3)
 
@@ -701,7 +732,9 @@ class Part:
         p, t = nets(v, (1.0, 1.0, 1.0), 1.0, True)
         if not len(t):
             return None
-        n = np.stack([_at_places(d, p + e) - _at_places(d, p - e) for e in np.eye(3) * 0.75], 1)
+        e = np.concatenate([np.eye(3), -np.eye(3)])[:, None] * 0.75
+        n = _at_places(d, (p + e).reshape(-1, 3)).reshape(6, -1)
+        n = (n[:3] - n[3:]).T
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         i = np.round(p - n * 0.3).astype(int)
         return (p + lo) * g, n, c[i[:, 0], i[:, 1], i[:, 2]].astype(int), t

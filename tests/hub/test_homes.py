@@ -25,7 +25,7 @@ andopy_pc.setup()
 
 import numpy as np  # noqa: E402
 from andopy_gui import friends, gl, net, physics, vr, wayback  # noqa: E402
-from andopy_gui.homes import company, home, shelf, street  # noqa: E402
+from andopy_gui.homes import company, home, shelf, site, street  # noqa: E402
 from andopy_gui.homes.builder import Builder  # noqa: E402
 from procibattle import housein, joinery, made  # noqa: E402
 
@@ -529,6 +529,117 @@ def test_a_friend_comes():
     ada.close()
     v.until(lambda: not c.friends, 40, "she's gone home", step)
     seen.clear()
+    v.close()
+    k.close()
+
+
+def test_things_together():
+    """A loose thing's where whoever moved it left it, for everybody; and back, once the house is built on."""
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    k = Hubs(over=[3])
+    v = Visit()
+    h, c = v.home, v.home.company
+    b = h.houses[0]
+    b.all([s for s in b.steps if s.name == "floor"][:1])
+    top = b.bounds[1][1]
+    for i, name in enumerate(("stool", "crate")):
+        b.box((-1.5 + 3 * i, top, 0), (0.4, 0.4, 0.4), next(iter(b.colours)), name=name)
+        b.prop(name, True)
+    h.changed.add(0)
+    worlds = []
+
+    class Far(There):
+        """One with physics of its own."""
+        def __init__(self):
+            super().__init__()
+            self.world = physics.World()
+            worlds.append(self)
+
+        def arrive(self, n, b):
+            super().arrive(n, b)
+            s = site.Site(b, self.world, base=h.plots[n].sites[0].base)
+            s.update(draw=False)
+            s.let(True)
+            self.plots[n] = types.SimpleNamespace(sites=[s], base=h.plots[n].base)
+
+    some = []
+
+    def step(f):
+        k.pipe.step()
+        for q in some:
+            q.step(min(f.dt, 0.05))
+            q.home.world.step(min(f.dt, 0.05))
+            for p in q.home.plots.values():
+                p.sites[0].step(min(f.dt, 0.05))
+
+    def at(q, name):
+        return q.plots[0].sites[0].loose[name].body
+
+    def alike(name, far=0.02):
+        return all(0 in q.plots and math.dist(at(q, name).p, at(h, name).p) < far for q in worlds)
+    v.until(lambda: (k.pipe.its.get("home") or {}).get("at"), 15, "it's open", step)
+    way = k.way()
+    ada = company.Company(Far(), way)
+    some.append(ada)
+    v.until(lambda: ada.ready and c.there, 60, "she's there", step)
+    v.until(lambda: at(h, "stool").kind == physics.FREE, 10, "it's loose", step)
+    check("all as it was built", alike("stool", 0.002) and not c.things.off and not ada.things.off)
+    # the host's hand
+    home_, was = at(h, "stool").p.copy(), at(h, "crate").p.copy()
+    m = at(h, "stool").matrix
+    g = physics.Grip(h.world)
+    g.at(m, 1 / 60)
+    g.take(at(h, "stool"))
+
+    def lift(f):
+        m[1, 3] = min(home_[1] + 1.0, m[1, 3] + 0.03)
+        g.at(m, 1 / 60)
+        step(f)
+    v.until(lambda: at(ada.home, "stool").p[1] > home_[1] + 0.9, 15, "she sees it lifted", lift)
+    low = []
+    v.frames(15, lambda f: (lift(f), low.append(at(ada.home, "stool").p[1])))
+    check("and it doesn't sink in between", min(low) > home_[1] + 0.85, min(low))
+    # she takes it out of nobody's hand, and it's hers once it's let go of
+    g.drop()
+    at(h, "stool").go((1.0, 1.0, 1.5))
+    v.until(lambda: at(h, "stool").asleep and not c.things._said, 20, "it's down", step)
+    v.until(lambda: alike("stool"), 5, "it lies in the same place", step)
+    check("the other one never stirred", math.dist(at(ada.home, "crate").p, was) < 0.005, at(ada.home, "crate").p)
+    m = at(ada.home, "crate").matrix
+    g = physics.Grip(ada.home.world)
+    g.at(m, 1 / 60)
+    g.take(at(ada.home, "crate"))
+
+    def hers(f):
+        m[1, 3] = min(was[1] + 0.8, m[1, 3] + 0.03)
+        g.at(m, 1 / 60)
+        step(f)
+    v.until(lambda: at(h, "crate").p[1] > was[1] + 0.7, 15, "the host sees hers", hers)
+    g.drop()
+    at(ada.home, "crate").go((-1.0, 0.5, 1.0))
+    v.until(lambda: at(ada.home, "crate").asleep and not ada.things._mine, 20, "hers is down", step)
+    v.until(lambda: alike("crate"), 5, "the same place again", step)
+    # somebody who comes later, and nonsense
+    bo = company.Company(Far(), way)
+    some.append(bo)
+    v.until(lambda: bo.ready and 0 in bo.home.plots and alike("crate") and alike("stool"), 60, "as it lies now", step)
+    row, before = c.things._row((0, 0, "crate"), 2), at(h, "crate").p.copy()
+    for bad in (None, [5], [row[:5]], [[*row[:4], [10 ** 9, 0, 0], *row[5:]]], [[*row[:5], [0, 0, 0, 0], *row[6:]]],
+                [[*row[:-1], 7]], [[0, 0, "no such thing", *row[3:]]], [[*row[:3], "0" * 20, *row[4:]]], [row] * 30):
+        bo.room.send(["lies", bad])
+    v.frames(20, step)
+    check("nonsense moves nothing", math.dist(at(h, "crate").p, before) < 0.005 and c.on and bo.on)
+    # building has it all back
+    h.build(True)
+    v.frames(3, step)
+    v.until(lambda: all(math.dist(at(q, "stool").p, home_) < 0.02 for q in worlds), 10, "it's all back", step)
+    h.build(False)
+    v.until(lambda: at(h, "stool").kind == physics.FREE, 10, "loose again", step)
+    v.frames(10, step)
+    check("and stays there", alike("stool") and math.dist(at(h, "stool").p, home_) < 0.02, at(h, "stool").p)
+    for q in some:
+        q.close()
     v.close()
     k.close()
 

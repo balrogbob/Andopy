@@ -215,6 +215,34 @@ class Visit:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
+def test_seen_before():
+    """An example game's portal shows it before it's ever been played; and then it's what was seen last."""
+    from procibattle import pngio
+    folder = tempfile.mkdtemp(prefix="andopy-views-")
+    shelf = worlds.Shelf(folder)
+    bare = [w.name for w in shelf.worlds if not os.path.exists(w.seen())]
+    check("they all have a picture (hub/views)", len(shelf.worlds) > 30 and not bare, bare)
+    left = {f[:-4] for f in os.listdir(worlds.VIEWS)} - {w.name for w in shelf.worlds}
+    check("and there are no others", not left, left)
+    v = Visit({}, vr_=False)
+    v.hub.shelf = shelf
+    v.until(lambda: v.hub.mode == "house" and v.hub.shut == 0 and len(v.hub.place.worlds) > 30, what="the house is up")
+    v.before("bramblecombe_farm", 3.0)
+    v.flat("hub_seen_before")
+    w = next(w for w in shelf.worlds if w.name == "bramblecombe_farm")
+    (file, _), tex = v.hub.place.pictures[w.name]
+    check("it's on the portal", tex is not None and file != w.picture, file)
+    pngio.write_png(w.picture, np.full((200, 320, 3), 200, np.uint8))
+    v.hub.place.look_at(w)
+    check("till there's a newer one", v.hub.place.pictures[w.name][0][0] == w.picture, v.hub.place.pictures[w.name])
+    w.own = True
+    os.remove(w.picture)
+    v.hub.place.look_at(w)
+    check("what's been changed looks like nothing yet", v.hub.place.pictures[w.name] == (None, None))
+    v.close()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_there_and_back():
     v = Visit({"cube": CUBE % 150, "talk": TALK})
     h = v.hub
@@ -1486,7 +1514,7 @@ def test_movie_night():
     from andopy_gui import net, programs
     from andopy_gui.hub import meet, playhall, shown
     net._settings.clear()
-    net._settings.update(name="Wren", relay="", password="", address="")
+    net._settings.update(name="Wren", relay="", password="", address="", pace="450")
     v = Visit({"talk": TALK}, vr_=False)
     h, theirs, T = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-"), v.hub.tv
     other = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "pc", "other.py"), "Four colours"],
@@ -1495,6 +1523,10 @@ def test_movie_night():
     m, o = h.meet, _another(theirs)
     m.open(net.host(meet.GAME, "Wren", meet.SEATS))
     v.until(lambda: m.on, 10, "the room's open")
+    check("at what was let out last time", m.screens.most == 450_000, m.screens.most)
+    net.settings()["pace"] = "lots"
+    o.open(net.host(meet.GAME, "Ada", meet.SEATS))
+    check("or as it comes", o.screens.most == shown.MOST, o.screens.most)
     port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
     o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
     at = [8.85, -5.5]

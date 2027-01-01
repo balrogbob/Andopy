@@ -11,12 +11,13 @@ delete it to have it made again. On a PC: andopy import robot.glb --show
 """
 import os
 
-SOURCES = (".glb", ".gltf", ".obj")
+SOURCES = (".glb", ".gltf", ".fbx", ".obj")
 
 
 def load(path, **options):
-    """The procibattle.made.Made of a .py that builds one, or of a .glb, .gltf or .obj: its .py is written beside it if
-    there's none yet, with options as procibattle.convert.convert takes them (height=1.8, up="z", pictures=False...)."""
+    """The procibattle.made.Made of a .py that builds one, or of a .glb, .gltf, .fbx or .obj: its .py is written beside
+    it if there's none yet, with options as procibattle.convert.convert takes them (height=1.8, up="z",
+    pictures=False...)."""
     from procibattle import made
     if path.lower().endswith(SOURCES):
         from procibattle import convert

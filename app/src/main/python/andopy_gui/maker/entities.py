@@ -468,6 +468,9 @@ def grown(model):
     return model
 
 
+FAR = 3.5                                                # metres: who reaches further than that shoots
+
+
 class Fighter(Behaviour):
     """What enemies and units share: health, a target, attacks in range, dying."""
     animated = True
@@ -499,6 +502,9 @@ class Fighter(Behaviour):
         """One attack on target (a behaviour or the player)."""
         self.face(target)
         self.clip, self.t = "attack", 0.0
+        if target is self.game.player and self.attack_range > FAR:
+            self.game.fling(self)                        # (there's time to step aside)
+            return
         if target is self.game.player and getattr(self.game.mode, "blade", None) is not None:
             self.blow = [0.45, target]                   # (time to get a blade in its way)
             return
@@ -602,7 +608,7 @@ class Enemy(Fighter):
             return
         if self.clip == "attack" and self.t < 0.6:
             return
-        if dist <= self.attack_range:
+        if dist <= self.attack_range and (self.attack_range <= FAR or self.game.sees(self, target)):
             self.face(target)
             self.clip = "idle"
             if self.cool <= 0:

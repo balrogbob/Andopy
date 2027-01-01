@@ -84,7 +84,7 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
                           the level's machines), "text"}: for goal "work"
         entities          [entity, ...] placed by hand (see ENTITY_KINDS)
     (models/)             the project's own models: every .py there with a build() (procibattle.made) is the asset
-                          "mine/<its name>". bring_model() makes them of .glb, .gltf and .obj files
+                          "mine/<its name>". bring_model() makes them of .glb, .gltf, .fbx and .obj files
     scripts               Python files (in the project folder) whose classes give entities behaviour
                           and whose on_start(game), on_level(game, level), on_update(game, dt) are called
 
@@ -1204,7 +1204,7 @@ def load_models(folder):
 
 
 def bring_model(folder, path, **options):
-    """Makes models/<name>.py in a project of another program's .glb, .gltf or .obj, for the asset "mine/<name>".
+    """Makes models/<name>.py in a project of another program's .glb, .gltf, .fbx or .obj, for the asset "mine/<name>".
     options: procibattle.convert.convert's (height, up, pictures...). Returns (the asset's id, a report)."""
     from procibattle import convert, made
     report = convert.convert(path, os.path.join(folder, "models", convert.file_name(path)), **options)

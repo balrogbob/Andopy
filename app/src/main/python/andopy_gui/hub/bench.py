@@ -139,9 +139,7 @@ class Bench:
         if self.part is None:
             self.part = piece.part("body")
         for part in piece.parts:
-            part._touch("clay", part.clay.chunks)
-            part._touch("cubes", part.cubes.chunks)
-            part.dirty.add(("hard", None))
+            part.all_dirty()
         self.reset()
         self.sound("discovery", 0.3)
         return True
@@ -282,12 +280,7 @@ class Bench:
     def _back(self):
         """All as it was before the stroke."""
         for (grid, k), c in self._stroke["was"].items():
-            chunks = getattr(self.part, grid).chunks
-            if c is None:
-                chunks.pop(k, None)
-            else:
-                chunks[k] = c
-            self.part._touch(grid, [k])
+            self.part.put_back(grid, k, c)
         self._stroke["was"] = {}
 
     def let_go(self):
@@ -768,7 +761,7 @@ class Bench:
         if imgui.begin_child("models", (0, 0), True):
             if self._kit == "your files":
                 files = self.shelf.sources()
-                imgui.text_wrapped("A .glb, .gltf or .obj that's put in this folder is here to add:")
+                imgui.text_wrapped("A .glb, .gltf, .fbx or .obj that's put in this folder is here to add:")
                 imgui.text_wrapped(self.shelf.where)
                 for n in files:
                     if imgui.button(n, (-1, size * 1.8)):

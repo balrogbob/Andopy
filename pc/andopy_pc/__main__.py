@@ -18,8 +18,8 @@
     andopy hub [FOLDER] [--vr]       a house with a portal for every program in a folder (default ~/vrworlds), a
                                      computer to write more on, a mirror and an armoury
     andopy import MODEL.glb [-o OUT.py] [--height METRES] [--show]
-                                     another program's model (.glb, .gltf or .obj) made into Python that builds it,
-                                     to change and to use in a game (andopy import --help for the rest)
+                                     another program's model (.glb, .gltf, .fbx or .obj) made into Python that builds
+                                     it, to change and to use in a game (andopy import --help for the rest)
     andopy relay [--port N] [--password WORD] [--cert PEM --key PEM]
                                      a relay, for playing together over the internet (andopy_gui.relay)
 """
@@ -204,12 +204,12 @@ def main(argv=None):
     if (argv or sys.argv[1:])[:1] == ["import"]:         # (its options are procibattle's)
         _setup()
         from procibattle import convert
-        i = sub.add_parser("import", help="make code of another program's model (.glb, .gltf, .obj)")
+        i = sub.add_parser("import", help="make code of another program's model (.glb, .gltf, .fbx, .obj)")
         convert.arguments(i)
         i.add_argument("--show", action="store_true", help="and look at it")
         i.set_defaults(fn=cmd_import)
     else:
-        sub.add_parser("import", help="make code of another program's model (.glb, .gltf, .obj)")
+        sub.add_parser("import", help="make code of another program's model (.glb, .gltf, .fbx, .obj)")
     args = p.parse_args(argv)
     if getattr(args, "vr", False):
         os.environ.setdefault("ANDOPY_VR", "1")

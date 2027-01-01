@@ -239,6 +239,17 @@ def _array(pictures):
     return t
 
 
+_OWN = {"paint", "burn", "seeing", "macro", "lit", "cast", "lights"}            # what a thing may have of its own
+
+
+def _row(s, name, put, rows):
+    """A whole array of a shader's, at once."""
+    u = s.uniforms.get(name)
+    if u is not None:
+        rows = np.ascontiguousarray(rows, np.float32)
+        put(u[0], len(rows), rows)
+
+
 class View:
     """See the module doc."""
 
@@ -249,6 +260,8 @@ class View:
         self.look, self.planet, self.dark, self.shade_at = None, None, False, np.eye(4)
         self.wide_at = None
         self.lights, self.counted = [], 0
+        self._told = {}                                  # {a shader: what it has been told that's for the whole frame}
+        self._sides = None                               # and the look's sides, once they're asked for
 
     def _shader(self, skin, dark=False):
         k = skin, dark
@@ -261,6 +274,7 @@ class View:
         """planet: the PlanetView one's near (its air and daylight are used, and `sky` and `ground` left alone), or
         None. outside: how much of the sun gets in here."""
         self.look, self.planet, self.dark, self.lights, self.counted = look, planet, False, [], 0
+        self._told, self._sides = {}, None
         self.sky, self.ground, self.outside = np.asarray(sky, float), np.asarray(ground, float), outside
         if planet is not None and outside > 0:
             _, blue = planet.daylight(look)
@@ -346,10 +360,20 @@ class View:
         d = float(np.linalg.norm(p))
         return None if d - r > far or d + r < near or (sides @ p < -r).any() else d
 
+    def sees(self, thing, m, near=0.1, far=5000.0):
+        """Whether any of a thing may be in view, so that it's worth finding out its lamps."""
+        return self._seen((thing, m), self._edges(), near, far) is not None
+
+    def _edges(self):
+        if self._sides is None or self._sides[0] is not self.look:
+            self._sides = self.look, self.look.sides()
+        return self._sides[1]
+
     def draw(self, things, near=0.1, far=5000.0, paint=(1.0, 1.0, 1.0), burn=(0.0, 0.0, 0.0, 0.0), seeing=1.0):
         """things: [(thing, matrix)] or [(thing, matrix, pose)], and for each its own paint after that if wanted (a
-        dict: {"paint": ..., "burn": ..., "seeing": ..., "macro": ..., "lit": ...} last)."""
-        look, sides = self.look, self.look.sides()
+        dict: {"paint": ..., "burn": ..., "seeing": ..., "macro": ..., "lit": ..., "lights": ...} last; its lights are
+        instead of the view's)."""
+        look, sides = self.look, self._edges()
         seen = [(d, t) for t in things for d in (self._seen(t, sides, near, far),) if d is not None]
         if not seen:
             return 0
@@ -371,18 +395,24 @@ class View:
                     g.glEnable(g.GL_BLEND)
                     g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
                     g.glDepthMask(False)
+                usual = dict(paint=paint, burn=burn, seeing=seeing, macro=0.0, lit=1.0)
                 for t in some:
                     own = t[-1] if isinstance(t[-1], dict) else None
                     if own:
                         for k, v in own.items():
-                            if k != "cast":
+                            if k == "lights":
+                                self._lamps(s, v)
+                            elif k != "cast":
                                 s.set(k, v)
                     self._place(s, t)
                     t[0].draw(clear)
                     if own:
-                        for k, v in (("paint", paint), ("burn", burn), ("seeing", seeing), ("macro", 0.0),
-                                     ("lit", 1.0)):
-                            s.set(k, v)
+                        for k in own.keys() & usual.keys():
+                            s.set(k, usual[k])
+                        if "lights" in own and t is not some[-1]:
+                            self._lamps(s, self.lights)
+                        if not own.keys() <= _OWN:
+                            self._told.pop(s, None)
                 g.glDisable(g.GL_BLEND)
                 g.glDepthMask(True)
         g.glBindVertexArray(0)
@@ -392,6 +422,37 @@ class View:
 
     def _common(self, s, proj, paint, burn, seeing):
         look = self.look
+        now = id(look), id(self.planet), self.dark, self.outside, id(self.sky), id(self.ground), id(self.shade_at), \
+            id(self.wide_at)
+        if self._told.get(s) != now:                     # (it's told once: there may be a hundred draws in a frame)
+            self._told[s] = now
+            self._whole_frame(s)
+        s.set("view", look.view)
+        s.set("projection", proj)
+        s.set("paint", paint)
+        s.set("burn", burn)
+        s.set("seeing", seeing)
+        s.set("macro", 0.0)
+        s.set("lit", 1.0)
+        self._lamps(s, self.lights)
+        for unit, (kind, tex, name) in enumerate(((g.GL_TEXTURE_2D_ARRAY, self.arrays[0], "shade"),
+                                                  (g.GL_TEXTURE_2D_ARRAY, self.arrays[1], "relief"))):
+            g.glActiveTexture(g.GL_TEXTURE0 + unit)
+            g.glBindTexture(kind, tex)
+            s.set(name, unit)
+        g.glActiveTexture(g.GL_TEXTURE0 + 2)
+        g.glBindTexture(g.GL_TEXTURE_2D, self.depth if self.fbo else 0)
+
+    @staticmethod
+    def _lamps(s, lights):
+        s.set("lamps", len(lights))
+        if lights:
+            _row(s, "lamp_at", g.glUniform4fv, [(*p, reach) for p, _, reach in lights])
+            _row(s, "lamp", g.glUniform3fv, [tuple(c) for _, c, _ in lights])
+
+    def _whole_frame(self, s):
+        """What's the same for all that's drawn in a frame."""
+        look = self.look
         if self.planet is not None:
             self.planet._air(s, look)
         else:
@@ -399,25 +460,8 @@ class View:
                          ("under", 0.0),
                          ("sun", look.sun), ("sunlight", tuple(c * 2.6 for c in look.colour))):
                 s.set(k, v)
-        s.set("view", look.view)
-        s.set("projection", proj)
         s.set("outside", self.outside)
         s.set("above", self.sky)
         s.set("below", self.ground)
-        s.set("paint", paint)
-        s.set("burn", burn)
-        s.set("seeing", seeing)
-        s.set("macro", 0.0)
-        s.set("lit", 1.0)
-        s.set("lamps", len(self.lights))
-        for i, (p, c, reach) in enumerate(self.lights):
-            s.set(f"lamp_at[{i}]", tuple(p) + (reach,))
-            s.set(f"lamp[{i}]", c)
-        for i, t in enumerate(surfaces.TILE):
-            s.set(f"tile[{i}]", t)
-        for unit, (kind, tex, name) in enumerate(((g.GL_TEXTURE_2D_ARRAY, self.arrays[0], "shade"),
-                                                  (g.GL_TEXTURE_2D_ARRAY, self.arrays[1], "relief"))):
-            g.glActiveTexture(g.GL_TEXTURE0 + unit)
-            g.glBindTexture(kind, tex)
-            s.set(name, unit)
+        _row(s, "tile", g.glUniform1fv, surfaces.TILE)
         self.shade(s, 2)

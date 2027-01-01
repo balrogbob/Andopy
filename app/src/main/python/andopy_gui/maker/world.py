@@ -292,22 +292,23 @@ class Level:
         self.markers = data.get("markers", [])
         self.refresh(spec)
 
-    def houses(self):
-        """The buildings in it, but for their doors: [(model, where)]."""
+    def houses(self, but=()):
+        """The buildings in it, but for their doors, and for some more of the level's parts: [(model, where)]."""
         from procibattle.views import without_parts
         out = []
         for name, own, at in self.placed:
-            doors = [n for n in own.parts if f"{name}/{n}" in self.movers.parts]
+            doors = [n for n in own.parts if f"{name}/{n}" in self.movers.parts or f"{name}/{n}" in but]
             out.append((without_parts(own, doors) if doors else own, at))
         return out
 
     def still(self, but=(), team="blue"):
         """A Static of the level without some of its parts: its buildings are in their own colours."""
         from procibattle.views import without_parts
+        houses = self.houses(but) if but and self._houses else self._houses
         but = sorted({*but, *(name for name, _, _ in self.placed)})
         out = procgen.Static(without_parts(self.model, but) if but else self.model, team=team)
-        if self._houses:
-            more = procgen.Static.merge(self._houses, team=team)
+        if houses:
+            more = procgen.Static.merge(houses, team=team)
             out.meshes += more.meshes
             out.triangles += more.triangles
             out.bounds = np.minimum(out.bounds[0], more.bounds[0]), np.maximum(out.bounds[1], more.bounds[1])
@@ -518,6 +519,14 @@ class Level:
             return self.step_to(float(pos[0]), float(pos[1]), float(pos[2]), self.swimming(pos)) is not None
         n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
         return n is not None and abs(float(self.grid.node_y[n]) - float(pos[1])) <= self.step_up
+
+    def open_to(self, pos):
+        """Whether something that flies can be there: over a floor, or over what stands on it, and in no wall."""
+        g, (x, y, z) = self.grid, (float(v) for v in pos)
+        if any(0.0 <= y - float(g.node_y[n]) <= 3.0 for n in g.by_cell.get(g.cell_of(x, z), ())):
+            return True                                  # (there's room over each of them, or it wouldn't be one)
+        floor = g.height_at(x, z, y)
+        return floor is not None and y >= floor and self.can_stand((x, floor, z))
 
     def path(self, a, b):
         return self.grid.path(tuple(float(v) for v in a), tuple(float(v) for v in b))

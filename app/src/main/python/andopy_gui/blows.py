@@ -10,10 +10,12 @@ stop what's coming.
     ...
     what = b.guard(foe.pos + (0, 1.2, 0))      # as a blow of theirs lands: "parry", "block" or None
     damage *= blows.LEFT[what]                 # what still gets through
+    what = b.stops(was, now)                   # a shot of theirs, each frame: where it was, and is
 
-A blade that's held across what's coming blocks it, and a fifth is left. One that goes up just then, or meets it with a
-swing, parries: nothing's left, and it's for the game to have the foe reel (REELS seconds). What's struck slows the
-blade. The trigger is still a blow, for those who'd rather: the game's own, as without a headset.
+A blade that's held across what's coming blocks it, and a fifth is left. One that goes up just then, or meets it with
+a swing, parries: nothing's left, and it's for the game to have the foe reel (REELS seconds). What's struck slows the
+blade. It stops a shot too, that it's in the way of; one that's met with a swing is for the game to send back. The
+trigger is still a blow, for those who'd rather: the game's own, as without a headset.
 """
 import math
 
@@ -118,7 +120,27 @@ class Blows:
         to = (np.linalg.inv(world.origin) @ np.append(np.asarray(source, float), 1.0))[:3]
         if not self._across(to - self._chest()):
             return None
-        what = "parry" if self.raised < 0.4 or self._fast > LEAST else "block"
+        return self._stopped("parry" if self.raised < 0.4 or self._fast > LEAST else "block")
+
+    def stops(self, was, now, wide=0.18):
+        """Something that's been shot went from was to now since the last frame, in the game's world, and wide is how
+        near the blade it may pass: whether the blade stopped it: "parry" (with a swing), "block", None."""
+        if self._line is None:
+            return None
+        to = np.linalg.inv(self.stage.world.origin)
+        was, now = ((to @ np.append(np.asarray(p, float), 1.0))[:3] for p in (was, now))
+        k = np.linspace(0.0, 1.0, 9)[:, None]
+        before = self._line if self._was is None else self._was
+        a, b = (before[i] + (self._line[i] - before[i]) * k for i in (0, 1))        # (the blade, moment by moment)
+        p, along = was + (now - was) * k, b - a
+        t = np.clip(((p - a) * along).sum(1) / np.maximum(1e-9, (along ** 2).sum(1)), 0.0, 1.0)[:, None]
+        # (between one moment and the next it goes on: an eighth of the way, at the most half of it from either)
+        slack = float(np.linalg.norm((now - was) - (self._line[1] - before[1]))) / 16.0
+        if np.linalg.norm(p - a - along * t, axis=1).min() > wide + slack:
+            return None
+        return self._stopped("parry" if self._fast > LEAST else "block")
+
+    def _stopped(self, what):
         self._buzz(1.0 if what == "parry" else 0.7, 0.09)
         self._stuck = 0.0
         from andopy_gui import procgen

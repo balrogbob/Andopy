@@ -390,8 +390,9 @@ class Place:
     def look_at(self, w):
         """Its picture, as it is now."""
         pixels = getattr(w, "pixels", None)              # (a friend's: it's in no file)
+        file = w.seen() if hasattr(w, "seen") else w.picture
         try:
-            at = os.stat(w.picture).st_mtime_ns
+            at = file, os.stat(file).st_mtime_ns
         except OSError:
             at = None if pixels is None else id(pixels)
         was = self.pictures.get(w.name)
@@ -404,7 +405,7 @@ class Place:
             tex = scene.Texture(np.ascontiguousarray(pixels), repeat=False)
         elif at is not None:
             try:
-                a = pngio.read_png(w.picture)
+                a = pngio.read_png(file)
                 a = a[::max(1, a.shape[1] // 640), ::max(1, a.shape[1] // 640)]
                 tex = scene.Texture(np.ascontiguousarray(a), repeat=False)
             except (OSError, ValueError):
@@ -414,31 +415,36 @@ class Place:
     # ------------------------------------------------------------------ a frame
     def _lit(self, eye, middle, radius, turn=None):
         """The lamps that matter most to something there."""
-        def much(q):
-            d = max(0.0, float(np.linalg.norm(q[0] - middle)) - radius)
-            return -float(q[1].max()) * q[2] * max(0.0, 1.0 - d / q[2])
-        near = sorted((q for q in self.lamps), key=much)[:hifi_view.LAMPS]
-        near = [q for q in near if much(q) < 0]
+        p, strong, reach = self._lamps
+        d = np.maximum(0.0, np.sqrt(((p - middle)**2).sum(1)) - radius)
+        much = strong * np.maximum(0.0, 1.0 - d / reach)
+        near = [self.lamps[i] for i in np.argsort(-much, kind="stable")[:hifi_view.LAMPS] if much[i] > 0]
         if turn is not None:
             near = [(turn[:3, :3] @ p + turn[:3, 3], c, r) for p, c, r in near]
-        self.view.lights = [(tuple(p - eye), tuple(c), r) for p, c, r in near]
+        return [(tuple(p - eye), tuple(c), r) for p, c, r in near]
 
     def solids(self, eye, rooms=None, turn=None, more=(), far=120.0):
         """The house's rooms (all, or those named), and more: [(Thing, matrix, ...)]. turn: a matrix it all goes
         through: the mirror's."""
         v, M = self.view, place(-np.asarray(eye, float))
+        at, colour, reach = (np.array(q, float) for q in zip(*self.lamps))
+        self._lamps = at, colour.max(1) * reach, reach
         if turn is not None:
             M = M @ turn
         if turn is not None:
             g.glFrontFace(g.GL_CW)                       # (inside out, as mirrors are)
+        some = []
         for t, room in self.rooms:
-            if rooms is None or room in rooms:
-                self._lit(eye, t.middle, t.radius, turn)
-                v.draw([(t, M)], 0.05, far)
+            if (rooms is None or room in rooms) and v.sees(t, M, 0.05, far):
+                some.append((t, M, {"lights": self._lit(eye, t.middle, t.radius, turn)}))
         for t in more:
             m = np.asarray(t[1], float)
-            self._lit(eye, m[:3, :3] @ t[0].middle + m[:3, 3], t[0].radius, turn)
-            v.draw([(t[0], M @ m, *t[2:])], 0.05, far)
+            if v.sees(t[0], M @ m, 0.05, far):
+                own = t[-1] if isinstance(t[-1], dict) else {}
+                rest = t[2:-1] if own else t[2:]
+                some.append((t[0], M @ m, *rest, {
+                    **own, "lights": self._lit(eye, m[:3, :3] @ t[0].middle + m[:3, 3], t[0].radius, turn)}))
+        v.draw(some, 0.05, far)
         g.glFrontFace(g.GL_CCW)
 
     def draw(self, camera, frame, eye, time, more=(), glows=None, near=None, mirror=None, beat=1.0,

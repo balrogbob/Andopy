@@ -137,6 +137,14 @@ def _world():
         lv.walk(start, np.array([0.3, 0, 0], dtype=np.float32)) - start)) > 0 or
         float(np.linalg.norm(lv.walk(start, np.array([0, 0, 0.3], dtype=np.float32)) - start)) > 0)
     check("level: anchors", np.allclose(lv.anchor("start"), start) and lv.anchor("far") is not None)
+    g = lv.grid
+    low = [g.centre(n) for n in range(len(g.node_y)) if not g.walk[n]]      # (beside walls, and on what stands about)
+    check("level: shots go over what can't be walked on", low and all(
+        lv.open_to((x, y + 1.2, z)) for x, y, z in low), len(low))
+    far = [next((k for k in range(1, 400) if not lv.open_to(start + np.array([dx * k * 0.2, 1.2, dz * k * 0.2]))), None)
+           for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    check("level: but not through walls", all(far) and min(far) * 0.2 < 15.0, far)
+    check("level: nor through the floor", not lv.open_to(start - (0, 0.5, 0)))
     doors = [it for it in lv.movers.items if it["kind"] == "door"]
     check("level: doors and lids move", doors and any(it["kind"] == "lid" for it in lv.movers.items))
     if doors:
