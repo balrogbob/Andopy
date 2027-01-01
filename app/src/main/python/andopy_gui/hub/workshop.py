@@ -148,7 +148,7 @@ class Workshop:
             if i != self.lead or i in self.grabs:
                 h.shape = "hold" if i in self.grabs else "open"
                 continue
-            h.shape = "point"
+            h.shape, h.steers = "point", True            # (its stick and buttons are the tool's)
             tip = at[i].copy()
             tip[:3, 3] = (at[i] @ (0.0, 0.012, -0.125 - min(0.05, b.size), 1.0))[:3]
             b.tip = tip

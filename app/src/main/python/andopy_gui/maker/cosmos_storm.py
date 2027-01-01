@@ -321,6 +321,7 @@ class Storm:
         if c.tap("h") and 0 not in self.climb.took or "b" in self.hits:
             self.heal()
         self.acts["fire"] = self.kit.armed and self._shoots("a", 1)
+        self.bag.step(dt, self._shoots("a", 1))
         if c.tap("g"):
             self.kit.throw()
         self.near = d.near()
@@ -459,7 +460,7 @@ class Storm:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
         pack = self.u.you.pack
-        text = f"{(g['gun'] if self.kit.armed else self.kit.hand).capitalize()}   {pack.get('cell', 0)} cells   " \
+        text = f"{self.bag.name()}   {pack.get('cell', 0)} cells   " \
             f"{pack.get('medkit', 0)} medkits   {pack.get('grenade', 0)} grenades"
         tw = imgui.calc_text_size(text)[0] * 15 * k / max(1.0, imgui.get_font_size())
         right, yy = self.right(k), h - 40 * k

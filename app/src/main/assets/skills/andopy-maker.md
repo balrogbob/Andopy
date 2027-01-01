@@ -126,6 +126,11 @@ Outdoor levels (regions, planet landing sites, sports grounds) have a climate (`
 - `environment["afar"]`: `True` in a first-person level, and players in a headset may choose to take things from afar:
   point, squeeze the grip, and it comes. (A space game has it in its rooms: `Voyage.takes_afar`, metres, or `None`; and
   `Voyage.takes_hold`: whether they may choose to touch and hold people and creatures.)
+- `environment["touch"]`: `True` in a first-person level, and players in a headset may choose to touch people and
+  creatures: a touch turns an npc round and wakes an enemy, a squeeze leads them along for a few seconds, small animals
+  and enemies (up to 0.8 m high) are picked up and thrown, a quick squeeze is still USE. Children are never held. A
+  script hears of it: `handled(self, what, by)`, `what` being `"touch"`, `"take"`, `"let"` or `"loose"`; `self.grip`
+  isn't `None` while a hand has it (its `update` isn't called then).
 - `environment["gravity"]`: `"none"` in a first-person level, and the player and what's loose drift: hands pull along by
   what they hold, the stick is little jets, JUMP kicks off from what's near.
 - `environment["hazards"]` (`"auto"`: below 4 C or above 42 C): `player.warmth` (0..100) drains in the
@@ -298,6 +303,37 @@ hit = d.aim()                              # the andopy_voxel Hit USE would work
 d.dig(x, y, z)                             # takes a block out now: {resource: n} it gave
 digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 ```
+
+## Buildings: houses and halls of your own
+
+A building is a Python file in the game's `models` folder whose `build()` returns a `procibattle.joinery.Building`
+(see that module: walls, floors, doors, windows, roofs, stairs, primitives, cuts, kit models). The editor's
+**Buildings** tab makes them on a workbench, copies one of the player's homes, and puts them in the level.
+It reads a `.glb`, `.gltf` or `.obj` of a building too (`procibattle.housein.read(path)` in a program).
+
+```python
+from procibattle.joinery import Building
+
+def build():
+    b = Building("mill", {"stone": ("rock", (0.5, 0.48, 0.44)), "oak": ("boards", (0.45, 0.3, 0.18))})
+    b.floor((0, 0, 0), (6, 0.2, 5), "oak")
+    for at, wide, turn in (((0, 0.2, 2.4), 6, 0), ((0, 0.2, -2.4), 6, 0), ((2.9, 0.2, 0), 5, 90), ((-2.9, 0.2, 0), 5, 90)):
+        b.wall(at, (wide, 2.7, 0.2), "stone", turn=turn)
+    b.door((0, 0.2, 2.4), (1.0, 2.1, 0.2), "oak")              # it makes its own hole
+    b.roof((0, 2.9, 0), (6, 1.8, 5), "oak")
+    return b
+```
+
+```python
+p.add_entity(lv, "building", [12, 0, -4], model={"asset": "mine/mill"}, yaw=90)      # models/mill.py
+level.standing                             # the ids of the "building" things that are part of the level
+level.ground(x, z, y)                      # how high the level itself is there, whatever's been built on it
+```
+
+A `building` thing is built into its level: its floors and stairs are walked on, its doors open for whoever comes
+near, nobody's put on a roof that slopes, and it's exported with the rest. So to move one is to build the level again
+(the editor does it by itself). `pos` is the middle of its foot; give the ground's height. They're for 3D levels, not
+block worlds. Allow a doorway 0.9 m or more, and nothing right in front of it.
 
 ## Ships: shipyards, refits and blueprints
 
@@ -1141,14 +1177,16 @@ spec = dict(project.DEFAULTS_BACKROOMS_WANDER, name="Two Floors", seed=8, levels
 backrooms.problems(spec)                   # what's wrong with it, in words
 st["wanders"].append(spec)
 run = backrooms.Run(spec, clock=lambda: 1000.0)     # played with no window: run.step(dt, (dx, dz)), run.events
-backrooms_play.play(p)                     # start="funrooms" (or ANDOPY_START=funrooms): in by the playrooms
+backrooms_play.play(p)                     # start="funrooms" or "poolrooms" (or ANDOPY_START): in by those
 ```
 
 - `levels`, in turn: yellow, garage, tunnels, bricks, offices, hotel ([]: all six). `goal`: "escape", "find" (`count`
   lost things) or "survive" (`minutes`). `size`: how many chunks of 19 m off the way on is. `chances` before it's lost.
 - `light`, `items`, `outages`, `batteries`; `creatures` at a time and how `sharp` they are; `fear`; `notes` of your own.
 - `hours` till a level shifts, by the clock in UTC and not by time played; `luck`: of a hundred chunks, how many have a
-  hidden way to a place without a number, `pools` or `playrooms` (`funrooms` False: never the playrooms).
+  hidden way to a place without a number, `pools`, `playrooms` or `street` (`funrooms` False: never the playrooms). Each
+  has `luck` to itself. On a computer they have an arch to the hub each (`hub` False: none, and no street): the run's then "aside", saved
+  and not won.
 - `anchors`: how often a reality anchor's found; `anchor_reach` chunks round it stay; `anchor_most`; `anchor_first`.
   Nothing else of a level is saved but which shift it was made in.
 - `st["who"]` is who you are, as the hub's mirror has them; `game.who` in the game.
@@ -1156,7 +1194,7 @@ backrooms_play.play(p)                     # start="funrooms" (or ANDOPY_START=f
 `game.clock` is one function that gives hours since 1970: give every player the host's, and they walk through the same
 rooms. `game.funrooms()` is called once, when the player goes down the slide in the playrooms: on a computer that lets
 them out in the hub's fun hall, as who they were. Override it to have something else at the bottom. Scripts get `on_wander(game, spec)`, `on_level(game, name)`, `on_took(game, kind)`, `on_note(game, text)`,
-`on_worked(game, kind, n)`, `on_lamps(game, on)`, `on_lurker(game, kind, state)`, `on_caught(game, kind)`,
+`on_worked(game, kind, n)`, `on_lamps(game, on)`, `on_lurker(game, kind, state)`, `on_caught(game, kind)` (who by; `"dark"`, or `"balls"` in the deep of the playrooms),
 `on_anchor(game, at)`, `on_funrooms(game)`, `on_out(game, stars)`, `on_lost(game)`, `on_update(game, dt)`,
 `on_won(game)`, and `on_save`/`on_load`. `game.run` is the `backrooms.Run`: bag, nerves, battery, level, world.
 A level of your own is a class: `procibattle.backrooms.Level`'s module shows one.
@@ -1301,7 +1339,7 @@ Run on its own, a 3D or space game pauses on Esc, the II button or a gamepad's S
 `andopy_gui.pausing`; None in the editor, where Esc stops the play). Scripts' `update` isn't called while it's
 paused; friends playing together don't wait.
 
-Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `hurt(amount, by)`, `died()`. Their
+Behaviour hooks: `start()`, `update(dt)`, `use(by)`, `touched(by)`, `handled(what, by)`, `hurt(amount, by)`, `died()`. Their
 fields are `game`, `id`, `name`, `kind`, `props` (a copy), `pos` (numpy), `yaw`, `health`, `alive`,
 `visible`, `clip` and `team`. Their helpers are:
 - `say(text, every=None)`

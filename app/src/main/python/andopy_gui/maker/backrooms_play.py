@@ -2,6 +2,7 @@
 
     from andopy_gui.maker import backrooms_play
     backrooms_play.play(project)                        # start="funrooms" (or ANDOPY_START=funrooms): by the playrooms
+                                                        # ("poolrooms": by the poolrooms)
     game = backrooms_play.Wanders(project, view, ui)    # or a frame at a time, as every game in stages
     gl.run(view, game.frame)
 
@@ -13,6 +14,9 @@ the picture is maker/backrooms_view.py, and the levels are procibattle's backroo
     game.who            who you are, as the hub's mirror has them: {"people", "parts", "role", "looks"}. A headset shows
                         their hands. Set it before a wander begins; it's the project's "who" otherwise
     game.funrooms()     you've gone down the slide in the playrooms: it lets you out in the hub's fun hall
+    game.beside(to)     you've left by another way than the way out: by the arch in the "playrooms" or the "pools", into
+                        the hub's fun hall, or by the front door, into the "street" where homes are (andopy_gui.homes).
+                        The slide's an end of the wander, and won; these aren't: it goes on from there another time
     game.clock          hours since 1970, as a function: which shift the levels are in. Give everybody the host's, and
                         they walk through the same rooms
 
@@ -20,12 +24,14 @@ Scripts may have these hooks, called with this Wanders (game.run is the backroom
 world):
 on_start(game), on_wander(game, spec) as each begins, on_level(game, name) on getting to one, on_took(game, kind),
 on_note(game, text), on_worked(game, kind, n) (a wheel, a switch, a bell), on_lamps(game, on), on_lurker(game, kind,
-state), on_caught(game, kind), on_anchor(game, at), on_funrooms(game), on_out(game, stars), on_lost(game),
+state), on_caught(game, kind), on_anchor(game, at), on_funrooms(game),
+on_aside(game, to), on_out(game, stars), on_lost(game),
 on_update(game, dt), on_won(game) once every wander's done, and on_save(game) and on_load(game, data). game.say(text)
 puts up a line, and game.flags is a dict that's saved.
 """
 import math
 import os
+import random
 import threading
 import time
 
@@ -35,12 +41,69 @@ from andopy_gui import _platform, ears, imgui, posture, prizes, procgen, scene, 
 from andopy_gui.maker import backrooms, backrooms_hands, backrooms_view, stages
 from procibattle import backrooms as B
 
-START = "ANDOPY_START"                          # set to "funrooms": one comes in by the playrooms
+START = "ANDOPY_START"                          # set to "funrooms": one comes in by the playrooms ("poolrooms")
 FIRST = {"people": "human", "parts": "", "role": "civilian", "looks": 7}
 METAL = ("metal", (0.42, 0.44, 0.47), (0.16, 0.17, 0.19))      # the hands of those who are built
 RESTS = {"battery": 0.034, "drink": 0.064, "anchor": 0.0, "loose": 0.045, "key": 0.006, "find": 0.10, "torch": 0.034}
 FAR, SMALL = 26.0, 10.0                         # metres to which doors, and little things, are drawn
 SMOOTH = {"lamps": 5.0, "dim": 2.6}
+POPS = 14                                       # balls in the air about whoever's wading, at most
+BRIGHT = (((0.80, 0.22, 0.17), (0.20, 0.62, 0.42), (0.86, 0.74, 0.34), (0.88, 0.46, 0.32), (0.26, 0.50, 0.64)),
+          ((0.05, 0.08, 0.50), (0.26, 0.05, 0.42), (0.62, 0.04, 0.06), (0.72, 0.46, 0.04), (0.05, 0.34, 0.09)))
+
+
+class Pops:
+    """Balls that jump up about whoever struggles through them: a couple for each step, or for a hand that's swept
+    through. They fall back in among the rest, and can be batted away."""
+
+    ROUND = 0.075
+
+    def __init__(self):
+        self.all, self._hands = [], [None, None]        # all: [place, speed, which colour, seconds yet]
+
+    def up(self, x, z, balls, many=2, hard=1.0):
+        for _ in range(many):
+            a, far = random.uniform(0, 2 * math.pi), random.uniform(0.28, 0.62)
+            way = np.array((math.cos(a), 0.0, math.sin(a)))
+            self.all.append([np.array((x, balls - 0.05, z)) + way * far,
+                             way * random.uniform(0.1, 0.7) + (0.0, random.uniform(1.5, 2.6) * hard, 0.0),
+                             random.randrange(5), 3.0])
+        del self.all[:-POPS]
+
+    def step(self, dt, world, balls, hands=()):
+        """hands: where they are in the world, or None."""
+        speeds = [None, None]
+        for i, p in enumerate(hands):
+            was, self._hands[i] = self._hands[i], None if p is None else np.array(p, float)
+            if p is None or was is None or dt <= 0:
+                continue
+            speeds[i] = v = (self._hands[i] - was) / dt
+            if abs(p[1] - balls) < 0.12 and 0.9 < np.linalg.norm(v) < 12.0 and random.random() < dt * 9 and \
+                    world.floor(p[0], p[2]) < balls:
+                self.up(p[0], p[2], balls, 1, 0.8)
+        stay = []
+        for q in self.all:
+            p, v = q[0], q[1]
+            q[3] -= dt
+            v[1] -= 7.0 * dt
+            for h, by in zip(self._hands, speeds):
+                if h is not None and by is not None:
+                    off = p - h
+                    n = float(np.linalg.norm(off))
+                    if 1e-6 < n < self.ROUND + 0.07:
+                        off /= n
+                        v += off * max(0.0, float((by - v) @ off)) * 1.2
+            for a in (0, 2):
+                to = p.copy()
+                to[a] += v[a] * dt
+                if world.solid(to[0], to[2], False) or world.floor(to[0], to[2]) > p[1]:
+                    v[a] *= -0.5
+                else:
+                    p[a] = to[a]
+            p[1] += v[1] * dt
+            if q[3] > 0 and (v[1] > 0 or p[1] > balls - 2 * self.ROUND):     # (else it's one of them again)
+                stay.append(q)
+        self.all = stay
 
 
 class Wanders(stages.Stages):
@@ -78,7 +141,7 @@ class Wanders(stages.Stages):
         self.hums = ears.Hums(self.cam, reach=16.0, most=3, doppler=0.0)
         self.hands = backrooms_hands.Hands(self)
         self.falling, self.hall = False, None   # the hub, once the slide has let one out in its fun hall
-        self.sights, self.look_t = [], 0.0
+        self.sights, self.look_t, self.pops = [], 0.0, Pops()
 
     @property
     def spec(self):
@@ -97,12 +160,12 @@ class Wanders(stages.Stages):
 
     def arrive(self, start=None):
         """Where to begin, if it isn't the title: start "funrooms" (or ANDOPY_START, if it's None) goes straight in by
-        the playrooms, on with the saved game, if there's one, or with a new one."""
+        the playrooms, and "poolrooms" by the poolrooms, on with the saved game, if there's one, or with a new one."""
         start = start or os.environ.get(START, "").strip().lower() or None
         if start is None:
             return self
-        if start != "funrooms":
-            raise ValueError(f"no such way in: {start!r} (there's \"funrooms\")")
+        if start not in backrooms.PLACES:
+            raise ValueError(f"no such way in: {start!r} (there's {' and '.join(map(repr, backrooms.PLACES))})")
         self.arriving = start
         if not (self.slot is not None and self.load() and self.state == "loading"):
             self.go(0)
@@ -113,13 +176,15 @@ class Wanders(stages.Stages):
         kept = self._resumed["state"] if self._resumed is not None else None
         start, self.arriving = self.arriving, None
         yield 0.05, "Finding a way in"
-        run = backrooms.Run(self.spec, lambda: self.clock(), kept, start if kept is None else None)
-        home = backrooms.PLACES["funrooms"]
-        if kept is not None and start == "funrooms" and home in B.LEVELS and run.level.name != home:
-            run.back = run.level.name, (run.x, run.z, run.yaw)
+        run = backrooms.Run(self.spec, lambda: self.clock(), kept, start if kept is None else None, self.falls)
+        home = backrooms.PLACES.get(start)
+        if kept is not None and home in B.LEVELS and run.level.name != home:
+            if run.level.number is not None:
+                run.back = run.level.name, (run.x, run.z, run.yaw)
             run.enter(home)
         job = self._fetch(run.level.name)
         while job.is_alive():
+            job.join(0.02)                               # (it gets on better if this one isn't busy waiting)
             yield 0.4, f"Hanging paper: {run.level.title}"
         yield 0.8, "Turning the lamps on"
         self._open(run)
@@ -157,6 +222,7 @@ class Wanders(stages.Stages):
         if self.place is not None:
             self.place.delete()
         self.meshes, self.sights, self.seen, self.waited = {}, [], False, 0.0
+        self.pops = Pops()
         self.place = backrooms_view.Place(run.world, self.detail)
 
     def begin(self, made, state):
@@ -198,7 +264,7 @@ class Wanders(stages.Stages):
 
     def snapshot(self):
         r = self.run
-        return r.kept() if r is not None and r.state in ("in", "funrooms") else None
+        return r.kept() if r is not None and r.state in ("in", "funrooms", "aside") else None
 
     def fits(self, k, state):
         return state.get("key") == backrooms.key(self.list()[k])
@@ -334,6 +400,10 @@ class Wanders(stages.Stages):
                 self.way.step((r.x, r.y, r.z), tuple(r.ahead()))
             self._heard()
             self._dim(dt)
+            if r.level.balls is not None:
+                hands = self.stage.hands if self.stage is not None else ()
+                self.pops.step(dt, r.world, r.level.balls,
+                               [self.hands.frame(h)[:3, 3] if h.here else None for h in hands])
             self._noises(dt)
             self.scripts.call("on_update", self, dt)
         if r.next is not None:
@@ -346,12 +416,18 @@ class Wanders(stages.Stages):
         self.waited += dt
         if want == 0.0 and not self._there():
             want = 1.0
+        if r.level.balls is not None and self.eyes()[1] < r.level.balls - 0.03 and self._in_balls():
+            want = 1.0                          # (down among them there's nothing to be seen)
         rate = dt * SMOOTH["dim"] * (1.0 if want else 0.45)
         self.dim += max(-rate, min(rate, want - self.dim))
         lamps = r.lamps
         if lamps >= 0.5 and self.lamps <= 0.98:          # (they stutter as they come on)
             lamps *= 0.25 + 0.75 * backrooms_view.flicker(self.time, 3)
         self.lamps += (lamps - self.lamps) * min(1.0, dt * SMOOTH["lamps"])
+
+    def _in_balls(self):
+        eye, r = self.eyes(), self.run
+        return r.world.floor(eye[0], eye[2]) < r.level.balls
 
     def _there(self):
         """Whether the rooms about the player can be seen yet: once they've been, those farther off may come later."""
@@ -390,6 +466,8 @@ class Wanders(stages.Stages):
                 self.say(e[1], 5.5)
             elif kind == "ring":
                 self.place.ring(*e[1:])
+                if r.level.balls is not None:
+                    self.pops.up(e[1], e[2], r.level.balls, 2, 1.0 if r.running else 0.85)
             elif kind == "level":
                 self.title_t = 6.0
                 L = B.level(e[1])
@@ -425,6 +503,8 @@ class Wanders(stages.Stages):
                 self.save()
             elif kind == "funrooms":
                 self.funrooms()
+            elif kind == "aside":
+                self.beside(e[1])
             elif kind in ("won", "lost"):
                 self._finished(kind == "won")
 
@@ -449,12 +529,22 @@ class Wanders(stages.Stages):
         self.scripts.call("on_funrooms", self)
         self.save()
 
+    def beside(self, to):
+        """The player has left by an arch or by the front door: called once. It isn't won, or over."""
+        self.down = True
+        self.happened("quest", "aside " + to)
+        self.scripts.call("on_aside", self, to)
+        self.save()
+
     def _out_of_it(self):
-        """In the fun hall: this program's over, if the hub has begun it; or it goes on as the hub."""
+        """In the hub: this program's over, if the hub has begun it; or it goes on as the hub. Or on the street where
+        homes are, which has its own way to the hub."""
         self.falling = False
         self.save()
-        if wayback.from_hub():
-            return wayback.land(self.view, "fun", self.who)
+        to = self.run.to
+        where, by = "pools" if to == "pools" else "fun", "arch" if to else None
+        if to != "street" and wayback.from_hub():
+            return wayback.land(self.view, where, self.who, by=by)
         try:
             from andopy_gui import hub
         except ImportError:                     # (a game of its own, without one: that was the end, then)
@@ -464,7 +554,11 @@ class Wanders(stages.Stages):
         s = vr.stage(self.view)
         if s is not None:                       # (what one wore and had out in here isn't in the hub)
             s.holds, s.belt, s.more, s.strip = None, None, [], 0
-        self.hall, self.running = hub.Hub(self.view, land={"where": "fun", "who": self.who}), True
+        if to == "street":
+            from andopy_gui.homes import home
+            self.hall, self.running = home.Home(self.view, came="backrooms", who=self.who), True
+        else:
+            self.hall, self.running = hub.Hub(self.view, land={"where": where, "who": self.who, "by": by}), True
 
     def frame(self, f):
         if self.hall is None:
@@ -505,7 +599,9 @@ class Wanders(stages.Stages):
         """The mesh of something that isn't part of a chunk."""
         if (kind, which) not in self.meshes:
             s = self.place.shape()
-            if kind in B.lurkers.KINDS:
+            if kind == "pop":
+                s.ball((0.0, 0.0, 0.0), Pops.ROUND, "plain", (1.0, 1.0, 1.0), rows=8, sides=12)
+            elif kind in B.lurkers.KINDS:
                 s = B.lurkers.body(kind, s.index)
             else:
                 B.things.moving(kind, s, which)
@@ -564,11 +660,20 @@ class Wanders(stages.Stages):
                 if (kind == "drawers" and k > 0.05 and s.get("holds")
                         and s["id"] + backrooms.INSIDE not in r.taken.get(c, ())):
                     self._lies(s["holds"], s.get("which", 0), m @ pose(kind, k) @ at((0, 0.19, 0.22)), True)
+        colours = BRIGHT[0 if r.level.balls is None or self._great() else 1]
+        for q in self.pops.all:
+            p.thing(self.mesh("pop"), at(q[0]), tint=colours[q[2]])
         eye = self.cam.position
         for t in r.lying:
             if abs(t.p[0] - eye[0]) + abs(t.p[2] - eye[2]) < SMALL * 1.5:
                 m = at(t.p - (0, 0.045 if t.kind == "loose" else 0, 0), t.yaw, 0.0 if t.still else t.yaw * 1.7)
                 self._lies(t.kind, t.which, m)
+
+    def _great(self):
+        """Whether it's one of the halls with faded colours."""
+        r = self.run
+        plan = r.world.cell_at(r.x, r.z)[0]
+        return plan is not None and bool(plan.data.get("great"))
 
     def _lies(self, kind, which, m, flat=False):
         """Something that can be taken, as it lies there."""
@@ -824,6 +929,6 @@ class Wanders(stages.Stages):
 
 
 def play(project, title=None, start=None):
-    """Plays a backrooms project in a window of its own. start: "funrooms" to come in by the playrooms, as somebody does
-    who has stepped through from the hub's fun hall; ANDOPY_START says it too."""
+    """Plays a backrooms project in a window of its own. start: "funrooms" to come in by the playrooms, or "poolrooms",
+    as somebody does who has stepped through from the hub's fun hall; ANDOPY_START says it too."""
     stages.play(lambda *a: Wanders(*a).arrive(start), project, title)

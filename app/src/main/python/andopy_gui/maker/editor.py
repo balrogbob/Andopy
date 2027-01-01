@@ -59,7 +59,7 @@ import traceback
 import numpy as np
 
 from andopy_gui import awards, controls, imgui, procgen, scene, wristmenu
-from andopy_gui.maker import export, guide, history, onarm, presets, runtime, together, world
+from andopy_gui.maker import building_edit, export, guide, history, onarm, presets, runtime, together, world
 from andopy_gui.maker import project as proj
 from procibattle import icons
 
@@ -164,6 +164,7 @@ class Editor:
         self._space = None               # space_edit.Designer, for a space game
         self._stagers = {}               # the designers of games in stages, by mode
         self.ship_designer = None        # andopy_gui.shipyard.Designer on one of the game's ships, while open
+        self.buildings = building_edit.Buildings(self)   # its .bench has the view while a building's being made
         self.ship_sel, self.new_class, self.new_mode = None, "fighter", "standard"
         self._ship_prices = {}
         self.guide = None                # a guide.Guide, while there's one
@@ -436,7 +437,9 @@ class Editor:
             e = self.spec["entities"][self.sel]
             here = self.where(e)
             hit = self._ground(f.x, f.y, float(here[1]))
-            if hit is not None:
+            if hit is not None and e["kind"] == "building":
+                self.move_building(e, float(hit[0]), float(hit[2]))
+            elif hit is not None:
                 lv = self.built.get(self.k)
                 q = lv.floor(_np(hit), radius=2.0) if lv is not None else None
                 opt = self.project.data["editor"]
@@ -453,6 +456,15 @@ class Editor:
             else:
                 self.yaw -= dx / s * 0.35
                 self.pitch = max(8.0, min(88.0, self.pitch + dy / s * 0.3))
+
+    def move_building(self, e, x, z):
+        """It stands on the level's own ground there, unless it's to keep its height."""
+        lv, y = self.built.get(self.k), float(e["pos"][1])
+        if lv is not None and not self.project.data["editor"]["keep_height"]:
+            to = lv.ground(x, z, y)
+            y = y if to is None else to
+        e["pos"] = [round(x, 2), round(y, 2), round(z, 2)]
+        self.edited()
 
     def _move2d(self, f):
         pv = self.preview
@@ -545,8 +557,9 @@ class Editor:
     def _draw_entity(self, r, e, selected):
         pos = self.where(e)
         model = e.get("model")
+        there = e["kind"] == "building" and self.level is not None and e["id"] in getattr(self.level, "standing", ())
         team = e["props"].get("team", runtime.TEAM) if e["kind"] in ("unit", "base", "enemy") else runtime.TEAM
-        if model:
+        if model and not there:                          # (a building is drawn with the level that it's part of)
             try:
                 animated = e["kind"] in ("enemy", "npc", "unit")
                 thing = self.models.get(model, team, animated)
@@ -598,7 +611,7 @@ class Editor:
         imgui.push_item_width(-max(96.0 * s, self.panel_w * 0.34))
         if imgui.begin_tab_bar("tabs"):
             tabs = (("Game", self.game_tab), ("Level", self.level_tab), ("Things", self.things_tab),
-                    ("Ships", self.ships_tab), ("Scripts", self.scripts_tab))
+                    ("Buildings", self.buildings.tab), ("Ships", self.ships_tab), ("Scripts", self.scripts_tab))
             if self.rpg is not None:
                 tabs = (("Game", self.game_tab), ("World", self.rpg.world_tab), ("Places", self.rpg.places_tab),
                         ("Scripts", self.scripts_tab))
@@ -1030,6 +1043,11 @@ class Editor:
                 imgui.set_tooltip("In a headset: point at something, squeeze the grip, and it comes to the hand. "
                                   "It's for the player to choose,\nin the headset's options; whoever hosts has it, "
                                   "and says whether guests do.")
+            _, env["touch"] = imgui.checkbox("People and creatures may be touched and held", bool(env.get("touch")))
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("In a headset: a hand on somebody has them turn round, a squeeze takes them along, "
+                                  "and small\ncreatures are picked up. It's for the player to choose, as taking "
+                                  "things from afar is.")
             changed, none = imgui.checkbox("Nothing weighs anything", env.get("gravity") == "none")
             if changed:
                 env["gravity"] = "none" if none else "normal"
@@ -1145,6 +1163,11 @@ class Editor:
         if lv is not None:
             for name, spots in (lv.model.meta.get("spots") or {}).items():
                 anchors += [f"spot:{name}:{k}" for k in range(min(len(spots), 6))]
+        if e["kind"] == "building":
+            name = (e.get("model") or {}).get("asset", "").split("/")[-1]
+            if name in self.buildings.all() and imgui.button("Change it on the bench"):
+                self.buildings.edit(name)
+            return
         changed, anchor = _combo("Anchor", e.get("anchor", ""), anchors, ["(none: the level's origin)"] + anchors[1:])
         if changed:  # keep it where it is: its pos becomes an offset from the new anchor
             here = self.where(e)
@@ -1391,6 +1414,14 @@ class Editor:
         return self.ship_designer
 
     def add_entity(self, kind):
+        if kind == "building":
+            there = self.buildings.all()
+            if there:
+                self.buildings.place(self.buildings.sel if self.buildings.sel in there else sorted(there)[0])
+            else:
+                self.tab = "Buildings"
+                self.say("There's no building yet: make one here first.")
+            return
         lv = self.built.get(self.k)
         at = self.target
         if self.view2d and self.preview is not None:      # the middle of the 2D view, at the start's height
@@ -1560,6 +1591,9 @@ class Editor:
         if self.ship_designer is not None:    # editing a ship: the designer has the view until Done or Cancel
             if not self.ship_designer.frame(f):
                 self.ship_designer = None
+            return True
+        if self.buildings.bench is not None:  # and so has a building's bench
+            self.buildings.bench.frame(f)
             return True
         if self.map_side is not None:
             return self._rpg_frame(f)

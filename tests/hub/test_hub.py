@@ -276,8 +276,8 @@ def test_the_playrooms():
     v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
     began = os.path.join(v.folder, "began.json")
     house = hub.house.BELOW
-    check("a portal of its own", h.below is not None and h.below.title == "The playrooms" and
-          h.below.env == {"ANDOPY_START": "funrooms"}, h.below)
+    check("a portal of its own", h.ways["fun"] is not None and h.ways["fun"].title == "The playrooms" and
+          h.ways["fun"].env == {"ANDOPY_START": "funrooms"}, h.ways)
 
     def before():
         p = house.at + house.matrix[:3, 2] * 1.5
@@ -383,6 +383,64 @@ def _down_the_slide(inside):
             os.environ["ANDOPY_WORKSPACE"] = was
 
 
+LANDS = """import json, os
+from andopy_gui import gl, scene, wayback
+view = gl.window("lands")
+n = [0]
+def draw(f):
+    scene.clear((0.2, 0.4, 0.5, 1))
+    n[0] += 1
+    if n[0] == 30:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "began.json"), "w") as out:
+            json.dump([os.environ.get("ANDOPY_START"), os.environ.get("ANDOPY_HOMES")], out)
+        wayback.land(view, "%s", None, by="arch")
+    return n[0] < 400
+gl.run(view, draw)
+"""
+
+
+def test_the_other_ways():
+    """The poolrooms' arch, in a corner of the fun hall's top floor, and the one to your own home, in the round room:
+    each goes there, and its own arch in there leads back to it."""
+    import json
+    v = Visit({"underhum": LANDS % "pools", "your_home": LANDS % "home"})
+    h = v.hub
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    check("home isn't put on the gallery's walls", "your_home" in worlds.LEFT_OUT)
+    words, folder = [], worlds.examples_folder()
+    for file in sorted(os.listdir(folder)):
+        if file.endswith(".py"):
+            with open(os.path.join(folder, file), encoding="utf-8") as f:
+                w = worlds.World(os.path.join(folder, file), False, f.read())
+            words += [w.name] if w.kind == "words" else []
+    check("only those that talk are on a page", words == ["guess_the_number", "hello", "primes", "web_request"], words)
+    for k, arch, start in (("pools", hub.house.POOLS, "poolrooms"), ("home", hub.house.HOME, None)):
+        p = arch.at + arch.matrix[:3, 2] * 1.5
+        if k == "pools":
+            h.fun.enter((p[0], arch.at[1], p[2]), v.view)
+        else:
+            h.fun.leave()
+        h.at, h._was, h.pitch = (float(p[0]), float(p[2])), None, 0.0
+        h.yaw = math.degrees(math.atan2(-arch.matrix[0, 2], -arch.matrix[2, 2]))
+        count = []
+        v.until(lambda: len(count) > 4, 30, "", count.append)
+        check(f"{k}: not without a step", h.mode == "house", h.mode)
+        v.shot(f"hub_{k}")
+        v.until(lambda: h.mode == "going", 20, f"{k}: through it",
+                lambda f: setattr(v.heads[-1], "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)}))
+        v.heads[-1].stick = {0: (0.0, 0.0), 1: (0.0, 0.0)}
+        v.until(lambda: h.mode == "house", 90, f"{k}: and back")
+        with open(os.path.join(v.folder, "began.json")) as f:
+            began = json.load(f)
+        check(f"{k}: what it's told", began == [start, os.path.join(h.shelf.folder, "homes")], began)
+        high = h.fun.p[1] if h.fun.on else 0.0
+        q = np.linalg.inv(arch.matrix) @ (h.at[0], high, h.at[1], 1.0)
+        check(f"{k}: before its arch", h.fun.on == (k == "pools") and 0.8 < q[2] < 2.0 and abs(q[0]) < 0.3 and
+              abs(q[1]) < 0.3, (h.at, q))
+        check(f"{k}: by that", h._came is not None and h._came[1:] == (k, "arch"), h._came)
+    v.close()
+
+
 def test_a_second_window():
     """A headset for a window, while another's the one that was drawn into last: its things are in its own context."""
     first, view = gl.window("One", size=(64, 48)), gl.window("Two", size=(64, 48))
@@ -414,7 +472,7 @@ def test_the_way_back():
     head = vr.Pretend(size=(480, 480))
     s = vr.start(view, head, canvas=(960, 600), scale=1.2)
     ui, cam, mesh = imgui.Renderer(view), scene.Camera((0, 0, 3), (0, 0, 0)), scene.Mesh.cube(1.0)
-    seen, saved, n, real = {}, [], [0], imgui.button
+    seen, saved, n, real, steady, liked = {}, [], [0], imgui.button, [0, None], dict(vr.settings())
     s.leaving = lambda: saved.append(1)
 
     def button(label, *size):
@@ -435,7 +493,9 @@ def test_the_way_back():
             x = np.cross((0.0, 1.0, 0.0), z)
             x /= np.linalg.norm(x)
             head.aim[1] = head.grip[1] = vr.Pose(hand, np.stack([x, np.cross(z, x), z], 1))
-            head.trigger[1] = 1.0 if n[0] % 12 > 6 else 0.0
+            # (a window's first frames aren't where it ends up: a press then would be of whatever has come to be there)
+            steady[:] = (steady[0] + 1 if spot == steady[1] else 0), spot
+            head.trigger[1] = 1.0 if steady[0] % 12 > 6 else 0.0
         scene.clear((0.2, 0.3, 0.4, 1))
         scene.draw(mesh, cam, f, color=(0.8, 0.5, 0.2))
         ui.new_frame(f)
@@ -450,6 +510,7 @@ def test_the_way_back():
     check("the way back's there, and no way to quit besides", "Quit" not in seen and
           "Save, and warp back to the hub" in seen, list(seen))
     check("and it's over, saved", s.quitting and saved == [1] and n[0] < 900, (s.quitting, saved, n))
+    check("nothing else was touched", vr.settings() == liked, (vr.settings(), liked))
     vr.stop(view)
     view.master.destroy()
 
@@ -1118,6 +1179,46 @@ def test_the_arcade_upstairs():
     v.close()
 
 
+def test_the_arcade_upstairs_by_hand():
+    """Up there hands are solid, and so are the cabinets: but not where their buttons are."""
+    from andopy_gui.hub import playhall
+    v = Visit({"echo": ECHO})
+    h, A, head = v.hub, v.hub.arcade, v.heads[-1]
+    A.begin = lambda c: None                             # (or a press starts its game: one more program, drawing)
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    c = A.all[-1]
+    p = (c.at @ (0, 0, 0.9, 1))[:3]
+    h.yaw, h.pitch = math.degrees(math.atan2(c.at[0, 2], c.at[2, 2])), 0.0
+    h.at = float(p[0]), float(p[2])
+    h.fun.enter((p[0], playhall.UP, p[2]), v.view)
+    v.until(lambda: A.near is c, 5, "before it")
+
+    def at(f):
+        W = np.array(v.view._vr.world.origin, float)
+        W[:3, 3] += (h.at[0], h.high, h.at[1])
+        name = list(upright.BUTTONS)[int(v.time * 3) % len(upright.BUTTONS)]
+        _, _, x, z, r = upright.BUTTONS[name]
+        s, y = v.view._vr, 0.06 if v.time * 3 % 1 < 0.5 else 0.004
+        R = vr.turned(0.0, -35.0)
+        off = s.hands[1].tip - s.hands[1].grip.p
+        head.grip[1] = head.aim[1] = vr.Pose((np.linalg.inv(W) @ c.at @ upright.PANEL @ (x, y, z, 1.0))[:3] - off, R)
+        hand = h.fun.world.hands
+        hand = hand[1].body if hand is not None else None
+        if hand is not None:
+            held.update(c.held)
+            apart.append(math.dist(hand.matrix[:3, 3], (W @ (*s.hands[1].grip.p, 1.0))[:3]))
+    held, apart, end = set(), [], v.time + 3             # (once round them all, and a bit)
+    v.until(lambda: v.time > end, 20, "every button's been tried", at)
+    check("its buttons go down", len(held) >= 5, held)
+    check("and nothing keeps the hand from them", len(apart) > 9 and np.median(apart) < 0.06, np.median(apart))
+    head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.5, -0.2))
+    v.until(lambda: v.time > end + 1.5, 20, "and walked at it",
+            lambda f: setattr(head, "stick", {0: (0.0, 1.0), 1: (0.0, 0.0)}))
+    q = np.linalg.inv(c.at) @ (*h.fun.p, 1.0)
+    check("one doesn't walk into it", q[2] > 0.55, q)
+    v.close()
+
+
 def test_round_the_furniture():
     """Who walks straight at a chair goes round it, however it's turned; and up to a cabinet as near as it's played."""
     h = house.House(8)
@@ -1660,6 +1761,80 @@ def test_through_a_portal_together():
     shutil.rmtree(theirs, ignore_errors=True)
 
 
+def test_asked_over():
+    """You ask a friend to your home, and they're there with you; then you're in theirs, till they go."""
+    from types import SimpleNamespace as Some
+
+    from andopy_gui import net
+    from andopy_gui.homes import company, shelf
+    from andopy_gui.hub import meet
+    net._settings.clear()
+    net._settings.update(name="Wren", relay="", password="", address="")
+    v = Visit({"talk": TALK}, vr_=False)
+    h, theirs = v.hub, tempfile.mkdtemp(prefix="andopy-theirs-")
+    v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
+    m, o = h.meet, _another(theirs)
+    m.open(net.host(meet.GAME, "Wren", meet.SEATS))
+    v.until(lambda: m.on, 10, "the room's open")
+    port = m.room.addresses[0].rsplit(":", 1)[1] if ":" in m.room.addresses[0] else str(net.PORT)
+    o.open(net.join(meet.GAME, "Ada", "127.0.0.1:" + port))
+    houses = {}
+    there = Some(stage=None, strays=None, on=None, yaw=0.0, pitch=0.0, plots={}, houses=houses, shelf=company.Theirs(),
+                 walker=Some(at=np.array((0.0, 0.0, 9.0))), builder=Some(busy=False), _house=houses.get,
+                 head=lambda: np.array((0.0, 1.65, 9.0)), say=lambda *a: None, sound=lambda *a: None,
+                 arrive=houses.__setitem__, at_hour=lambda h: None)
+    some = []
+
+    def step(f):
+        o.step(min(f.dt, 0.05), ["at", "hall", [0, 0, 2500], [[0, 1650, 0, 0, 1000, 0, 0], None, None], False])
+        for q in some:
+            q.step(min(f.dt, 0.05))
+    v.until(lambda: m.friends and o.friends, 20, "a friend", step)
+    m.ask_over(1)
+    v.until(lambda: 0 in o.invites, 90, "you go home, and they're asked", step)
+    v.until(lambda: h.mode == "away", 10, "it's a world, and no page of words", step)
+    check("where you are", h.world.title == "Your home" and o.friends[0].where == "at home" and not o.friends[0].world,
+          o.friends[0].where)
+    o.visit_them(0)
+    ada = company.Company(there, o.visit)
+    some.append(ada)
+    v.until(lambda: ada.ready and ada.there, 60, "they're with you", step)
+    check("there's your cottage", houses and houses[0].name == "cottage" and ada.there[0].name == "Wren", houses)
+    o.say("Nice place")
+    v.until(lambda: any("Nice place" in n[0] for n in m.notes), 10, "the hub's words go on", step)
+    h.run.child.terminate()
+    v.until(lambda: h.mode == "house" and ada.lost and not ada.room, 60, "you're back, and it's shut", step)
+    check("nobody's asked any more", not m.over)
+    some.clear()
+    # and to hers
+    houses.clear()
+    houses[0] = shelf.cottage("gull cottage")
+    there.shelf.homes[0] = "gull cottage"
+    ada = company.Company(there)
+    ada.room = net.host(company.GAME, "Ada", company.SEATS, find=False)
+    some.append(ada)
+    v.until(ada.details, 10, "hers is open", step)
+    o.room.send(["home", ada.details()], to=0)
+    v.until(lambda: 1 in m.invites, 10, "she asks you", step)
+    for bad in (["home", 5], ["home", [["a b"], 1, "", "x"]], ["home", [[], 1, "", None]]):
+        o.room.send(bad, to=0)
+    v.until(lambda: 1 not in m.invites, 10, "(nonsense is no invitation)", step)
+    o.room.send(["home", ada.details()], to=0)
+    v.until(lambda: 1 in m.invites, 10, "she asks you again", step)
+    m.visit_them(1)
+    v.until(lambda: ada.there, 90, "you're there", step)
+    v.until(lambda: h.mode == "away", 10, "the hub waits", step)
+    check("at hers", o.friends[0].where == "at Ada's home", o.friends[0].where)
+    ada.close()
+    v.until(lambda: h.mode == "house", 60, "she's gone, and you're in the hub", step)
+    check("before the arch", math.dist(h.at, house.HOME.matrix[[0, 2], 3]) < 2.0 and h.report is None and m.on,
+          (h.at, h.report))
+    check("your own home's as it was", not os.path.exists(os.path.join(v.folder, "homes", "gull_cottage.py")))
+    o.close()
+    v.close()
+    shutil.rmtree(theirs, ignore_errors=True)
+
+
 class Mouth:
     """A microphone with somebody at it: a note while they talk, and otherwise a quiet room."""
 
@@ -1712,9 +1887,9 @@ def test_voices():
         return 1 in m.voices.people and m.voices.people[1].last > since
     mouth.talks, now = True, time.monotonic()
     v.until(lambda: heard(now), 10, "they're heard", step)
-    end, had = time.monotonic() + 2.0, o.voices.sent
-    v.until(lambda: time.monotonic() > end, 10, step=step)
-    much = (o.voices.sent - had) / 2.0
+    now, had = time.monotonic(), o.voices.sent
+    v.until(lambda: time.monotonic() > now + 2.0, 10, step=step)
+    much = (o.voices.sent - had) / (time.monotonic() - now)          # (the last frame may have been a long one)
     q = m.voices.people[1]
     check("at 8 KB a second", 6000 < much < 11000, much)
     check("from where they are", q.at is not None and math.dist(q.at, m.friends[1].head) < 0.2 and
@@ -2193,6 +2368,12 @@ def test_the_armoury():
     p.squeeze[1] = 1.0
     v.until(lambda: g.held(1) is not None, 5, "a pistol's taken", lambda f: put(1, m[:3, 3]))
     check("and it's gone from there", slot.full < 1.0)
+    faces = lambda: np.array(vr.stage(v.view).world.origin)[:3, 2]
+    was, turned = h.at, faces()
+    p.stick[0], p.stick[1] = (0.0, -1.0), (1.0, 0.0)     # (what's held is no hindrance to walking and turning)
+    v.until(lambda: math.dist(h.at, was) > 0.3 and math.dist(faces(), turned) > 0.2, 5, "you walk and turn with it")
+    p.stick[0] = p.stick[1] = (0.0, 0.0)
+    check("and still hold it", g.held(1) is not None)
     # each plate in turn, as far as they go
     h.at, count = (0.0, 0.0), [0]
     hand = np.array((0.15, 1.40, -0.35))
@@ -2450,6 +2631,12 @@ def test_the_fun_hall():
     v.until(lambda: count[0] > 45, 60, "it's taken", grab)
     held = [q.held for q in it.world.hands.sides]
     check("a ball in the hand", ball in held or any(b in held for b in it.balls), held)
+    stood, turned = h.at, s.world.origin[:3, 2].copy()
+    head.stick[0], head.stick[1] = (0.0, 1.0), (1.0, 0.0)
+    v.until(lambda: math.dist(h.at, stood) > 0.1 and math.dist(s.world.origin[:3, 2], turned) > 0.2, 5,
+            "you wade and turn with it")
+    head.stick[0] = head.stick[1] = (0.0, 0.0)
+    check("and still hold it", any(q.held in it.balls for q in it.world.hands.sides if q.held is not None))
     was = head.grip[1].p.copy()
 
     def throw(f):
@@ -2708,7 +2895,9 @@ def test_the_fun_halls_ways():
         check(name, not ways, (f.p, ways[:1]))
     go("up both stairs, round the top", (20, 0, -12.0),
        [(21, -13.2), (23.4, -13.8), (23.4, -15.1), (16, -15.1, 3.6), (14.5, -7.1, 3.6), (24, -5.2, 3.6),
-        (24, -7.1, 3.6), (16, -7.1, 7.2), (15, -18, 7.2), (26.5, -18, 7.2)])
+        (24, -7.1, 3.6), (16, -7.1, 7.2), (17, -18, 7.2), (26.5, -18, 7.2)])
+    go("into the corner nobody tells you of", (17, 7.2, -16.0),
+       [(17, -18.6, 7.2), (15.4, -19.4, 7.2), (13.65, -19.3, 7.2)])
     x, _, z = hall.cell(0, 2, 2)
     go("through the tower", (hall.cell(0, 0, 0)[0], 0, -11.6),
        [cell(0, 0, 0), cell(0, 1, 0), cell(2, 1, 0), cell(2, 2, 0), cell(2, 4, 1), cell(4, 4, 1), cell(4, 3, 1),

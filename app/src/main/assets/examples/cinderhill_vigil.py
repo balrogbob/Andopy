@@ -27,7 +27,7 @@ import random
 import numpy as np
 
 import andopy_texel as tx
-from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, prizes, procgen, rumble, scene, touch
+from andopy_gui import afoot, awards, controls, ears, gl, imgui, pausing, posture, prizes, procgen, rumble, scene, touch
 from procibattle import shields
 from andopy_gui import hud as hudkit
 
@@ -68,14 +68,14 @@ cam = scene.Camera(fov=72, near=0.05, far=80)
 hums = ears.Hums(cam, reach=22.0, most=5)       # the wisps, and the beacons that burn
 ctl = controls.Controls(view)  # touch, or keyboard and mouse (the mouse looks, locked to the view in play)
 ctl.pads.bind({"rt": ("@flare", "Flare"), "a": ("c", "Jump"), "b": ("@ward", "Ward"),
-               "start": ("@pause", "Pause")})     # a gamepad's buttons
+               "ls": ("z", "Crouch"), "start": ("@pause", "Pause")})     # a gamepad's buttons
 feet = afoot.Feet(view, lambda: solid())  # jumping; and climbing by hand in a headset
 keys, tapped = ctl.held, ctl.tapped
 
 
 def how_to_play():
-    return ("WASD moves, the mouse looks. A click flares, Space (or C) jumps, the middle button (or R) raises "
-            "the ward. P or Esc pauses." if ctl.mouse else
+    return ("WASD moves, the mouse looks. A click flares, Space (or C) jumps, Ctrl (or Z) crouches, "
+            "the middle button (or R) raises the ward. P or Esc pauses." if ctl.mouse else
             "Left thumb moves, right thumb looks. FLARE, WARD and JUMP are on the right, II pauses.")
 
 
@@ -315,7 +315,7 @@ def step(dt):
     my += ("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
-    speed = SPEED * min(1.0, math.hypot(mx, my))
+    speed = SPEED * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt)
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), under)      # (and up what a hand has hold of, in VR)
     if feet.jumped or feet.landed:
@@ -426,7 +426,7 @@ def step_dawn(dt):
 
 def draw_world(f):
     s = game
-    eye = s["pos"] + (0, EYE + feet.lift + math.sin(s["bob"]) * 0.04, 0)
+    eye = s["pos"] + (0, EYE + feet.lift - posture.sink(view) + math.sin(s["bob"]) * 0.04, 0)
     yaw, pitch = math.radians(s["yaw"]), math.radians(s["pitch"])
     cam.position = eye.astype(np.float32)
     cam.target = eye + np.array([-math.sin(yaw) * math.cos(pitch), math.sin(pitch),

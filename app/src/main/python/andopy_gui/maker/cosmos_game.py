@@ -27,8 +27,8 @@ from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, r
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import (cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_reins,
-                              cosmos_stuff, cosmos_touch, cosmos_walk)
+from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar,
+                              cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
 from procibattle import deepspace as ds
@@ -90,10 +90,11 @@ PADS = {
     }, "raid": {
         "rt": ("@a", "Fire"), "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"),
         "rb": ("x", "Next gun"), "right": ("g", "Grenade"),
-        "lb": ("h", "Medkit"), "up": ("v", "View"), "select": ("tab", "Pack"), "start": ("Escape", "Menu")
+        "lb": ("h", "Medkit"), "up": ("v", "View"), "down": ("z", "Crouch"),
+        "select": ("tab", "Pack"), "start": ("Escape", "Menu")
     }, "deck": {
         "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"),
-        "select": ("tab", "Pages"), "start": ("Escape", "Menu")
+        "down": ("z", "Crouch"), "select": ("tab", "Pages"), "start": ("Escape", "Menu")
     }, "suit": {
         "rt": ("@c", "Up"), "lt": ("@d", "Down"), "a": ("space", "Kick off a hull"), "x": ("f", "Go aboard, or call"),
         "ls": ("shift_l", "Faster"), "y": ("x", "Jets hold you"), "left": ("q", "Roll left"),
@@ -105,11 +106,11 @@ HELP = {
     "fly": (("W S", "ahead, back"), ("A D", "aside"), ("R C", "up, down"), ("Mouse", "steer"), ("Q E", "roll"),
             ("J", "stride drive"), ("N", "autopilot"), ("F", "dock"), ("H", "scan"), ("B", "drones"), ("O", "orders"),
             ("Z", "aim for engines"), ("K K", "leave her")),
-    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Space", "jump"), ("Left button", "fire"),
+    "raid": (("W A S D", "walk"), ("Shift", "run"), ("Space", "jump"), ("Ctrl", "crouch"), ("Left button", "fire"),
              ("X", "next gun"), ("G", "grenade"), ("H", "medkit"), ("E", "use")),
     "pod": (("W A S D R C", "thrust"), ("Mouse", "steer"), ("N", "let it find the way"), ("F", "back aboard")),
     "foot": (("W A S D", "walk"), ("Space", "jump, jets"), ("Right button", "cut, dig"), ("G", "grenade"),
-             ("Q", "scan"),
+             ("Q", "scan"), ("Ctrl", "crouch"),
              ("E", "use"), ("B", "build"), ("T", "your ship fires"), ("Tab", "pack")),
     "mech": (("W A S D", "walk"), ("Space", "jets"), ("Left button", "arms"), ("Right button", "shoulders"),
              ("Right button", "great beam"), ("Right button", "arm cannon"), ("R", "strike"), ("B", "build"),
@@ -120,7 +121,7 @@ HELP = {
                ("Tab", "map")),
     "hover": (("W A S D", "drive"), ("Shift", "faster"), ("Space", "climb"), ("E", "get out"), ("V", "view"),
               ("Tab", "map")),
-    "deck": (("W A S D", "walk"), ("Space", "jump"), ("E", "use"), ("Tab", "pages")),
+    "deck": (("W A S D", "walk"), ("Space", "jump"), ("Ctrl", "crouch"), ("E", "use"), ("Tab", "pages")),
     "race": (("W S", "go, brake"), ("Mouse or A D", "steer"), ("R C", "up, down"), ("Shift", "boost"),
              ("Space", "hop"), ("Space", "handbrake"), ("V", "view")),
     "gun": (("Mouse", "aim"), ("Left button", "fire"), ("Y", "get up")),
@@ -175,6 +176,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
         self.walk = cosmos_walk.Walk(self)  # (and, outside in a suit, what they pull you along)
+        self.bag = cosmos_bag.Bag(self)  # (and what you've brought from the hub)
         self.kit = cosmos_belt.Kit(self)  # (and what you wear)
         self.reach = cosmos_touch.Reach(self)  # (and whom they touch)
         self.arm = onarm.SpaceArm(self)  # (and what's on your arm)
@@ -738,7 +740,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
 
     def in_hand(self):
         if not self.kit.armed and not self.building and not self.acts.get("dig") and self.mode in ("foot", "raid"):
-            return self.kit.hand
+            return self.kit.has
         if self.mode == "raid":
             return "pistol" if O.foot(self.u)["gun"] == "pistol" else "rifle"
         if self.building:
@@ -753,7 +755,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         L = self.land
         if self.acts.get("dig"):
             return "dig"
-        if self.acts.get("fire") and L.speed < 0.4:
+        if (self.acts.get("fire") or self.bag.busy) and L.speed < 0.4:
             return "aim"
         return L.clip
 
@@ -868,6 +870,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     p = add(add(add(eye, up, 0.35), aim, -back), L.right(), 0.55)
                     k = self._low(L, p, 0.35)
                 eye = mul(unit(p), k) if size(p) < k else p
+            else:
+                eye = add(eye, up, -posture.sink(self.gl))
             if self.bob:
                 eye = add(eye, up, 0.025 * self.bob * math.sin(self.t * 9.0) if self.view == "eyes" else 0.0)
             return (*self._on_foot_eye(eye, aim, up), 70.0)
@@ -883,6 +887,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 while far > 0.4 and d.inn.floor(*(eye - ahead * far + right * 0.35)[[0, 2]], 0.15) is None:
                     far -= 0.3
                 eye = eye - ahead * far + right * 0.35 + np.array([0.0, 0.22, 0.0])
+            else:
+                eye[1] -= posture.sink(self.gl)
             up = np.array([0.0, 1.0, 0.0])
             if self.door is not None:
                 W = self._door_frame()
@@ -1055,6 +1061,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             else:
                 self.view = "chase" if self.view == "eyes" else "eyes"
             self.free = [0.0, 0.0]
+        self._ducks(dt)
         if self.mode == "fly":
             self._fly(dt)
         elif self.mode == "foot":
@@ -1076,7 +1083,19 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         sx, sy = self.stick.value
         x = self.ctl.axis(("a", "left"), ("d", "right")) + math.copysign(abs(sx)**1.3, sx)
         z = self.ctl.axis(("s", "down"), ("w", "up")) - math.copysign(abs(sy)**1.3, sy)
-        return max(-1.0, min(1.0, x)), max(-1.0, min(1.0, z))
+        k = self.pace
+        return k * max(-1.0, min(1.0, x)), k * max(-1.0, min(1.0, z))
+
+    pace = 1.0                                           # how much of your speed you walk at (crouched, half)
+
+    def _ducks(self, dt):
+        """At a screen: a key to crouch, on your own feet and seen from your own eyes."""
+        L, afoot = self.land, self.view == "eyes" and not self.walk.out and not self.weightless
+        if self.mode == "foot":
+            afoot = afoot and L is not None and L.mech is None and not L.riding
+        else:
+            afoot = afoot and self.mode in ("deck", "aboard", "raid") and self.seat is None
+        self.pace = posture.keys(self.gl, self.ctl, dt, afoot and self.state == "play")
 
     def _shoots(self, name, *keys):
         c = self.ctl
@@ -1487,6 +1506,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.climb.outside(dt, (x, z), run, c.down("space") or self.btn["c"].held)
         if self.climb.held:  # (your hands are full)
             self.acts.update(move=(0.0, 0.0), run=False, jump=False, look=(dx, -dy), scan=False, fire=False, dig=False)
+            self.bag.step(dt, False)
             return
         a = self.acts
         if self.building:
@@ -1510,6 +1530,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             for i, k in enumerate("1234"):
                 if c.tap(k) and i < len(L.f["guns"]):
                     L.f["gun"] = L.f["guns"][i]
+        self.bag.step(dt, not self.building and self._shoots("a", 1))
         if c.tap("b") or "f" in self.hits:
             self._plan()
         if c.tap("l"):
@@ -2917,7 +2938,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         for label, v, c in rows:
             self.bar(dl, x, y, 120 * k, v, c, label, k)
             y += 15 * k
-        name = "Cutter" if self.acts.get("dig") else (g["gun"] if self.kit.armed else self.kit.hand).capitalize()
+        name = "Cutter" if self.acts.get("dig") else self.bag.name()
         text = f"{name}   {self.u.you.pack.get('cell', 0)} cells" if not self.building else \
             f"{O.PIECES[self.building][0]}:  " + "  ".join(f"{self.u.you.pack.get(i, 0)}/{n} {O.ITEMS[i][0].lower()}"
                                                           for i, n in O.PIECES[self.building][1].items())

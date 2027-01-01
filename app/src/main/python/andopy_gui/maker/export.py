@@ -88,11 +88,12 @@ def levels(project, out, engine="gltf", only=None):
             with open(os.path.join(folder, "level.json"), "w") as f:
                 json.dump(dict(level.data, format="andopy.voxel_level/1", generator=gen), f, indent=1)
         else:
-            model = world.make_model(gen)
+            model, _ = world.with_buildings(world.make_model(gen), spec)
             yield (n + 0.3) / max(1, len(picked)), f"Writing {spec['name']} for {engine}"
             levelpack.write(model, folder, engine, level=int(enc.get("level", 1)), seed=int(gen.get("seed", 0)),
                             difficulty=enc.get("difficulty", "normal"), density=float(enc.get("density", 0.6)),
-                            encounters=bool(enc.get("on", True)), cell=world.cell_for(model))
+                            encounters=bool(enc.get("on", True)),
+                            cell=world.FINE if world.buildings(spec) else world.cell_for(model))
         with open(os.path.join(folder, "maker_entities.json"), "w") as f:
             json.dump({"level": spec["name"], "goal": spec["goal"], "environment": spec["environment"],
                        "entities": spec["entities"]}, f, indent=1)

@@ -24,7 +24,8 @@ import time
 
 from andopy_gui import programs, terminal
 
-LEFT_OUT = ("gl_triangle", "imgui_demo", "scene_cubes", "touch_walk")        # examples that are nothing to visit
+LEFT_OUT = ("gl_triangle", "imgui_demo", "scene_cubes", "touch_walk", "your_home")       # examples that are nothing to
+                                                         # visit, or have an arch of their own
 KEPT = ".andopy.json"                                    # what the hub knows of its folder
 PICTURES = ".pictures"                                   # what each world looked like, last time
 
@@ -73,7 +74,8 @@ def describe(text, name):
     return title.strip(), about[:1].upper() + about[1:]
 
 
-WORLD = re.compile(r"\bgl\.run\(|\bmaker\b.*\bplay\(|_app\.run\(")
+WORLD = re.compile(r"\bgl\.run\(|\bmaker\b.*\bplay\(|_app\.run\(|"
+                   r"(?s:^\s*(?:import|from)\s+andopy_gui\b.*\.(?:run|play|edit|play_forever)\()", re.M)
 WINDOWS = re.compile(r"mainloop\(|^\s*(?:import|from)\s+(?:tkinter|turtle|customtkinter|easygui|pygame|pyglet|"
                      r"arcade|glfw|wx|kivy|PyQt[56]|PySide[26]|matplotlib)\b", re.M)
 
@@ -226,7 +228,7 @@ class Run:
         e = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "ANDOPY_HUB": "1",
              "PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **env}
         for k in ("ANDOPY_VR_GATE", "ANDOPY_VR_PICTURE", "ANDOPY_HUB_PICTURE", "ANDOPY_FRAMES", "ANDOPY_SCREENSHOT",
-                  "ANDOPY_START", "ANDOPY_FRIENDS"):
+                  "ANDOPY_START", "ANDOPY_FRIENDS", "ANDOPY_HOME_VISIT"):
             if k not in env:
                 e.pop(k, None)
         if vr:

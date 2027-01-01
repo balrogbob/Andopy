@@ -143,15 +143,16 @@ def leave(view, save=None):
         view.master.after(1, getattr(view.master, "_close_requested", view.master.destroy))
 
 
-def land(view, where, who=None, save=None):
-    """leave(), but you come back somewhere else in the hub than you went from: where "fun" is its fun hall. who: who
-    you are there from now on, as the hub's mirror has it ({"people", "parts", "role", "looks"}), till you're
-    yourself again before that mirror."""
+def land(view, where, who=None, save=None, by=None):
+    """leave(), but you come back somewhere else in the hub than you went from: before the arch in its fun hall that
+    goes to the playrooms ("fun"), the one to the poolrooms ("pools"), or the one to your home ("home"). by: "arch", if
+    that's how, and not down a slide. who: who you are there from now on, as the hub's mirror has it ({"people",
+    "parts", "role", "looks"}), till you're yourself again before that mirror."""
     path = os.environ.get(LAND)
     if path:
         try:
             with open(path, "w", encoding="utf-8") as f:
-                json.dump({"where": where, "who": who}, f)
+                json.dump({"where": where, "who": who, "by": by}, f)
         except OSError:                                  # (where you went from, then)
             pass
     leave(view, save)

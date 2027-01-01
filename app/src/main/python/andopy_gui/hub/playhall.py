@@ -33,6 +33,8 @@ BED = 0.30                                               # and the balls that ar
 BALL = 0.10                                              # one's radius
 CASTLE = (23.2, 27.4, -12.9, -8.7)                       # the bouncy one
 FLAT = 0.45                                              # how high it's bounced on
+NOOK = (15.1, -17.55, 2.6)                               # a corner of the top floor, behind a partition: it ends at
+                                                         # that x and stands at that z; and how high it is
 SCREEN = (4.8, 2.7)                                      # the big one on the wall
 CABINETS = tuple(((X0 + 0.45, UP, -6.9 - 1.15 * i), 90, c) for i, c in enumerate((      # hub.arcade's, up the stairs
     (0.42, 0.24, 0.05), (0.09, 0.22, 0.44), (0.05, 0.32, 0.16), (0.34, 0.08, 0.34), (0.46, 0.10, 0.14),
@@ -96,6 +98,7 @@ class Hall:
         self._pit()
         self._castle()
         self._cabinets()
+        self._nook()
         self.midway = midway.Midway(self)                # the games
 
     # ------------------------------------------------------------------ what it's made with
@@ -514,11 +517,33 @@ class Hall:
         for at, turn, colour in CABINETS:
             m = place(at, turn)
             self.solid.merge(upright.solid(colour), m)
-            self.box((upright.WIDE, 2.0, 0.84), None, (0, 1.0, 0.0), matrix=m, seen=False)
+            for y0, y1, z0, z1 in upright.HARD:
+                self.box((upright.WIDE, y1 - y0, z1 - z0), None, (0, (y0 + y1) / 2, (z0 + z1) / 2), matrix=m,
+                         seen=False)
         x, y, _ = CABINETS[0][0]
         z = (CABINETS[0][0][2] + CABINETS[-1][0][2]) / 2
         self.solid.box((0.10, 0.62, 3.5), DARK, 0.02, (X0 + 0.06, y + 2.42, z))
         self.signs.append(("SCREEN GAMES", place((X0 + 0.125, y + 2.42, z), 90), 3.1, 0.42, NEON[2]))
+
+    def _nook(self):
+        """The top floor's far corner, where nobody has put any games. It's damp in there."""
+        s, (x, z, high), y = self.solid, NOOK, 2 * UP
+        self.span(X0, x, y, y + high, z - 0.08, z + 0.08, WALL)
+        s.box((x - X0 + 0.05, 0.09, 0.22), TRIM, 0.015, ((X0 + x) / 2 + 0.025, y + high, z))
+        s.box((x - X0, 0.18, 0.20), TRIM, 0.01, ((X0 + x) / 2, y + 0.09, z))
+        rng, n, side = np.random.default_rng(3), 0, 0.30
+        at, tint = [], []
+        for i in range(int((x + 0.6 - X0) / side)):      # tiles, that somebody has begun to lay
+            for j in range(int((z - 0.10 - Z0) / side)):
+                far = i * side - 1.9 + 0.5 * (j % 3)
+                if far < 0 or rng.random() > far * 0.8:
+                    at.append((X0 + (i + 0.5) * side, y + 0.004, Z0 + (j + 0.5) * side))
+                    tint.append(np.array((0.55, 0.78, 0.76)) * rng.uniform(0.82, 1.08))
+                    n += 1
+        s.boxes(at, [(side - 0.012, 0.012, side - 0.012)] * n, ("shell", (1, 1, 1)), 0.0,
+                tint=np.clip(np.array(tint), 0, 1))
+        s.disc(0.42, ("glass", (0.20, 0.42, 0.42)), (X0 + 2.5, y + 0.013, Z0 + 1.6), sides=24)       # a puddle
+        self.lamps.append(((X0 + 1.4, y + 1.5, Z0 + 0.9), (0.8, 4.2, 3.9), 6.0))
 
     # ------------------------------------------------------------------ on foot
     @staticmethod

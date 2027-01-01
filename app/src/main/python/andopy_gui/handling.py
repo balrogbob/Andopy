@@ -278,7 +278,7 @@ class Works:
                     b.buzz(0.35, 0.02)
             if self._held:
                 self.back = min(travel, max(0.0, self._from - along))
-                b.busy, b.shape = True, "hold"
+                b.busy, b.clasps, b.shape = True, True, "hold"
                 b.pressed.discard("grip")
                 m = b.grip.matrix
                 m[:3, :3] = b.aim.R

@@ -69,11 +69,12 @@ game.json (format "andopy.game/1"), all positions in metres (y up):
         encounters        {"on", "level", "difficulty", "density"}: foes, loot, keys and locks placed by
                           procibattle.encounters (they become entities when the level is played)
         environment       {"sky", "weather", "music", "ambient", "dark", "temp", "surface", "hazards",
-                          "gravity", "afar"}: "auto"
+                          "gravity", "afar", "touch"}: "auto"
                           picks for the level; temp is the air in C, surface the snow and ice on the ground,
                           hazards the cold and heat that drain the player's warmth (maker.climate); gravity
                           "none": in first person you drift, and pull yourself along by what's there; afar:
-                          in a headset, the player may choose to take things from a distance (andopy_gui.afar)
+                          in a headset, the player may choose to take things from a distance (andopy_gui.afar); touch:
+                          and to touch people and creatures, and take hold of them (maker.grasp)
         goal              "exit" (reach an exit entity, or the level's far end), "objectives" (the
                           placed objectives: slay the boss, find the relic), "all_foes", "work" (its
                           work_goal is met), "none"
@@ -155,6 +156,8 @@ DIFFICULTIES = ("easy", "normal", "hard")
 # kind -> (what it is, its props and their defaults)
 ENTITY_KINDS = {
     "prop": ("Scenery: a model that stands there (it blocks the way if solid)", {"solid": True}),
+    "building": ("A building of your own, from the Buildings tab: part of the level, with floors to walk on, stairs "
+                 "to climb and doors that open", {}),
     "enemy": ("A foe: wakes when you come near, chases and attacks; drops gold",
               {"health": 30, "damage": 8, "speed": 2.8, "range": 1.6, "aggro": 12.0, "gold": 5, "boss": False,
                "team": "red"}),
@@ -208,7 +211,7 @@ DEFAULT_MODELS = {
     "npc": {"asset": "characters/fantasy", "variant": "peasant", "seed": 1},
     "pickup": {"asset": "items/consumable", "variant": "health_potion", "seed": 0},
     "chest": {"asset": "items/treasure", "variant": "chest", "seed": 3},
-    "exit": None, "light": None, "start": None,
+    "exit": None, "light": None, "start": None, "building": None,
     "base": {"asset": "rts/building", "variant": "hq", "seed": 0},
     "unit": {"asset": "rts/soldier", "variant": None, "seed": 0},
     "rock": {"asset": "work/rock", "variant": "copper_vein", "seed": 0},
@@ -499,9 +502,10 @@ DEFAULTS_BACKROOMS_WANDER = {
     # creatures: how many at a time, and how sharp their eyes and ears are; fear: how fast nerves go; batteries: how
     # long they last
     "creatures": 1, "sharp": 1.0, "fear": 1.0, "batteries": 1.0, "notes": [],
-    # hours: how long it is till a level shifts, by the clock; luck: of a hundred chunks, how many have a hidden way out
-    # of the count of levels; funrooms: whether one of those leads to the playrooms
-    "hours": 3.0, "luck": 0.6, "funrooms": True,
+    # hours: how long it is till a level shifts, by the clock; luck: of a hundred chunks, how many have each of the
+    # hidden ways out of the count of levels; funrooms: whether one of those leads to the playrooms; hub: whether the
+    # places aside have an arch to Andopy's hub, where there is one, and there's a front door to its street
+    "hours": 3.0, "luck": 0.6, "funrooms": True, "hub": True,
     # reality anchors: how often one's found (1: as usual), how many chunks round it stay (0: its own), how many can be
     # down at a time, and whether one has one to begin with
     "anchors": 1.0, "anchor_reach": 1, "anchor_most": 3, "anchor_first": False,
@@ -1077,7 +1081,7 @@ def new_level(name="Level", asset="dungeon/dungeon", variant=None, seed=0, param
             "encounters": {"on": True, "level": 1, "difficulty": "normal", "density": 0.6},
             "environment": {"sky": "auto", "weather": "none", "music": "auto", "ambient": "auto", "dark": "auto",
                             "temp": "auto", "surface": "auto", "hazards": "auto", "gravity": "normal",
-                            "afar": False},
+                            "afar": False, "touch": False},
             "goal": "exit", "entities": [], "resources": {"rocks": 0, "herbs": 0, "level": 1},
             "work_goal": {"gold": 0, "have": {}, "skills": {}, "made": {}, "text": ""}}
 

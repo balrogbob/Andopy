@@ -163,12 +163,17 @@ def build(name, cpp, out_dir, verbose=False):
     elif msvc and name == "andopy_imgui":
         libs = ["user32", "imm32"]
     lang = "c++" if any(s.endswith(".cpp") for s in sources) else "c"
-    part = out + ".part"
+    part = f"{out}.{os.getpid()}.part"  # (two programs may be building it at once)
     cc.link_shared_object(objects, part, libraries=libs, extra_postargs=link_args, target_lang=lang,
                           build_temp=tmp)
-    os.replace(part, out)
+    try:
+        os.replace(part, out)
+    except PermissionError:  # Windows: another program was first, and has it loaded
+        if not os.path.exists(out):
+            raise
+        os.remove(part)
     for extra in (".exp", ".lib"):  # MSVC's import library and exports file: nothing loads them
-        for base in (part, out, os.path.splitext(out)[0]):
+        for base in (part, os.path.splitext(part)[0], out, os.path.splitext(out)[0]):
             if os.path.exists(base + extra):
                 os.remove(base + extra)
     return out

@@ -193,6 +193,10 @@ speed *= carried.pace(); damage *= carried.strength(); hurt *= carried.soak()   
 arms.away()                                      # the player chose one of the game's own weapons
 carried.give(carried.charm("pace"))              # something for the bag, to have in other worlds
 ```
+
+Where a game isn't simply +y up: `arms.up` is which way that is, `arms.moved(m)` takes what's in the air along when the
+picture's places move (`m`, 4x4, from the old ones to the new), `arms.apart` is the weapon's 4x4 matrix when players see
+themselves from outside, and `arms.idle = True` keeps it out of hands that are busy. `maker/cosmos_bag.py` does it all.
 Nothing of it does anything when the game isn't opened from the hub.
 
 ## Achievements: `andopy_gui.awards`

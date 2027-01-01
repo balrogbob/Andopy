@@ -158,7 +158,7 @@ class Hands:
         if u.kind == "hatch":
             if r.may(u, True):
                 self.held[i] = _Held("ladder", u, at=p[1])
-        elif u.kind in ("ladder", "slide", "poolrooms"):
+        elif u.kind in ("ladder", "slide", "poolrooms", "hub"):
             r.press(u)
         elif u.kind == "loose":
             if r.take(u):
@@ -183,7 +183,7 @@ class Hands:
             q = f[:3, :3].T @ (p - f[:3, 3])
             ok = abs(q[0]) < SHOULDERS and -0.08 < q[2] < 0.40 and q[1] > 0.25
             return abs(float(q[2]) - 0.14) if ok else None
-        if u.kind in ("poolrooms", "slide", "ladder"):
+        if u.kind in ("poolrooms", "slide", "ladder", "hub"):
             return far if far < 0.45 else None
         most = 0.22 if u.kind in backrooms.TAKEN else NEAR
         return far if far < most else None

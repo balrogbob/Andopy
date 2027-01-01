@@ -344,9 +344,7 @@ class Melee(Deck):
             self.events.append(("empty", ))
             return False
         spend(self.u, {"cell": cells})
-        for f_ in self.up("theirs"):  # (they've heard that)
-            if math.dist(f_.at, self.at) < 22:
-                f_.holds = False
+        self.heard()
         a, met = self.eye(), 0
         for _ in range(pellets):
             way = self.aim()
@@ -356,10 +354,7 @@ class Melee(Deck):
             self.events.append(("shot", a, add(a, way, t), "you", who.id if who else 0))
             if who is not None:
                 met = who.id
-                who.wound += hurt * (1 + 0.25 * f["gear"].get("gun", 0)) * b["hurt"]
-                while who.wound >= LIFE and who.down < 0:
-                    who.wound -= LIFE
-                    self._hit(who, True)
+                self._wound(who, hurt * (1 + 0.25 * f["gear"].get("gun", 0)) * b["hurt"])
         if met:
             self.events.append(("hit", met))
         return True
@@ -405,10 +400,7 @@ class Melee(Deck):
             f.holds = False
             d = math.dist(f.at, (at[0], at[2]))
             if d < wide and self.sees((at[0], at[2]), f.at):
-                f.wound += hurt * (1.0 - 0.7 * d / wide)
-                while f.wound >= LIFE and f.down < 0:
-                    f.wound -= LIFE
-                    self._hit(f, True)
+                self._wound(f, hurt * (1.0 - 0.7 * d / wide))
                 self.events.append(("hit", f.id))
         d = math.dist(self.at, (at[0], at[2]))
         if d < wide and self.sees((at[0], at[2]), self.at):
@@ -418,13 +410,27 @@ class Melee(Deck):
         """A blow with a knife, from a hand at a place: the Fighter it meets, or None. hard: how hard, 1 as a rule."""
         _, f = self._ray(add(at, way, -0.3), way, KNIFE[1] + 0.3)
         if f is not None and self.over != "lost":
-            f.wound += KNIFE[0] * hard * (1 + 0.25 * foot(self.u)["gear"].get("gun", 0)) * \
-                cybernetics.body(self.u)["hurt"]
-            while f.wound >= LIFE and f.down < 0:
-                f.wound -= LIFE
-                self._hit(f, True)
+            self._wound(f, KNIFE[0] * hard * (1 + 0.25 * foot(self.u)["gear"].get("gun", 0)) *
+                        cybernetics.body(self.u)["hurt"])
             self.events.append(("hit", f.id))
         return f
+
+    def heard(self):
+        """A shot of yours: whoever of them is near has heard it."""
+        for f in self.up("theirs"):
+            if math.dist(f.at, self.at) < 22:
+                f.holds = False
+
+    def bolt(self, at, way, far, hurt):
+        """As Outland.bolt: something that isn't out of your own guns. How far off it hits, within far, or None."""
+        d, f = self._ray(at, way, far)
+        if f is not None and self.over != "lost":
+            self._wound(f, hurt)
+            self.events.append(("hit", f.id))
+        if f is not None or d < far:
+            return min(d, far)
+        x, y, z = add(at, way, far)
+        return None if self.clear(x, z) and self.y - 0.05 < y < self.y + 12.0 else far
 
     doomed = False  # (whether it's being asked if this is the end of you: Universe.ask)
 
@@ -453,6 +459,13 @@ class Melee(Deck):
             self.u.end(lambda: self._killed(by), self._reprieved, self)
 
     # ------------------------------------------------------------------ and everybody else
+    def _wound(self, f, n):
+        """What you do to one of them."""
+        f.wound += n
+        while f.wound >= LIFE and f.down < 0:
+            f.wound -= LIFE
+            self._hit(f, True)
+
     def _hit(self, f, yours=False):
         f.hits -= 1
         if f.entry is not None:

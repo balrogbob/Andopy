@@ -11,6 +11,8 @@ from procibattle.hifi.geo import Solid, place
 WIDE = 0.74
 SIDE = ((-0.42, 0.0), (0.27, 0.0), (0.27, 0.78), (0.47, 0.90), (0.47, 0.985), (0.16, 1.075), (0.04, 1.60),
         (0.27, 1.68), (0.27, 1.90), (-0.42, 1.90))                     # its sides, (z, y)
+# what's solid of it, (y from, to, z from, to): it keeps whoever stands there off, and lets their hands at the panel
+HARD = ((0.0, 0.72, -0.42, 0.42), (0.72, 1.90, -0.42, -0.02), (1.68, 1.90, -0.02, 0.27))
 PANEL = place((0, 1.034, 0.295), pitch=16.2)             # the stick and the buttons: +y out of it, +z to the player
 DEEP = 0.33
 SCREEN = place((0, 1.335, 0.104), pitch=-12.9)

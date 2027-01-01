@@ -734,7 +734,14 @@ def test_crouching():
         check("crouched", abs(posture.low(view) - 0.5) < 1e-3 and posture.crouched(view) and posture.quiet(view) < 1)
         check("the head's there", near(posture.head(view), (0.1, -0.5, -0.2)), posture.head(view))
         check("and the view", near(sees["eye"], (0.1, 1.1, 3.8), 1e-3), sees["eye"])
-        check("it walks slowly", abs(s._pad().axes["ly"] + 0.5) < 0.01, s._pad().axes)
+        check("it walks slowly", abs(s._pad().stick("l")[1] + 0.5) < 0.01, s._pad().stick("l"))
+        head.stick[0] = (0.0, 0.4)
+        yield
+        full = gamepad.State({"ly": -0.4}).stick("l")[1]
+        check("a stick that's pushed a little isn't lost", abs(s._pad().stick("l")[1] - full / 2) < 0.01
+              and full < -0.2, (s._pad().stick("l"), full))
+        head.stick[0] = (0.0, 1.0)
+        yield
         head.stick[0] = (0.0, 0.0)
         head.stick[1] = (0.0, -1.0)
         for _ in range(12):
@@ -840,12 +847,14 @@ def test_own_body():
         head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=120))
         yield from frames("turned", 60)
         check("it turns after the head", 60 < math.degrees(b.yaw) < 115, math.degrees(b.yaw))
+        real = b.step                                    # (at a headset's own pace, not this computer's)
+        b.step = lambda dt: real(1 / 60)
         head.head = vr.Pose((0.22, -0.05, 0.0))
         yield from frames("back", 80)
         head.head = vr.Pose((0.0, 0.0, 0.0))
         yield from frames("middle", 80)
         here = joint("foot.l")
-        for i in range(40):                              # (as long as that takes somebody)
+        for i in range(40):                              # (two thirds of a second: as long as that takes somebody)
             head.head = vr.Pose((0.2 * (i + 1) / 40, -0.001 * (i + 1), 0.0))
             yield
         yield from frames("leant", 20)
@@ -853,8 +862,6 @@ def test_own_body():
         check("but the neck goes along", abs(joint("neck")[0] - 0.2) < 0.07, joint("neck"))
         head.head = vr.Pose((0.0, 0.0, 0.0))
         yield from frames("again", 80)
-        real = b.step                                    # (at a headset's own pace, not this computer's)
-        b.step = lambda dt: real(1 / 60)
         yield from frames("steady", 40)
         here, went = [joint("foot." + q) for q in "lr"], None
         gone, paces = 0.0, []
@@ -1469,9 +1476,20 @@ def test_as_a_gamepad():
         head.trigger[1] = 1.0
         yield
         yield
-        check("a busy hand's buttons aren't the gamepad's", not pads.held, pads.held)
+        check("a busy hand's trigger isn't the gamepad's", not pads.held, pads.held)
+        head.trigger[1], head.squeeze[1] = 0.0, 1.0
+        head.stick[1], head.buttons[1] = (0.5, 1.0), {"first"}
+        yield
+        yield
+        ax = pads.state.axes
+        check("but you can turn with it, and jump", pads.held == {"a"} and (ax["rx"], ax["ry"]) == (0.5, -1.0),
+              (pads.held, ax))
+        s.before = lambda st: setattr(st.hands[1], "steers", True)     # (what it holds goes by the stick)
+        yield
+        yield
+        check("unless those are for what it holds", not pads.held and pads.state.axes["rx"] == 0, pads.held)
         s.before = None
-        head.trigger[1] = 0.0
+        head.stick[1], head.buttons[1], head.squeeze[1] = (0.0, 0.0), set(), 0.0
         done.append(True)
 
     play(view, steps())
@@ -1771,6 +1789,19 @@ def test_two_hands():
         for _ in range(20):
             yield
         check("let go of", not w.both and near(seen["ahead"], (0.0, 0.0, -1.0), 0.03), (w.both, seen["ahead"]))
+        vr.keep(clasp=True)                              # (and for whoever can't keep squeezing)
+        ahead_of(head, 0, *(w.pose(1) @ w._fits[1])[:3, 3])
+        yield
+        yield
+        for n, both in ((0, True), (1, False)):
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            head.squeeze[0] = 0.0
+            for _ in range(5):
+                yield
+            check("one squeeze takes hold, the next lets go", w.both == both, (n, w.both))
+        vr.keep(clasp=False)
 
     play(view, steps(), draw)
 
@@ -1779,6 +1810,96 @@ def at_part(s, place):
     """Where a place in a weapon's own frame is, in the player's room."""
     m = s.world.pose(s.world.armed) @ s.works._at
     return (m @ np.array([place[0], place[1], place[2], 1.0]))[:3]
+
+
+def test_a_hand_that_stays_shut():
+    """For whoever can't keep squeezing: what's taken is kept till the next squeeze, and an empty hand's as ever."""
+    view = window()
+    s, head = pretend(view, samples=1)
+    cam, game = afoot_game(view, s)
+    world = physics.World(view=view)
+    world.fixed(physics.Box((40.0, 0.2, 40.0)), (0, -0.1, 0))
+    hand = s.hands[1]
+
+    def draw(f):
+        world.step(min(f.dt, 0.05))
+        game.draw(f)
+
+    def squeeze(n=3):
+        head.squeeze[1] = 1.0
+        for _ in range(n):
+            yield
+        head.squeeze[1] = 0.0
+        for _ in range(3):
+            yield
+
+    def steps():
+        for _ in range(4):
+            yield
+        there = lambda x, y, z: (s.world.origin @ (x, y, z, 1.0))[:3]  # noqa: E731
+        ball = world.free(physics.Ball(0.06), there(0.2, -0.3, -0.4), 0.3, weight=0.0)
+        side = world.hands[1]
+
+        def put(p):
+            head.grip[1] = vr.Pose(p, vr.turned(tilt=-25))
+        put((0.2, -0.3, -0.36))
+        yield
+        yield
+        yield from squeeze()
+        check("shut: not unless it's asked for", side.held is None and "grip" not in hand.held)
+        ball.put(there(0.2, -0.3, -0.4))
+        yield
+        try:
+            vr.keep(clasp=True)
+            yield from squeeze()
+            yield from wait(0.6)
+            check("shut: it keeps what it took", side.held is ball and "grip" in hand.held, (side.held, hand.held))
+            for i in range(12):
+                put((0.2 - 0.02 * i, -0.3, -0.36))
+                yield
+            head.stick[0] = (0.0, 1.0)
+            yield
+            yield
+            ax = gamepad.layer(view).state.axes
+            check("it's no hindrance to walking", side.held is ball and ax["ly"] < -0.9, ax)
+            head.stick[0] = head.stick[1] = (0.0, 0.0)
+            yield
+            check("shut: and takes it along", side.held is ball and
+                  np.linalg.norm(ball.p - there(-0.02, -0.3, -0.4)) < 0.15, ball.p)
+            head.squeeze[1] = 1.0
+            yield
+            yield
+            check("shut: the next squeeze lets go", side.held is None and "grip" not in hand.held, side.held)
+            yield from wait(0.3)
+            check("shut: and doesn't take it again", side.held is None and "grip" not in hand.held)
+            head.squeeze[1] = 0.0
+            yield
+            put((0.5, 0.1, -0.5))                        # (nothing's there)
+            yield
+            yield from squeeze()
+            check("shut: with nothing in it, it opens", "grip" not in hand.held and not hand._shut)
+            ball.put(there(0.2, -0.3, -0.4))
+            put((0.2, -0.3, -0.36))
+            yield
+            yield from squeeze()
+            check("shut: taken anew", side.held is ball)
+            side.let = side.grip.drop()                  # (the game takes it away, or a wall does)
+            ball.put(there(0.2, -0.3, -2.0))
+            for _ in range(36):                          # (half a second, as the pretend headset counts)
+                yield
+            check("shut: what's gone, it lets go of by itself", "grip" not in hand.held, hand.held)
+            ball.put(there(0.2, -0.3, -0.4))
+            yield
+            yield from squeeze()
+            vr.keep(clasp=False)
+            yield
+            yield
+            check("shut: no more once it's not wanted", side.held is None and "grip" not in hand.held)
+        finally:
+            vr.keep(clasp=False)
+
+    play(view, steps(), draw)
+    world.close()
 
 
 def test_by_hand():
@@ -1974,6 +2095,166 @@ def test_by_hand():
         yield
 
     play(view, steps(), draw)
+
+
+def test_people_in_a_made_game():
+    """The Game Maker's people and creatures under a hand: they turn round, come along, are picked up and thrown, and
+    get loose; a quick squeeze is still USE, and a child's only touched."""
+    from andopy_gui import handson
+    from andopy_gui.maker import grasp, project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import work
+    d = proj.default_data("first_person", "Hands")
+    lv = proj.new_level("The green", "region/medieval", "temperate", 11, {"size": 40})
+    d["levels"], d["player"]["viewmodel"] = [lv], None
+    lv["encounters"]["on"] = False
+    person = {"asset": "characters/everyday", "seed": 1}
+    lv["entities"] = [
+        proj.new_entity("npc", name="Wren", model=person, entity_id="wren", lines=["Good day."]),
+        proj.new_entity("npc", name="Pip", model={"asset": "characters/children", "seed": 2}, entity_id="pip"),
+        proj.new_entity("animal", name="Hen", entity_id="hen", animal="speckled_hen", wander=0,
+                        model={"asset": work.world_asset("speckled_hen")[0], "variant": "speckled_hen"}),
+        proj.new_entity("enemy", name="Bandit", model=person, entity_id="foe", aggro=0.5, damage=0)]
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, tempfile.mkdtemp(prefix="andopy-hands-")), view, imgui.Renderer(view),
+                        editor=True)
+    says, told, done = [], [], []
+
+    def shot(name):
+        if os.environ.get("ANDOPY_SHOTS"):
+            from PIL import Image
+            eye = picture(head.textures[0].id, *head.sizes[0])[..., :3].astype(np.uint8)
+            Image.fromarray(eye).save(os.path.join(os.environ["ANDOPY_SHOTS"], name + ".png"))
+
+    def wait(seconds):
+        t = game.time
+        while game.time - t < seconds:
+            yield
+
+    def steps():
+        for _ in range(1500):
+            if game.state == "play":
+                break
+            yield
+        who = {e.id: e for e in game.entities}
+        g, say = game.things.grasp, game.say
+        game.say = lambda text, *a: (says.append(text), say(text, *a))
+        here = game.player.pos.copy()
+        for e in who.values():
+            e.handled = lambda what, by, e=e: told.append((e.id, what))
+        away = game.level.floor(here + (6.0, 1.0, 6.0), radius=8.0)
+
+        def ahead():
+            v = np.asarray(s.world.origin, float)[:3, :3] @ (0.0, 0.0, -1.0) * (1.0, 0.0, 1.0)
+            return v / np.linalg.norm(v)
+
+        def stage_for(e, far=0.75):
+            """Just that one, before the player."""
+            for o in who.values():
+                o.pos = away.copy()
+            e.pos = game.level.floor((here + ahead() * far + (0.0, 0.5, 0.0)).astype(np.float32))
+            told.clear()
+
+        def hand(p):
+            """The left hand to a place in the level."""
+            eye = game.player.pos + np.array((0.0, 1.6 + game.player.lift, 0.0))
+            q = s.world.origin[:3, :3].T @ (np.asarray(p, float) - eye)
+            head.grip[0] = head.aim[0] = vr.Pose(q)
+
+        head.grip[1] = head.aim[1] = vr.Pose((0.4, -0.7, 0.0))
+        wren, pip, hen, foe = (who[k] for k in ("wren", "pip", "hen", "foe"))
+        check("made people: who's a child", grasp.small_child(pip.model) and not grasp.small_child(wren.model))
+        vr.keep(people={handson.afar.game(): True})
+        stage_for(wren)
+        shoulder = wren.pos + (0.0, 1.3, 0.0)
+        hand(shoulder)
+        yield from wait(0.3)
+        check("made people: not where the level doesn't have it", not told and not handson.allowed(False), told)
+        lv["environment"]["touch"] = True
+        hand(here + (0.0, 1.9, 0.0))
+        yield from wait(0.1)
+        hand(shoulder)
+        yield from wait(0.2)
+        check("made people: a touch, and they turn round", told == [("wren", "touch")] and
+              any(q.startswith("Wren: ") for q in says), (told, says))
+        head.squeeze[0] = 1.0
+        yield from wait(0.15)
+        shot("made_people")
+        check("made people: held", wren.grip is not None and wren.grip.how == "limb" and game.talking is None, told)
+        head.squeeze[0] = 0.0
+        yield from wait(0.15)
+        check("made people: a quick squeeze is USE", wren.grip is None and game.talking is not None, told)
+        game.talking = None
+        yield from wait(0.2)
+        was = wren.pos.copy()
+        head.squeeze[0] = 1.0
+        for k in range(30):
+            hand(shoulder + (0.012 * k, 0.0, 0.0))
+            yield from wait(0.03)
+        moved = wren.pos - was
+        check("made people: they come along", 0.05 < moved[0] < 0.5 and game.talking is None, moved)
+        head.squeeze[0] = 0.0
+        yield from wait(0.2)
+        check("made people: let go of, there they stay", wren.grip is None and game.talking is None and
+              near(wren.pos, was + moved, 0.1) and wren.led is not None, (wren.pos, wren.led))
+
+        stage_for(pip)
+        hand(pip.pos + (0.0, 0.7, 0.0))
+        yield from wait(0.2)
+        head.squeeze[0] = 1.0
+        yield from wait(0.2)
+        check("made people: a child's touched, never held", told[0] == ("pip", "touch") and pip.grip is None and
+              ("pip", "take") not in told and g.hands.held[0] is None, told)
+        head.squeeze[0] = 0.0
+        game.talking = None
+        yield from wait(0.2)
+
+        stage_for(hen)
+        hand(hen.pos + (0.0, 0.25, 0.0))
+        yield from wait(0.2)
+        head.squeeze[0] = 1.0
+        yield from wait(0.5)
+        check("made people: a hen's picked up", hen.grip is not None and hen.grip.how == "carry", (told, g._size(hen)))
+        up = hen.pos + (0.0, 1.1, 0.0)
+        for k in range(12):
+            hand(up + (0.0, 0.25 - 1.1 * (1 - k / 11), 0.0))
+            yield from wait(0.03)
+        check("made people: and comes along", abs(hen.pos[1] - up[1]) < 0.15, (hen.pos, up))
+        shot("made_people_hen")
+        way = ahead() + (0.0, 0.4, 0.0)
+        at = np.array(up, float) + (0.0, 0.25, 0.0)
+        for k in range(6):
+            hand(at + way * 0.1 * k)
+            yield
+        head.squeeze[0] = 0.0
+        yield
+        yield
+        check("made people: thrown", hen.grip is not None and hen.grip.how == "flies", (hen.grip, told))
+        yield from wait(2.5)
+        floor = game.level.floor(hen.pos)
+        check("made people: it lands on its feet", hen.grip is None and floor is not None and
+              abs(hen.pos[1] - floor[1]) < 0.05 and math.dist(hen.pos, up) > 1.0, (hen.pos, floor))
+
+        stage_for(foe)
+        check("made people: asleep", not foe.awake)
+        hand(foe.pos + (0.0, 1.3, 0.0))
+        yield from wait(0.15)
+        check("made people: a touch wakes a foe", foe.awake, told)
+        hand(foe.pos + (0.0, 1.3, 0.0))
+        head.squeeze[0] = 1.0
+        yield from wait(0.3)
+        check("made people: it's held", foe.grip is not None and foe.blow is None, told)
+        yield from wait(2.6)
+        check("made people: and gets loose", foe.grip is None and g.hands.held[0] is None and ("foe", "loose") in told,
+              told)
+        head.squeeze[0] = 0.0
+        done.append(True)
+
+    play(view, steps(), game.frame)
+    vr.settings().pop("people", None)
+    check("made people: all of it", done)
+    game.finish()
 
 
 def test_by_hand_in_a_made_game():
@@ -4005,6 +4286,29 @@ def test_backrooms_pools():
             most = max(most, r.y)
         head.buttons[1], head.head = set(), vr.Pose()
         check("and from low down", low and most > was + 0.15, (low, was, most))
+
+        # in among the balls, by somebody who sits: with the stick pushed halfway they still get on
+        w = r.world
+        x, z = next(((c[0] * 32 + i + 0.5) * w.cell, (c[1] * 32 + j + 0.5) * w.cell) for c in w.recipes
+                    for p in [w.plan(*c)] for i in range(4, 28) for j in range(4, 28)
+                    if (p.what[i - 3:i + 4, j - 3:j + 4] == 0).all() and p.floor[i - 3:i + 4, j - 3:j + 4].max() < -0.6
+                    and p.floor[i, j] > -0.7)
+        r.x, r.z, r.y = x, z, w.floor(x, z)
+        head.head = vr.Pose((0.0, -0.6, 0.0))
+        for _ in range(4):
+            yield
+        yield from bot.lit()
+        r.x, r.z, r.y, took, pops = x, z, w.floor(x, z), r.took, 0
+        head.stick[0] = (0.0, 0.55)
+        while r.took - took < 2.0:
+            yield
+            pops = max(pops, len(game.pops.all))
+        head.stick[0] = (0.0, 0.0)
+        gone = math.hypot(r.x - x, r.z - z)
+        check("they wade through the balls, sitting", r.crouched and 0.7 < gone < 2.4, (r.crouched, gone))
+        check("and some jump up about them", 1 <= pops <= backrooms_play.POPS, pops)
+        yield from eye_picture("vr_pit")
+        head.head = vr.Pose()
         for _ in range(60):
             yield
         yield from bot.find("slide", 1.4)

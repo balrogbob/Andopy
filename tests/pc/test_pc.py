@@ -322,6 +322,23 @@ def test_native():
 
 # ---------------------------------------------------------------- the games and the CLI
 
+def test_built_twice(_out=None):
+    """Two programs that need the same library at once, the first time: each gets it."""
+    if sys.platform == "win32":
+        return
+    code = ("import os, sys, time; sys.path.insert(0, %r); move = os.replace\n"
+            "os.replace = lambda a, b: (time.sleep(float(sys.argv[1])), move(a, b))\n"  # (one is first)
+            "import andopy_pc, ctypes; from andopy_pc import native\n"
+            "ctypes.CDLL(native.ensure('andopy_voxel', andopy_pc.cpp_dir(), quiet=True))") % os.path.join(ROOT, "pc")
+    with tempfile.TemporaryDirectory(prefix="andopy-twice-") as cache:
+        two = [subprocess.Popen([sys.executable, "-c", code, wait], env=dict(os.environ, ANDOPY_PC_CACHE=cache),
+                                stderr=subprocess.PIPE, text=True) for wait in ("3", "6")]
+        said = [p.communicate(timeout=600)[1] for p in two]
+        check("built twice at once: both have it", [p.returncode for p in two] == [0, 0], said)
+        left = [f for _, _, files in os.walk(cache) for f in files]
+        check("built twice at once: nothing's left over", len(left) == 1, left)
+
+
 def test_bare_build(_out=None):
     """The libraries build in a Python without setuptools or distutils (a new virtual environment), and with no
     compiler either it says what to install."""
@@ -527,7 +544,7 @@ def main():
     if not QUICK:
         out = tempfile.mkdtemp(prefix="andopy-pc-")
         for t in (test_info_without_a_display, test_shared_modules, test_import, test_games, test_headset, test_maker,
-                  test_compile, test_bare_build):
+                  test_compile, test_built_twice, test_bare_build):
             try:
                 t(out)
             except Exception:

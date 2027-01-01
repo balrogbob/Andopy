@@ -19,6 +19,8 @@ health, team. Override any of:
 
     start()                  once, when the level starts
     update(dt)               every frame
+    handled(what, by)        in a headset, a hand's on it ("touch"), takes hold ("take"), lets go ("let"), or it has
+                             pulled free ("loose"): people and creatures, in a level that has it (maker.grasp)
     use(by)                  the player pressed USE (F) within reach (by: the player)
     touched(by)              the player (or a unit) came within its radius
     shared(changes, who)     with friends: one of them did something to it on their device, which changed these of its
@@ -49,6 +51,7 @@ class Behaviour:
     solid = False          # whether the player bumps into it
     animated = False       # drawn as a Rig with clips (characters, creatures, units)
     body = None            # in a headset, its physics.Body if it can be picked up (maker.things)
+    grip = None            # and what a hand has of it, if it's somebody (maker.grasp.Hold)
 
     def __init__(self, game, spec, pos):
         self.game, self.spec = game, spec
@@ -82,6 +85,9 @@ class Behaviour:
         pass
 
     def touched(self, by):
+        pass
+
+    def handled(self, what, by):
         pass
 
     def shared(self, changes, who):
@@ -207,6 +213,17 @@ class Prop(Behaviour):
         super().__init__(game, spec, pos)
         self.solid = bool(self.props.get("solid", True)) and bool(self.model)
         self.radius = 0.9 * self.scale
+
+
+class Building(Prop):
+    """A building of the project's own (maker.building_edit). It's part of the level, with its doors, and draws nothing
+    itself; in a block world it's a prop."""
+    kind = "building"
+
+    def __init__(self, game, spec, pos):
+        super().__init__(game, spec, pos)
+        if spec.get("id") in getattr(game.level, "standing", ()):
+            self.visible = self.solid = False
 
 
 class Start(Behaviour):
@@ -394,6 +411,7 @@ class Npc(Behaviour):
         self.character = None
         self.home_yaw = self.yaw
         self.talked_t = 99.0
+        self.led = None        # where somebody has led them: [x, y, z, yaw]
 
     def start(self):
         if self.props.get("generated"):
@@ -423,6 +441,11 @@ class Npc(Behaviour):
         lines = self.props.get("lines") or [f"Hello, traveller. I'm {self.name}."]
         self.talk(lines[self.line % len(lines)])
         self.line += 1
+
+    def shared(self, changes, who):
+        led = changes.get("led")
+        if isinstance(led, list) and len(led) == 4 and all(type(v) in (int, float) and abs(v) < 1e5 for v in led):
+            self.pos, self.yaw = _np(led[:3]), float(led[3])
 
     def update(self, dt):
         self.talked_t += dt
@@ -766,7 +789,7 @@ class Seat(Behaviour):
 
 KINDS = {"prop": Prop, "enemy": Enemy, "npc": Npc, "pickup": Pickup, "chest": Chest, "exit": Exit,
          "light": Light, "base": Base, "unit": Unit, "start": Start, "shipyard": Shipyard, "lift": Lift,
-         "seat": Seat}
+         "seat": Seat, "building": Building}
 
 WORK_KINDS = ("Animal", "Herb", "Plot", "Rock", "Station")
 FACTORY_KINDS = ("Machine", "BeltRun", "RailRun", "Cart")

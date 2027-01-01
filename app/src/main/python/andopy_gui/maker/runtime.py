@@ -933,7 +933,7 @@ class Game(awards.Host):
                 self.way.step(p.pos, self._ahead())
         for e in list(self.entities):
             e._tick(dt)
-            if (e.alive or e.kind in ("enemy", "unit")) and (not e.puppet or e.kind == "animal"):
+            if e.grip is None and (e.alive or e.kind in ("enemy", "unit")) and (not e.puppet or e.kind == "animal"):
                 with self.company.within(e):
                     self._safe(e.update, dt)
             if self.company.guest:

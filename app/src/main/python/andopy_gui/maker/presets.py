@@ -221,6 +221,8 @@ def crypt():
     three = proj.new_level("The sunken tomb", "tomb/tomb", "sunken", 2)
     three["encounters"].update(level=3, density=0.6)
     three["goal"] = "objectives"
+    for lv in (one, two, three):
+        lv["environment"]["touch"] = True                # (hold a small foe off, in a headset, if you choose it)
     d["levels"] = [one, two, three]
     d["scripts"] = ["scripts/crypt.py"]
     return d

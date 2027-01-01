@@ -140,7 +140,7 @@ stage = vr.start(view)                 # None, with the reason in vr.why, if the
 stage.scene = draw_world               # draw_world(eye) for each eye: eye.projection(near, far) @ eye.view
 stage.panels = [vr.Panel(area=(0, 0, 640, 480), at=vr.place((0.4, -0.3, -0.6), tilt=-30), wide=0.4)]
 hand = stage.hands[1]                  # 0 left, 1 right: hand.grip.p, hand.aim.ahead, hand.trigger, hand.held,
-hand.busy = True                       # hand.pressed, hand.stick; busy: no gamepad buttons from it this frame
+hand.busy = True                       # hand.pressed, hand.stick; busy: its trigger and grip are no gamepad's this frame
 hand.buzz(0.5, 0.03)
 ```
 `draw(frame)` still runs once a frame, for what's flat; a `Panel` shows a part of that anywhere: a screen in a cockpit
@@ -203,6 +203,12 @@ anything for (`andopy_gui.blink`): the game gets a left stick that walks to the 
 a few times a second. A game that draws its world round the camera has to say where that is (`camera.at`, and `camera.axes` if it's a place that turns), and one
 where the stick isn't for walking for a while (afloat, say) says `camera.blinks = False`.
 
+### A hand that stays shut
+
+A player who can't keep squeezing may choose that a hand keeps what it's taken till the next squeeze (`vr.keep(clasp=True)`,
+or `vr.likes()`): `"grip"` then stays in `hand.held`. It's known by what a game says anyway while something's held:
+`hand.keeps = True` each frame (`physics.World` and the rest do), or `hand.clasps = True` for what isn't carried.
+
 ### Something to type
 
 Nothing to do: while any Dear ImGui text field (`imgui.input_text`) is being written in, a keyboard is up in front of
@@ -244,8 +250,13 @@ tall = 1.8 - posture.low(view)                   # what can hit them, and what t
 if roof_too_low:
     posture.hold(view, 0.8)                      # each frame there's no room to stand: at least so far down (metres)
 ```
-All of it is 0 (`quiet`: 1) without a headset, in a cockpit and seen from outside, so the same code does for a flat
-screen. A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches
+All of it is 0 (`quiet`: 1) in a cockpit and seen from outside. On a flat screen the same rules go for a crouch by key
+(Ctrl held, or Z to go down and to get up), in a game that asks for one each frame:
+```python
+speed *= posture.keys(view, ctl, dt)             # ctl: its controls.Controls; can=False: nothing to crouch for just now
+camera.position = pos + (0, EYE - posture.sink(view), 0)     # lower: 0 in a headset, where the view goes down by itself
+```
+A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches
 by pulling the right stick down: don't use that stick's up and down for something else in first person.
 
 ## Weapons worked by hand: `andopy_gui.handling`

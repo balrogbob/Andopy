@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import afoot, physics, vr
+from andopy_gui import afoot, physics, posture, vr
 from andopy_gui.scene import normalize as _unit
 from procibattle import cybernetics, deepspace as ds
 
@@ -298,7 +298,8 @@ class Climbs:
         g, s = self.game, self._stage
         d, L = g.deck, g.land
         on = s is not None and s.posture.afoot
-        lean, low = s.world.origin[:3, :3] @ s.head.p if on else None, s.posture.low if on else 0.0
+        lean = s.world.origin[:3, :3] @ s.head.p if on else None
+        low = s.posture.low if on else posture.low(g.gl) if s is None else 0.0
         if d is not None:
             w = g.stuff.world if on and g.stuff.deck is d else None
             by = s.world.ground.T @ lean if on else (0.0, 0.0, 0.0)
@@ -306,7 +307,7 @@ class Climbs:
             d.cover = None if w is None else lambda a, b: _between(w, a, b)
         if L is not None and g.mode == "foot":
             on = on and L.mech is None and not L.riding and g.pic.on is not None
-            L.low, L.lean, L.cover = low if on else 0.0, (0.0, 0.0, 0.0), None
+            L.low, L.lean, L.cover = low if on or s is None else 0.0, (0.0, 0.0, 0.0), None
             if on:
                 by = self.pic_turn().T @ lean
                 up = np.asarray(L.up, float)

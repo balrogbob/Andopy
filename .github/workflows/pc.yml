@@ -87,4 +87,5 @@ jobs:
       - name: Hub tests (a headset that isn't there, and a stand-in for the assistant's server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_hub.py
+          xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_homes.py
           xvfb-run -a -s "-screen 0 1280x800x24" python tests/hub/test_assistant.py

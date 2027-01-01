@@ -17,6 +17,8 @@ lobby from the title, never out of a game.
 What they say is shown over any game, and the window with F4 (or its button, while a game's paused) has what can be
 said back, and the microphone. All of it does nothing in a game that wasn't opened from the hub with friends there.
 
+The window has invitations to a friend's home, too, and while you're at your own, whom to ask over (homes.company).
+
 The two programs pass each other a file each way: "hub.json" and "game.json" in $ANDOPY_FRIENDS.
 """
 import json
@@ -73,10 +75,10 @@ class Pipe:
         out, self._new = self._new, []
         return out
 
-    def step(self):
-        """Looks, now and then."""
+    def step(self, now_=False):
+        """Looks, now and then; or this very moment."""
         now = time.monotonic()
-        if now - self._t < EVERY:
+        if now - self._t < EVERY and not now_:
             return
         self._t = now
         d = {**self.mine, "words": self._words}
@@ -108,14 +110,14 @@ class Link(Pipe):
         some = self.here
         return some[0] if len(some) == 1 else ", ".join(some[:-1]) + " and " + some[-1] if some else ""
 
-    def step(self):
+    def step(self, now_=False):
         lobby = self.lobby() if self.lobby is not None else None
         room = lobby.room if lobby is not None else None
         self.mine["room"] = None if room is None or not room.hosting or room.state != "open" or \
             not room.addresses and not room.code else {
                 "port": _port(room), "code": room.code, "id": room._mark,
                 "open": not room.locked and len(room.people) < room.seats}
-        super().step()
+        super().step(now_)
         for w in self.heard():
             self.note(str(w[0]))
 
@@ -244,7 +246,7 @@ def show(dt, playing, view=None):
     if k.its.get("mic"):
         microphone()
     if showing:
-        _window(k)
+        _window(k, view)
     elif _known and not playing:
         from andopy_gui import carried, imgui, prizes
         if not prizes.asking() and not carried.showing:
@@ -277,14 +279,40 @@ def _lines(k):
         dl.add_text((x, y), imgui.color_u32(1.0, 0.95, 0.86, a), words)
 
 
-def _window(k):
+def _homes(k, em, view):
+    """In the window: to a friend's home, if they've asked you, or a friend to yours, if that's where you are. Whether
+    you're off."""
+    from andopy_gui import imgui
+    for who, name in k.its.get("invites") or ():
+        if imgui.button(f"{name} asks you to their home: go there##{who}", (-1, em * 2.0)):
+            k.send("visit", who)
+            k.step(True)
+            if view is not None:
+                from andopy_gui import wayback
+                wayback.leave(view)
+            return True
+    if k.mine.get("home") is not None:
+        for who, name in k.its.get("guests") or ():
+            if name in k.mine.get("with", ()):
+                continue
+            asked = who in (k.its.get("over") or ())
+            imgui.begin_disabled(asked)
+            if imgui.button(f"{name} is asked over##{who}" if asked else f"Ask {name} over##{who}", (-1, em * 2.0)):
+                k.send("over", who)
+            imgui.end_disabled()
+    return False
+
+
+def _window(k, view=None):
     global showing
     from andopy_gui import imgui, prizes
     em = prizes._window("Friends###friends", 30, (0.5, 0.5), (0.5, 0.5))
     for name, where in k.its.get("all") or ():
         imgui.text(name)
         imgui.same_line()
-        imgui.text_disabled("here, too" if name in k.here else where)
+        imgui.text_disabled("here, too" if name in k.here or name in k.mine.get("with", ()) else where)
+    if _homes(k, em, view):
+        showing = False
     mic = k.its.get("mic")
     if mic is not None:
         changed, on = imgui.checkbox("My microphone is on: they hear me", bool(mic))

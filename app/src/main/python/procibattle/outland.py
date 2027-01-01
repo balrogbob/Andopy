@@ -1364,7 +1364,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             else:
                 self.wait = 1.0 / (rate * b["rate"])
                 spend(u, {"cell": cells})
-                self._startle_city()
+                self.heard()
                 hurt *= (1 + 0.25 * gear.get("gun", 0)) * (mechs.ARMOUR["gun"] if self.armoured else 1.0) * b["hurt"]
                 for _ in range(pellets):
                     r = self.rng
@@ -1380,10 +1380,6 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                     self.events.append(("shot", eye, add(eye, way, d), f["gun"], m.id if m else 0))
                     if m is not None:
                         self.strike(m, hurt)
-                for m in self.mobs.values():  # everything hears it
-                    if m.kind == "beast" and m.species.bold < 0.6 and not m.pet and m.mode != "fight" and \
-                            math.dist(m.p, self.p) < 90:
-                        m.mode, m.t = "flee", 6.0
         if scan or self.scan_t > 0:                      # (asked for once, it goes on to its end)
             self.scan_t += dt / 1.2
             if self.scan_t >= 1.0:
@@ -1427,7 +1423,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
     def ray(self, a, way, far):
         """The first mob a shot meets, and how far it goes (the ground stops it too)."""
         best, stop = None, far
-        for i in range(1, 13):
+        for i in range(13):  # (what's begun under the ground goes nowhere)
             d = far * (i / 12.0)**1.6
             q = add(a, way, d)
             u = unit(q)
@@ -1437,7 +1433,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if self.city is not None and self.cave is None:
             stop = self._city_hit(a, way, stop)
         if self.cave is not None:
-            rock = (i * 0.6 for i in range(1, 170) if self.cave.air(*self.in_cave(add(a, way, i * 0.6))) <= 0)
+            rock = (i * 0.6 for i in range(min(170, int(far / 0.6) + 1))
+                    if self.cave.air(*self.in_cave(add(a, way, i * 0.6))) <= 0)
             stop = min(far, next(rock, far))
         for m in self.mobs.values():
             if m.mode == "down" or m.pet or m.id == self._skip or m.friend and not (self._skip or self.shared.c.duel):
@@ -1476,6 +1473,23 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             better = (1 + 0.25 * self.f["gear"].get("gun", 0)) * cybernetics.body(self.u)["hurt"]
             self.strike(m, KNIFE[0] * hard * better)
         return m
+
+    def heard(self):
+        """A shot of yours: everything round about hears it."""
+        self._startle_city()
+        for m in self.mobs.values():
+            if m.kind == "beast" and m.species.bold < 0.6 and not m.pet and m.mode != "fight" and \
+                    math.dist(m.p, self.p) < 90:
+                m.mode, m.t = "flee", 6.0
+
+    def bolt(self, at, way, far, hurt):
+        """Something flies that isn't out of your own guns (what's brought from another world), or a blade's swung: how
+        far off it hits, within far, or None. hurt: what it does to a mob."""
+        m, d = self.ray(at, way, far)
+        if m is not None and d < far + 0.4:
+            self.strike(m, hurt)
+            return min(d, far)
+        return d if m is None and d < far else None
 
     def strike(self, m, n, pet=False, by=None, whose="you"):
         """You've hit a mob (or a creature of yours has, or by: another mob, or whose: somebody's guns)."""

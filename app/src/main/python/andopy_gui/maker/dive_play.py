@@ -19,7 +19,7 @@ made, and on_save(game) and on_load(game, data). game.say(text) puts up a line, 
 news, and game.flags is a dict that's saved.
 """
 
-from andopy_gui import imgui, rumble
+from andopy_gui import imgui, prizes, rumble
 from andopy_gui.maker import dive, sea_view, stages
 from procibattle import fathoms as F
 
@@ -156,12 +156,20 @@ class Dives(stages.Stages):
             self.scripts.call("on_dive_won", self, stars)
             self.won(stars)
         elif spec["limit"] and dive.minutes(self.sea) >= spec["limit"]:
-            self.ended = "lost"
-            self.play("fail", 0.6)
-            self.scripts.call("on_lost", self)
+            prizes.death(self._late, self._longer, self.editor)
         if self.over:
             self.helm.auto = None
             self.save()
+
+    def _late(self):
+        self.ended, self.helm.auto = "lost", None
+        self.play("fail", 0.6)
+        self.scripts.call("on_lost", self)
+        self.save()
+
+    def _longer(self):
+        """Bought with a nickel (andopy_gui.prizes): a quarter of the time over again, and two minutes at least."""
+        self.sea.began += 60 * max(2.0, self.spec["limit"] / 4)
 
     def heard(self, e):
         """One of the sea's events."""

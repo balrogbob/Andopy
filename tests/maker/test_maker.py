@@ -1189,6 +1189,219 @@ def test_guide_wanders():
     check("guide: a change of mode begins again", seen.get("turned") == len(guide.LEVELS), seen)
 
 
+def test_editor_buildings():
+    """The Buildings tab: one's made on the bench, stands in a level as part of it, and is walked into."""
+    games = os.path.join(WORK, "games_buildings")
+    seen = {}
+
+    def start(view, g):
+        g["app"].open("crypt", "crypt")
+        ed = g["app"].editor
+        ed.spec["generator"].update(asset="region/western", variant=None, seed=3, params={})
+        ed.spec["encounters"]["on"] = False
+        ed.spec["entities"].clear()
+        ed.project.data["mode"] = "first_person"
+
+    def finger(bench, f0, *way):
+        """Draws from a place on the land to another."""
+        from andopy_gui import procgen, touch
+        eye = bench.eye()
+
+        def px(p):
+            q = procgen.project(bench.cam, bench.frame_, np.asarray(np.array(p) - eye, np.float32))
+            return q[0], q[1]
+        x, y = px(way[0])
+        f = touch.Finger(f0, x, y, 0.0)
+        bench._down(f)
+        for p in way[1:]:
+            f._px, f._py = f.x, f.y
+            f.x, f.y = px(p)
+            bench._move(f)
+        f.down = False
+        bench._up(f)
+
+    def bench(view, g):
+        ed = g["app"].editor
+        ed.tab = "Buildings"
+        seen["none"] = ed.buildings.all() == {}
+        ed.add_entity("building")
+        seen["asked"] = not any(e["kind"] == "building" for e in ed.spec["entities"])
+        name = ed.buildings.new()
+        ed.buildings.edit(name)
+        seen["name"] = name
+
+    def draw(view, g):
+        b = g["app"].editor.buildings.bench
+        b.builder.pick_kind("floor")
+        finger(b, 3, (-3, 0, -3), (0, 0, 0), (3, 0, 3))
+        b.builder.pick_kind("wall")
+        for i, (p, q) in enumerate((((-3, 0.2, -3), (3, 0.2, -3)), ((-3, 0.2, 3), (3, 0.2, 3)),
+                                    ((-3, 0.2, -3), (-3, 0.2, 3)))):
+            finger(b, 4 + i, p, q)
+        seen["steps"] = [s.name for s in b.b.steps]
+        yaw = b.yaw
+        from andopy_gui import touch
+        a, c = touch.Finger(20, 300, 300, 0.0), touch.Finger(21, 340, 300, 0.0)
+        b._down(a)
+        b._down(c)
+        c.x += 6
+        b._move(c)
+        b._up(a)
+        b._up(c)
+        seen["two fingers"] = b.yaw != yaw and [s.name for s in b.b.steps] == seen["steps"]
+
+    def house(view, g):
+        """The rest of it isn't drawn: it's the cottage."""
+        from andopy_gui.homes import shelf
+        ed = g["app"].editor
+        b = ed.buildings.bench
+        b.b.all(shelf.cottage().steps)
+        b.b.colours.update(shelf.cottage().colours)
+
+    def done(view, g):
+        ed = g["app"].editor
+        b = ed.buildings.bench
+        b.close()
+        b.done(b.b)
+        seen["kept"] = ed.buildings.bench is None and os.path.exists(ed.buildings.path(seen["name"])) and \
+            len(ed.buildings.all()[seen["name"]].made.building.steps) == len(b.b.steps)
+        seen["renamed"] = ed.buildings.rename(seen["name"], "Mill House") and list(ed.buildings.all()) == ["mill_house"]
+        ed.buildings.copy("mill_house")
+        seen["copied"] = sorted(ed.buildings.all()) == ["mill_house", "mill_house_2"]
+        ed.buildings.delete("mill_house_2")
+        seen["deleted"] = list(ed.buildings.all()) == ["mill_house"] and not os.path.exists(
+            ed.buildings.path("mill_house_2"))
+        brought(ed)
+        lv = ed.built[ed.k]
+        seen["bare"] = lv.placed == [] and lv.standing == set()
+        # where it's flat: the start, a house's length off
+        ed.target = lv.start[0].copy()
+        e = ed.buildings.place("mill_house")
+        e["yaw"] = 90.0
+        seen["stale"] = ed.level is None
+        x, z = float(e["pos"][0]), float(e["pos"][2])
+        seen["ground"] = abs(e["pos"][1] - float(lv.start[0][1])) < 0.3
+        ed.move_building(e, x + 0.5, z)
+
+    def brought(ed):
+        """One from another program, by its .obj."""
+        from andopy_gui.homes import brought as from_
+        path, out, n = os.path.join(games, "Old Barn.obj"), [], 1
+        for name, mat, (x, y, z), (a, b, c) in (("Wall", "Brick", (4, 3, 0.2), (0, 1.5, 0)),
+                                                ("Floor", "Oak", (4, 0.2, 4), (0, -0.1, 2)),
+                                                ("Crate", "Pine", (0.6, 0.6, 0.6), (1, 0.3, 2))):
+            out += [f"o {name}", f"usemtl {mat}"]
+            out += [f"v {a + i * x / 2} {b + j * y / 2} {c + k * z / 2}" for i in (-1, 1) for j in (-1, 1)
+                    for k in (-1, 1)]
+            out += ["f " + " ".join(str(q + n) for q in f) for f in (
+                (0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+            n += 8
+        with open(path, "w") as f:
+            f.write("\n".join(out))
+        q, end = ed.buildings.bringer, time.time() + 30
+        q.packs = from_.Packs(os.path.join(games, "packs"))
+        q.start(path)
+        while q.busy and time.time() < end:
+            time.sleep(0.02)
+        q.look()
+        put = q.put()
+        b = ed.buildings.all().get("old_barn")
+        seen["brought"] = put and b is not None and b.made.building.props == {"crate"} and \
+            q.packs.things("old barn") == [("crate", True), ("shell", False)]
+        if b is not None:
+            ed.buildings.delete("old_barn")
+
+    def stands(view, g):
+        ed = g["app"].editor
+        lv = ed.level
+        seen["built"] = lv is not None
+        if lv is None:
+            return
+        e = ed.spec["entities"][0]
+        seen["part of it"] = e["id"] in lv.standing and np.allclose(ed.where(e), e["pos"])
+        doors = [it for it in lv.movers.items if it["part"].startswith("building 1/door")]
+        seen["doors"] = len(doors)
+        b = ed.buildings.all()["mill_house"].made.building
+        at = np.array(lv.model.world_matrix("building 1"))
+        door = b.steps[next(i for i, s in enumerate(b.steps) if s.name == "door")]
+        inside, out = ((at @ door.matrix @ (0, 0, z, 1))[:3] for z in (-1.0, 1.6))
+        a, c = lv.floor(inside, 1.0), lv.floor(out, 1.5)
+        seen["floor"] = a is not None and abs(a[1] - inside[1]) < 0.4
+        way = lv.path(c, a) if a is not None and c is not None else None
+        seen["way in"] = way is not None and len(way) > 0
+        seen["reached from the start"] = a is not None and bool(lv.path(lv.start[0], a))
+        n = lv.grid.nearest(*(at @ (0, b.bounds[1][1], 0, 1))[:3], radius=0.4)       # (over the ridge)
+        seen["not the roof"] = n is not None and lv.grid.node_y[n] < e["pos"][1] + 1.0
+        seen["ground under it"] = abs(lv.ground(e["pos"][0], e["pos"][2], e["pos"][1]) - e["pos"][1]) < 0.6
+        seen["layouts"] = len({k for k, _ in lv.static.meshes})
+        ed.target, ed.dist, ed.yaw, ed.pitch = np.array(e["pos"], np.float32) + (0, 1.5, 0), 17.0, 60.0, 25.0
+        seen["in"], seen["out"] = a, c
+
+    def play(view, g):
+        g["app"].editor.play(0)
+
+    def walk(view, g):
+        gm = g["app"].editor.game
+        seen["playing"] = gm.state
+        e = next(e for e in gm.entities if e.kind == "building")
+        seen["unseen"] = not e.visible and not e.solid
+        gm.player.pos = np.array(seen["out"], np.float32)
+        d = np.array(seen["in"]) - seen["out"]
+        gm.player.yaw = math.degrees(math.atan2(d[0], d[2]))
+        seen["open"] = 0.0
+
+    def inside(view, g):
+        gm = g["app"].editor.game
+        to = np.array(seen["in"], np.float32) - gm.player.pos
+        if np.linalg.norm(to[[0, 2]]) > 0.15:
+            gm.player.pos = gm.level.walk(gm.player.pos, to / np.linalg.norm(to) * 0.05)
+        seen["open"] = max(seen["open"], max(it["open"] for it in gm.level.movers.items))
+        seen["left"] = float(np.linalg.norm(to[[0, 2]]))
+
+    def back(view, g):
+        g["app"].editor.game.running = False
+
+    def exported(view, g):
+        ed = g["app"].editor
+        out = os.path.join(WORK, "with_house")
+        list(export.levels(ed.project, out))
+        d = next(n for n in sorted(os.listdir(out)) if n.startswith("01"))
+        with open(os.path.join(out, d, "level.json")) as f:
+            data = json.load(f)
+        seen["exported"] = any(j["part"].startswith("building 1/door") for j in data["doors"])
+        ed.save()
+        kept = proj.load(ed.project.folder)
+        seen["saved"] = world.level_key(kept.levels[0]) == ed.level.key
+
+    r = harness.run(program("edit_buildings.py", EDIT % {"games": games}), frames=262, size=(1000, 620),
+                    save={60: shot("maker_bench.png"), 70: shot("maker_bench_house.png"),
+                          150: shot("maker_building_placed.png"), 172: shot("maker_building_door.png"),
+                          248: shot("maker_building_inside.png")},
+                    script={5: [start], 50: [bench], 55: [draw], 63: [house], 75: [done], 145: [stands], 155: [play],
+                            168: [walk], **{k: [inside] for k in range(170, 250)}, 250: [back], 258: [exported]})
+    del r
+    print("  ", {k: v for k, v in seen.items() if k not in ("in", "out")})
+    check("buildings: none to begin with, and one's asked for", seen.get("none") and seen.get("asked"), seen)
+    check("buildings: drawn on the bench", seen.get("steps") == ["floor", "wall", "wall", "wall"], seen.get("steps"))
+    for k, words in (("two fingers", "two fingers look about"), ("kept", "it's a program among the game's models"),
+                     ("renamed", "renamed"), ("copied", "copied"), ("deleted", "deleted"),
+                     ("bare", "none in the level"), ("brought", "one from another program"),
+                     ("stale", "a level with one is another level"), ("ground", "it stands on the ground"),
+                     ("built", "the level's built with it"), ("part of it", "it's part of the level"),
+                     ("doors", "its doors open"), ("floor", "it has a floor"), ("way in", "there's a way in"),
+                     ("reached from the start", "from where the player starts too"),
+                     ("not the roof", "nobody's put on the roof"), ("ground under it", "the ground's still known"),
+                     ("unseen", "its entity draws nothing"), ("exported", "it's in what's exported"),
+                     ("saved", "it's saved")):
+        check("buildings: " + words, seen.get(k), (k, seen.get(k)))
+    check("buildings: its colours are its own", seen.get("layouts", 0) > 1, seen.get("layouts"))
+    check("buildings: played", seen.get("playing") == "play", seen.get("playing"))
+    check("buildings: walked in through its door", seen.get("left", 9) < 0.5 and seen.get("open", 0) > 0.5,
+          (seen.get("left"), seen.get("open")))
+    for n in ("maker_bench", "maker_building_placed", "maker_building_inside"):
+        check(f"buildings: {n} shows something", busy(shot(n + ".png")) > 8)
+
+
 def test_editor_map():
     games = os.path.join(WORK, "games2d")
     seen = {}
@@ -6030,6 +6243,51 @@ def test_dive_play():
         check(f"dive: maker_dive_{name}.png is drawn", busy(shot(f"maker_dive_{name}.png")) > 10)
 
 
+def test_dive_out_of_time():
+    """A dive's minutes are up: a nickel buys some more of them (andopy_gui.prizes), and without one it's lost."""
+    from andopy_gui import prizes
+    seen = {}
+
+    def go(view, g):
+        shelf = prizes.shelf()
+        shelf.nickels, shelf.cube, shelf.toys = 2, 0, {}
+        shelf.keep()
+        g["game"].slot.clear()
+        g["game"].list()[0]["limit"] = 12
+        g["game"].go(0)
+
+    def late(view, g):
+        game = g["game"]
+        if not seen:
+            _stage_ready(game)
+            game.helm.cast_off()
+        game.sea.began = game.sea.t - 12 * 60 - 1
+
+    def asked(say):
+        def ask(view, g):
+            seen["asked", say] = prizes.asking(), g["game"].ended
+            prizes.answer(say)
+        return ask
+
+    def then(say):
+        def look(view, g):
+            seen["then", say] = g["game"].ended, prizes.shelf().read().nickels, g["game"].helm.goal
+        return look
+
+    r = harness.run(program("play_dive.py", PLAYSTAGES % {"work": WORK, "name": "cuttlewick", "mod": "dive_play",
+                                                          "cls": "Dives"}), frames=40, size=(480, 270),
+                    script={4: [go], 6: [late], 12: [asked(True)], 16: [then(True)], 18: [late], 24: [asked(False)],
+                            28: [then(False)]})
+    shelf = prizes.shelf()
+    shelf.nickels = 0
+    shelf.keep()
+    check("dive: out of time asks for the nickel", seen.get(("asked", True)) == (True, None)
+          and seen.get(("asked", False)) == (True, None), (seen, r.error))
+    check("dive: which buys three minutes more", seen.get(("then", True), ())[:2] == (None, 1)
+          and "3 min left" in seen["then", True][2], seen)
+    check("dive: without it, it's lost", seen.get(("then", False), ())[:2] == ("lost", 1), seen)
+
+
 def test_saves_dive():
     def look(game):
         sea = game.sea
@@ -8095,6 +8353,64 @@ def test_backrooms_play():
     _saved("underhum", change, look, first=6, frames=8)
 
 
+def test_backrooms_arches():
+    """The ways to the hub: an arch in each of the places without a number, and the street's front door in the others.
+    One's out of it all by them, but it isn't won: it goes on from there. None of it where there's no hub."""
+    import walker
+    from andopy_gui.maker import backrooms
+    B = backrooms.B
+
+    def begin(start=None, hub=True, kept=None, **said):
+        return backrooms.Run(walker.spec(creatures=0, **said), lambda: 100.0, start=start, hub=hub, kept=kept)
+
+    def goals(r):
+        for _ in range(20):
+            r.step(0.05)
+        return {g["kind"] for g in r.world.goals}
+
+    for start, name in (("poolrooms", "pools"), ("funrooms", "playrooms")):
+        r = begin(start, seed=4)
+        check(f"in by the {start}", r.level.name == name)
+        check(f"an arch in the {name}", "hub" in goals(r), r.world.goals)
+        goal = next(g for g in r.world.goals if g["kind"] == "hub")
+        side = B.N * r.world.cell
+        while r.state == "in" and r.took < 400:          # walked to, and through, by somebody who presses nothing
+            got = walker.before(r, goal)
+            if got is None:
+                x, z = ((q + 0.5) * side for q in goal["at"])
+                k = min(1.0, 22.0 / max(1e-6, math.hypot(x - r.x, z - r.z)))
+                walker.go(r, r._free(r.x + (x - r.x) * k, r.z + (z - r.z) * k), 1.0, 60.0)
+            elif walker.go(r, got[1]):
+                m = backrooms.frame_of(r.world, goal["at"], got[0])
+                for _ in range(80):
+                    if r.state == "in":
+                        r.step(0.05, (m[0, 3] - r.x, m[2, 3] - r.z))
+        check(f"{name}: out by it, and it isn't won", (r.state, r.to) == ("aside", name)
+              and ("aside", name) in r.events and not any(e[0] == "won" for e in r.events), (r.state, r.to, r.took))
+        again = begin(hub=True, seed=4, kept=json.loads(json.dumps(r.kept())))
+        q = np.linalg.inv(m) @ (again.x, again.y, again.z, 1.0)
+        check(f"{name}: and back before it, facing away", again.level.name == name and again.state == "in"
+              and 0.8 < q[2] < 2.2 and abs(q[0]) < 0.8, q)
+        goals(again)
+        check(f"{name}: and not straight through it again", again.state == "in", again.state)
+        r = begin(start, False, seed=4)
+        check(f"{name}: none where there's no hub", "hub" not in goals(r), r.world.goals)
+
+    def doors(r):
+        return [(c, s) for x in range(-2, 3) for z in range(-2, 3) for c in [(x, z)]
+                for p in [r.world.plan(*c)] if p is not None for s in p.spots if s["kind"] == "street"]
+
+    r = begin(seed=3, luck=100.0)
+    r.world.walk([(0.0, 0.0)])
+    found = doors(r)
+    check("front doors about, with enough luck", len(found) > 0, len(found))
+    r.through(*found[0], "street")
+    check("and one leads to the street", (r.state, r.to) == ("aside", "street"), (r.state, r.to))
+    r = begin(seed=3, luck=100.0, hub=False)
+    r.world.walk([(0.0, 0.0)])
+    check("and none without a hub", doors(r) == [], doors(r))
+
+
 def test_backrooms_aside():
     """The two places that have no number: found, swum, climbed out of, waded, left again; the slide, and coming in by
     it; and both on a flat screen."""
@@ -8195,7 +8511,56 @@ def test_backrooms_aside():
     r.out()
     check("and there's a way on for whoever came in that way", r.next[0] == "yellow", r.next)
     again = backrooms.Run(walker.spec(seed=2, creatures=0), lambda: 100.0, kept=json.loads(json.dumps(kept)))
-    check("a wander's kept there too", again.level.name == "playrooms" and abs(again.x - (x + gone)) < 0.01)
+    check("a wander's kept there too, but one comes to on dry ground", again.level.name == "playrooms"
+          and again.world.floor(again.x, again.z) > again.level.balls and again.y == again.world.floor(again.x, again.z)
+          and math.hypot(again.x - (x + gone), again.z - r.z) < 8.0, (again.x, again.y, again.z))
+    q = [r.x, r.z]
+    r = again
+    r.x, r.z, r.y = x, z, w.floor(x, z)
+    for _ in range(20):                                  # (somebody who sits, in a headset, has their head low)
+        r.step(0.05, (1.0, 0.0), crouch=True)
+    check("no slower for whoever's low down", 0.8 < r.x - x < 1.6, (r.x - x, q))
+
+    # in the middle of them there's no floor to speak of: in over one's head, the playrooms have one
+    r = backrooms.Run(walker.spec(seed=2, creatures=0, chances=2), lambda: 100.0, start="funrooms")
+    w, L = r.world, r.level
+    dry = r.safe
+    over = lambda p, i, j: p.floor[i, j] < L.over and p.floor[i, j - 1] >= L.over    # noqa: E731
+    for a in range(60):
+        got = next(cells(over), None)
+        if got is not None:
+            break
+        w.walk([(a * 19.2, 0.0)])
+    x, z = got
+    for a in range(1, 12):                               # (from where it's shallow)
+        if w.floor(x, z - a * w.cell) > -0.7:
+            break
+    r.x, r.z = x, z - a * w.cell
+    w.walk([(r.x, r.z)])
+    r.y, r.events = w.floor(r.x, r.z), []
+    shut = lambda: r.y + backrooms.TALL < L.balls        # noqa: E731
+    for _ in range(400):
+        r.step(0.05, (0.0, 1.0))
+        if shut():
+            break
+    said = [e[1] for e in r.events if e[0] == "say"]
+    check("it's waded into, step by step, and one's told", shut() and r.caught == 0 and any("floor" in s for s in said),
+          (r.y, r.caught, said))
+    t = r.took
+    for _ in range(200):                                 # (and back out, for whoever thinks better of it)
+        r.step(0.05, (0.0, -1.0))
+        if r.y > -0.7:
+            break
+    check("one can still turn round", r.caught == 0 and r.y > -0.7 and r.took - t < 8, (r.caught, r.y, r.took - t))
+    for _ in range(400):
+        r.step(0.05, (0.0, 1.0 if not shut() else 0.0))
+        if r.caught:
+            break
+    check("who stays under is taken", r.caught == 1 and ("caught", "balls") in r.events and r.state == "in"
+          and w.floor(r.x, r.z) > L.balls and math.dist((r.x, r.z), dry) < 1.0, (r.caught, r.state, r.x, r.z, dry))
+    r.shut = 0.0
+    r.taken_by("balls")
+    check("and the last time that's that", r.state == "lost" and r.why == "The playrooms have you.", (r.state, r.why))
 
     seen = {}
 
@@ -8882,6 +9247,12 @@ def test_gamepad_walk():
         for _ in range(8):
             seen["up"] = max(seen.get("up", 0.0), game.player.lift)
             yield
+        for name in ("down", "stood"):                   # a press of the left stick crouches, another gets up
+            yield from p.tap("ls")
+            for _ in range(40):
+                yield
+            seen[name] = (round(float(game.cam.position[1] - game.player.pos[1]), 1), game.player.quiet, game.mode.pace,
+                          round(float(game.player.head[1]), 1))
         yield from p.tap("y")
         seen["bag"] = game.bag_open
         yield from p.tap("b")
@@ -8932,6 +9303,8 @@ def test_gamepad_walk():
     check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
           and seen["attack"] and seen["prompt"] == "X", seen)
     check("gamepad: A jumps", 0.1 < seen["up"] < 1.5, seen)
+    check("gamepad: the left stick crouches, and gets up again", seen["down"] == (0.9, 0.5, 0.5, -0.7) and
+          seen["stood"] == (1.6, 1.0, 1.0, 0.0), seen)
     check("gamepad: Y is the bag and B shuts it", seen["bag"] and seen["bag_shut"], seen)
     check("gamepad: a talk's answers by the d-pad and A", seen.get("picked") == 2 and seen["talked"], seen)
     check("gamepad: Start goes back to the editor", not seen["game"].running, seen)

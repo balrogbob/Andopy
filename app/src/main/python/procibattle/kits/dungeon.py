@@ -790,8 +790,8 @@ def _p_lever(m, rng):
     arm = items.rod(0.025, 0.025, 0.0, 0.45, "iron", 5)
     arm.merge(sphere(0.05, "dark_wood", 4, 6, (0.0, 0.47, 0.0)))
     m.add("body", b)
-    m.add("arm", arm, (0.0, 1.2, 0.1), rot=(0.6, 0.0, 0.0), parent="body")
-    H.joint(m, "arm", "x", 0.0, -1.2)
+    m.add("arm", arm, (0.0, 1.2, 0.1), rot=(0.25, 0.0, 0.0), parent="body")
+    H.joint(m, "arm", "x", 0.0, 2.2)                     # (down, and out from the wall it's on)
 
 
 def _p_well(m, rng):

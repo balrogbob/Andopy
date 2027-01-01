@@ -19,6 +19,7 @@ desk.py and app.py (the computer, and what's on it), assistant.py, avatar.py (wh
 armoury.py and workshop.py (what's behind the mist; bench.py has the tools), tv.py and arcade.py (the game room's TV,
 and its cabinets), playhall.py (the fun hall) and fun.py (being in it).
 """
+import json
 import math
 import os
 import time
@@ -30,6 +31,8 @@ from andopy_gui import afar, belt, carried, controls, ears, friends, gl, imgui, 
 from andopy_gui import vr, wayback, wrist, wristmenu
 from andopy_gui.hub import arcade, armoury, avatar, desk, fun, house, meet, pane, place, playhall, shown, tv, upright, \
     workshop, worlds
+from andopy_gui.homes import company
+from andopy_gui.homes.shelf import FOLDER as HOMES
 from andopy_gui.maker import hifi_view
 from andopy_gui.maker.modes import forward, right_of
 
@@ -46,6 +49,14 @@ Friends -> friends
 The hub's menu -> menu
 """                                                      # what's on your arm (andopy_gui.wristmenu)
 CARD, EDGE = (470, 640), 3                               # pixels of the panel by the mirror, and between it and the HUD
+WAYS = {  # the arches that have their own place, and lead there whoever's house this is: (its arch; the example,
+    # what it's called, and what that's told; its picture; its light, and its clouds'; what's said before it)
+    "fun": (house.BELOW, "underhum", "The playrooms", {"ANDOPY_START": "funrooms"}, "playrooms.png",
+            (0.98, 0.52, 0.80), (0.42, 0.12, 0.34), "They go on for ever, and they aren't always where you left them"),
+    "pools": (house.POOLS, "underhum", "The poolrooms", {"ANDOPY_START": "poolrooms"}, "poolrooms.png",
+              (0.35, 0.95, 0.92), (0.05, 0.32, 0.36), "Warm water, and nobody in it"),
+    "home": (house.HOME, "your_home", "Your home", {}, "your_home.png", (1.00, 0.80, 0.45), (0.45, 0.28, 0.12),
+             "A house of your own, on a street that has no end")}
 PAD = {"start": ("Escape", "Menu"), "a": ("e", "Use"), "lt": ("shift_l", "Run"),
        "b": ("q", "Put away"), "rt": ("f", "Shoot")}
 
@@ -87,13 +98,14 @@ class Hub:
         self.meet = meet.Meet(self.shelf, self.shop.shelf, self.sound, self.cam)     # friends, and their window
         self.friends = False                             # whether that's what the menu shows
         os.environ[pieces.FOLDER] = self.shop.shelf.where        # (for the worlds: what's in the bag is made of it)
+        os.environ[HOMES] = os.path.join(self.shelf.folder, "homes")
         self.tools = vr.Panel(None, None, 0.52, near=True)       # what's on the workshop's tools
         self._mades = {}
         self._packed = None                              # when you came out of it with something
         carried.here = True
         self.fun = fun.Fun(self.sound)                   # the fun hall, and you in it
-        self.below, self._below = None, None             # what's behind the fun hall's own portal, and how it looks
-        self._land, self._came = land, None              # (and when the slide let you out there)
+        self.ways, self._arts = {}, {}                   # {one of WAYS: the World behind it}, and how those look
+        self._land, self._came = land, None              # (and when something let you out by one, and which)
         self.card = vr.Panel(None, None, 0.62, near=True)        # what they're chosen on, beside the mirror
 
     worlds = property(lambda self: self.shelf.worlds if self.meet.doors is None else self.meet.doors,
@@ -163,11 +175,13 @@ class Hub:
             self.place.signs([w])
             yield 0.8
         self.place.signs(self.worlds)
-        self.below = self.shelf.by("underhum", "The playrooms", {"ANDOPY_START": "funrooms"})
-        if self.below is not None:
-            self.place.sign_for(self.below)
-            if self._below is None:
-                self._below = wayback._Art(self.below.title, os.path.join(arcade.CARDS, "playrooms.png"))
+        for k, (_, name, title, env, picture, *_) in WAYS.items():
+            w = self.shelf.by(name, title, env)
+            if w is not None:
+                self.ways[k] = w
+                self.place.sign_for(w)
+                if k not in self._arts:
+                    self._arts[k] = wayback._Art(title, os.path.join(arcade.CARDS, picture))
         yield 1.0
 
     # ------------------------------------------------------------------ the house
@@ -190,6 +204,12 @@ class Hub:
             door, self.meet.enter, self.menu_open = self.meet.enter, None, False
             self._to(door)
             return self._going(f, 0.0) if self.mode != "house" else None
+        if self.meet.visit is not None or self.meet.homeward:
+            way, self.meet.visit, self.meet.homeward = self.meet.visit, None, False
+            if "home" in self.ways:
+                self.go(self.ways["home"], house.HOME, way)
+                return self._going(f, 0.0)
+            self.meet.note("Your home's program isn't here")
         if self.keys.tap("escape") and not (self.report == "says" and self.stage is None):       # (that's its own)
             if self.menu_open and self.meet.offer is not None:
                 self.meet.offer = None
@@ -505,8 +525,9 @@ class Hub:
             look = it.p + (0.0, fun.TALL - it.duck, 0.0), forward(self.yaw, self.pitch)
         p = it.step(dt, forward(self.yaw), go, jump, hold, look)
         self.at, self._was = (float(p[0]), float(p[2])), None
-        if self.below is not None and p[1] < 0.5 and self._up_to(house.BELOW, self.head()):
-            return self.go(self.below, house.BELOW)
+        for k in ("fun", "pools"):
+            if k in self.ways and self._up_to(WAYS[k][0], self.head()) and abs(p[1] - WAYS[k][0].at[1]) < 0.5:
+                return self.go(self.ways[k], WAYS[k][0])
         if not playhall.Hall.through(*self.at):
             it.leave()
 
@@ -526,7 +547,7 @@ class Hub:
         if not self.meet.on:
             return None
         if self.mode in ("going", "away", "back"):
-            return meet.here(f"in {self.world.title}", (0, 0, 0), (0, EYE, 0))
+            return meet.here(self._off, (0, 0, 0), (0, EYE, 0))
         floor = self.fun.p[1] if self.fun.on else 0.0
         at, s, W = (self.at[0], floor, self.at[1]), self.stage, None
         if s is not None and s.world.on:
@@ -558,6 +579,8 @@ class Hub:
         ways = [(a, self.worlds[a.n]) for a in self.house.arches[:len(self.worlds)]]
         if self.place.here is not None:
             ways.append((self.house.here, self.place.here))
+        if "home" in self.ways:
+            ways.append((house.HOME, self.ways["home"]))
         for arch, world in ways:
             if self._crossed(arch, was, p):
                 return self.go(world, arch)
@@ -763,7 +786,7 @@ class Hub:
         """(the arch that's nearest and in front of you, how near: 0 to 1), or (None, 0)."""
         p, best = self.head(), (None, 0.0)
         for arch in (armoury.DOOR,) if self.armed else (workshop.DOOR,) if self.crafting else (
-                *self.house.arches, self.house.here, self.house.shop):
+                *self.house.arches, self.house.here, self.house.shop, house.HOME):
             q = np.linalg.inv(arch.matrix) @ (*p, 1.0)
             d = math.hypot(q[0], q[2])
             if q[2] > -0.1 and d < NEAR and 1.0 - d / NEAR > best[1]:
@@ -785,25 +808,32 @@ class Hub:
         fun = self.fun.rows() if busy and self._fun_seen() else []
         self.place.draw(self.cam, f, eye, self.time, rooms=rooms, near={} if arch is None else {arch.n: near},
                         mirror=self.me.rows() if self.at[0] < -3.5 else None, beat=1.0 - min(1.0, self.shut),
-                        **dict(more=self.desk.rows() + self.arcade.rows() + fun + worn + some,
-                               glows=self._glows)
-                        if busy else dict(more=worn + some, glows=self._tags) if worn or some else {})
+                        more=(self.desk.rows() + self.arcade.rows() + fun if busy else []) + worn + some,
+                        glows=self._glows if busy else self._quiet)
 
-    def _under(self, glow, back):
-        """The fun hall's own portal, to the playrooms."""
-        m = back @ house.BELOW.matrix
-        eye = (np.linalg.inv(np.asarray(glow.view, float) @ m) @ (0, 0, 0, 1))[:3]
-        if self._below is None or not self.fun.on or not 0.0 < eye[2] < 26.0:
-            return
-        d = math.dist(self.head(), house.BELOW.at + (0, EYE, 0))
-        self._below.draw(glow.view, glow.proj, m, eye, max(0.0, 1.0 - d / NEAR), 0.55 * (1.0 - min(1.0, self.shut)),
-                         self.time, colour=(0.98, 0.52, 0.80), tint=(0.42, 0.12, 0.34))
+    def _own_ways(self, glow, back):
+        """The arches that have a place of their own."""
+        for k, art in self._arts.items():
+            arch, *_, colour, tint, _ = WAYS[k]
+            if k not in self.ways or self.fun.on != (k != "home"):
+                continue
+            m = back @ arch.matrix
+            eye = (np.linalg.inv(np.asarray(glow.view, float) @ m) @ (0, 0, 0, 1))[:3]
+            if 0.0 < eye[2] < 26.0:
+                d = math.dist(self.head(), arch.at + (0, EYE, 0))
+                art.draw(glow.view, glow.proj, m, eye, max(0.0, 1.0 - d / NEAR), 0.55 * (1.0 - min(1.0, self.shut)),
+                         self.time, colour=colour, tint=tint)
+
+    def _quiet(self, glow, back):
+        """What shines, with none of the rooms in sight that have more of it."""
+        self._own_ways(glow, back)
+        self._tags(glow, back)
 
     def _glows(self, glow, back):
         self.desk.glows(glow, back)
         self.tv.glows(glow, back)
         self.arcade.glows(glow, back)
-        self._under(glow, back)
+        self._own_ways(glow, back)
         if self._fun_seen():
             self.fun.glows(glow, back, (self.at[0], self.high, self.at[1]), self.place.lamps,
                            1.0 - min(1.0, self.shut))
@@ -815,8 +845,8 @@ class Hub:
         return self.fun.on or house.to_the_fun_hall(p[0], p[2])
 
     # ------------------------------------------------------------------ into a world, and back
-    def go(self, world, arch=None):
-        """Off to a world, through an arch if that's how."""
+    def go(self, world, arch=None, visit=None):
+        """Off to a world, through an arch if that's how. visit: the way to a friend's home (meet.Meet.visit)."""
         if isinstance(world, meet.Door):
             if world.mine is None:                       # (nothing of theirs is run before you've said yes to it)
                 return self.meet.ask(world)
@@ -835,9 +865,12 @@ class Hub:
         self.sound("warp_in", 0.5)
         if self.fire:
             self.fire.volume = 0.0
-        self.run = worlds.Run(world, vr.stage(self.view) is not None, {wayback.PICTURE: self._own_picture()},
+        home = world is self.ways.get("home")
+        self._off = f"at {visit['name']}'s home" if visit else "at home" if home else f"in {world.title}"
+        self.run = worlds.Run(world, vr.stage(self.view) is not None, {
+            wayback.PICTURE: self._own_picture(), **({company.VISIT: json.dumps(visit)} if visit else {})},
                               page=True, friends=self.meet.on)
-        self.meet.gone(world, self.run.folder)
+        self.meet.gone(world, self.run.folder, home)
         self.pane = pane.Pane(self.run) if self.run.term is not None else None
 
     def _own_picture(self):
@@ -947,8 +980,8 @@ class Hub:
             n = self.arch.matrix[:3, 2]
             p = self.arch.matrix[:3, 3] + n * 1.3
             self.at, self.yaw = (float(p[0]), float(p[2])), math.degrees(math.atan2(n[0], n[2]))
-            if self.arch is house.BELOW:
-                self.fun.enter((self.at[0], 0.0, self.at[1]), self.view)
+            if self.arch in (house.BELOW, house.POOLS):
+                self.fun.enter((self.at[0], self.arch.at[1], self.at[1]), self.view)
         self.pitch, self._was, self.shut, self.mode = 0.0, None, 1.0, "house"
         self.place.look_at(self.world)
         if self._was_on is not None:                     # (the TV's as it was)
@@ -957,18 +990,20 @@ class Hub:
 
     # ------------------------------------------------------------------ words, and windows
     def _landed(self, land):
-        """Out of a world by another way than the one in (wayback.land): in the fun hall, before its own portal."""
+        """Out of a world by another way than the one in (wayback.land): before one of WAYS."""
         if isinstance(land.get("who"), dict):
             self.me.become(land["who"])
-        if land.get("where") != "fun":
+        k = land.get("where")
+        if k not in WAYS:
             return
         self.seated = self.couch = self.choosing = self._played = False
         self.report = None
-        m = house.BELOW.matrix
+        m = WAYS[k][0].matrix
         p, n = m[:3, 3] + m[:3, 2] * 1.3, m[:3, 2]
         self.at, self.yaw = (float(p[0]), float(p[2])), math.degrees(math.atan2(n[0], n[2]))
-        self.fun.enter((self.at[0], 0.0, self.at[1]), self.view)
-        self._came = self.time
+        if k != "home":
+            self.fun.enter((self.at[0], float(m[1, 3]), self.at[1]), self.view)
+        self._came = self.time, k, land.get("by")
 
     def _words(self, f, text, y, size=1.0, alpha=0.95, wide=None):
         """A line in the middle, y of the way down; wide: of the left part that's so wide."""
@@ -1000,15 +1035,17 @@ class Hub:
         if said:
             return self._words(f, said, 0.94 if self.arcade.playing else 0.90, 1.0)
         if self.fun.on:
-            if self._came is not None and self.time - self._came < 9.0:
-                self._words(f, "The slide lets you out in the fun hall", 0.72, 1.25)
+            if self._came is not None and self.time - self._came[0] < 9.0:
+                self._words(f, "The arch lets you out in the fun hall" if self._came[2] == "arch" else
+                            "The slide lets you out in the fun hall", 0.72, 1.25)
                 if self.me.myself:
                     self._words(f, "You're still who you were in there. The mirror knows who you are", 0.80, 0.9, 0.8)
                 return
-            if self.below is not None and self.fun.p[1] < 0.5 and \
-                    math.dist(self.at, house.BELOW.at[[0, 2]]) < 1.9:
-                self._words(f, self.below.title, 0.72, 1.25)
-                return self._words(f, "They go on for ever, and they aren't always where you left them", 0.80, 0.9, 0.8)
+            for k in ("fun", "pools"):
+                arch = WAYS[k][0]
+                if k in self.ways and math.dist(self.fun.p, arch.at) < 1.9:
+                    self._words(f, WAYS[k][2], 0.72, 1.25)
+                    return self._words(f, WAYS[k][-1], 0.80, 0.9, 0.8)
             return self._fun_hint(f)
         if self._by_couch():
             pad = self.stage is not None or self.keys.pads.active
@@ -1024,6 +1061,9 @@ class Hub:
         if arch is self.house.shop:
             self._words(f, "The workshop", 0.72, 1.25)
             return self._words(f, "Make things by hand, of clay and cubes: they go with you", 0.80, 0.9, 0.8)
+        if arch is house.HOME:
+            self._words(f, WAYS["home"][2], 0.72, 1.25)
+            return self._words(f, WAYS["home"][-1], 0.80, 0.9, 0.8)
         w = self.place.here if arch.n == -2 else self.worlds[arch.n] if arch.n < len(self.worlds) else None
         if w is not None:
             self._words(f, w.title, 0.72, 1.25)

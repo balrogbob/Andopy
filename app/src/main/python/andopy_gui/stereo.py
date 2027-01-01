@@ -235,7 +235,7 @@ class World:
             self.both = True
             b.buzz(0.35, 0.03)
         if self.both:                                    # (it's not for anything else, meanwhile)
-            b.busy = True
+            b.busy = b.clasps = True
             b.pressed.discard("grip")
 
     def aim(self):

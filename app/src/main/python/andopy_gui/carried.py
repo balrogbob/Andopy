@@ -56,6 +56,7 @@ MINUTES = 10                                             # what a charm lasts, o
 MOST = 60                                                # as much as goes in
 LONG = ("shoulder_right", "shoulder_left")
 SMALL = ("hip_right", "hip_left", *LONG)
+POUCHES = ("pouch_4", "pouch_3", "pouch_2", "pouch_1")
 OURS = ("hub", "craft")                                  # the makers whose things are drawn here, in every game
 KNIFE = (0.0, 0.03, 0.0), (0.0, 0.31, 0.0)               # where its blade is, in the hand's frame
 FLIP = np.diag([-1.0, 1.0, -1.0, 1.0])                   # from the way a hand points (-z) to a model's (+z)
@@ -282,11 +283,22 @@ class Arms:
         self.wait, self.kick, self.side, self._was = 0.0, 0.0, 1, True
         self._at, self._eye, self._to = None, None, None # where it was drawn: +z ahead; and the way you looked
         self._used = -1.0
+        self.up = np.array((0.0, 1.0, 0.0))              # which way that is, where it's not +y
+        self.apart = None                                # where it is (4x4), if they see themselves from outside
+        self.idle = False                                # whether the player's hands are busy with something else
 
     @property
     def out(self):
         """The weapon in the hand, or None."""
-        return bag().out if active() else None
+        return bag().out if active() and not self.idle else None
+
+    def moved(self, m):
+        """The game's places aren't where they were: m, a 4x4 matrix, takes the old ones to the new."""
+        turn = m[:3, :3]
+        for q in self.bolts:
+            q[0], q[1], q[4] = turn @ q[0] + m[:3, 3], turn @ q[1], turn @ q[4]
+        for q in self.flashes:
+            q[0] = turn @ q[0] + m[:3, 3]
 
     def away(self):
         """It's back in its place: the player's picked something of the game's own."""
@@ -365,7 +377,7 @@ class Arms:
                 rumble.play("strike")
             return True
         if it["blast"] > 0:
-            self.throw(it, at, way * it["speed"] + (0.0, 2.2, 0.0))
+            self.throw(it, at, way * it["speed"] + 2.2 * self.up)
             return True
         self.bolts.append([np.array(at, float), way * it["speed"], it["reach"], it, self._beside(at, 0.62 if is_long(it)
                                                                                                   else 0.24)])
@@ -404,7 +416,7 @@ class Arms:
                 continue
             q[0], q[2], q[4] = at + speed * dt, left - far, q[4] * max(0.0, 1.0 - far / 4.0)
             if blast:
-                q[1] = speed - np.array((0.0, 9.8 * dt, 0.0))
+                q[1] = speed - 9.8 * dt * self.up
             if q[2] > 0:
                 going.append(q)
         self.bolts = going
@@ -426,14 +438,14 @@ class Arms:
                 mine.take_out(None)
             elif e[0] == "throw" and mine.spend(it):
                 self.throw(it, e[4], e[5])
-        if any(e[0] == "draw" for e in b.events):        # one of the game's own is in that hand now
+        if any(e[0] in ("draw", "holster") for e in b.events):       # one of the game's own is in that hand now
             mine.take_out(None)
         lent = {}
-        free = {p for p in SMALL if b.own.get(p) is None}
+        free, pouches = {p for p in SMALL if p not in b.own}, [p for p in POUCHES if p not in b.own]
         for it in mine.weapons:
             if it["blast"] and it["speed"] and it is not mine.out:
-                if it["shots"] != 0 and b.own.get("pouch_4") is None:
-                    lent["pouch_4"] = belt.Item(it, f"{it['name']}: {it['shots']}", "throw")
+                if it["shots"] != 0 and pouches:
+                    lent[pouches.pop(0)] = belt.Item(it, f"{it['name']}: {it['shots']}", "throw")
                 continue
             at = next((p for p in (LONG if is_long(it) else SMALL) if p in free), None)
             if at is not None:
@@ -442,13 +454,43 @@ class Arms:
         b.lend(**lent)
 
     # ------------------------------------------------------------------ how it looks
-    def draw(self, camera, frame, lights=None, fog=None):
-        """All of it, over the world: as wayback.Way.draw has them. Whether there's one of these in the hand (then the
-        game's own isn't)."""
+    def held(self, view):
+        """Where the one in the hand is, seen through view: (a 4x4 matrix, whether it's only laid over the picture), or
+        None. In a headset it's put in the hand."""
+        from andopy_gui import scene
+        it, through = self.out, scene.through
+        if it is None:
+            return None
+        if self.apart is not None:
+            return self.apart, False
+        if through is not None and hasattr(through, "carry"):
+            m = through.carry(self.side, swings=it["speed"] <= 0)
+            if m is None:
+                return None
+            through.fits(np.eye(4), _along(0.34) if is_long(it) else None)
+            return np.asarray(m, float) @ FLIP, False
+        m = np.linalg.inv(np.asarray(view, float))       # by your side, pointing at the middle of what you see
+        k = self.kick * self.kick
+        p = m @ (0.17, -0.19 + 0.01 * k, -0.40 + 0.05 * k, 1.0)
+        z = (m @ (0, 0, -14.0, 1))[:3] - p[:3]
+        z /= np.linalg.norm(z)
+        x = np.cross(m[:3, 1], z)
+        x /= np.linalg.norm(x)
+        held = np.eye(4)
+        held[:3, :3], held[:3, 3] = np.stack([x, np.cross(z, x), z], 1), p[:3]
+        if it["speed"] <= 0:                             # (a blade's swung)
+            a = 1.3 * math.sin(math.pi * min(1.0, self.kick))
+            held = held @ np.array([[1, 0, 0, 0], [0, math.cos(a), -math.sin(a), 0],
+                                    [0, math.sin(a), math.cos(a), 0], [0, 0, 0, 1.0]])
+        return held, True
+
+    def draw(self, camera, frame, lights=None, fog=None, over=True):
+        """All of it, over the world: as wayback.Way.draw has them. over: on a screen, the one in the hand goes in front
+        of everything there is. Whether there's one of these in the hand (then the game's own isn't)."""
         if not active():
             return False
-        from andopy_gui import belt, scene
-        it, through = self.out, scene.through
+        from andopy_gui import belt
+        it = self.out
         b = belt.of(self.view)
         worn = b.shown(True) if b is not None else []
         if it is None and not (self.bolts or self.flashes or worn):
@@ -462,30 +504,13 @@ class Arms:
         if art is None:
             art = self.view._carried = _Art()
         rows = [(i.key, m) for i, m, _ in worn]
-        held, over = None, False
-        if it is not None and through is not None and hasattr(through, "carry"):
-            m = through.carry(self.side, swings=it["speed"] <= 0)
-            if m is not None:
-                held = np.asarray(m, float) @ FLIP
-                through.fits(np.eye(4), _along(0.34) if is_long(it) else None)
-                rows.append((it, held))
-        elif it is not None:                             # by your side, pointing at the middle of what you see
-            m = np.linalg.inv(np.asarray(view, float))
-            k = self.kick * self.kick
-            p = m @ (0.17, -0.19 + 0.01 * k, -0.40 + 0.05 * k, 1.0)
-            z = (m @ (0, 0, -14.0, 1))[:3] - p[:3]
-            z /= np.linalg.norm(z)
-            x = np.cross(m[:3, 1], z)
-            x /= np.linalg.norm(x)
-            held = np.eye(4)
-            held[:3, :3], held[:3, 3] = np.stack([x, np.cross(z, x), z], 1), p[:3]
-            if it["speed"] <= 0:                         # (a blade's swung)
-                a = 1.3 * math.sin(math.pi * min(1.0, self.kick))
-                held = held @ np.array([[1, 0, 0, 0], [0, math.cos(a), -math.sin(a), 0],
-                                        [0, math.sin(a), math.cos(a), 0], [0, 0, 0, 1.0]])
-            over = True
+        held, laid = self.held(view) or (None, False)
+        over = over and laid
+        if held is not None and not over:
+            rows.append((it, held))
         self._at = held
-        art.draw(view, proj, rows, self.bolts, self.flashes, lights, (it, held) if over else None, camera, frame, fog)
+        art.draw(view, proj, rows, self.bolts, self.flashes, lights, (it, held) if over else None, camera, frame, fog,
+                 self.up)
         return it is not None
 
 
@@ -570,7 +595,7 @@ class _Art:
                 self.models[key] = None
         return self.models[key]
 
-    def draw(self, view, proj, rows, bolts, flashes, lights, over, camera, frame, fog=None):
+    def draw(self, view, proj, rows, bolts, flashes, lights, over, camera, frame, fog=None, high=(0, 1, 0)):
         from andopy_gui.gl import gles as g
         sun, sunlight, sky = (0.3, 0.9, 0.3), 0.0, 0.8 if lights is None else lights
         if hasattr(lights, "ambient"):
@@ -578,7 +603,8 @@ class _Art:
         turn = np.asarray(view, float)[:3, :3]
         sun = turn @ (np.asarray(sun, float) / max(1e-6, float(np.linalg.norm(sun))))
         say_ = dict(view=np.asarray(view, np.float32), projection=np.asarray(proj, np.float32), sun=tuple(sun),
-                    up=tuple(map(float, turn[:, 1])), sky=tuple(map(float, np.broadcast_to(sky, 3))),
+                    up=tuple(map(float, turn @ np.asarray(high, float))),
+                    sky=tuple(map(float, np.broadcast_to(sky, 3))),
                     sunlight=tuple(map(float, np.broadcast_to(sunlight, 3))), fog=(0.0, 0.0, 0.0, 0.0),
                     colour=(1.0, 1.0, 1.0), plain=0.0)
         others = []
@@ -597,7 +623,7 @@ class _Art:
                     s.set("plain", 1.0)
                     continue
                 way = speed / max(1e-6, float(np.linalg.norm(speed)))
-                x = np.cross((0.0, 1.0, 0.0), way)
+                x = np.cross(high, way)
                 x = x / np.linalg.norm(x) if np.linalg.norm(x) > 1e-3 else np.array((1.0, 0.0, 0.0))
                 m = _place(at)
                 m[:3, :3] = np.stack([x, np.cross(way, x), way], 1) * (0.016, 0.016, 0.26)

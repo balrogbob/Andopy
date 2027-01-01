@@ -35,20 +35,23 @@ BREATH = 28.0                                   # seconds under water
 GOALS = {"escape": "Get out", "find": "Find things", "survive": "Last so long"}
 EXITS = ("door", "lift", "front", "hatch", "stairs")
 WORKS = ("valve", "switch", "bell")
-WAYS = ("funrooms", "poolrooms")
+WAYS = ("funrooms", "poolrooms", "street")
 TAKEN = ("battery", "drink", "note", "loose", "anchor", "key", "find")
 BAG = {"battery": 5, "drink": 4, "key": 3, "anchor": 3}
+GONE = 1.3                                      # seconds in over one's head in the balls, and the playrooms have one
 SECONDS = {"valve": 1.8, "switch": 0.35, "bell": 0.12, "door": 0.9, "lift": 1.1, "front": 1.0, "hatch": 1.2,
-           "room_door": 0.55, "drawers": 0.45, "locker": 0.4, "gate": 0.8, "funrooms": 0.8, "poolrooms": 0.1}
+           "room_door": 0.55, "drawers": 0.45, "locker": 0.4, "gate": 0.8, "funrooms": 0.8, "poolrooms": 0.1,
+           "street": 0.9}
 WORDS = {"door": "open the door", "lift": "call the lift", "front": "open the doors", "hatch": "climb the ladder",
          "stairs": "climb the stairs", "valve": "hold to turn the wheel", "switch": "throw the switch",
          "bell": "ring the bell", "locker": "hide", "room_door": "open the door", "drawers": "open the drawer",
          "gate": "open the gate", "battery": "take the batteries", "drink": "take the drink", "note": "read the note",
          "anchor": "take the anchor", "key": "take the key", "find": "take it", "funrooms": "open the painted door",
-         "poolrooms": "step through", "ladder": "climb out", "slide": "crawl into the slide"}
+         "poolrooms": "step through", "ladder": "climb out", "slide": "crawl into the slide",
+         "street": "open the front door", "hub": "step through"}
 SHORT = 3                                       # how many chunks off the way out of an unnumbered place is, at most
 INSIDE = 1000                                   # added to a drawer's number: what was in it
-PLACES = {"funrooms": "playrooms", "poolrooms": "pools"}     # which level a hidden way leads to
+PLACES = {"funrooms": "playrooms", "poolrooms": "pools"}     # which level a hidden way leads to: the street isn't one
 
 
 def hours():
@@ -121,9 +124,13 @@ def frame_of(world, chunk, spot):
 
 
 class Run:
-    """See the module's doc. state: "in", "won", "lost" or "funrooms"."""
+    """See the module's doc. state: "in", "won", "lost", "funrooms" (down the slide) or "aside" (out of it all by
+    another way than the way out: to says which, "playrooms" or "pools" by the arch there, or "street"). hub: whether
+    there's a hub, and a street of houses, for those ways to lead to. start: "funrooms" or "poolrooms", if it's
+    to begin there."""
 
-    def __init__(self, spec, clock=None, kept=None, start=None):
+    def __init__(self, spec, clock=None, kept=None, start=None, hub=False):
+        self.hub, self.to, self._clear = bool(hub and spec["hub"]), None, False
         self.spec, self.clock = spec, clock or hours
         self.ask = lambda die, live: die()      # (a game's: whether a nickel's spent on it: andopy_gui.prizes)
         self.order = levels(spec)
@@ -141,7 +148,7 @@ class Run:
         if kept is not None:
             self._load(kept)
         else:
-            self.enter(PLACES["funrooms"] if start == "funrooms" and PLACES["funrooms"] in B.LEVELS else self.order[0])
+            self.enter(PLACES[start] if PLACES.get(start) in B.LEVELS else self.order[0])
 
     # -- getting about between levels ---------------------------------------------------------------------------------
     def say(self, text):
@@ -157,7 +164,8 @@ class Run:
 
     def _world(self, name):
         spec = self.spec
-        ways = [w for w in WAYS if PLACES[w] in B.LEVELS and (w != "funrooms" or spec["funrooms"])]
+        ways = [w for w in WAYS if (self.hub if w == "street" else PLACES[w] in B.LEVELS and (
+            w != "funrooms" or spec["funrooms"]))]
         level = B.level(name)
         return B.World(
             name, seed=int(spec["seed"]),
@@ -194,8 +202,10 @@ class Run:
         else:
             self.x, self.z = self._free(spot[0], spot[1])
             self.yaw = spot[2]
-        self.y = w.floor(self.x, self.z)
-        self.safe = (self.x, self.z)
+        if spot is not None:
+            self.x, self.z = self._dry(self.x, self.z)
+        self.y, self.buried = w.floor(self.x, self.z), 0.0
+        self.safe, self._clear = (self.x, self.z), False
         self._ask()
         self.events.append(("level", name))
 
@@ -216,12 +226,27 @@ class Run:
                 return (x, z) if r == 0 else best[1]
         return x, z
 
+    def _dry(self, x, z):
+        """The nearest place to one that isn't in among the balls, where there are any: nobody comes to in those."""
+        w, balls = self.world, self.level.balls
+        if balls is None or w.floor(x, z) > balls:
+            return x, z
+        c = w.cell
+        i, j = math.floor(x / c), math.floor(z / c)
+        spots = [((i + a + 0.5) * c, (j + b + 0.5) * c) for a in range(-B.N, B.N + 1) for b in range(-B.N, B.N + 1)]
+        for q in sorted(spots, key=lambda q: math.hypot(q[0] - x, q[1] - z)):
+            if not w.solid(*q) and w.floor(*q) > balls:
+                return q
+        return x, z
+
     def _ask(self):
         """Sees that what's needed next is somewhere to be found."""
         w, L = self.world, self.level
         want = ["work"] if L.work and self.works < L.need else ["exit"]
         if self.spec["goal"] == "find" and self.found < self.spec["count"] and L.number is not None:
             want.append("find")
+        if self.hub and L.name in PLACES.values():
+            want.append("hub")
         have = {g["kind"] for g in w.goals}
         for kind in want:
             if kind not in have:
@@ -277,6 +302,31 @@ class Run:
         back = self.level.name, (self.x, self.z, self.yaw + math.pi)
         self.back = back
         self.leave(PLACES[way])
+
+    def through(self, chunk, spot, to):
+        """Out of all this, for now, by an arch or the front door: whoever comes back to it stands before that again,
+        with their back to it."""
+        if self.state != "in" or self.next is not None or not self.hub:
+            return
+        m = frame_of(self.world, chunk, spot)
+        self.x, self.z = (float(q) for q in (m[:3, :3] @ (0.0, 0.0, 1.5) + m[:3, 3])[[0, 2]])
+        self.y, self.yaw, self.pitch = self.world.floor(self.x, self.z), spot["yaw"] + math.pi, 0.0
+        self.k.pop((chunk, spot["id"]), None)
+        self.state, self.to, self.shut = "aside", to, 1.0
+        self.sound("discovery", 0.5)
+        self.events.append(("aside", to))
+
+    def _arches(self, head):
+        """Whether one has walked into an arch, having stood before it."""
+        x, z = self.x + head[0], self.z + head[1]
+        for chunk, spot, _ in self.world.near(x, z, 1.3):
+            if spot["kind"] == "hub":
+                q = np.linalg.inv(frame_of(self.world, chunk, spot)) @ (x, self.y, z, 1.0)
+                if abs(q[0]) < 0.72 and q[2] < 0.42:
+                    if self._clear:
+                        self.through(chunk, spot, self.level.name)
+                    return
+        self._clear = True
 
     # -- what's kept --------------------------------------------------------------------------------------------------
     def _bases(self):
@@ -457,6 +507,8 @@ class Run:
             self.climb_out(u)
         elif kind == "slide":
             self.slide()
+        elif kind == "hub":
+            self.through(u.chunk, u.spot, self.level.name)
         elif kind == "valve" or not self.may(u, True):
             return
         else:
@@ -526,6 +578,8 @@ class Run:
                 self._worked(chunk, spot, at)
             elif kind in EXITS:
                 self.out()
+            elif kind == "street":
+                self.through(chunk, spot, kind)
             elif kind in WAYS:
                 self.aside(kind)
 
@@ -726,6 +780,9 @@ class Run:
         self.shut = max(0.0, self.shut - dt / 1.4)
         w = self.world
         self._walk(dt, want, fast, crouch, jump, up, quiet)
+        self._arches(head)
+        if self.state != "in":
+            return
         new, gone = w.walk([(self.x, self.z)])
         for c in gone:
             self._forget(c)
@@ -741,7 +798,7 @@ class Run:
                 self.going.pop(i)
             if p is not None:
                 self._moved(i[0], p.spots[i[1]], was, now)
-            if self.next is not None:
+            if self.next is not None or self.state != "in":
                 return
         for t in self.lying:
             if not t.still:
@@ -788,7 +845,11 @@ class Run:
         elif depth > 0.1:
             pace *= max(0.42, 1 - 0.5 * depth)
         sunk = 1.0 if L.balls is None else max(0.0, min(1.0, (L.balls - self.y) / 0.5))
+        if L.balls is not None and sunk > 0.2:           # (one wades as fast as one can, however low one's head is)
+            pace = max(pace, WALK)
         pace *= 1 - 0.55 * L.mire * sunk
+        if L.over is not None:                           # (and it's harder the deeper it gets)
+            pace *= 1 - 0.35 * max(0.0, min(1.0, (L.balls - 0.63 - self.y) / 1.0))
         self.push = self.push * math.exp(-dt * (0.9 if self.swims else 8.0))
         x = self.x + (want[0] * pace + self.push[0]) * dt
         z = self.z + (want[1] * pace + self.push[2]) * dt
@@ -842,6 +903,26 @@ class Run:
         p, i, j = w.cell_at(self.x, self.z)
         if p is not None and p.what[i, j] == B.world.GHOST:
             self.out()
+        if L.over is not None:
+            self._sink(dt)
+
+    def _sink(self, dt):
+        """In among the balls where there's less and less of a floor: in over one's head, the playrooms have one."""
+        L = self.level
+        if self.y < L.over + 0.55 and not self.told:
+            self.told = True
+            self.say("There's less of a floor here with every step.")
+        elif self.y > L.over + 0.9:
+            self.told = False
+        if self.y >= L.over:
+            self.buried = max(0.0, self.buried - dt * 2.0)
+            return
+        self.buried += dt
+        if self.buried > GONE:
+            self.buried = 0.0
+            self.taken_by("balls")
+
+    told, buried = False, 0.0                            # (said so; and for how long they've been in over their head)
 
     running = hanging = False                            # hanging: whoever moves them by their hands says so each time
     push = np.zeros(3)                                   # how fast their arms carry them through water
@@ -853,6 +934,11 @@ class Run:
         self.sound(name, volume * (0.5 + 0.5 * quiet))
         carry = NOISE["run" if how == "run" else how] * quiet * (1.5 if depth > 0.12 and how != "swim" else 1.0)
         self.noises.append((self.x, self.z, carry * (1.25 if L.wet else 1.0)))
+
+    def _rest(self, p):
+        """How high a thing comes to rest at a place: on the floor, or on the balls."""
+        floor, balls = self.world.floor(p[0], p[2]), self.level.balls
+        return floor if balls is None else max(floor, balls)
 
     def _fly(self, t, dt):
         """A thing in the air: off the walls, and louder the harder it lands."""
@@ -877,7 +963,7 @@ class Run:
                 self.events.append(("ring", t.p[0], t.p[2], 0.4))
                 self.noise("throw", (t.p[0], t.p[2]))
                 t.v *= 0.25
-            floor, top = w.floor(t.p[0], t.p[2]) + 0.045, w.top(t.p[0], t.p[2]) - 0.05
+            floor, top = self._rest(t.p) + 0.045, w.top(t.p[0], t.p[2]) - 0.05
             t.p[1] = q[1]
             if t.p[1] > top:
                 t.p[1], t.v[1] = top, -abs(t.v[1]) * 0.3
@@ -891,7 +977,7 @@ class Run:
                 self.noises.append((t.p[0], t.p[2], min(NOISE["throw"], 2.6 * hard)))
         t.yaw += t.spin * dt
         t.spin *= 1 - min(1.0, dt * 1.5)
-        if t.p[1] <= w.floor(t.p[0], t.p[2]) + 0.05 and np.linalg.norm(t.v) < 0.35:
+        if t.p[1] <= self._rest(t.p) + 0.05 and np.linalg.norm(t.v) < 0.35:
             t.v[:], t.still = 0.0, True
 
     def _lamps(self, dt):
@@ -933,7 +1019,8 @@ class Run:
             self.say("Breathe. Find some light.")
         if self.nerves <= 0:
             self.taken_by(None)
-        if self.light > 0.35 and near > 14 and self.nerves > 0.4 and not self.swims:
+        dry = self.level.balls is None or self.y > self.level.balls
+        if self.light > 0.35 and near > 14 and self.nerves > 0.4 and not self.swims and dry:
             self.safe = (self.x, self.z)
 
     def _lurk(self, dt, head):
@@ -995,7 +1082,8 @@ class Run:
         return None
 
     def taken_by(self, q):
-        """Caught (q: by whom), or one's nerves have gone: it goes dark, and one wakes somewhere light."""
+        """Caught (q: by whom; or "balls", for what one waded into), or one's nerves have gone: it goes dark, and one
+        wakes somewhere light."""
         if self.shut > 0.6 or self.state != "in":
             return
         self.caught += 1
@@ -1003,14 +1091,16 @@ class Run:
         self.lurkers, self.wait = [], 45.0
         self.hidden, self.shut = None, 1.0
         self.sound("heartbeat", 0.9)
-        self.events.append(("caught", q.kind if q is not None else "dark"))
+        balls = q == "balls"
+        self.events.append(("caught", "dark" if q is None else q if balls else q.kind))
         if self.chances > 0:
             return self._wake(q)
 
         def die():
             self.state = "lost"
-            name = B.lurkers.KINDS[q.kind]["name"] if q is not None else ""
-            self.why = f"{name[0].upper()}{name[1:]} has you." if name else "The dark was enough."
+            name = "" if q is None else "the playrooms" if balls else B.lurkers.KINDS[q.kind]["name"]
+            self.why = f"{name[0].upper()}{name[1:]} {'have' if balls else 'has'} you." if name else \
+                "The dark was enough."
             self.events.append(("lost", ))
 
         def live():
@@ -1025,11 +1115,12 @@ class Run:
         if near:
             x, z = near[0]["x"] + 0.5, near[0]["z"]
         self.world.walk([(x, z)])
-        self.x, self.z = self._free(x, z)
+        self.x, self.z = self._dry(*self._free(x, z))
         self.y, self.rise, self.swims, self.under = self.world.floor(self.x, self.z), 0.0, False, False
         self.nerves, self.torch, self.breath = 0.75, False, 1.0
         left = f"{self.chances} more time{'s' * (self.chances > 1)}"
-        self.say(("Its hands were quite gentle. " if q is not None else "You must have fallen. ") +
+        self.say(("The balls closed over you, and something let you go. " if q == "balls" else
+                  "Its hands were quite gentle. " if q is not None else "You must have fallen. ") +
                  f"You wake where it's light. That can happen {left}.")
 
 

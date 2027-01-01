@@ -431,6 +431,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             v.draw(outs, a, b)
             if game.mode == "race":
                 self._race_shell(game, look, a, b)
+            if a < 1.0 and game.mode == "foot":
+                game.bag.draw(look, a, b)
             if a >= 2000.0 or not inside:
                 self.glow.draw(look, a, b)
             else:
@@ -492,6 +494,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             v.begin(look, sky=(0.030, 0.034, 0.040), ground=(0.020, 0.020, 0.022), outside=0.0)
             v.lamps(self.lamps)
             v.draw(self.outs, a, b)
+            if a < 1.0:
+                game.bag.draw(look, a, b, 0.3)
             self.glow.draw(look, a, b)
             self._take(look, a, b)
         self.glow.dots = []
@@ -1555,9 +1559,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         tool = game.in_hand()
         if game.view != "eyes":
             clip = game.clip()
-            self.person(you, stand(land.p, land.ahead), clip, self.strides("you", clip, land.speed), 1.0,
-                        land.speed or None, (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0),
-                        tool, mine=True)
+            M = stand(land.p, land.ahead)
+            got = self.person(you, M, clip, self.strides("you", clip, land.speed), 1.0, land.speed or None,
+                              (0.0, land.pitch) if clip in ("aim", "dig", "idle") else (0.0, 0.0), tool, mine=True)
+            game.bag.shown(got, M)
             if land.jetting:
                 p = sub(add(land.p, land.up, 1.0), mul(land.ahead, 0.3))
                 for _ in range(2):
@@ -1579,6 +1584,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.outs.extend(rows)
             return
         gun = self._gun_at(game, tool) if tool else None
+        if not tool and (got := game.bag.grip(self.look.view)) is not None:
+            gun, tool = got[:2]
         who = game.looks()
         m = self.store.person(who["people"], who["role"], who.get("seed", 1), 1.0)
         if m is None or "body" not in m.things:
@@ -1672,11 +1679,12 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.view != "eyes":
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
             tool = game.in_hand() if game.mode == "raid" else None
-            if tool and clip == "idle":
+            if clip == "idle" and (tool or game.bag.out is not None and game.mode == "raid"):
                 clip = "aim"
-            self.person(game.looks(), B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])), clip,
-                        self.strides("you", clip, d.speed), 1.0, d.speed or None,
-                        (0.0, d.pitch) if clip == "aim" else (0.0, 0.0), tool, mine=True)
+            M = B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1]))
+            got = self.person(game.looks(), M, clip, self.strides("you", clip, d.speed), 1.0, d.speed or None,
+                              (0.0, d.pitch) if clip == "aim" else (0.0, 0.0), tool, mine=True)
+            game.bag.shown(got, M)
         else:
             clip = "run" if d.speed > 3.5 else "walk" if d.speed > 0.4 else "idle"
             self.held(game, game.in_hand() if game.mode == "raid" else None, B @ turn_y(d.yaw, (d.at[0], d.y, d.at[1])),
@@ -1714,6 +1722,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         v.draw(out, a, b)
         if game.mode == "deck" and game.deck is game.way_deck and a < 100.0:  # (the portal to the hub)
             game.way.draw((look.view, look.projection(a, b)), look, 0.5 * dim, turn=B, first=game.view == "eyes")
+        if game.mode == "raid" and a < 1.0:
+            game.bag.draw(look, a, b, 0.7 * dim)
         self.sharp.draw(look, a, b)
 
     # ------------------------------------------------------------------ the weather

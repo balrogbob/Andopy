@@ -33,7 +33,8 @@ Places are in metres, in the seat's space: x right, y up, z back, from where the
     eye.position, eye.width, eye.height   # the framebuffer is bound, and the viewport set
     stage.head                            # a Pose: p (where), R (3x3: its right, up and back as columns), matrix
     stage.hands[0], stage.hands[1]        # left and right: grip and aim Poses, trigger, squeeze, stick, held, pressed
-    hand.busy = True                      # this frame it's holding something of the game's: no gamepad buttons from it
+    hand.busy = True                      # this frame it's holding something of the game's: its trigger and grip aren't
+                                          # a gamepad's (hand.steers = True: nor are its stick and its buttons)
     stage.hands[1].buzz(0.5, 0.03)        # how hard, how long
     stage.leaving = game.save             # called before the player quits from in there; vr.quit(view) does it too
 
@@ -422,6 +423,10 @@ class Hand:
         self.busy = False
         self.hangs = False                               # they hang by it (afoot.Climber says)
         self.keeps = False                               # it holds something in a game's world (physics.Hands says)
+        self.clasps = False                              # it has hold of something else: a weapon's barrel, a menu
+        self.steers = self._steered = False              # its stick and buttons are for what it holds; so they were
+        self._shut = self._squeezed = self._opens = False                # (see _grip)
+        self._empty = 0.0
         self.on = None                                   # the Panel it's pointing at or touching: (panel, u, v, far)
         self.shape = "point"                             # how it's drawn: "point", "open", "fist"
         self.at = None                                   # where it's drawn, if not where it is: on what it holds
@@ -431,7 +436,24 @@ class Hand:
     def buzz(self, hard=0.4, seconds=0.03, rate=0.0):
         self.stage.headset.buzz(self.side, max(0.0, min(1.0, hard)), seconds, rate)
 
-    def _read(self, c, dt=0.0):
+    def _grip(self, squeezed, dt, waits):
+        """For whoever can't keep squeezing (vr.keep(clasp=True)): what a hand has taken it keeps, with the grip let go
+        of, till the next squeeze. An empty hand opens by itself. waits: there's a menu up. (shut?, a new squeeze?)"""
+        new, self._squeezed = squeezed and not self._squeezed, squeezed
+        has = self.keeps or self.clasps or self.holds is not None        # (as the last frame left them)
+        self._empty = 0.0 if has or waits else self._empty + dt
+        if not self._shut:
+            self._shut = has and not squeezed and "grip" in self.held and bool(settings().get("clasp"))
+            return squeezed or self._shut, False
+        if new and not waits:
+            self._shut = False
+            self._opens = has                            # (that squeeze lets go; or, with nothing in it, takes anew)
+            return not has, not has
+        if self._empty > 0.4 or not settings().get("clasp"):
+            self._shut = False
+        return squeezed or self._shut, False
+
+    def _read(self, c, dt=0.0, waits=False):
         was_here, self.here = self.here, bool(c.here)
         if self.here:
             old, self.grip, self.aim = (self.grip, self.aim), Pose.of(c.grip), Pose.of(c.aim)
@@ -448,6 +470,14 @@ class Hand:
         for n, v in (("trigger", self.trigger), ("grip", self.squeeze)):
             if v > (0.35 if n in was else 0.55):
                 held.add(n)
+        squeezed = "grip" in held
+        if self._opens:                                  # (the squeeze that let go is over once the grip is)
+            self._opens = self._squeezed = squeezed
+            held.discard("grip")
+        else:
+            shut, anew = self._grip(squeezed, dt, waits)
+            held = held | {"grip"} if shut else held - {"grip"}
+            was = was - {"grip"} if anew else was
         self.held, self.pressed, self.released = held, held - was, was - held
         # where the forefinger's end is, held out: from the fist, along the way it points
         self.tip = self.grip.p + self.aim.R @ np.array([0.0, 0.012, -0.105])
@@ -798,7 +828,8 @@ class Stage:
             self.head = Pose.of(c.head)
             self.eyes = [Eye(e, Pose.of(c.eye[e]), tuple(c.fov[e]), *sizes[e]) for e in (0, 1)]
         for h, was in zip(self.hands, c.hand):
-            h._read(was, moved)
+            h._read(was, moved, self._menus or bool(self.lend))
+            h.clasps, h._steered, h.steers = False, h.steers, False
             h.busy, h.keeps, h.shown, h.at, h.hangs = h.keeps, False, True, None, False
             h.shape = "fist" if "grip" in h.held else "point"
         if self.before is not None:
@@ -1027,7 +1058,7 @@ class Stage:
                 if p.carried and p.carried[0] is h:
                     if "grip" in h.held:
                         p.at = h.aim.matrix @ p.carried[1]
-                        h.busy = True
+                        h.busy = h.clasps = True
                     else:
                         p.carried = None
             best = None
@@ -1046,7 +1077,7 @@ class Stage:
             h.on = best
             if best is not None and best[0].move and not best[0].head and "grip" in h.pressed and not h.touching:
                 best[0].carried = h, back_from(h.aim.matrix) @ best[0].at
-                h.busy = True
+                h.busy = h.clasps = True
         self._press(size, dt)
 
     def _press(self, size, dt):
@@ -1126,13 +1157,15 @@ class Stage:
             flat = pointing = False
         going = 0.0
         for h, side, first, second in zip(self.hands, "lr", "xa", "yb"):
-            if h.busy or not h.here:
+            if h.steers or h._steered or not h.here:
                 continue
-            if self.lend or (flat or h.on is None or not h.on[0].touch) and not (h.on is not None and h.on[0].near):
+            full = h.busy                                # (it holds something: you still walk, turn and jump with it)
+            points = h.on is not None and h.on[0].touch
+            if not full and (self.lend or flat or not points) and not (h.on is not None and h.on[0].near):
                 axes[side + "t"] = 1.0 if self.world.swing(h.side) else h.trigger
-            if h.holds is None and (self.lend or flat or pointing or h.on is None or not h.on[0].touch):
+            if h.holds is None and (self.lend or flat or pointing or not points):
                 axes[side + "x"], axes[side + "y"] = h.stick[0], -h.stick[1]
-            grip = "grip" if self.grips and h.over is None else ""
+            grip = "grip" if self.grips and h.over is None and not full else ""
             held |= {n for n, k in ((side + "b", grip), (first, "first"), (second, "second"), (side + "s", "stick"))
                      if k in h.held}
         if pointing and not flat:                        # a hand points better than a stick: that one's the wheel
@@ -1144,7 +1177,7 @@ class Stage:
             blinks = self.blink.on
             x, y = axes.get("lx", 0.0), -axes.get("ly", 0.0)
             x, y = self.blink.stick(x, y) if blinks else self.world.walk(x, y)
-            axes["lx"], axes["ly"] = x * self.posture.pace, -y * self.posture.pace
+            axes["lx"], axes["ly"] = gamepad.State.slowed(x, -y, self.posture.pace)
             going = 0.0 if blinks else math.hypot(x, y)
             going = min(1.0, max(going * 1.2 - 0.2, 1.3 * abs(self.world._sweep)))
         going = going if settings().get("edges") else 0.0
@@ -1731,6 +1764,9 @@ def likes():
     handling.option()
     blows.option()
     steps = bool(now.get("steps"))
+    changed, on = imgui.checkbox("A hand keeps what it's taken till you squeeze again", bool(now.get("clasp")))
+    if changed:
+        keep(clasp=on)
     imgui.text("The right stick turns you")
     for name, on in (("smoothly", False), ("by steps", True)):
         imgui.same_line()
