@@ -49,6 +49,7 @@ FIRE = {
 VEIN = {
     "stone": None, "ore": (0.95, 0.50, 0.18), "silica": (0.85, 0.85, 0.70), "copper": (0.35, 0.80, 0.62),
     "nickel": (0.80, 0.84, 0.72), "rock": (0.42, 0.39, 0.36), "ice": (0.55, 0.80, 1.0),
+    "titan": (0.62, 0.72, 0.88), "gold": (1.0, 0.78, 0.22), "gem": (0.30, 0.85, 1.0),
     "scrap": (0.55, 0.30, 0.12), "crystal": (0.75, 0.45, 1.0), "metal": (0.95, 0.55, 0.22)
 }
 STONE = {
@@ -163,7 +164,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
         self.gone = {}  # {who: (when, how many strides since they stood)}, of those whose pace changes
         self.zaps, self.rays, self.rings = [], [], []
-        self.wrecks, self.quiet, self.grown = [], {}, {}
+        self.wrecks, self.quiet, self.grown, self.dug = [], {}, {}, None
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
         self.drift = np.zeros(3)
         self.shaken = {}  # hulls something's gone off in (a mover's id, or a place's): when
@@ -385,6 +386,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.sample is not None and game.state == "menu":
             return self._sample(f, game)
         cave = game.land.cave if game.mode == "foot" and game.land is not None else None
+        game._feel_rock()
         near = self._planets(sc, look)
         if self.system.inside:
             self._land_all_round(look)
@@ -434,6 +436,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         def things(a, b):
             v.begin(look, planet=planet if planet is not None and planet.seen < 2.0e5 else None,
                     **(cosmos_hollow.WITHIN if self.system.inside else {}))
+            if a < 100.0 and game.roofed > 0.0:          # (under the rock, by the light that gets in)
+                v.outside = 1.0 - game.roofed
+                v.sky, v.ground = (c * (1.0 - 0.96 * game.roofed) for c in (v.sky, v.ground))
             if a < 2000.0:
                 v.dark = shaded
                 v.lamps(self.lamps)
@@ -595,8 +600,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return None
         pv = self.ground(sc, i)
         pv.sink = 0.15 if self.game.house else 0.0  # (its floor's level with the ground)
-        pv.dry = bool(self.game.house) or self.game.mode == "foot" and self.game.land is not None and \
-            self.game.land.cave is not None
+        pv.delfs = self.game.land.delfs if self.game.land is not None and self.game.land.body == i else []
+        pv.dry = bool(self.game.house) or self.game.roofed > 0.3 or (
+            self.game.mode == "foot" and self.game.land is not None and self.game.land.cave is not None)
         pv.follow(look)
         if s["seen"] > b.true * 1.2 and pv.ready < 0.9 and self.ball(i) is not None and s["seen"] > b.true * 2.9:
             return None
@@ -1303,6 +1309,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             dark = 1.0
         elif self.pv.under > 40.0:  # (down there it's always night)
             dark = max(dark, min(1.0, (self.pv.under - 40.0) / 140.0))
+        dark = max(dark, game.roofed)
         for p in land.towns:
             q = mul(p.way, land.R + p.has.get("high", 0.0))
             if near(q, 6000):
@@ -1482,7 +1489,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         x, y = int((a + 1) / 2 * n), int((b + 1) / 2 * n)
         k = int(reach / across) + 1
         N, U, V = (np.array(q, float) for q in outland.L.FACES[f])
-        if len(self.grown) > 1500:
+        if len(self.grown) > 1500 or self.dug != (land.key, len(land.dug())):
+            self.dug = land.key, len(land.dug())
             self.grown.clear()
         made = 0
         for i in range(x - k, x + k + 1):
@@ -1497,7 +1505,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                     d = N + U * ((i + r.random()) * 2 / n - 1) + V * ((j + r.random()) * 2 / n - 1)
                     d = tuple(map(float, d / np.linalg.norm(d)))
                     h = land.high(d)
-                    if h < land.sea + 1.0 or land.built(d) or r.random() < 0.25 or dot(land.slope(d), d) < 0.86:
+                    if h < land.sea + 1.0 or land.built(d) or (
+                            land.delfs and land.gone(mul(d, land.R + h))) or r.random() < 0.25 or dot(land.slope(d), d) < 0.86:
                         got = self.grown[key] = ()
                     else:
                         got = self.grown[key] = (mul(d, land.R + h - 0.03), r.choice(small), r.randrange(1, 5),
@@ -1853,7 +1862,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     # ------------------------------------------------------------------ the weather
     def _weather(self, land, turn, up, high):
         kind, hard = land.weather()
-        if hard <= 0.02 or high > 400:
+        if hard <= 0.02 or high > 400 or self.game.roofed > 0.3:
             return
         n = int(260 * hard * self.detail)
         fall, wind, colour, r, long = {

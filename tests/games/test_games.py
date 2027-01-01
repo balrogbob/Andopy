@@ -15162,6 +15162,130 @@ def test_voyage_ears():
     check("steps on the left", len(n) >= 2 and all(p[0] < -1.0 for p in n), n)
 
 
+def test_voyage_digging():
+    """A planet dug into: a canyon, a pit, a tunnel into a hill, a base in a hall of it, and out again; all of it kept."""
+    import json
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, universe, worldground
+        game = g["game"]
+        yield
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        land, u = game.land, game.u
+
+        def wait(n):
+            for _ in range(n):
+                land.mobs.clear()
+                yield
+
+        def faces(way, pitch=0.0):
+            land.ahead, land.pitch = land._flat(way), pitch
+
+        ground, rng = land.ground, np.random.default_rng(3)
+        sun = np.array(game.pic.pv.body.inside(tuple(map(float, game.pic.look.sun))))
+        d = rng.normal(size=(200000, 3))                         # a canyon, if there is one by day
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        d = d[(d @ sun > 0.35) & (d @ sun < 0.8)]
+        k = int(np.argmax(ground.canyon(d) * (ground.elevation(d) > 30)))
+        seen["canyon"] = round(float(ground.canyon(d[k:k + 1])[0]), 2)
+        x = np.arange(-3000.0, 3000.0, 20.0)
+        edge = ground.along(d[k], x, 0 * x)
+        h = ground.elevation(edge)
+        rim = np.nonzero(h > h[150] + 0.8 * (h.max() - h[150]))[0]
+        i = int(rim[np.argmin(np.abs(rim - 150))])
+        land.go_to(tuple(edge[i]))
+        faces(ds.sub(tuple(edge[150]), tuple(edge[i])), -0.45)
+        game.view = "chase"
+        yield from _made(game, 500)
+        yield "canyon.png"
+        at = ground.along(np.array(land.up), rng.uniform(-9000, 9000, 4000), rng.uniform(-9000, 9000, 4000))
+        rise = ground.elevation(ground.along(at, 0 * at[:, 0] + 70.0, 0 * at[:, 0])) - ground.elevation(at)
+        rise = np.where((rise < 75) & (ground.elevation(at) > 20), rise, -1)
+        land.go_to(tuple(at[int(np.argmax(rise))]))              # the foot of a hill
+        seen["hill"] = round(float(rise.max()))
+        land.things.clear()
+        land.nodes.clear()
+        east = tuple(worldground.east(np.array(land.up)))
+        faces(east)
+        yield from _made(game, 500)
+        yield from wait(20)
+        start, way = land.p, land.ahead
+        for n in range(60):                                      # a tunnel into it
+            land.bite(ds.add(ds.add(start, land.up, 1.3), way, 0.9 * n))
+            if n % 4 == 0:
+                yield
+        yield from wait(40)
+        land.p = ds.add(start, way, -9.0)
+        yield from wait(20)
+        faces(way, 0.05)
+        yield from _made(game, 300)
+        yield "mouth.png"
+        land.p = ds.add(ds.add(start, way, 22.0), land.up, 0.4)
+        yield from wait(50)
+        faces(way)
+        yield "tunnel.png"
+        seen["in"] = round(game.roofed, 2), land.covered(), land.on
+        faces(ds.mul(way, -1.0))
+        game.view = "eyes"
+        yield from wait(10)
+        yield "out.png"
+        land.p = ds.add(ds.add(start, way, 48.0), land.up, 0.4)
+        yield from wait(50)
+        faces(way)
+        u.you.pack.update(stone=300, timber=200, metal=100)
+        game._plan()
+        b = land.base_near(60.0)
+        seen["base"] = game.building, b is not None and b.get("under")
+        yield from wait(30)
+        seen["may"] = game._may_cut(), land.covered()
+        game.building = None
+        land.p = ds.add(land.p, land.right(), 9.0)
+        faces(land.right())
+        yield from wait(5)
+        seen["room"] = game.cut_room("room")
+        land.p = ds.add(land.p, land.ahead, -16.0)
+        yield from wait(60)
+        if b is not None:
+            seen["built"] = [land.build(b, dict(kind=q, x=x, y=0, z=z, r=0)) for q, x, z in (
+                ("floor", 0, 0), ("floor", 1, 0), ("crate", 1, 0), ("lamp", 0, 0))]
+        game.view = "chase"
+        yield from _made(game, 300)
+        yield "hall.png"
+        game.open("Bases")
+        yield from wait(8)
+        yield "page.png"
+        game.shut()
+        land.p = ds.add(start, way, -30.0)
+        land.up = ds.unit(land.p)
+        land.go_to(land.up)
+        yield from wait(20)
+        for n in range(6):
+            land.bite(ds.add(ds.add(land.p, land.ahead, 5.0), land.up, 0.3 - 0.8 * n))
+        faces(land.ahead, -0.6)
+        yield from wait(40)
+        yield "pit.png"
+        seen["rows"] = len(land.dug())
+        seen["ores"] = sorted({n.kind for n in land.nodes.values()})
+        d = json.loads(json.dumps(game.to_dict()))
+        yield from _set_out(g, None, universe.Universe.from_dict(d))
+        yield from _made(game, 300)
+        yield from wait(10)
+        seen["again"] = len(game.land.dug()), len(game.pic.pv.holes), [q.get("under") for q in game.land.bases()]
+        yield "again.png"
+
+    _pictures(VOYAGE, play, "voyage_dig", 9000, size=(960, 540))
+    check("digging: there's a canyon to be found", seen["canyon"] > 0.7, seen)
+    check("digging: you walk about in the tunnel, and it's dark", seen["in"][0] > 0.6 and seen["in"][1:] == (True, True),
+          seen)
+    check("digging: a base under the rock, with more rooms", seen["base"][1] and seen["may"] == (True, True) and
+          seen["room"], seen)
+    check("digging: and things built in it", seen["built"][:2] == ["", ""], seen)
+    check("digging: it's all there again", seen["again"][0] == seen["rows"] and seen["again"][1] >= 1 and
+          seen["again"][2] == [True], seen)
+
+
 def test_voyage_on_the_ground():
     """A space game: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json

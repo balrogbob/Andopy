@@ -42,7 +42,7 @@ class Footing:
         L = self.land if self.mode == "foot" else None
         near = L is not None and L.cave is None and (L.mech is not None and L.mech["kind"] == "colossus" or
                                                      L.mech is None and L.fallen_near() is not None)
-        return [("Bases", self.page_bases)] if near or self.u.strongholds() else []
+        return [("Bases", self.page_bases)] if near or self.u.strongholds() or self._may_cut() else []
 
     def make_base(self):
         """The colossus you're in, or the one that fell by you, stays there for good. The Place, or None."""
@@ -71,6 +71,8 @@ class Footing:
     def page_bases(self, f):
         from andopy_gui.maker.cosmos_menu import big, off
         u, L = self.u, self.land if self.mode == "foot" else None
+        if self._may_cut():
+            self._rooms_page()
         q = L.mech if L is not None else None
         fallen = L.fallen_near() if L is not None and q is None else None
         if fallen or q is not None and q["kind"] == "colossus":

@@ -39,6 +39,7 @@ from . import space as S
 from . import worldground
 from . import strongholds
 from .barrage import Barrage
+from .groundwork import Groundworks, ores_of
 from .mechs import Pilots
 from .names import Names
 from .taming import Tamer
@@ -56,7 +57,9 @@ ITEMS = {
     "crystal": ("Crystal", 45, 50), "scrap": ("Scrap", 12, 50), "metal": ("Metal", 24, 50), "glass": ("Glass", 20, 50),
     "circuit": ("Circuit", 60, 20), "meat": ("Meat", 11, 20), "pelt": ("Pelt", 30, 20), "meal": ("Meal", 26, 10),
     "medkit": ("Medkit", 90, 10), "filter": ("Filter", 55, 10), "cell": ("Cell", 2, 200), "relic": ("Relic", 420, 5),
-    "parcel": ("Parcel", 0, 1), "grenade": ("Grenade", 70, 10)
+    "parcel": ("Parcel", 0, 1), "grenade": ("Grenade", 70, 10), "copper": ("Copper ore", 11, 100),
+    "nickel": ("Nickel ore", 13, 100), "titan": ("Titanium ore", 21, 100), "gold": ("Gold", 58, 50),
+    "gem": ("Gemstone", 95, 50)
 }
 RECIPES = {  # {what: (how many, what it takes)}
     "metal": (1, {"ore": 3}), "glass": (1, {"silica": 3}), "meal": (1, {"meat": 1, "fibre": 2}),
@@ -376,7 +379,7 @@ def species_of(u, system, body):
     return out
 
 
-class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk,
+class Outland(Delver, Groundworks, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk,
               robots.Impostors, touching.Handled, Warded):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
@@ -411,6 +414,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         for b in self.bases():
             self._level(b)
         self._dig_all()
+        self._start_delfs()
         at = getattr(at, "way", None) or (at if at is not None else self._start())
         d = tuple(map(float, worldground.unit(at)))
         self._find_city(d)
@@ -458,6 +462,11 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         """The ground's height at a direction (quick: from tiles), or the floor's of the cave you're in."""
         if self.cave is not None:
             return self._cave_high(d)
+        top = self._face_high(d)
+        return self._dug_floor(d, top) if self.delfs else top
+
+    def _face_high(self, d):
+        """The same, of the ground's own face, whatever has been dug in it."""
         f, a, b = self._face(d)
         n = int(self.R * math.pi / 2 / 36.0)
         x, y = (a + 1) / 2 * n, (b + 1) / 2 * n
@@ -547,7 +556,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     def harsh(self):
         """How fast being out here wears your suit down (1: ten minutes of it)."""
-        if self.cave is not None:
+        if self.cave is not None or self.delfs and self.covered():
             return 0.0
         kind, storm = self.weather()
         h = HARSH.get(self.kind, 0.0)
@@ -574,6 +583,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self._fallen_about()
         self._find_vault()
         self._find_caves(keep)
+        self._delfs_about()
         for k in self._keys(CELL_SITE):
             keep.add(("s", *k))
             if ("s", *k) not in self.cells:
@@ -651,7 +661,9 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
 
     def _nodes_of(self, k):
         r, keys = random.Random(f"n-{self.u.seed}-{self.info['seed']}-{k}"), []
-        veins = VEINS[self.kind]
+        veins = dict(VEINS[self.kind])
+        for g, many in zip(ores_of(self.kind, self.info["seed"]), (1.6, 0.9, 0.5)):  # (its own sorts of ore)
+            veins[g] = veins.get(g, 0.0) + many
         taken, now = self.f["taken"], self.u.time
         for i in range(r.randrange(3, 8)):
             x, y, kind = r.random(), r.random(), r.choices(list(veins), list(veins.values()))[0]
@@ -961,10 +973,17 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         f["at"] = [self.system, self.body, *self.up]
 
     def _go(self, dt, move, run, jump):
-        f = self.f
         if self.mech is not None:
             self._go_mech(dt, move, run, jump)
             return
+        self.look_high = size(self.p) - self.R + 0.6 if self.delfs else None
+        try:
+            self._go_afoot(dt, move, run, jump)
+        finally:
+            self.look_high = None
+
+    def _go_afoot(self, dt, move, run, jump):
+        f = self.f
         suit, b = mechs.ARMOUR if self.armoured else dict(run=1.0, jump=1.0, jet=1.0), cybernetics.body(self.u)
         suit = dict(run=suit["run"] * b["run"], jump=suit["jump"] * b["jump"], jet=suit["jet"])
         self.up = unit(self.p)
@@ -1023,7 +1042,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 flat = mul(flat, 1.0 + max(-0.45, min(0.1, k)) * min(1.0, dt * 6)) if size(flat) > 0.2 else flat
         self.vel = add(flat, self.up, rise)
         step = self._clear(self.p, mul(flat, dt), 0.4)
-        if self._roof(add(self.p, step), rise):
+        if self._roof(add(self.p, step), rise) or self._delf_roof(add(self.p, step), rise):
             rise = 0.0
             self.vel = flat
         self.p = add(add(self.p, step), self.up, rise * dt)
@@ -1054,6 +1073,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         """A step, kept out of buildings and walls: slid along them."""
         if self.cave is not None:
             return self._cave_step(p, step)
+        if self.delfs:
+            step = self._delf_step(p, step)
         if self.walls is not None and self.walls(add(p, step), r):
             for v in (self.ahead, self.right()):
                 s = mul(v, dot(step, v))
@@ -1204,7 +1225,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             return bool(self.sheltered)
         if self.cave is not None:
             return False
-        if self.mech is not None:
+        if self.mech is not None or self.delfs and self.covered():
             return True
         ship = self.u.you.more.get("ship_way")
         if ship and ship[0] == self.system and ship[1] == self.body and math.dist(ship[2:], self.up) * self.R < 14:
@@ -1268,7 +1289,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         f["health"], f["suit"], f["shield"] = 70.0, 1.0, 40.0
         lost = {
             g: n // 3 for g, n in u.you.pack.items()
-            if g in ("ore", "metal", "crystal", "circuit", "relic", "scrap", "silica")
+            if g in ("ore", "metal", "crystal", "circuit", "relic", "scrap", "silica", "copper", "nickel", "titan",
+                     "gold", "gem")
         }
         for g, n in lost.items():
             if n:
@@ -1429,7 +1451,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             d = far * (i / 12.0)**1.6
             q = add(a, way, d)
             u = unit(q)
-            if self.cave is None and size(q) < self.R + self.high(u):
+            if self.cave is None and size(q) < self.R + self._face_high(u) and (not self.delfs or self.solid(q)):
                 stop = d
                 break
         if self.city is not None and self.cave is None:
@@ -1960,7 +1982,10 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         if not m.lift:
             d = unit(add(m.p, self._goes(m, mul(want if far > 0.1 else m.way, s * dt) if m.aside else
                                          mul(m.way, s * dt), dt)))
-        h = self.high(d)
+        h = self.footing(mul(d, size(m.p) + 0.3)) if self.delfs else self.high(d)
+        if self.delfs and abs(h + self.R - size(m.p)) > 1.6 and not m.lift and h < self._face_high(d) - 0.5:
+            m.speed, m.t = 0.0, min(m.t, 0.4)            # (not over the edge of a pit)
+            return far
         if self.sea and h < -0.4 and not m.lift:
             m.speed, m.t = 0.0, 0.0  # (not into the sea)
             return far
@@ -2102,7 +2127,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             return any(self.cave.air(*self.in_cave(add(a, sub(b, a), i / n))) <= 0.0 for i in range(1, n))
         for i in range(1, 6):
             q = add(a, sub(b, a), i / 6)
-            if size(q) < self.R + self.high(unit(q)):
+            if size(q) < self.R + self._face_high(unit(q)) and (not self.delfs or self.solid(q)):
                 return True
         if self.works_here() and self._walled(a, b):
             return True
@@ -2178,17 +2203,26 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
             return "Somebody else's place"
         if self.base_near(200):
             return "You have one here"
-        if self.sea and self.high(self.up) < 1.5:
+        if self.sea and size(self.p) - self.R < 1.5:
             return "Too wet"
-        if not spend(self.u, {"stone": 20}):
+        under = bool(self.delfs) and self.covered()
+        if not spend(self.u, {"stone": 20}, False):
             return "It takes 20 stone to level the ground"
+        if under:
+            why = self.hall()
+            if why:
+                return why
+        spend(self.u, {"stone": 20})
         e = unit((self.up[2], 0.0, -self.up[0]), (1.0, 0.0, 0.0))
         yaw = round(math.degrees(math.atan2(dot(self.ahead, e), dot(self.ahead, cross(self.up, e)))) / 15) * 15
         b = dict(on=self.key, way=list(self.up), yaw=yaw, high=0.0, name=name or f"Base {len(self.f['bases']) + 1}",
                  pieces=[], store={}, t=self.u.time)
+        if under:
+            b.update(under=True, high=size(self.p) - self.R)
         self._level(b)
         self.f["bases"].append(b)
-        self.p = mul(self.up, self.R + self.high(self.up))
+        if not under:
+            self.p = mul(self.up, self.R + self.high(self.up))
         for k in [k for k, n in self.nodes.items() if math.dist(n.p, self.p) < 28]:
             del self.nodes[k]
         self.u.note("base", self.key)
@@ -2196,6 +2230,8 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         return b
 
     def _level(self, b):
+        if b.get("under"):                               # (in a hall of its own: what's over it is let be)
+            return
         b["high"] = self.ground.flat(np.array(b["way"]), radius=26, blend=30, height=b["high"] or None)
         self._forget(tuple(b["way"]), 60)
 

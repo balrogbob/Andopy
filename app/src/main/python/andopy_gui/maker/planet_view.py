@@ -19,13 +19,14 @@ import math
 import queue
 import os
 import threading
+import time
 
 import andopy_noise
 import numpy as np
 
 from andopy_gui import _platform, scene, stereo
 from andopy_gui.gl import gles as g
-from procibattle import worldground
+from procibattle import groundwork, worldground
 
 AIR = {  # how blue, how hazy and how thick each kind's air is: (what it scatters, r g b per km), haze, height (m)
     "terran": ((0.0058, 0.0135, 0.0331), 0.004, 8500.0), "ocean": ((0.0050, 0.0140, 0.0340), 0.006, 9000.0),
@@ -134,6 +135,7 @@ _GROUND_VS = """#version 300 es
 precision highp float;
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
+layout(location = 2) in float shut;      // how far from the daylight, 0 to 1 (only what's been dug has it)
 layout(location = 3) in vec4 color;      // rgb, and how much grass
 layout(location = 4) in vec3 slide;
 layout(location = 5) in vec3 normal2;
@@ -146,8 +148,9 @@ uniform vec3 offset;                     // of the patch's origin from the eye (
 uniform vec3 tiles;                      // where the origin is among the tiles
 uniform vec2 sliding;
 uniform float size;
-out vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+out vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow, v_here;
 out vec4 v_mix;
+out float v_shut;
 void main() {
     float k = smoothstep(sliding.x, sliding.y, length(position + offset));
     vec3 p = position + slide * k;
@@ -157,6 +160,8 @@ void main() {
     v_color = mix(color.rgb, color2, k);
     v_mix = vec4(color.a, mixed);
     v_glow = glow;
+    v_shut = shut;
+    v_here = p + offset;
     v_at = mat3(turned) * (p + offset);
     gl_Position = projection * view * vec4(v_at * size, 1.0);
 }
@@ -195,7 +200,12 @@ _GROUND_FS = """#version 300 es
 precision highp float;
 precision mediump sampler2D;
 in vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+in highp vec3 v_here;
 in vec4 v_mix;
+in float v_shut;
+uniform highp mat4 pit[2];               // from the eye, in the planet's axes, to the axes of what's been dug
+uniform sampler2D gone0, gone1;          // and where the ground's own face isn't there any more
+uniform int pits;
 uniform sampler2D grass, sand, rock, snow;
 uniform float wet;                       // the sea's level counts
 uniform vec4 lamp_at[8];                 // lights by night, from the eye, and how far each reaches
@@ -216,7 +226,12 @@ vec4 ground_like(vec3 p, vec3 w) {
     if (v_mix.w > 0.02) a += three(snow, p, w) * v_mix.w;
     return a / max(dot(v_mix, vec4(1.0)), 0.05);
 }
+bool open_(highp vec3 q, sampler2D t) {
+    return abs(q.x) < 127.0 && abs(q.z) < 127.0 && abs(q.y) < 200.0 && texture(t, q.zx / 256.0 + 0.5).r > 0.5;
+}
 void main() {
+    if (pits > 0 && open_((pit[0] * vec4(v_here, 1.0)).xyz, gone0)) discard;
+    if (pits > 1 && open_((pit[1] * vec4(v_here, 1.0)).xyz, gone1)) discard;
     float far = length(v_at);
     vec3 way = v_at / far;
     vec3 n = normalize(v_normal);
@@ -242,7 +257,8 @@ void main() {
     vec3 up = normalize(v_at - middle);
     float lit = max(dot(n, sun), 0.0);
     if (lit > 0.0 && far * scale < 1200.0) lit *= in_sun(v_at * scale, normalize(v_normal));
-    vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up));
+    lit *= 1.0 - smoothstep(0.55, 0.95, v_shut);
+    vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up)) * (1.0 - v_shut * 0.985);
     for (int i = 0; i < lamps; i++) {
         vec3 l = lamp_at[i].xyz - v_at;
         float e = length(l), k = clamp(1.0 - e / lamp_at[i].w, 0.0, 1.0), q = e / lamp_at[i].w;
@@ -630,6 +646,8 @@ class _Patch:
             for loc, data in ((4, slide), (5, up)):
                 self.sea.attribute(loc, data, 3)
         self.origin, self.size, self.radius = a["origin"], a["size"], a["radius"]
+        if a.get("shut") is not None:
+            m.attribute(2, a["shut"][:, None], 1)
         self.tiles = {}
         self.used = 0
 
@@ -662,6 +680,48 @@ def helped():
     return not _platform.on_android() and "ANDOPY_NO_HELPERS" not in os.environ
 
 
+class _Dug:
+    """What's been dug at one place (a groundwork.Delf) on the GPU: its blocks, and where the ground is gone."""
+
+    def __init__(self, delf):
+        self.delf, self.blocks, self.turn, self.gone = delf, {}, None, None
+
+    def make(self, eye, until):
+        """Some of what has changed, near the eye first: for so long (time.perf_counter), and one block at least."""
+        d = self.delf
+        if d.stale:
+            size = groundwork.C * groundwork.CELL
+            at = d.inn(eye)[0]
+            for key in sorted(d.stale, key=lambda k: sum((at[i] / size - k[i] - 0.5) ** 2 for i in range(3))):
+                a = d.arrays(key)
+                old = self.blocks.pop(key, None)
+                if old is not None:
+                    old.delete()
+                if a is not None:
+                    self.blocks[key] = _Patch(a)
+                if time.perf_counter() > until:
+                    break
+        if self.turn != d.turn and not d.stale:          # (the hole's not there before what's in it is)
+            self.turn = d.turn
+            if self.gone is None:
+                self.gone = int(g.glGenTextures(1))
+            g.glActiveTexture(g.GL_TEXTURE0)
+            g.glBindTexture(g.GL_TEXTURE_2D, self.gone)
+            g.glPixelStorei(g.GL_UNPACK_ALIGNMENT, 1)
+            mask = np.ascontiguousarray((d.mask > 0).astype(np.uint8) * 255)
+            g.glTexImage2D(g.GL_TEXTURE_2D, 0, g.GL_R8, mask.shape[1], mask.shape[0], 0, g.GL_RED, g.GL_UNSIGNED_BYTE,
+                           mask)
+            for a, b in ((g.GL_TEXTURE_MIN_FILTER, g.GL_NEAREST), (g.GL_TEXTURE_MAG_FILTER, g.GL_NEAREST),
+                         (g.GL_TEXTURE_WRAP_S, g.GL_CLAMP_TO_EDGE), (g.GL_TEXTURE_WRAP_T, g.GL_CLAMP_TO_EDGE)):
+                g.glTexParameteri(g.GL_TEXTURE_2D, a, b)
+
+    def delete(self):
+        for b in self.blocks.values():
+            b.delete()
+        if self.gone is not None:
+            g.glDeleteTextures(1, [self.gone])
+
+
 class PlanetView:
     """One planet (see the module doc)."""
 
@@ -682,6 +742,7 @@ class PlanetView:
         self.there, self.sink = ([], None, None), 0.0  # (sink: metres too low it's drawn: under a floor)
         self.stale, self.flats = set(), len(self.ground.changes)
         self.cover = None
+        self.delfs, self.dug = [], {}  # (an outland.Outland's delfs: what's been dug; and that, on the GPU)
         self.seen, self.dry = 0.0, False  # (how high the eye is; dry: it's in a cave or a room, whatever the height)
         for _ in range(2 if helped() else 1):
             threading.Thread(target=self._make, daemon=True).start()
@@ -778,6 +839,8 @@ class PlanetView:
         missing.sort(key=lambda k: k[1])
         if len(self.ground.changes) != self.flats:
             self.cleared()
+        if self.delfs or self.dug:
+            self.dig()
         old = [k for k in self.shown if k in self.stale] if self.stale else []
         with self.want:
             self.wanted = [k for k in dict.fromkeys(old + missing) if k not in self.asked][:400]
@@ -792,6 +855,23 @@ class PlanetView:
                 if self.patches[k].used < self.tick:
                     self.patches.pop(k).delete()
                     self.stale.discard(k)
+
+    def dig(self, most=0.008):
+        """What's been dug near the eye is made, a little a frame (seconds); all of it where you've just come."""
+        have = {w.key: w for w in self.delfs}
+        for key in [k for k, w in self.dug.items() if have.get(k) is not w.delf]:
+            self.dug.pop(key).delete()
+        self.holes, now = [], time.perf_counter()
+        for key, w in have.items():
+            if key not in self.dug:
+                self.dug[key] = _Dug(w)
+            one, far = self.dug[key], math.dist(key, self.eye)
+            one.make(self.eye, now + (most if one.gone is not None or far > 250.0 else 6.0))
+            self.holes.append((far, one))
+        self.holes.sort(key=lambda h: h[0])
+        self.holes = [w for far, w in self.holes if far < 900.0 and w.gone is not None][:2]
+
+    holes = ()
 
     @property
     def ready(self):
@@ -907,6 +987,16 @@ class PlanetView:
                 for k, name in enumerate(("grass", "sand", "rock", "snow")):
                     pics[k].bind(k)
                     s.set(name, k)
+                low = self.eye + self.eye / np.linalg.norm(self.eye) * self.sink
+                for k, w in enumerate(self.holes):
+                    m = np.eye(4)
+                    m[:3, :3], m[:3, 3] = w.delf.F.T, w.delf.inn(low)[0]
+                    s.set(f"pit[{k}]", m.astype(np.float32))
+                    g.glActiveTexture(g.GL_TEXTURE0 + 6 + k)
+                    g.glBindTexture(g.GL_TEXTURE_2D, w.gone)
+                s.set("gone0", 6)
+                s.set("gone1", 7)
+                s.set("pits", len(self.holes))
             else:
                 s.set("deep", self.deep)
                 s.set("burning", 1.0 if self.burning else 0.0)
@@ -919,6 +1009,19 @@ class PlanetView:
                 s.set("tiles", np.mod(p.origin, 1536.0))
                 s.set("sliding", self.ground.morph(p.size))
                 (p.mesh if which == "ground" else p.sea).draw()
+            if which == "ground" and self.holes:
+                s.set("pits", 0)
+                s.set("sliding", (1e6, 2e6))
+                for w in self.holes:
+                    for p in w.blocks.values():
+                        off = p.origin - low
+                        d = float(np.linalg.norm(off))
+                        if (d - p.radius) * self.scale > far * corner or (d + p.radius) * self.scale < near or (
+                                sides @ off < -p.radius).any():
+                            continue
+                        s.set("offset", off)
+                        s.set("tiles", np.mod(p.origin, 1536.0))
+                        p.mesh.draw()
         g.glDisable(g.GL_BLEND)
         g.glDisable(g.GL_CULL_FACE)
         g.glActiveTexture(g.GL_TEXTURE0)

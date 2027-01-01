@@ -32,6 +32,8 @@ HILLS = {"terran": (420.0, 0.25, 0.0), "ocean": (300.0, 0.2, 0.0), "jungle": (44
          "barren": (300.0, 0.3, 1.0), "crystal": (500.0, 0.8, 0.2), "city": (120.0, 0.1, 0.0)}
 WAVE = 5200.0  # the longest of them, metres
 RANGES = 2900.0  # how high the mountain ranges stand over the country round them
+CANYONS = 620.0  # how deep a canyon is, more or less
+DRY = {"desert": -0.12, "arid": -0.12, "barren": -0.05, "rust": -0.12, "lava": 0.0}  # {kind: what has more of them}
 OCTAVES = 9
 # what the ground of each biome is made of: grass or moss, sand or dust, rock, snow (they add up to 1)
 MIX = {"grassland": (1, 0, 0, 0), "forest": (.9, .1, 0, 0), "jungle": (1, 0, 0, 0), "savanna": (.55, .45, 0, 0),
@@ -195,7 +197,27 @@ class Ground(L.Surface):
         if craters:
             for k, across in enumerate((2600.0, 700.0)):
                 out = out + self._craters_of(d, across, k) * craters
-        return out + lift
+        return out + lift - self._canyons(d, h + out, size)
+
+    def canyon(self, d):
+        """How much a place is in a canyon, 0 to 1 (its floor)."""
+        nz = self.planet.noise
+        some = L._smooth(0.0, 0.16, nz.noise(d * (self.R / 130000.0) + 21.3) - 0.1 - DRY.get(self.planet.kind, 0.0))
+        if not np.any(some > 0.0):
+            return some
+        m = d @ self._turns[1].T * (self.R / 46000.0)
+        v = np.abs(nz.noise(m + 2.7) + 0.16 * nz.noise(m * 4.3 + 9.2) + 0.03 * nz.noise(m * 19.0 + 4.4))
+        side = 1.0 - L._smooth(0.016, 0.062, v)          # (its walls go down in steps, as its beds of rock do)
+        step = side * 4.0
+        return (0.45 * side + 0.55 * (np.floor(step) + L._smooth(0.45, 0.95, step % 1.0)) / 4.0) * some
+
+    def _canyons(self, d, h, size):
+        """What they take off the ground, whose height is h: never as far down as the sea."""
+        got = self.canyon(d)
+        if not np.any(got > 0.0):
+            return 0.0
+        deep = CANYONS * min(1.3, 0.35 + 0.65 * size / 420.0) * got
+        return np.minimum(deep, np.maximum(h - 14.0, 0.0) * 0.96) if self.sea else deep
 
     def _craters_of(self, d, across, k):
         """Bowls with rims, one (or none) to each cell of a lattice."""

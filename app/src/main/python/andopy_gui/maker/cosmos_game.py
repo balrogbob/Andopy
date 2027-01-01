@@ -27,7 +27,7 @@ from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, r
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow
-from andopy_gui.maker import cosmos_clans, cosmos_prometheus
+from andopy_gui.maker import cosmos_clans, cosmos_dig, cosmos_prometheus
 from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_rock,
                               cosmos_hideout, cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
@@ -158,6 +158,7 @@ def far_words(m):
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
              cosmos_radar.Scope, cosmos_arc.Warden, cosmos_anchor.Mooring, cosmos_city.Citizen, cosmos_cyber.Chrome,
              cosmos_hollow.Worldly, cosmos_prometheus.Captain, cosmos_clans.Outlaws,
+             cosmos_dig.Digger,
              cosmos_race.Starter, cosmos_menu.Pages, cosmos_ears.Ears):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
     goal = ""
@@ -888,6 +889,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                         far += 0.1
                     p = add(a, way, far)
                     k = 0.0
+                elif L.delfs and L._delf_at(eye) is not None:
+                    p, k = self.room_for(eye, add(add(mul(aim, -back), up, 0.25), L.right(), 0.45)), 0.0
                 elif L.city is not None:  # (nor through a wall)
                     p, k = self._behind(eye, add(add(mul(aim, -back), up, 0.35), L.right(), 0.55)), 0.0
                 else:
@@ -2574,6 +2577,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "dug":
                 pic.dirt.burst(e[1], 14, 3.5, (0.4, 0.36, 0.3), 0.10, 0.6)
                 self.sound("dig", 0.35, random.uniform(0.9, 1.1), at=self.ashore(e[1]))
+                self.did("dug")
             elif k == "through":
                 self.say("It opens out below. There's a way down: diggings of your own", 4.0)
                 self.sound("rock_break", 0.5, 0.7)
@@ -2612,10 +2616,12 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                       (0.10 + 0.22 * L.jetting + 0.12 * (L.speed > 1)) if foot and L.mech is not None else
                       0.12 if foot and L.riding and L.mount is None else
                       0.16 + 0.10 * min(1.5, racing / 160.0) if racing is not None else 0.0,
-            "wind": (0.10 + 0.25 * storm[1]) if foot and L.cave is None else 0.0,
-            "rain": 0.3 * storm[1] if storm[0] in ("rain", "acid") else 0.0, "hum": 0.10 if inside or flying else 0.0,
+            "wind": (0.10 + 0.25 * storm[1]) * (1.0 - 0.9 * self.roofed) if foot and L.cave is None else 0.0,
+            "rain": 0.3 * storm[1] * (1.0 - 0.8 * self.roofed) if storm[0] in ("rain", "acid") else 0.0,
+            "hum": 0.10 if inside or flying else 0.0,
             "crowd": 0.10 if self.mode == "deck" and on else 0.0,
-            "night": 0.12 if foot and L.cave is None and L.sun(self.sc) < -0.05 and L.species else 0.0
+            "night": 0.12 * (1.0 - self.roofed) if foot and L.cave is None and L.sun(
+                self.sc) < -0.05 and L.species else 0.0
         }
         for k, v in want.items():
             if s.get(k) is not None:
@@ -3129,7 +3135,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             right, yy = self.btn["h"].rect()[0] - 10 * k, 14 * k
         storm, hard = L.weather()
         note = f"{storm} storm" if hard > 0.3 else ""
-        if L.sheltered and L.mech is None and L.city is None:
+        if self.roofed > 0.5:
+            note = "underground"
+        elif L.sheltered and L.mech is None and L.city is None:
             note = "sheltered"
         elif L.cave is not None:
             note = "underground"

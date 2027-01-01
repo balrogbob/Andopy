@@ -25,7 +25,7 @@ SECONDS = {"test_editor_rpg2d": 283, "test_rpg2d": 247, "test_jrpg_iso": 199, "t
            "test_voyage_headset_picking_up": 55, "test_voyage_climbing": 60,
            "test_voyage_climbing_rocks": 50, "test_voyage_headset_mech": 127, "test_voyage_headset_driving": 153,
            "test_voyage_belt": 120, "test_voyage_asteroid": 150,
-           "test_voyage_hideout": 190, "test_voyage_clans": 60, "test_voyage_dock_shield": 110,
+           "test_voyage_hideout": 190, "test_voyage_clans": 60, "test_voyage_digging": 120, "test_voyage_dock_shield": 110,
            "test_voyage_anchorage": 150, "test_voyage_big_asteroid": 130,
            "test_voyage_big_asteroid_by_hand": 90,
            "test_voyage_headset_warding": 190, "test_voyage_headset_warding_aboard": 80, "test_voyage_way_back": 37, "test_way_back": 60,

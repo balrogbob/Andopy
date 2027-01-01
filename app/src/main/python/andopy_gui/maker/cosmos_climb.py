@@ -171,7 +171,7 @@ class Climbs:
         L = self.game.land
         q = tuple(self._out(p))
         far = math.sqrt(ds.dot(q, q))
-        h = L.R + L.high(ds.unit(q))
+        h = L.R + (L.footing(q) if L.delfs and L.cave is None else L.high(ds.unit(q)))
         deck = L._floor(q)
         return float(p[1]) + (max(h, deck) if deck is not None else h) - far
 
@@ -188,6 +188,14 @@ class Climbs:
                 return False
             n = [a(x + 0.25, y, z) - a(x - 0.25, y, z), a(x, y + 0.25, z) - a(x, y - 0.25, z),
                  a(x, y, z + 0.25) - a(x, y, z - 0.25)]
+            return n[1] < STEEP * max(1e-6, math.hypot(*n))
+        got = L._delf_at(q) if L.delfs else None
+        if got is not None:                              # (the side of what's been dug)
+            w, (x, y, z) = got[0], got[1]
+            if not -0.35 < w.air((x, y, z)) < 0.16:
+                return False
+            n = [w.air((x + 0.25, y, z)) - w.air((x - 0.25, y, z)), w.air((x, y + 0.25, z)) - w.air((x, y - 0.25, z)),
+                 w.air((x, y, z + 0.25)) - w.air((x, y, z - 0.25))]
             return n[1] < STEEP * max(1e-6, math.hypot(*n))
         d = ds.unit(q)
         lean = ds.dot(L.slope(d, 0.5), d)
