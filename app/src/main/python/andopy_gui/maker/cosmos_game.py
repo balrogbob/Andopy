@@ -3066,7 +3066,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     label = "NEXT"
                 elif n == "b" and what == "builder":
                     continue
-            if kind == "race" and not self.can_race(label.lower()):
+            if kind == "race" and n == "d" and self.can_race("handbrake"):
+                label = "DRIFT"
+            elif kind == "race" and not self.can_race(label.lower()):
                 continue
             if kind == "deck" and n == "a" and not (self.mode == "aboard" and self.sc.may_face()):
                 continue

@@ -11,7 +11,8 @@ Two can race side by side at one screen: a gamepad each, or one of them on the k
 the right), or a thumb each on a touch screen, where the gas looks after itself. "Race with friends" is for others on
 the same Wi-Fi or over the internet (andopy_gui.net): each drives their own car, and the host's program the rest.
 
-Touch: steer with the left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse).
+Touch: steer with the left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse), and DRIFT is
+the handbrake.
 VIEW changes the camera (behind, further back, the bumper, or the driver's seat, with the dials and the wheel
 working), RESET puts you back on the track, II pauses.
 Keys: arrows or WASD, C for the camera, Q and E to look aside from the seat, R to reset, P to pause.
@@ -71,6 +72,7 @@ ui = imgui.Renderer(view)
 pad = touch.layer(view)
 gas_btn = pad.button((0.80, 0.55, 1.0, 1.0), name="gas")        # buttons first: they win over the stick
 brake_btn = pad.button((0.60, 0.68, 0.79, 1.0), name="brake")
+drift_btn = pad.button((0.62, 0.45, 0.78, 0.66), name="drift")
 view_btn = pad.button((0.88, 0.02, 1.0, 0.13), name="view")
 reset_btn = pad.button((0.76, 0.02, 0.87, 0.13), name="reset")
 pause_btn = pad.button((0.64, 0.02, 0.75, 0.13), name="pause")
@@ -83,18 +85,19 @@ PADS = {"rt": ("@gas", "Gas"), "lt": ("@brake", "Brake"), "a": ("@gas", ""), "b"
         "y": ("@view", "View"), "x": ("@reset", "Reset"), "start": ("@pause", "Pause"),       # a gamepad
         "ls": ("space", "Handbrake"), "rs": ("space", "")}
 # two at one screen: a thumb each to steer and brake, on their own half (wide: left and right; tall: bottom and top)
-halves = {wide: [[pad.button(a, name=f"{n}{k}{wide}") for n, a in zip(("left", "right", "brake"), areas)]
+halves = {wide: [[pad.button(a, name=f"{n}{k}{wide}") for n, a in zip(("left", "right", "brake", "drift"), areas)]
                  for k, areas in enumerate(both)] for wide, both in {
-    True: [((x, 0.74, x + 0.12, 1.0), (x + 0.13, 0.74, x + 0.25, 1.0), (x + 0.36, 0.74, x + 0.49, 1.0))
+    True: [((x, 0.74, x + 0.12, 1.0), (x + 0.13, 0.74, x + 0.25, 1.0), (x + 0.38, 0.74, x + 0.49, 1.0),
+            (x + 0.26, 0.74, x + 0.37, 1.0))
            for x in (0.0, 0.5)],
-    False: [((0.0, y, 0.24, y + 0.13), (0.26, y, 0.50, y + 0.13), (0.74, y, 1.0, y + 0.13))
+    False: [((0.0, y, 0.24, y + 0.13), (0.26, y, 0.50, y + 0.13), (0.76, y, 1.0, y + 0.13), (0.51, y, 0.75, y + 0.13))
             for y in (0.86, 0.36)]}.items()}
 corner_btn = pad.button((0.44, 0.0, 0.56, 0.09), name="corner")                                # its pause
 
 
 def split_controls(two, wide=True):
     """The on-screen buttons and the gamepad's, for one player or two."""
-    for b in (gas_btn, brake_btn, view_btn, reset_btn, pause_btn, steer_stick):
+    for b in (gas_btn, brake_btn, drift_btn, view_btn, reset_btn, pause_btn, steer_stick):
         b.enabled = not two
     for w, both in halves.items():
         for b in both[0] + both[1]:
@@ -542,9 +545,15 @@ class Game:
         if self.asked:
             return False
         if len(self.seats) == 1:
-            return "space" in keys
+            return "space" in keys or drift_btn.held
         s = self.pads_of()
-        return s is not None and bool(s.buttons & {"ls", "rs"})
+        if s is None:
+            return ctl.mode == "touch" and self.thumbs()[3].held
+        return bool(s.buttons & {"ls", "rs"})
+
+    def thumbs(self):
+        """The on-screen buttons of whoever sits here, of two."""
+        return next(both for both in halves.values() if both[0][0].enabled)[self.seat]
 
     def turn_wheel(self, dt, want):
         want = max(-1.0, min(1.0, want))
@@ -570,7 +579,7 @@ class Game:
             brake = max(brake, s.axes["lt"], float("b" in s.buttons))
             want += s.stick("l")[0] + ("right" in s.buttons) - ("left" in s.buttons)
         elif ctl.mode == "touch":
-            lbtn, rbtn, bbtn = next(both for both in halves.values() if both[0][0].enabled)[self.seat]
+            lbtn, rbtn, bbtn, _ = self.thumbs()
             want += rbtn.held - lbtn.held
             brake = max(brake, float(bbtn.held))
             throttle = 1.0 if not brake else throttle           # (the gas looks after itself)
@@ -590,7 +599,7 @@ class Game:
 
     def watch_intro(self):
         """The flyover before the start: any tap, button or key skips it; then the lights."""
-        if tapped or touched or any(b.pressed for b in (gas_btn, brake_btn, view_btn, reset_btn, pause_btn)):
+        if tapped or touched or any(b.pressed for b in (gas_btn, brake_btn, drift_btn, view_btn, reset_btn, pause_btn)):
             self.intro.skip()
         if self.intro.done:
             self.to_the_lights()
@@ -986,6 +995,7 @@ class Game:
         if not ctl.touch:                       # keyboard and mouse: no thumbs
             return
         for btn, label, col in ((gas_btn, "GAS", (0.2, 0.8, 0.3)), (brake_btn, "BRAKE", (0.9, 0.25, 0.2)),
+                                (drift_btn, "DRIFT", (0.9, 0.7, 0.25)),
                                 (view_btn, "VIEW", (0.8, 0.8, 0.8)), (reset_btn, "RESET", (0.8, 0.8, 0.8)),
                                 (pause_btn, "II", (0.8, 0.8, 0.8))):
             self.round_button(dl, btn, label, col)
@@ -1007,8 +1017,7 @@ class Game:
             return
         self.round_button(dl, corner_btn, "II", (0.8, 0.8, 0.8))
         if self.pads_of() is None:
-            both = next(both for both in halves.values() if both[0][0].enabled)
-            for btn, label in zip(both[self.seat], ("<", ">", "BRAKE")):
+            for btn, label in zip(self.thumbs(), ("<", ">", "BRAKE", "DRIFT")):
                 self.round_button(dl, btn, label, (0.9, 0.25, 0.2) if label == "BRAKE" else (0.8, 0.8, 0.8))
 
     def results(self, f):
@@ -1069,8 +1078,8 @@ class Game:
             imgui.set_tooltip("A gamepad each; or arrows and WASD; or a thumb each on a touch screen.")
         _, self.assist = imgui.checkbox("braking help", self.assist)
         _, self.radio_mode = imgui.combo("team radio", self.radio_mode, list(RADIO_MODES))
-        imgui.text_wrapped("Left thumb steers; GAS and BRAKE on the right. Keys: arrows or WASD, C camera "
-                           "(Q and E look aside in the cockpit), Space handbrake, R reset, P pause.")
+        imgui.text_wrapped("Left thumb steers; GAS, BRAKE and DRIFT (the handbrake) on the right. Keys: arrows or WASD, "
+                           "C camera (Q and E look aside in the cockpit), Space handbrake, R reset, P pause.")
         controls.option(ctl)
         CUPS.menu()
         go = imgui.button("Race", (-1, 48))

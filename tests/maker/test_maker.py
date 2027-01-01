@@ -4727,6 +4727,7 @@ def test_racing_play():
         seen["speed"], seen["pedals"] = game.meet.me.speed, game.pedals
         game.view_k = 3                                                 # from the driver's seat
         harness.touch(view, "up", 860, 420, 2)
+        harness.touch(view, "down", 672, 300, 3)                        # DRIFT
         game.keys.held.add("s")
 
     def brake(view, g):
@@ -4736,7 +4737,8 @@ def test_racing_play():
         game.keys.tapped.add("c")
         game.controls(0.0)
         seen["out"] = (game.view_k, game.cam.fov)
-        seen["brake"] = game.pedals[:2]
+        seen["brake"], seen["drift"] = game.pedals[:2], game.hand
+        harness.touch(view, "up", 672, 300, 3)
         game.keys.held.discard("s")
         seen["marks"] = sorted(game.scripts.errors)
         game.meet.reset()
@@ -4772,6 +4774,7 @@ def test_racing_play():
     check("racing: a flight round the track, skipped with a tap, the camera level after",
           seen.get("intro") and seen.get("skipped"), seen)
     check("racing: GAS drives", seen.get("speed", 0) > 5 and seen["pedals"][0] == 1.0, seen)
+    check("racing: DRIFT is the handbrake", seen.get("drift") == 1.0, seen)
     check("racing: S brakes", seen.get("brake") == (0.0, 1.0), seen)
     check("racing: reset stands on the track", seen.get("reset") == (0.0, True), seen)
     check("racing: a win is worth three stars and opens the next", seen.get("over") == "won" and seen["place"] == 1

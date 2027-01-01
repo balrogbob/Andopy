@@ -3739,6 +3739,13 @@ def test_apexridge_racing():
         for _ in range(40):
             game.step(1 / 30)
         seen["moving"] = game.player.speed > 5.0
+        x0, y0, x1, y1 = g["drift_btn"].rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 9)
+
+    def drifts(view, g):
+        seen["drift"] = g["game"].handbrake()
+        x0, y0, x1, y1 = g["drift_btn"].rect()
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 9)
 
     def steer(view, g):
         game = g["game"]
@@ -3811,12 +3818,13 @@ def test_apexridge_racing():
                     save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
                           20: shot("racing_bumper.png"), 23: shot("racing_cockpit.png"),
                           42: shot("racing_results.png")},
-                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 25: [out],
-                            26: [reset], 30: [finish]})
+                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 11: [drifts], 14: [steer], 22: [views],
+                            25: [out], 26: [reset], 30: [finish]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("racing ran", r.frames == 44)
     check("racing: the menu first", seen.get("menu"))
+    check("racing: DRIFT is the handbrake", seen.get("drift"), seen)
     check("racing: four cars on the grid, you at the back", seen.get("grid") == ("intro", 4, 3, "You")
           and seen.get("back"))
     check("racing: the flyover cutscene stays above the land", seen.get("intro") == (
@@ -7284,6 +7292,14 @@ def test_racing_two():
             for _ in range(5):
                 yield
             seen["thumbs"] = a.steer > 0 and a.brake == 0 and b.brake == 1 and b.steer == 0
+            harness.touch(view, "down", *mid(both[0][3]), 3)
+            for _ in range(3):
+                yield
+            hands = []
+            for game.seat in (1, 0):
+                hands.append(game.handbrake())
+            seen["drift"] = hands
+            harness.touch(view, "up", *mid(both[0][3]), 3)
             yield "two_tall.png"
             harness.touch(view, "up", *mid(both[0][1]), 1)
             harness.touch(view, "up", *mid(both[1][2]), 2)
@@ -7308,6 +7324,7 @@ def test_racing_two():
     _pictures("apexridge_racing.py", play, "racing", 7000, size=(400, 760))
     for name in ("gas", "thumbs", "home", "after"):
         check(f"racing for two, upright: {name}", seen.get(name), seen)
+    check("two racers: DRIFT is the handbrake of whoever taps it", seen.get("drift") == [False, True], seen)
 
 
 def _race_bot(g, seen):
