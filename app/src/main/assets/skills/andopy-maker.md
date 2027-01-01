@@ -1273,7 +1273,7 @@ Positions are put on the nearest floor when the level is played.
 
 Each kind has these props (`project.ENTITY_KINDS` has the defaults):
 - `prop`: solid
-- `enemy`: health, damage, speed, range, aggro, gold, boss
+- `enemy`: health, damage, speed, range (over 3.5 m it shoots, and the shots can be dodged), aggro, gold, boss
 - `npc`: role, lines, generated, shop, trade (and race, era, people for an alien trader)
 - `pickup`: gold, heal, key, item, part (a ship part's blueprint), gear (a loot weapon)
 - `chest`: gold, key, items

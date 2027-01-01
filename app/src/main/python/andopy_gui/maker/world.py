@@ -520,6 +520,14 @@ class Level:
         n = self.grid.node_at(float(pos[0]), float(pos[1]), float(pos[2]))
         return n is not None and abs(float(self.grid.node_y[n]) - float(pos[1])) <= self.step_up
 
+    def open_to(self, pos):
+        """Whether something that flies can be there: over a floor, or over what stands on it, and in no wall."""
+        g, (x, y, z) = self.grid, (float(v) for v in pos)
+        if any(0.0 <= y - float(g.node_y[n]) <= 3.0 for n in g.by_cell.get(g.cell_of(x, z), ())):
+            return True                                  # (there's room over each of them, or it wouldn't be one)
+        floor = g.height_at(x, z, y)
+        return floor is not None and y >= floor and self.can_stand((x, floor, z))
+
     def path(self, a, b):
         return self.grid.path(tuple(float(v) for v in a), tuple(float(v) for v in b))
 

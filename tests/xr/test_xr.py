@@ -2468,6 +2468,11 @@ def test_blows():
         yield from rest(90)
         check("held there, it blocks", b.guard(foe) == "block", (b.raised, b.fast))
         check("but not what's behind", b.guard((0.0, 0.0, 1.5)) is None)
+        mid = b.middle.astype(float)
+        check("it stops a shot that comes to it", b.stops(mid + (0, 0, -0.1), mid + (0, 0, 0.1)) == "block", mid)
+        check("a fast one too", b.stops(mid + (0, 0, -4.0), mid + (0, 0, 4.0)) == "block")
+        check("not one that goes by", b.stops(mid + (0, 0.5, -0.1), mid + (0, 0.5, 0.1)) is None)
+        check("nor one that hasn't come yet", b.stops(mid + (0, 0, -2.0), mid + (0, 0, -1.8)) is None)
         head.grip[1] = head.aim[1] = vr.Pose((0.2, -0.3, -0.4), level(0.0))
         yield from rest(90)
         check("nor does one that points at them", b.guard(foe) is None)
@@ -2561,6 +2566,57 @@ def test_blows_in_a_made_game():
         hand(75.0, -70.0, 0.35, -0.3, -0.4)
         yield from wait(0.4)
         check("made blows: parried", p.health == before and foe.reels > 0.0, (before - p.health, foe.reels))
+
+        # one who shoots
+        foe.health = 0.0
+        foe.alive = False
+        room = next(r for r in (way * 5.0, way * 4.0, np.array([5.0, 0, 0]), np.array([-5.0, 0, 0]),
+                                np.array([0, 0, 5.0]), np.array([0, 0, -5.0]))
+                    if game.level.clear_line(p.pos, p.pos + r.astype(np.float32)))
+        far = game.spawn("enemy", p.pos + room.astype(np.float32), health=500, damage=10, range=9.0, rate=99.0,
+                         speed=0.0, aggro=0.1)
+        yield
+        far.cool = 99.0
+
+        def shot(blade=None):
+            """They shoot, and blade(where the shot is) goes where it will. What the player has less of."""
+            before = p.health
+            far.strike(p)
+            check("made blows: a shot takes a while", p.health == before and len(game.darts) == 1, game.darts)
+            t = s.time
+            while game.darts and s.time - t < 6.0:
+                if blade is not None:
+                    blade(game.darts[0])
+                yield
+            felt.append(before - p.health)
+        hand(0.0, -150.0, 0.35, -0.6, -0.1)
+        yield from wait(0.5)
+        yield from shot()
+        check("made blows: it's felt", felt[-1] > 5, felt)
+
+        def across(d, off=0.0):
+            """The blade lies across its way, off metres higher."""
+            to = np.linalg.inv(s.world.origin)
+            at, v = (to @ np.append(p.pos + p.head + (0, 1.25, 0), 1.0))[:3], to[:3, :3] @ room
+            v = v / np.linalg.norm(v)
+            side = np.cross(v, (0.0, 1.0, 0.0))
+            R = np.stack([side, v, np.cross(side, v)], 1)
+            tip = b.turn @ (b.ends[0] + b.ends[1]) / 2 if b.turn is not None else np.zeros(3)
+            head.grip[1] = head.aim[1] = vr.Pose(at + v * 0.5 - tip + (0.0, off, 0.0), R @ vr.turned(90.0, -70.0))
+        for _ in range(20):
+            across(None)
+            yield
+        yield from wait(1.0)                             # (it's held still)
+        yield from shot()
+        check("made blows: a blade stops it", felt[-1] == 0 and far.health == 500, (felt, far.health))
+
+        def bat(d):
+            near_ = float(np.linalg.norm(d["pos"] - p.pos - p.head - (0, 1.25, 0)))
+            across(d, 0.0 if d["back"] else 0.5 - min(1.0, max(0.0, (1.7 - near_) / 1.2)))
+        bat({"pos": far.pos, "back": False})
+        yield from wait(0.5)
+        yield from shot(bat)
+        check("made blows: a swing sends it back", felt[-1] == 0 and far.health < 500, (felt, far.health))
         check("made blows: nothing went wrong", not game.scripts.errors, game.scripts.errors)
 
     try:
