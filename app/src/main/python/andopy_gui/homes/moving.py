@@ -1,5 +1,5 @@
-"""Loose things, the same for everybody who's over (company.py). Each program has its own physics: whoever has a thing in
-their hand, or was the last to, says where it is until it lies still; for all the others the host does.
+"""Loose things, the same for everybody who's over (company.py). Each program has its own physics: whoever has a thing
+in their hand, or was the last to, says where it is until it lies still; for all the others the host does.
 
     m = Moving(company)
     m.step(dt)                                # each frame, before the world's own step
@@ -15,9 +15,9 @@ import numpy as np
 
 from andopy_gui import physics
 
-EVERY, QUIET = 1.0 / 12, 1.0                             # seconds between words of them; till nobody's moving it any more
+EVERY, QUIET = 1.0 / 12, 1.0                             # seconds between words of them; till it's nobody's any more
 ROWS, MOST = 24, 2000                                    # things in one message, and that are remembered
-FAR, FAST, WHIRL = 5_000_000, 60_000, 200_000            # mm, mm/s and thousandths of a radian a second, at the most
+FAR, FAST, WHIRL = 5_000_000, 60_000, 200_000            # mm, mm/s and a thousandth of a radian a second, at most
 NEAR, TURNED = 0.004, 2e-5                               # what's no move at all
 LIES, MOVES, HELD = 0, 1, 2
 

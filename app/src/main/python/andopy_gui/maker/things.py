@@ -113,11 +113,26 @@ def _drawers(model, but=()):
     return out
 
 
+def house_parts(placed):
+    """What the level's buildings say stands loose in them (joinery's props), whatever it's called, as loose_parts()
+    has it, in the buildings' own colours: {name: (its place, a mesh, shapes, kilograms, its own model)}."""
+    out = {}
+    for name, own, at in placed:
+        for n in own.meta.get("props", ()):
+            mesh = own.parts[n].mesh if n in own.parts else None
+            if mesh is None or not mesh.tris:
+                continue
+            shapes = physics.fit(*_mesh(mesh), most=8)
+            place = np.array(at, float) @ np.array(own.world_matrix(n), float)
+            out[f"{name}/{n}"] = place, mesh, shapes, min(HEAVY, _weigh(shapes)), own
+    return out
+
+
 class _Loose:
     """A level's own thing."""
 
-    def __init__(self, body, gpu, home):
-        self.body, self.gpu, self.home, self.name = body, gpu, home, "thing"
+    def __init__(self, body, gpu, home, layout):
+        self.body, self.gpu, self.home, self.layout, self.name = body, gpu, home, layout, "thing"
 
 
 class Things:
@@ -154,11 +169,13 @@ class Things:
             else:
                 from procibattle.views import without_parts
                 drawers = _drawers(model, movers)
-                loose = loose_parts(model, set(movers) | set(drawers))
+                own = house_parts(lv.placed)
+                loose = {**loose_parts(model, set(movers) | set(drawers) | set(own)), **own}
                 rest = without_parts(model, sorted(set(loose) | set(movers) | set(drawers)))
                 layout = procgen._layout(model)
-                gpu = {n: procgen._gpu(procgen._arrays(m.tris, layout)) for n, (_, m, _, _) in loose.items()}
-                kept = {n: (at, gpu[n], shapes, mass) for n, (at, _, shapes, mass) in loose.items()}, \
+                lays = {n: procgen._layout(q[4]) if len(q) > 4 else layout for n, q in loose.items()}
+                gpu = {n: procgen._gpu(procgen._arrays(q[1].tris, lays[n])) for n, q in loose.items()}
+                kept = {n: (q[0], gpu[n], *q[2:4], lays[n]) for n, q in loose.items()}, \
                     lv.still(set(loose) | set(movers) | set(drawers)), _mesh(rest.world_mesh())
                 same = {}                                # (one desk's drawers are like another's)
                 for mesh, *_ in drawers.values():
@@ -177,10 +194,10 @@ class Things:
         if static is not None:
             self._still, lv.static = lv.static, static
         self.loose = []
-        for n, (at, gpu, shapes, mass) in loose.items():
+        for n, (at, gpu, shapes, mass, layout) in loose.items():
             b = w.free(shapes, at, mass)
-            b.data = _Loose(b, gpu, at)
-            b.data.name = _word(n).replace("_", " ")
+            b.data = _Loose(b, gpu, at, layout)
+            b.data.name = _word(n).replace("_", " ").removeprefix("prop ")
             self._lie(b, mass)
             self.loose.append(b.data)
         self._doors, self.leaves = [], Leaves(w)
@@ -413,4 +430,4 @@ class Things:
         for x in self.drawers:
             r.draw(x.data["gpu"], x.matrix, tex)
         for t, m in zip(self.loose, self.world.matrices([t.body for t in self.loose])):
-            r.draw(t.gpu, m, tex)
+            r.draw(t.gpu, m, procgen.texture(t.layout, team="blue"))

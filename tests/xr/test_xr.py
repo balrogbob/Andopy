@@ -3551,6 +3551,88 @@ def test_things_in_a_made_game():
     check("no errors in the game", not game.scripts.errors, game.scripts.errors[:2])
 
 
+def test_a_buildings_things():
+    """What stands loose in a building of the player's own can be taken in a level, in its own colours; on a screen it's
+    part of the house."""
+    from andopy_gui.maker import project as proj
+    from andopy_gui.maker import runtime
+    from procibattle import joinery
+    b = joinery.Building("den", {"oak": ("boards", (0.5, 0.3, 0.2)), "red": ("paint", (0.8, 0.1, 0.1))})
+    b.floor((0, 0, 0), (5, 0.2, 5), "oak")
+    b.box((0.6, 0.2, 0.6), (0.3, 0.4, 0.3), "red", name="bed")     # (loose_parts would leave one of that name)
+    b.kit("kitbash/pipe", (-1, 0.2, 0.5), name="pipe")
+    b.box((1.5, 0.2, -1), (0.3, 0.3, 0.3), "oak", name="step")
+    b.prop("bed")
+    b.prop("pipe")
+    d = proj.default_data("first_person", "Den")
+    lv = proj.new_level("The inn", "walkable/tavern", None, 1)
+    lv["encounters"]["on"] = False
+    lv["entities"].append(proj.new_entity("building", (60.0, 0.0, 0.0), yaw=90.0,
+                                          model={"asset": "mine/den", "variant": None, "seed": 0}))
+    d["levels"], d["player"]["viewmodel"] = [lv], None
+    folder = tempfile.mkdtemp(prefix="andopy-den-")
+    os.makedirs(os.path.join(folder, "models"))
+    with open(os.path.join(folder, "models", "den.py"), "w") as f:
+        f.write(b.text())
+    proj.load_models(folder)
+    view = window()
+    s, head = pretend(view)
+    game = runtime.Game(proj.Project(d, folder), view, imgui.Renderer(view), editor=True)
+    done = []
+
+    def steps():
+        for _ in range(1500):
+            if game.state == "play" and game.things.world is not None and game.things.world.hands is not None:
+                break
+            yield
+        t, level = game.things, game.level
+        mine = {x.name: x for x in t.loose if x.name in ("bed", "pipe", "step")}
+        check("those that are loose", set(mine) == {"bed", "pipe"}, mine)
+        at = mine["bed"].home[:3, 3]
+        check("where they were put", near(at, (60.6, 0.4, -0.6), 0.02), at)
+        check("in its own colours", mine["bed"].layout != t.loose[0].layout, mine["bed"].layout)
+        check("its walls are drawn without them", level.static.triangles < t._still.triangles,
+              (level.static.triangles, t._still.triangles))
+        check("at rest", mine["bed"].body.asleep)
+        me = game.player
+        me.pos = np.array([at[0] - 0.9, 0.2, at[2]], np.float32)
+        for _ in range(5):
+            yield
+
+        def hand_to(p):
+            q = np.linalg.inv(s.world.origin) @ np.array([*p, 1.0])
+            head.grip[1] = head.aim[1] = vr.Pose(q[:3], np.eye(3))
+        for _ in range(8):
+            hand_to(at)
+            yield
+        head.squeeze[1] = 1.0
+        for _ in range(3):
+            hand_to(at)
+            yield
+        right = t.world.hands[1]
+        check("it's taken", right.held is mine["bed"].body, right.held)
+        for k in range(30):
+            hand_to(at + (0, min(0.8, k * 0.04), 0))
+            yield
+        check("and comes along", mine["bed"].body.p[1] > at[1] + 0.6, mine["bed"].body.p)
+        head.squeeze[1] = 0.0
+        for _ in range(150):
+            yield
+        check("and falls to the floor again", abs(mine["bed"].body.p[1] - at[1]) < 0.2, mine["bed"].body.p)
+        s.step_in(False)
+        yield
+        yield
+        check("whole again on a screen", t.world is None and level.static is not None and not t.loose)
+        done.append(True)
+
+    try:
+        play(view, steps(), game.frame)
+    finally:
+        game.finish()
+    check("all of it ran", done)
+    check("no errors in the game", not game.scripts.errors, game.scripts.errors[:2])
+
+
 def test_doors_by_hand():
     """Doors, cupboards and lids go with the hand that has hold of them, or pushes."""
     from andopy_gui.maker import project as proj

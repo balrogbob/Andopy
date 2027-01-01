@@ -310,6 +310,7 @@ A building is a Python file in the game's `models` folder whose `build()` return
 (see that module: walls, floors, doors, windows, roofs, stairs, primitives, cuts, kit models). The editor's
 **Buildings** tab makes them on a workbench, copies one of the player's homes, and puts them in the level.
 It reads a `.glb`, `.gltf` or `.obj` of a building too (`procibattle.housein.read(path)` in a program).
+What it says is loose (`b.prop("stool")`) can be picked up and thrown by a player in a headset.
 
 ```python
 from procibattle.joinery import Building

@@ -939,7 +939,7 @@ class Building:
     def made(self):
         """A made.Made: the building is one part, a roof that slopes is another, so are the doors' frames, and so is
         each door's leaf, with a clip "open" and a joint (where it hangs straight), so that who walks about in it can
-        open it."""
+        open it. Each thing that stands there loose is one too, about its middle: meta["props"] has their names."""
         from .made import Made
         colours, kits = dict(self.colours), {}
         for t in self.things():
@@ -951,15 +951,22 @@ class Building:
                     colours[kits[asset, k]] = c
         m = Made(self.name.replace(" ", "_").replace("-", "_"), colours, smooth=30)
         body, top, frames, doors, names = m.part("building"), None, None, {}, list(self.colours)
+        props = {}
+        for name in self._loose():
+            some = [t.box for t in self.things() if t.label == name and t.hinge is None]
+            if some:
+                mid = (np.min([b[0] for b in some], 0) + np.max([b[1] for b in some], 0)) / 2
+                props[name] = m.part(f"prop {name}", at=[float(v) for v in mid]), [float(v) for v in mid]
         for t in self.things():
             if t.mesh is not None:
                 asset = self.steps[t.step].asset
                 at = self.steps[t.step].matrix
                 kit = _kit(asset)[0]
+                part, off = props.get(t.label, (body, (0.0, 0.0, 0.0)))
                 for n, place in kit.places().items():
                     for tris, _, c in kit.parts[n].shapes:
                         p = tris.reshape(-1, 3) @ (at @ place)[:3, :3].T + (at @ place)[:3, 3]
-                        body.mesh(p, np.arange(len(p)).reshape(-1, 3), kits[asset, c])
+                        part.mesh(p - off, np.arange(len(p)).reshape(-1, 3), kits[asset, c])
                 continue
             part, off, s = body, (0.0, 0.0, 0.0), self.steps[t.step]
             if s.name == "roof" and s["kind"] != "flat":
@@ -970,6 +977,8 @@ class Building:
                 off = t.hinge[0]
                 part = m.part(f"door {len(doors) + 1}", at=off)
                 doors[part.name] = t.hinge
+            elif t.label in props:
+                part, off = props[t.label]
             rows = {}
             for f in t.shape.faces:
                 rows.setdefault(f.look or 0, []).append(f)
@@ -997,6 +1006,8 @@ class Building:
             m.meta["not_floor"] = [top.name]
         if frames is not None:
             m.meta["not_solid"] = [frames.name]
+        if props:
+            m.meta["props"] = [q.name for q, _ in props.values()]
         m.building = self
         return m
 
