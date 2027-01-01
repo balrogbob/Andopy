@@ -27,7 +27,7 @@ from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, r
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
-from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar,
+from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_rock,
                               cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix
@@ -98,7 +98,8 @@ PADS = {
         "a": ("space", "Jump"), "x": ("e", "Use"), "ls": ("shift_l", "Run"), "up": ("v", "View"),
         "down": ("z", "Crouch"), "select": ("tab", "Pages"), "start": ("Escape", "Menu")
     }, "suit": {
-        "rt": ("@c", "Up"), "lt": ("@d", "Down"), "a": ("space", "Kick off a hull"), "x": ("f", "Go aboard, or call"),
+        "rt": ("@c", "Up"), "lt": ("@d", "Down"), "rb": ("@a", "Cut rock"), "a": ("space", "Kick off"),
+        "x": ("f", "Go aboard, or call"),
         "ls": ("shift_l", "Faster"), "y": ("x", "Jets hold you"), "left": ("q", "Roll left"),
         "right": ("e", "Roll right"), "down": ("t", "Target"), "up": ("v", "View"), "select": ("tab", "Pages"),
         "start": ("Escape", "Menu")
@@ -128,7 +129,7 @@ HELP = {
              ("Space", "hop"), ("Space", "handbrake"), ("V", "view")),
     "gun": (("Mouse", "aim"), ("Left button", "fire"), ("Y", "get up")),
     "suit": (("W A S D R C", "jets"), ("Shift", "faster"), ("Mouse", "look"), ("Q E", "roll"),
-             ("Space", "kick off a hull"), ("X", "jets hold you"), ("F", "go aboard, or call for help"), ("V", "view"))
+             ("Space", "kick off"), ("LMB", "cut rock"), ("X", "jets hold you"), ("F", "go aboard, or call for help"), ("V", "view"))
 }
 WHITE, DIM, GOLD, RED, BLUE = (238, 244, 248), (160, 182, 196), (255, 214, 120), (255, 110, 84), (130, 200, 255)
 GREEN = (140, 240, 170)
@@ -178,6 +179,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.stuff = cosmos_stuff.Stuff(self)  # (and what they pick up)
         self.climb = cosmos_climb.Climbs(self)  # (and what they climb)
         self.walk = cosmos_walk.Walk(self)  # (and, outside in a suit, what they pull you along)
+        self.stones = cosmos_rock.Stones(self)  # (and the rocks out there, and what cuts them)
         self.bag = cosmos_bag.Bag(self)  # (and what you've brought from the hub)
         self.kit = cosmos_belt.Kit(self)  # (and what you wear)
         self.reach = cosmos_touch.Reach(self)  # (and whom they touch)
@@ -1131,6 +1133,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return
         if self.walk.out:
             self.stride = False
+            if self.helm.stage is not None and self.stones.tool():
+                rise = min(0.0, rise)                    # (that trigger's the cutter's)
             self.walk.hands(dx, dy, x, rise, z, c.axis(("q", ), ("e", )) * dt * 1.6, c.down("shift_l", "shift_r"),
                             c.tap("space"))
             self._floating()
@@ -1885,7 +1889,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     sc.auto = "land", p.id, self._pad(self.land, p)
             s = sc.ship
             self._near_ground()
+            self.stones.step(dt)
             self.walk.step(dt)
+            self.stones.cut(dt)
             sc.step(dt, stride=self.stride, **hands)
             if self.stride and (s.held or sc.auto):
                 if s.held and not sc.auto:
@@ -2265,6 +2271,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 m = sc.movers.get(e[1])
                 what = ", ".join(f"{n:.0f} t {GOODS[g][0].lower()}" for g, n in e[2].items() if n > 0.5) or "nothing"
                 self.note(f"{m.name if m else 'She'} carries {what}")
+            elif k == "lodes":
+                self._lodes(e[1], e[2])
+            elif k == "nobody":
+                self.note("It drifts off: there's no ship of yours near to take it", False)
             elif k == "sweep":
                 self.note(f"{e[1]} signal{'s' * (e[1] != 1)} out there. See the map" if e[1] else "Nothing but stars")
                 self.sound("chirp", 0.3)
@@ -2287,6 +2297,17 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.note(f"{e[1]}: {credits(e[2])} credits")
                 self.sound("quest_complete", 0.4)
                 self.did("job")
+
+    def _lodes(self, k, some):
+        """An asteroid's been scanned: what's in it."""
+        has = {}
+        for o in some:
+            has[o.good] = has.get(o.good, 0.0) + o.left
+        what = ", ".join(f"{n:.0f} t {GOODS[g][0].lower()}" for g, n in sorted(has.items(), key=lambda q: -q[1])
+                         if n > 0.5)
+        self.note(f"{k.size:.0f} metres of rock, {len(some)} lodes: {what}" if what else "Nothing left in this one")
+        self.sound("discovery", 0.3)
+        self.did("lodes")
 
     def _bring(self):
         """What jobs asked to have brought here is handed over."""

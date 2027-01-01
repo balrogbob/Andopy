@@ -40,7 +40,7 @@ def nearest(p, v):
 
 
 class Walk:
-    """One for a Voyage. on: what you're beside (a skirmish Mover or a Place), or None."""
+    """One for a Voyage. on: what you're beside (a skirmish Mover, Place or Rock), or None."""
 
     def __init__(self, game):
         self.game, self.world = game, None
@@ -51,6 +51,7 @@ class Walk:
         self.F = np.eye(3)                               # your axes (up is over your head) in its own, or the chart's
         self.yaw = self.pitch = 0.0
         self.push, self.fast, self.kick, self.took, self.was = np.zeros(3), False, False, [], "chase"
+        self.version = 0
         self.far, self.since, self.hulls = math.inf, 9.0, {}     # (how near what you're beside is)
 
     @property
@@ -83,6 +84,8 @@ class Walk:
             c = g.u.craft(q.craft) if q.craft else None
             style, seed = (c.style, c.paint) if c is not None else g.sc.style_of(q)
             m = g.pic.store.ship(q.kind, style, seed, 1.0)
+        elif isinstance(q, skirmish.Rock):
+            return g.stones.shape(q)
         else:
             m = g.pic.store.station(q.kind, q.looks, q.seed, 1.0)
         return m.things.get("body") if m is not None else None
@@ -96,6 +99,8 @@ class Walk:
         for p in sc.near:
             if p.dock and not p.was and p.kind in skirmish.SHAPES:
                 yield p, skirmish.p_reach(p) * 2.0
+        for k in sc.rocks:
+            yield k, k.size
 
     def _hull(self, t):
         """(corners, triangles, the least and the most of each) of a hull's picture; kept for the few that are near."""
@@ -111,10 +116,12 @@ class Walk:
         return got[1:]
 
     def _within(self, t, p, r):
-        """Which of its triangles may be within r of p."""
-        _, idx, lo, hi = self._hull(t)
+        """Its triangles that may be within r of p: (n, 3, 3)."""
+        if hasattr(t, "near"):                           # (an asteroid, as it's been dug)
+            return t.near(p, r)
+        pos, idx, lo, hi = self._hull(t)
         p = p.astype(np.float32)
-        return idx[((lo < p + r) & (hi > p - r)).all(1)]
+        return pos[idx[((lo < p + r) & (hi > p - r)).all(1)]].astype(float)
 
     def _beside(self, dt):
         """Finds what you're beside now: your own axes go along with it from then on."""
@@ -129,7 +136,7 @@ class Walk:
                 continue
             p, stays = self._from(q), q is self.on
             r = GONE if stays else HULL
-            far = nearest(p, self._hull(t)[0][self._within(t, p, r)].astype(float))
+            far = nearest(p, self._within(t, p, r))
             if far < r and (best is None or far - 3.0 * stays < best[0]):
                 best, self.far = (far - 3.0 * stays, q, t), far
         q, t = best[1:] if best is not None else (None, None)
@@ -143,16 +150,16 @@ class Walk:
 
     def _fill(self, mid):
         """What's near of the hull goes in the world, if it isn't in there."""
-        if self.at is not None and np.linalg.norm(mid - self.at) < AGAIN:
+        new = getattr(self.hull, "version", 0)
+        if self.at is not None and np.linalg.norm(mid - self.at) < AGAIN and new == self.version:
             return
-        self.at = mid
+        self.at, self.version = mid, new
         if self.mesh is not None:
             self.mesh.remove()
             self.mesh = None
         some = self._within(self.hull, mid, NEAR) if self.hull is not None else ()
         if len(some):
-            used, tris = np.unique(some, return_inverse=True)
-            points = self._hull(self.hull)[0][used].astype(float)
+            points, tris = np.unique(some.reshape(-1, 3), axis=0, return_inverse=True)
             self.mesh = self.world.fixed(physics.Mesh(points, tris.reshape(-1, 3)))
             self._put()
 

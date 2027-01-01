@@ -412,7 +412,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if shade is not None:
             def round_it(reach, least):
                 return [
-                    t for t in outs if least < t[0].radius < reach * 6 and
+                    t for t in outs if t[0] in self.vast or least < t[0].radius < reach * 6 and
                     np.linalg.norm(np.asarray(t[1])[:3, 3] - shade[0]) < reach * 2.5 + t[0].radius * 1.3
                 ]
 
@@ -653,7 +653,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return  # (you're in its rooms)
         if game.walk.climber is not None and game.walk.out:  # (it's what you wear)
             fast = float(np.linalg.norm(game.walk.climber.v))
-            return self.held(game, None, game.walk.stands(), "idle" if fast < 1.0 else "fall", None, game.walk.pitch)
+            return self.held(game, game.stones.tool(), game.walk.stands(), "idle" if fast < 1.0 else "fall", None,
+                             game.walk.pitch)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
         if self.quiet.get("shield", 0) > self.time:
@@ -696,7 +697,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         return M @ turn
 
     def _outside(self, game, look):
-        self.outs, self.lamps = [], []
+        self.outs, self.lamps, self.vast = [], [], set()
         sc, E = game.sc, self.E
         self._own(game, look)
         flying = not sc.docked
@@ -759,10 +760,35 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return self.outs, shade
         long = spec_of(game.u.ship.kind)["long"]
         if game.mode == "fly" and game.view != "cockpit":
+            if game.stones.rock is not None:
+                self._by_a_rock(game)
+                return self.outs, (np.zeros(3), 26.0)
             M = game.ship_matrix(E)
             if M is not None:
                 return self.outs, (M[:3, 3], long * 0.8)
         return self.outs, shade
+
+    def _by_a_rock(self, game):
+        """Out in your suit by an asteroid: your lamp, brighter where no sun comes, and the cutter."""
+        k = game.stones.rock
+        s = game.stones.shape(k)
+        if s is None:
+            return
+        deep = -float(s.work.whole(game.sc.in_rock(k, self.E))[0])
+        dark = min(1.0, max(0.25, deep / 5.0))
+        w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
+        self.lamps.append((w * 0.4, mul((1.0, 0.95, 0.85), 1.9 * dark), 30.0))
+        if game.stones.beam is not None:
+            a, b, hits = game.stones.beam
+            a, b = (np.asarray(q) - self.E for q in (a, b))
+            self.glow.streak(a, b, 0.03, (1.0, 0.55, 0.2))
+            if hits:
+                self.glow.dot(b, 0.3 + 0.1 * math.sin(self.time * 60), (1.0, 0.6, 0.25))
+                self.lamps.append((b + (a - b) * 0.15, (1.6, 0.9, 0.4), 6.0))
+
+    def chips(self, p, v, ore=False):
+        """Bits of rock fly off, from a place (from you), some way."""
+        self.sparks.burst(p, 9, 3.0, (0.9, 0.6, 0.3) if ore else (0.5, 0.45, 0.4), 0.05, 0.9, v)
 
     def _space_places(self, sc):
         return [p for p in sc.u.spots() if p.kind not in ("town", "belt", "razed")]
@@ -907,12 +933,14 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         for k in sc.rocks:
             p = sub(sc.rel(k.at), E)
             far = size(p)
+            if (rows := self.game.stones.rows(k, matrix(sc.turned(k), p))) is not None:  # (near to, as it is)
+                self.outs += rows
+                self.vast.add(rows[0][0])
+                continue
             m = self.rock(k.seed, (0.40, 0.37, 0.34), VEIN.get(k.good, VEIN["ore"]), far, k.size)
             if m is None or "body" not in m.things:
                 continue
-            a = self.time * (0.02 + (k.seed % 5) * 0.008) + k.seed
-            q = ds.qabout(unit((math.sin(k.seed), 1.0, math.cos(k.seed * 1.7))), a)
-            self.outs.append((m.things["body"], matrix(q, p, k.size)))
+            self.outs.append((m.things["body"], matrix(sc.turned(k), p, k.size)))
         for k in sc.pods:
             p = sub(sc.rel(k.at), E)
             m = self.store.afield("lifeboat" if k.good == "people" else "pod")

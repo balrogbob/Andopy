@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from . import arcology, automata
 from . import citylife, cybercity
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import holdings, hollow, prometheus, prototypes, radar, storming, workships
+from . import holdings, hollow, prometheus, prototypes, radar, rockwork, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -214,7 +214,8 @@ class Mover:
 
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
             storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides, genomeships.Suits,
-            workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry):
+            workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
+            rockwork.Rocks):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -230,6 +231,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.locked = None  # who your turrets keep to (turret_lock())
         self.turrets, self.heat, self.scanning, self.combat = 0.0, 0.0, 0.0, 0.0
         self.mined, self.gone, self.scold, self.beam, self.trouble = {}, set(), {}, None, 240.0
+        self._start_rocks()
         self._start_drones()
         self._start_fleet()
         self._start_bailing()
@@ -316,7 +318,9 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         return self.space.look(self.ship.at, at)
 
     def turned(self, p):
-        """How a station or a gate is turned (a quaternion)."""
+        """How a station, a gate or a rock is turned (a quaternion)."""
+        if isinstance(p, Rock):
+            return self.rock_turned(p)
         if p.was == hollow.WELL:  # (it lies flat over the way in)
             return ds.facing((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
         if p.kind == "gate":
@@ -1292,6 +1296,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                     keep.append(b)
                 continue
             self.events.append(("hit", q, b.big, isinstance(hit, Rock)))
+            if isinstance(hit, Rock) and not b.sham:
+                self._scar(hit, q, b.hurt)
             if b.sham:  # (whoever fired it says what it did)
                 pass
             elif hit is self:
@@ -1502,7 +1508,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
 
     def _belts(self):
         """The rocks near you."""
-        self.rocks = []
+        new, worked = [], {tuple(r["key"]) for r in self._worked().values()}
         for p in self.near:
             if p.kind != "belt" or p.body >= 0:
                 continue
@@ -1513,7 +1519,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     for dz in (-1, 0, 1):
-                        self.rocks += rocks(p, (i + dx, j + dy, k + dz), self.mined)
+                        new += rocks(p, (i + dx, j + dy, k + dz), self.mined, worked)
+        self.rocks = self._same_rocks(new)
 
     def _dig(self, dt):
         """The mining beam: at whatever rock is ahead, near enough."""
@@ -1544,6 +1551,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             k.left -= got
             if good != "scrap":
                 self.mined[k.key] = self.mined.get(k.key, 0.0) + got
+                self._bored(k, got, dt)
         elif skim is not None:  # a giant's gas, scooped
             self.beam = 0.0
             r = self.rng.random()
@@ -1592,6 +1600,14 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 self.ping()
                 a = u.agents.get(m.agent)
                 self.events.append(("looked", m.id, dict(a.cargo) if a else {}))
+            return
+        k = self.rock_ahead(3000.0 * reach)
+        if k is not None:
+            self.scanning += dt / 2.0
+            if self.scanning >= 1.0:
+                self.scanning = 0.0
+                self.ping()
+                self.events.append(("lodes", k, self.lodes_of(k)))
             return
         self.scanning += dt / 4.0  # or a wide sweep, for signals and ships far off
         if self.scanning >= 1.0:
@@ -1784,8 +1800,8 @@ def p_reach(p):
     return PORTS[kind][0] * 0.42 if kind in PORTS else holdings.OUTWORKS[kind][4] * 0.5
 
 
-def rocks(p, cell, mined=None):
-    """The asteroids of one cell of a belt: the same ones each time."""
+def rocks(p, cell, mined=None, keep=()):
+    """The asteroids of one cell of a belt: the same ones each time. keep: those that are there though they're empty."""
     r = random.Random(f"{p.seed}-{cell}")
     mid = tuple((c + 0.5) * CELL for c in cell)
     d = size((mid[0], mid[1] * 4, mid[2]))
@@ -1802,8 +1818,8 @@ def rocks(p, cell, mined=None):
                 break
         key = (p.id, *cell, i)
         left = big**1.6 / 14.0 - (mined or {}).get(key, 0.0)
-        if left > 0.05:
-            out.append(Rock(key, at, big, r.randrange(1 << 20), g, left))
+        if left > 0.05 or key in keep:
+            out.append(Rock(key, at, big, r.randrange(1 << 20), g, max(0.0, left)))
     return out
 
 

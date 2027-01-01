@@ -799,6 +799,11 @@ class Convoy:
             sc.hulks = (sc.hulks + [Hulk(int(m[2]), three(m[3]), three(m[4]), m[5], word(m[6]), int(m[7]),
                                          number(m[8], 0, 1e5))])[-14:]
 
+    def _hear_dig(self, who, m):
+        """Somebody's dug into a rock."""
+        if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
+            self.scene._told_dig([word(m[2][0])] + [int(v) for v in m[2][1:]], [number(v, -1e3, 1e3) for v in m[3:]])
+
     def _hear_took(self, who, m):
         """Somebody has picked up what was adrift."""
         sc = self.scene

@@ -12797,6 +12797,136 @@ def test_voyage_weightless():
     check("weightless: and down again", seen["down"][1] or not seen["down"][0], seen)
 
 
+def _by_a_rock(g, game, least=70.0, most=220.0):
+    """Your ship stands by an asteroid, and the two of you wait till it's been made: yields, and gives the rock."""
+    from procibattle import deepspace as ds
+    yield from _set_out(g, "pilot")
+    yield from _made(game)
+    game._leave()
+    for _ in range(5):
+        yield
+    sc, u = game.sc, game.u
+    for s in u.systems:
+        s.danger = 0
+    p = next((p for p in u.spots() if p.kind == "belt" and p.body < 0), None)
+    if p is None:
+        p = next(p for p in u.places.values() if p.kind == "belt" and p.body < 0)
+        u.you.system = p.system
+        sc.enter(p.system)
+    sc.ship.at, sc.ship.vel = p.at, (0.0, 0.0, 0.0)
+    for _ in range(80):
+        yield
+    for m in list(sc.movers.values()):
+        m.mode, m.quarry = "loop", -1
+    k = min((k for k in sc.rocks if least < k.size < most), key=lambda k: ds.size(sc.rel(k.at)))
+    way = ds.unit(sc.rel(k.at))
+    sc.ship.at = sc.space.move(k.at, ds.mul(way, -k.size * 0.5 - 45.0))
+    sc.ship.vel, sc.ship.q = (0.0, 0.0, 0.0), ds.facing(way, (0.0, 1.0, 0.1))
+    for _ in range(200):
+        yield
+        if game.stones.shape(k) is not None:
+            break
+    return k
+
+
+def test_voyage_asteroid():
+    """An asteroid: scanned, held on to, pulled along, and dug into by hand till there's ore in the hold."""
+    from andopy_gui import physics, vr
+    from procibattle import deepspace as ds
+    seen = {}
+
+    def start(g, game):
+        k = seen["rock"] = yield from _by_a_rock(g, game)
+        sc = game.sc
+        seen["made"] = game.stones.shape(k) is not None
+        seen["lodes"] = len(sc.lodes_of(k))
+        way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        w = sc.works[k.key]
+        seen["why"], seen["ship"] = sc.may_walk(), game.u.ship
+        game.get_out()
+        yield
+        sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, w._out(way) + 3.0)))
+        game.walk.face(sc.rel(k.at))
+        yield
+
+    def play(game, head, s):
+        sc, w, u, k, c = game.sc, game.walk, game.u, seen.pop("rock"), seen.pop("ship")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(20):
+            yield
+        seen["by"] = w.on is k, w.mesh is not None, game.stones.tool(), round(w.far, 1)
+        yield "rock_by.png"
+        head.stick[0] = (0.0, 1.0)
+        for _ in range(60):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(30):
+            yield
+        C = w.climber
+        eye = C.p + (0, 1.66, 0)
+        near = w.world.near(eye, 4.0, physics.THINGS)
+        seen["stopped"] = round(near[0][1], 2) if near else None
+        if near:
+            q = near[0][2] + (eye - near[0][2]) / np.linalg.norm(eye - near[0][2]) * 0.05
+            T = s.world.ground.T @ s.world.origin[:3, :3]
+            head.grip[0] = head.aim[0] = vr.Pose(T.T @ (q - eye), np.eye(3))
+            for _ in range(3):
+                yield
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            seen["held"], was = C.held, C.p.copy()
+            h = head.grip[0].p.copy()
+            for i in range(20):
+                head.grip[0] = head.aim[0] = vr.Pose(h - (0, 0.3 * (i + 1) / 20, 0), np.eye(3))
+                yield
+            seen["pulled"] = np.round(C.p - was, 2).tolist()
+            yield "rock_held.png"
+            head.squeeze[0] = 0.0
+            for i in range(20):                          # (and back)
+                yield
+        for i, x in enumerate((-0.3, 0.25)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.3, -0.35), np.eye(3))
+        C.v[:] = 0
+        load = sum(c.cargo.values())
+        work = sc.works[k.key]
+        aim = game.stones._aims()[3]                     # (some ore's put where it'll be dug)
+        seen["aims"], ahead = round(float(aim @ w.look()), 2), w.F @ aim
+        work.lodes[0].at = tuple(map(float, np.asarray(w._from(k)) + ahead * (w.far + 4.0)))
+        seen["solid"] = len(work.digs)
+        head.trigger[1] = 1.0
+        for i in range(260):                             # a tunnel, with the jets on, straight in
+            head.stick[0] = (0.0, 0.5 if i > 60 else 0.0)
+            yield
+            if i == 30:
+                yield "rock_cut.png"
+        seen["beam"] = game.stones.beam is not None
+        head.trigger[1] = 0.0
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(20):
+            yield
+        yield "rock_in.png"
+        mid = w._from(k)
+        seen["digs"], seen["deep"] = len(work.digs), round(-float(work.whole(mid)[0]), 1)
+        seen["open"] = round(float(work.at(mid)[0]), 2)
+        seen["ore"] = round(sum(c.cargo.values()) - load, 2), {g: round(n, 2) for g, n in sc._cut.items()}
+        seen["kept"] = len(sc.rock_kept(k)["digs"])
+        head.head = vr.Pose(head.head.p, np.diag([-1.0, 1.0, -1.0]))     # (a look back at the way in)
+        for _ in range(4):
+            yield
+        yield "rock_back.png"
+
+    _pictures(VOYAGE, _by_hand(start, play), "asteroid", 9000, size=(640, 360))
+    check("asteroid: you're by it, with the cutter", seen.get("made") and seen["by"][:3] == (True, True, "cutter"),
+          seen)
+    check("asteroid: it stops you, and can be held and climbed", seen["stopped"] is not None and seen["held"] and
+          seen["pulled"][1] > 0.15, seen)
+    check("asteroid: the cutter digs a way in", seen["digs"] > 10 and seen["deep"] > 1.0 and seen["open"] > 0, seen)
+    check("asteroid: its ore is in your ship, and the hole's kept", seen["ore"][0] > 0.5 and
+          seen["kept"] == seen["digs"], seen)
+
+
 def test_voyage_spacewalk():
     """Outside in a suit: your own eyes, hands on the real hull, and back aboard; she waits, and is still yours."""
     from andopy_gui import physics, vr

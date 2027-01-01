@@ -131,7 +131,7 @@ void main() {
         base *= 1.0 - on;
     }
     vec3 f0 = mix(vec3(0.04), base, metal), body = base * (1.0 - metal);
-    vec3 light = sun_at(v_at) * 1.25 * outside * in_sun(v_at, normalize(v_normal));
+    vec3 light = sun_at(v_at) * 1.25 * outside * in_sun(v_at, normalize(v_normal)) * clamp(open_ * 6.0 - 0.3, 0.0, 1.0);
     vec3 c = shine(n, to, sun, f0, body, rough, light);
     vec3 up = normalize(-middle);
     c += body * mix(below, above, dot(n, up) * 0.5 + 0.5) * open_;
