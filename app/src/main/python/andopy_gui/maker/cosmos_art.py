@@ -72,7 +72,7 @@ class Model:
         self.interior, self.weight = None, 0
         if key[0] in ("ball", "sky"):
             return
-        rooms = key[0] in ("aboard", "arc deck", "cabin", "city rooms")
+        rooms = key[0] in ("aboard", "arc deck", "cabin", "city rooms", "anchor deck")
         interior = made if rooms else getattr(made, "_inside", None)
         if not rooms:
             a = made.a if isinstance(made, Packed) else getattr(made, "arrays", None)

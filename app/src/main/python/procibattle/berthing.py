@@ -121,12 +121,18 @@ class Docks:
         """Where one that's too big for it lies."""
         seat = self.berth if seat is None else seat
         shape, long = self.shape_of(p), long or self.ship.spec["long"]
+        if shape["bay"] is None:                         # (there's only the arm, and they lie close to it)
+            x, y, z = shape["at"]
+            return (x + (1, -1)[seat % 2] * (shape["arms"] + long * (0.25 + seat // 2) + 6.0), y, z)
         return ((1, -1)[seat % 2] * (shape["arms"] + long * (0.3 + seat // 2) + 60.0), 0.0, shape["mouth"] * 0.4)
 
     def berth_at(self, p):
         """(where your ship's turned, and where she stands then)."""
         s, shape = self.ship, self.shape_of(p)
         long = s.spec["long"]
+        if shape["bay"] is None:                         # (she comes down to it from higher up, and further off)
+            x, y, z = self.quay(p)
+            return (x + math.copysign(long * 0.35 + 20.0, x), y + long * 0.3 + 20.0, z), (x, y, z)
         if s.spec["size"] not in "SM":
             at = self.quay(p)                            # (well clear, or her tail would sweep the station)
             return (math.copysign(max(abs(at[0]) + 120.0, shape["arms"] + long * 0.6 + 80.0), at[0]), at[1], at[2]), at
@@ -138,9 +144,8 @@ class Docks:
         return (max(-room, min(room, x)), min(h / 2 - tall * 1.2, y + tall + max(3.0, h * 0.1)),
                 max(mid - deeper, min(mid + deeper, z))), (x, y + tall, z)
 
-    def _lowering(self, hover, down):
+    def _lowering(self, hover, down, big):
         """Seconds to set her down, or lift her."""
-        big = self.ship.spec["size"] not in "SM"
         return max(6.0 if big else 1.6, (size(sub(hover, down)) * 1.5) / LOWER[big])
 
     def reel_in(self, p):
@@ -149,7 +154,7 @@ class Docks:
         at, vel = self.inside(p), ds.qback(t, s.vel)
         q = ds.qunit(ds.qmul((t[0], -t[1], -t[2], -t[3]), s.q))
         hover, down = self.berth_at(p)
-        big = s.spec["size"] not in "SM"
+        big = self.alongside(p)
         far = size(sub(hover, at))
         if big:
             far = max(far, math.acos(max(-1.0, min(1.0, ds.dot(unit(at), unit(hover))))) * size(at))
@@ -157,7 +162,7 @@ class Docks:
         vel = mul(vel, min(1.0, 2.6 * far / long / max(1e-6, size(vel))))        # (or she'd go too far, and come back)
         yaw = abs(_heading(q))
         self.tow = Tow(p.id, False, at, vel, q, hover, down,
-                       (long, yaw / TURN[big] + RAMP if yaw > 0.02 else 0.1, self._lowering(hover, down)), big,
+                       (long, yaw / TURN[big] + RAMP if yaw > 0.02 else 0.1, self._lowering(hover, down, big)), big,
                        1.0 if hover[0] < 0 else -1.0)
         self.auto, s.stride, self.target = None, 0.0, None
         self.events.append(("tow", p.id, False))
@@ -166,12 +171,13 @@ class Docks:
         """Off her pad, and away."""
         s = self.ship
         hover, down = self.berth_at(p)
-        big = s.spec["size"] not in "SM"
+        big = self.alongside(p)
         field, long = self.shape_of(p)["mouth"], s.spec["long"]
-        end = (hover[0], 0.0, field + long) if big else (hover[0] * 0.35, hover[1] * 0.4, field + long * 0.55 + 14.0)
+        end = (hover[0], max(0.0, hover[1]), field + long) if big else \
+            (hover[0] * 0.35, hover[1] * 0.4, field + long * 0.55 + 14.0)
         away = AWAY * (1.5 if big else 1.0)
         self.tow = Tow(p.id, True, end, (0.0, 0.0, away), (1.0, 0.0, 0.0, 0.0), hover, down,
-                       (self._lowering(hover, down), min(MOST, size(sub(end, hover)) / (away * 0.55))), big)
+                       (self._lowering(hover, down, big), min(MOST, size(sub(end, hover)) / (away * 0.55))), big)
         self._towed(p, 0.0)
         self.events.append(("tow", p.id, True))
 

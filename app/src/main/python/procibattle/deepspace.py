@@ -460,7 +460,8 @@ FORTS = {  # stations, when they're fought (procibattle.boarding): how long, the
     for k, z, long, hull, shield in (("outpost", "L", 260, 26000, 10000), ("refinery", "L", 720, 60000, 22000),
                                      ("factory", "L", 1000, 70000, 25000), ("port", "XL", 900, 110000, 45000),
                                      ("yard", "XL", 1400, 130000, 50000), ("citadel", "XXL", 2200, 320000, 150000),
-                                     ("genome", "XL", 600, 160000, 60000))
+                                     ("genome", "XL", 600, 160000, 60000),
+                                     ("anchorage", "L", 300, 60000, 20000))
 }
 
 

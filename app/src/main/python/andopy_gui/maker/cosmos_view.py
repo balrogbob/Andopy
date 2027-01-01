@@ -20,7 +20,7 @@ import numpy as np
 from andopy_gui import posture, presence, scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
-from andopy_gui.maker import cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
+from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_city import CITY, Skyline
@@ -32,7 +32,8 @@ from andopy_gui.maker.cosmos_work import Racks
 from procibattle import convoy
 from procibattle import deepspace as ds
 from procibattle import citycars, cybercity, hollow, prometheus
-from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
+from procibattle import anchorage, arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space
+from procibattle import underground
 from procibattle.hifi import people
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
@@ -138,7 +139,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology,
+class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology, cosmos_anchor.Anchored,
               cosmos_hollow.Hollow, cosmos_prometheus.Flagship):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
@@ -198,8 +199,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         here = u.places.get(u.you.place)
         keys.append(("ship", "suit", c.style, 0, 1.0 if self.detail > 0.8 else 0.5))
         for p in near:
+            if cosmos_anchor.ours(p):
+                keys += cosmos_anchor.keys_of(p)[1:]
+                continue
             keys.append(("station", p.kind, p.looks, p.seed % 3, 0.2))
-        if here is not None and here.kind != "town":
+        if cosmos_anchor.ours(here):
+            keys += cosmos_anchor.keys_of(here)
+        elif here is not None and here.kind != "town":
             keys.append(("station", here.kind, here.looks, here.seed % 3, 1.0))
             if cosmos_arc.ours(here):
                 keys += cosmos_arc.keys_of(here, game.arc_level)
@@ -770,7 +776,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self._station(sc, p, game)
         if sc.docked and game.mates is not None and game.mode not in ("raid", "race"):
             p = game.u.places.get(game.u.you.place)
-            if p is not None and p.dock and p.kind in skirmish.SHAPES:
+            if p is not None and p.dock and (p.kind in skirmish.SHAPES or cosmos_anchor.ours(p)):
                 self._ships_in(game, p)
         if flying or game.mode == "foot":
             for m in sc.movers.values():
@@ -865,6 +871,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         far = size(q)
         if (p.was or p.kind) in holdings.OUTWORKS:
             return self._outwork(sc, p, q, far)
+        if anchorage.is_one(p):
+            M = matrix(sc.turned(p), q)
+            if p.id in self.shaken and game.mode != "raid":
+                M = self._shaking(p.id, anchorage.reach_of(p), M)
+            return self._anchorage(sc, p, game, M, far)
         wide = 5 * skirmish.GATE if p.was == hollow.WELL else 2 * skirmish.GATE if p.kind == "gate" else \
             2 * arcology.reach_of(p) if arcology.KIND in (p.kind, p.was) else {
                 "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
@@ -1576,11 +1587,14 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def _ships_in(self, game, p):
         """Friends' ships in the harbour you're docked at."""
-        sc, shape, mine = game.sc, skirmish.SHAPES[p.kind], game.mates.me
-        taken = {game._berth(p, mine)} if sc.ship.spec["size"] in "SM" else set()
+        sc, mine = game.sc, game.mates.me
+        shape = sc.shape_of(p)
+        taken = {game._berth(p, mine)} if not sc.alongside(p) else set()
         for seat, who in game.mates.berthed(p):
             long = spec_of(who.kind)["long"]
-            if spec_of(who.kind)["size"] in "SM":
+            if shape["bay"] is None:
+                at = sc.quay(p, seat, long)
+            elif spec_of(who.kind)["size"] in "SM":
                 n = game._berth(p, seat)
                 if n in taken:  # (there's no more room to show it)
                     continue

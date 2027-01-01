@@ -22,7 +22,7 @@ import math
 import random
 from dataclasses import asdict, dataclass, field, replace
 
-from . import arcology, crew, deepspace as ds, strongholds
+from . import anchorage, arcology, crew, deepspace as ds, strongholds
 from .deepspace import add, size
 
 # tonnes of (construction, manufacture, energy), seconds, how wide (m), and what it's called
@@ -425,6 +425,8 @@ class Holdings:
     # ------------------------------------------------------------------ work to be done
     def plan_of(self, kind):
         from .founding import PLANS
+        if kind == anchorage.KIND:
+            return tuple(anchorage.PARTS["dock"][k] for k in ("construction", "manufacture", "energy", "time"))
         return PLANS.get(kind) or OUTWORKS[kind]
 
     def workers(self):
@@ -445,6 +447,8 @@ class Holdings:
 
     @staticmethod
     def reach_of(p):
+        if anchorage.is_one(p):
+            return anchorage.reach_of(p)
         long = ds.FORTS.get(p.was or p.kind)
         return long["long"] * 0.6 if long else 0.0
 
@@ -511,6 +515,8 @@ class Holdings:
     def most_lines(self, p):
         """How many things a place can make at once, as its owner says."""
         from .universe import MOST_LINES
+        if p.kind == anchorage.KIND:
+            return anchorage.LINES * anchorage.count(p, "factory")
         return MOST_LINES if p.kind == "factory" else self.has_module(p, "factory")
 
     def set_lines(self, p, goods):
@@ -520,7 +526,8 @@ class Holdings:
         if p.owner != "you" or not goods:
             return False
         old = {w[0]: w for w in p.works}
-        p.works = [old.get("line_" + g, ["line_" + g, 0.0, ""]) for g in goods]
+        p.works = [old.get("line_" + g, ["line_" + g, 0.0, ""]) for g in goods] + \
+            [w for w in p.works if p.kind == anchorage.KIND and not w[0].startswith("line_")]
         self._stores(p)
         return True
 

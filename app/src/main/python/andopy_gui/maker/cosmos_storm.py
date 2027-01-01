@@ -119,6 +119,8 @@ class Storm:
     def _hull_shape(self, p, m):
         """A function: whether a place on the hangar's floor is where your ship stands (cosmos_game's _in_ship, asked
         for far more often)."""
+        if self.sc.alongside(p):
+            return None
         x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
         (a, _, b, c), _, (d, _, e, g), _ = m.made.frame.tolist()
         long = self.sc.ship.spec["long"]

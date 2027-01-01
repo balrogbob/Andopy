@@ -114,6 +114,8 @@ def build(key):
         return stations.site(*a)
     if what.startswith("arc ") or what in ("arc", "furniture"):
         return arc(what, a)
+    if what.startswith("anchor"):
+        return anchored(what, a)
     if what.startswith("city") or what == "traffic":
         return city(what, a)
     if what == "house":
@@ -180,6 +182,17 @@ def arc(what, a):
     kind, look, stage = a  # a module that's being built, or a ship in the yard: how far on it is, 0 to 4
     s = arcology.module(kind, look, 0, 0.5) if what == "arc site" else hulls.make(kind, look, 0, 0.5)
     return stations.part(s, (0.04, 0.16, 0.34, 0.56, 0.80)[stage], 0, True)
+
+
+def anchored(what, a):
+    """What there is of an asteroid station (procibattle.hifi.anchors)."""
+    from procibattle.hifi import anchors
+    if what == "anchor":  # a part: its kind, style and detail
+        return anchors.make(*a[:2], 0, a[2])
+    if what == "anchor deck":  # (its style and seed, and the kinds of parts there's a room for)
+        return anchors.deck(*a)
+    kind, style, stage = a  # one that's being built, 0 to 4, or what's left of it (-1)
+    return anchors.ruin(kind, style) if stage < 0 else anchors.site(kind, style, 0, stage)
 
 
 def path(key, folder):

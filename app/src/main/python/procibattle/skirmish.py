@@ -23,7 +23,7 @@ import math
 import random
 from dataclasses import dataclass, field
 
-from . import arcology, automata
+from . import anchorage, arcology, automata
 from . import citylife, cybercity
 from . import bailing, berthing
 from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
@@ -56,7 +56,8 @@ PORTS = {
     "citadel": (2200.0, (230.0, 64.0, 140.0)), "factory": (1000.0, (150.0, 44.0, 110.0)),
     "genome": (600.0, (120.0, 44.0, 110.0))
 }
-TURRETS = {"outpost": 6, "refinery": 8, "factory": 8, "port": 18, "yard": 20, "citadel": 56, "genome": 16}
+TURRETS = {"outpost": 6, "refinery": 8, "factory": 8, "port": 18, "yard": 20, "citadel": 56, "genome": 16,
+           anchorage.KIND: 6}
 GATE = 420.0  # half as wide as a gate's hole
 
 
@@ -223,7 +224,7 @@ class Mover:
 class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites,
             prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
             genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
-            rockwork.Rocks, hideout.Bases):
+            rockwork.Rocks, hideout.Bases, anchorage.Moorings):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -329,6 +330,8 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         """How a station, a gate or a rock is turned (a quaternion)."""
         if isinstance(p, Rock):
             return self.rock_turned(p)
+        if anchorage.is_one(p):
+            return tuple(p.has["q"])
         if p.was == hollow.WELL:  # (it lies flat over the way in)
             return ds.facing((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
         if p.kind == "gate":
@@ -345,8 +348,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
 
     def out(self, p, far=1100.0):
         """In front of a station's hangar."""
-        s = SHAPES[p.kind]
-        return self.spot(p, (0.0, 0.0, s["mouth"] + far))
+        return self.spot(p, (0.0, 0.0, self.shape_of(p)["mouth"] + far))
 
     def take(self):
         e, self.events, self.shown = self.events, [], 0
@@ -357,7 +359,8 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
 
     # ------------------------------------------------------------------ coming and going
     def shape_of(self, p):
-        return SHAPES[p.kind]
+        """What docks there are: see SHAPES."""
+        return anchorage.shape_of(p, self.ship.spec["size"]) if p.kind == anchorage.KIND else SHAPES[p.kind]
 
     def leave(self, led=False):
         """Out of the hangar, or off the ground of a town. led: the dock lifts her, and takes her out (see berthing)."""
@@ -368,11 +371,11 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         if p is not None and p.dock and led:
             self.send_out(p)
         elif p is not None and p.dock:
-            s = SHAPES[p.kind]
+            s = self.shape_of(p)
             q = self.turned(p)
-            small = self.ship.spec["size"] in "SM"
+            small = not self.alongside(p)
             at = self.spot(p, (0.0, 0.0, s["mouth"] - through(p.kind, self.ship.spec))) if small else self.spot(
-                p, (s["arms"] + self.ship.spec["long"] * 0.3 + 60.0, 0.0, s["mouth"] + self.ship.spec["long"]))
+                p, ds.add(self.quay(p), (0.0, 0.0, s["mouth"] * 0.6 + self.ship.spec["long"])))
             self.ship.at, self.ship.q = at, q
             self.ship.vel = ds.qturn(q, (0.0, 0.0, 24.0 if small else 45.0))
             self.ship.spin, self.ship.stride = ZERO, 0.0
@@ -389,14 +392,19 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         if far > 60000:
             self.say(p.name, "Call again when you're closer.")
             return False
+        if p.kind == anchorage.KIND and anchorage.dock_for(p, self.ship.spec["size"]) is None:
+            self.say(p.name, "Our arms won't hold a ship that size. That takes a capital dock.")
+            return False
         self.asked = p.id
         self.say(
             p.name, "You're expected. Follow the lights in."
-            if self.ship.spec["size"] in "SM" else "Come alongside; we'll take your lines.")
+            if not self.alongside(p) else "Come alongside; we'll take your lines.")
         return True
 
     def _berths(self, p):
         """A dock has hold of you: it does the rest (but a suit, or a pod, is just let in)."""
+        if p.kind == anchorage.KIND and self.suited and self.back_up(p):
+            return
         self._arrive(p) if self.suited or self.podded else self.reel_in(p)
 
     def _arrive(self, p):
@@ -542,7 +550,8 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             if not p.dock:
                 continue
             mine = [m for m in self.movers.values() if m.into == "+" + p.id]
-            want = {"outpost": 2, "refinery": 3, "port": 7, "yard": 6, "citadel": 9, "factory": 5, "genome": 4}[p.kind]
+            want = {"outpost": 2, "refinery": 3, "port": 7, "yard": 6, "citadel": 9, "factory": 5, "genome": 4,
+                    anchorage.KIND: 3}[p.kind]
             if size(self.rel(p.at)) < 25000 and len(mine) < want and sum(m.host < 0 for m in
                                                                                      self.movers.values()) < 40:
                 r = self.rng
@@ -559,7 +568,8 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             return self.out(p, r.uniform(80, 900))
         a = r.uniform(0, 2 * math.pi)
         d = reach * r.uniform(1.25, 2.6)
-        return self.spot(p, (math.sin(a) * d, r.uniform(-0.5, 0.6) * reach, math.cos(a) * d))
+        high = r.uniform(0.3, 1.0) if p.kind == anchorage.KIND else r.uniform(-0.5, 0.6)
+        return self.spot(p, (math.sin(a) * d, high * reach, math.cos(a) * d))
 
     # ------------------------------------------------------------------ time
     def step(self, dt, thrust=ZERO, turn=ZERO, boost=False, stride=False, fire=False, missile=False, beam=False,
@@ -739,16 +749,16 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         for p in self.near:
             if p.dock:
                 q = self.inside(p)
-                shape = SHAPES[p.kind]
-                w, h, d = shape["bay"]
+                shape, beside = self.shape_of(p), self.alongside(p)
+                w, h, d = shape["bay"] or (0.0, 0.0, 0.0)
                 x, y, z = q
                 bay = abs(x) < w / 2 and abs(y) < h / 2 and shape["mouth"] - d < z < shape["mouth"] + 4.0
                 if self.asked == p.id:
                     slow = size(s.vel) < 38.0
-                    if s.spec["size"] in "SM":
+                    if not beside:
                         if bay and slow and z < shape["mouth"] - through(p.kind, s.spec):
                             return self._berths(p)
-                    elif slow and size(q) < p_reach(p) + s.spec["long"] * 0.8 + 700:
+                    elif slow and size(q) < p_reach(p) + s.spec["long"] * 0.8 + 700 and self.may_come_in(p, q):
                         return self._berths(p)
                 if bay:
                     edge = h / 2 - max(2.0, s.foot if hasattr(s, "foot") else r * 0.8)
@@ -1196,7 +1206,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         if pl.left < 260 + m.long * 1.5:  # it's there
             place = u.places.get(m.into)
             a = u.agents.get(m.agent)
-            if place is not None and place.dock and m.spec["size"] in "SM":
+            if place is not None and place.dock and not self.alongside(place, m.spec["size"]):
                 shape = SHAPES[place.kind]
                 if m.goal != (inner := self.spot(place, (0.0, 0.0, shape["mouth"] - 25.0))):
                     m.goal = inner
@@ -1211,7 +1221,8 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             if m.craft and place is not None:
                 self._berthed(m, place)
                 return want
-            if place is not None and (place.dock and m.spec["size"] in "SM" or place.kind in ("town", "gate")):
+            if place is not None and (place.dock and not self.alongside(place, m.spec["size"]) or
+                                      place.kind in ("town", "gate")):
                 for o in [o for o in self.movers.values() if o.agent == m.agent]:
                     self.movers.pop(o.id)
                     if self.target == o.id:
@@ -1733,11 +1744,13 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         if what != "dock" or not p.dock:
             return self._near(p, p_reach(p) + 2500.0)
         # a station: to in front of it, then in along the lights
-        shape, small = SHAPES[p.kind], s.spec["size"] in "SM"
+        shape, small = self.shape_of(p), not self.alongside(p)
         q = self.inside(p)
         if self.asked != p.id and size(q) < 30000 and not self.ask(p):
             self.auto = None
             return None
+        if p.kind == anchorage.KIND:
+            return pl.fly_to(self.spot(p, self.way_in(p, q)), 60.0)
         if not small:
             return pl.fly_to(self.spot(p, (p_reach(p) + s.spec["long"] * 0.6 + 300, 0.0, shape["mouth"])), 200.0)
         w, h, d = shape["bay"]
@@ -1821,6 +1834,8 @@ def p_reach(p):
     kind = p.kind if p.dock else p.was or p.kind
     if kind == arcology.KIND:
         return arcology.reach_of(p)
+    if kind == anchorage.KIND:
+        return anchorage.reach_of(p)
     return PORTS[kind][0] * 0.42 if kind in PORTS else holdings.OUTWORKS[kind][4] * 0.5
 
 

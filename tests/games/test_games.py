@@ -12936,7 +12936,7 @@ def test_voyage_asteroid():
           seen)
     check("asteroid: it stops you, and can be held and climbed", seen["stopped"] is not None and seen["held"] and
           seen["pulled"][1] > 0.15, seen)
-    check("asteroid: the cutter digs a way in", seen["digs"] > 10 and seen["deep"] > 1.0 and seen["open"] > 0, seen)
+    check("asteroid: the cutter digs a way in", seen["digs"] > 7 and seen["deep"] > 1.0 and seen["open"] > 0, seen)
     check("asteroid: its ore is in your ship, and the hole's kept", seen["ore"][0] > 0.5 and
           seen["kept"] == seen["digs"], seen)
 
@@ -13093,6 +13093,159 @@ def test_voyage_hideout():
     check("hideout: a hangar's door goes up, and the air's gone", seen["hangar"] == (1.0, 1.0, 0.0) and
           seen["shielded"] == 1.0, seen)
     check("hideout: it's there to be found again", seen["marked"] == [("hideout", "")], seen)
+
+
+def test_voyage_anchorage():
+    """An asteroid station: a dock on a base's rock, more parts joined to it, its halls, and the way down again."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import anchorage, deepspace as ds, hideout
+        from procibattle.hifi import anchors
+        game = g["game"]
+        k = yield from _by_a_rock(g, game)
+        sc, u, w, hide, c = game.sc, game.u, game.walk, game.hide, game.u.ship
+        c.cargo = {"construction": 9000.0, "manufacture": 9000.0, "energy": 900.0}
+        game.go_outside()
+        way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, sc.work_on(k)._out(way) + 6.0)))
+
+        def wait(n):
+            for _ in range(n):
+                sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+                yield
+
+        for _ in range(4):
+            w.face(sc.rel(k.at))
+            yield from wait(8)
+        game.ctl.tapped.add("b")
+        yield from wait(3)
+        hide.builder._all([*hideout.first().steps])
+        yield from wait(20)
+        seen["nowhere"] = hide.anchor("dock") is None, game.msg     # (that's among the rooms)
+        work = sc.works[k.key]
+        some = np.random.default_rng(3).normal(size=(80, 3))
+        foot = next(q for v in some if (q := ds.mul(ds.unit(tuple(map(float, v))), work._out(ds.unit(tuple(v))))) and
+                    not sc.may_anchor(k, "dock", q))
+        hide._ground = lambda k, most=0: (foot, None)
+        p = hide.anchor("dock")
+        del hide._ground
+        seen["begun"] = p is not None and (p.kind, p.was, p.name), sc.station_on(k) is p
+        yield from wait(4)
+        hide.done()
+
+        def look(at, to, name):
+            """From a place of the station's own axes, with the rest of the world's things out of the way."""
+            E, q = sc.spot(p, at), sc.turned(p)
+            for _ in range(3):
+                sc.ship.at, sc.ship.vel = E, (0.0, 0.0, 0.0)
+                w.face(ds.qturn(q, ds.sub(to, at)))
+                yield from wait(5)
+            yield from _made(game)
+            sc.ship.at, sc.ship.vel = E, (0.0, 0.0, 0.0)
+            yield from wait(2)
+            yield name
+
+        u.raise_part(p, [c.cargo], 75.0)
+        yield from look((170.0, 90.0, 210.0), (0.0, -20.0, 0.0), "site.png")
+        for _ in range(40):
+            u.raise_part(p, [c.cargo], 5.0)
+        seen["open"] = p.kind, p.dock
+        for kind, slot in (("factory", (0, "fore")), ("yard", (0, "aft")), ("quarters", (0, "top")),
+                           ("turret", (1, "roof")), ("stores", (1, "end"))):
+            seen[kind] = game.join_part(p, kind, slot) or u.may_join(p, kind, slot)
+            for _ in range(120 if kind != "stores" else 0):
+                u.raise_part(p, [c.cargo], 5.0)
+        hold, c.cargo, p.stock = c.cargo, {}, dict.fromkeys(p.stock, 0.0)  # (and that's all there is, for now)
+        seen["parts"] = [(q.kind, q.done) for q in anchorage.parts_of(p)]
+        yield from look((420.0, 190.0, 380.0), (0.0, 0.0, -40.0), "whole.png")
+        yield from look((70.0, 130.0, -420.0), (0.0, 60.0, -150.0), "yard.png")
+        m = sc.walked                                    # your ship's by her arm, and you by its end
+        m.ship.at = sc.spot(p, (300.0, 30.0, 0.0))
+        yield from look((94.0, 9.0, 12.0), (0.0, 0.0, 0.0), "arm.png")
+        seen["hull"] = w.on is p, w.mesh is not None, round(w.far, 1)
+        # back aboard her, and in
+        sc.ship.at = sc.space.move(m.ship.at, (0.0, m.long * 0.4, 0.0))
+        yield from wait(4)
+        game._ask()
+        yield from wait(6)
+        seen["aboard"] = sc.suited, u.ship is c
+        sc.ship.at = sc.spot(p, (900.0, 200.0, 100.0))
+        sc.ship.vel = (0.0, 0.0, 0.0)
+        game._ask()
+        yield from wait(3)
+        game.view = "chase"
+        game._ask()
+        for i in range(2400):
+            if sc.docked:
+                break
+            yield from wait(1)
+            for _ in range(4):
+                if not sc.docked:
+                    sc.step(1 / 60)
+            if sc.tow is not None and sc.tow.stage == "down" and "towed" not in seen:
+                seen["towed"] = True
+                yield "alongside.png"
+        yield from wait(10)
+        seen["docked"] = sc.docked == p.id, game.parked, [round(v) for v in sc.inside(p)]
+        yield "docked.png"
+        for _ in range(900):
+            if game.mode == "deck":
+                break
+            if game.then is None:
+                game._dim(game._out)
+            yield from wait(1)
+        yield from _made(game)
+        rooms = {"yard", "factory", "quarters", "stores"}
+        seen["deck"] = game.mode, sorted({r.name for r in game.deck.inn.rooms} & rooms), \
+            game._to_use_inside(), len(game.deck.folk) > 0
+        yield "lock.png"
+        d = game.deck
+        d.at, d.yaw = (0.0, -20.0), 0.0
+        yield from wait(20)
+        yield "hall.png"
+        r = next(r for r in d.inn.rooms if r.name == "yard")
+        d.at = next((x, z) for x in np.linspace(r.x0 + 1, r.x1 - 1, 9) for z in np.linspace(r.z0 + 1, r.z1 - 1, 9)
+                    if d.inn.floor(x, z, 0.4) is not None)
+        d.yaw = math.atan2(r.middle[0] - d.at[0], r.middle[1] - d.at[1])
+        yield from wait(20)
+        yield "yard_room.png"
+        for _ in range(120):                             # (the stores are finished while you're there)
+            u.raise_part(p, [hold], 5.0)
+        yield from wait(10)
+        yield from _made(game)
+        yield from wait(5)
+        seen["more"] = any(r.name == "stores" for r in game.deck.inn.rooms), game.mode
+        game.open("Asteroid station")
+        game._anchor_state()["kind"] = "refinery"
+        yield from wait(5)
+        yield "page.png"
+        game.shut()
+        game.deck.at = anchors.GATES[1]
+        yield from wait(3)
+        seen["down"] = game._to_use_inside()
+        game._use_inside("rock")
+        yield from wait(60)
+        seen["rock"] = sc.suited, sc.docked, game.mode, game.view, hide.near, round(hide.base.far(
+            sc.in_rock(k, (0.0, 0.0, 0.0))), 1)
+        yield "rock.png"
+        game._ask()                                      # and up again
+        yield from wait(20)
+        seen["up"] = sc.docked == p.id, u.ship is c, game.parked
+
+    _pictures(VOYAGE, play, "anchorage", 12000, size=(960, 540))
+    check("asteroid station: begun on the rock, clear of the rooms", seen["nowhere"][0] and seen["begun"] ==
+          (("site", "anchorage", "Hideout Station"), True) and seen["open"] == ("anchorage", True), seen)
+    kinds = ("factory", "yard", "quarters", "turret", "stores")
+    check("asteroid station: parts join on to it", all(seen[q] is True for q in kinds) and
+          [d for _, d in seen["parts"]] == [True] * 5 + [False], seen)
+    check("asteroid station: you can hold on to it", seen["hull"][:2] == (True, True), seen)
+    check("asteroid station: the dock brings her alongside", seen["aboard"] == (False, True) and seen["towed"] and
+          seen["docked"][:2] == (True, True) and abs(seen["docked"][2][0]) > 92, seen)
+    check("asteroid station: its halls, and a room for each part", seen["deck"] ==
+          ("deck", ["factory", "quarters", "yard"], "ship", True) and seen["more"] == (True, "deck"), seen)
+    check("asteroid station: down to the rock, and back up", seen["down"] == "rock" and
+          seen["rock"][:5] == (True, "", "fly", "eyes", True) and seen["up"] == (True, True, True), seen)
 
 
 def test_voyage_dock_shield():

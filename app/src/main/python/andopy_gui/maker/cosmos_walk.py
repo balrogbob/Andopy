@@ -10,7 +10,7 @@ import numpy as np
 
 from andopy_gui import afoot, physics, posture, vr
 from andopy_gui.maker.cosmos_art import matrix
-from procibattle import colossus, deepspace as ds, skirmish
+from procibattle import anchorage, colossus, deepspace as ds, skirmish
 
 TALL, MID = 1.66, 1.0                                    # metres from your feet: your eyes, and the middle of the suit
 HULL, GONE = 20.0, 26.0                                  # how near a hull is when it's really there; when it isn't again
@@ -88,6 +88,8 @@ class Walk:
             m = g.pic.store.ship(q.kind, style, seed, 1.0)
         elif isinstance(q, skirmish.Rock):
             return g.stones.shape(q)
+        elif q.kind == anchorage.KIND:
+            return g.anchor_hull(q)
         else:
             m = g.pic.store.station(q.kind, q.looks, q.seed, 1.0)
         return m.things.get("body") if m is not None else None
@@ -99,7 +101,7 @@ class Walk:
             if not (m.fort or m.ghost or colossus.stands(m.kind) or sc.unseen(m.id) or m.kind == "suit"):
                 yield m, m.long
         for p in sc.near:
-            if p.dock and not p.was and p.kind in skirmish.SHAPES:
+            if p.dock and not p.was and (p.kind in skirmish.SHAPES or p.kind == anchorage.KIND):
                 yield p, skirmish.p_reach(p) * 2.0
         for k in sc.rocks:
             yield k, k.size

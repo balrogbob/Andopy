@@ -15,11 +15,13 @@ from andopy_gui import imgui, vr
 from andopy_gui.homes import builder, ghosts, panel, site, tools
 from andopy_gui.leaves import Leaves
 from andopy_gui.maker.cosmos_art import matrix
-from procibattle import deepspace as ds, hideout, joinery
+from procibattle import anchorage, deepspace as ds, hideout, joinery
 from procibattle.skirmish import Rock
+from procibattle.universe import GOODS
 
 SEEN = 1500.0                                            # metres: how near a rock is when its base is drawn
 NEAR, AWAY = 6.0, 10.0                                   # from all of it: when you're there; when you aren't any more
+FAR = 120.0                                              # metres: how far off a dock may be put
 POINTS, WALKS = 14.0, 40.0                               # how far off a place for one may be; and one you go on with
 OPEN = 0.03                                              # of a hatch: it lets the air by, then
 LAND = (-12, -12, 12, 12)                                # what's marked of the ground
@@ -245,13 +247,13 @@ class Hideout(tools.Tools):
         had = {name for s in range(len(self.game.u.systems)) for _, name, _ in self.game.sc.bases(s)}
         return next(n for n in ("hideout", *(f"hideout {i}" for i in range(2, 999))) if n not in had)
 
-    def _ground(self, k):
+    def _ground(self, k, most=POINTS):
         """Where you look at it: (the place, a quaternion), in the rock's axes; or None."""
         g, w = self.game, self.game.walk
         work, F = g.stones.shape(k).work, w.F
         p = np.asarray(g.sc.in_rock(k, (0.0, 0.0, 0.0)), float)
         eye, way = p + F @ (0.0, 0.66, 0.0), F @ w.look()
-        far = work.meets(eye, way, POINTS)
+        far = work.meets(eye, way, most)
         inside = float(work.whole(p)[0]) < -1.5          # (in a tunnel you know which way's up yourself)
         if far is None and not inside:
             return None
@@ -354,6 +356,7 @@ class Hideout(tools.Tools):
             steps = hideout.first().steps
             if b._all([*steps]):
                 b.sound("piece_tap", 0.6)
+        self._docks(size)
         air = self.base.air if self.base is not None else None
         if air is not None and air.rooms:
             n = sum(a > 0.5 for a in air.full)
@@ -362,6 +365,39 @@ class Hideout(tools.Tools):
                 imgui.text_wrapped("It's lost by what's open to the outside: a hatch, a door of a house, or a hole")
         elif b.b.steps:
             imgui.text_wrapped("There's air in rooms, corridors and airlocks: what's under Ship and base")
+
+    def _docks(self, size):
+        """The first of a station on this rock (procibattle.anchorage): a dock, where you look."""
+        sc, k = self.game.sc, self.rock
+        if k is None or not self.builder.b.steps:
+            return
+        p = sc.station_on(k)
+        if p is not None:
+            imgui.text_wrapped(f"{p.name} stands on this rock: its parts have a page of their own")
+            return
+        for kind in anchorage.FIRST:
+            m, why = anchorage.PARTS[kind], sc.may_anchor(k, kind)
+            imgui.begin_disabled(bool(why))
+            if imgui.button(f"{m['name']}, where you look", (-1, size * 1.9)):
+                self.anchor(kind)
+            imgui.end_disabled()
+            imgui.text_wrapped(why or f"{m['about']}. " + ", ".join(
+                f"{math.ceil(n)} t {GOODS[g][0].lower()}" for g, n in self.game.u.cost_of_part(kind).items()))
+
+    def anchor(self, kind="dock"):
+        """Begins a dock on the rock, where you look. Its Place, or None."""
+        g, k = self.game, self.rock
+        spot = self._ground(k, FAR)
+        if spot is None:
+            return self._no("Look at the rock where it's to stand")
+        why = g.sc.may_anchor(k, kind, spot[0])
+        p = g.sc.anchor(k, kind, spot[0]) if not why else None
+        if p is None:
+            return self._no(why or "Not there")
+        g.note(f"{p.name} is begun. It's built out of the holds of your ships that are near")
+        g.sound("arc_weld", 0.4)
+        g.did("part", 1)
+        return p
 
     # ------------------------------------------------------------------ the picture
     def _back(self, E):

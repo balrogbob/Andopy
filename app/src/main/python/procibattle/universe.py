@@ -31,8 +31,8 @@ import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
-from . import (arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets, founding,
-               genome,
+from . import (anchorage, arcology, bailing, boarding, colossus, crew, deepspace as ds, designing, emporium, fleets,
+               founding, genome,
                genomeships, hollow, holdings, lodgings, mechs, prototypes, realm, strongholds, workships)
 from . import cybernetics, features, prometheus, raceways, robots
 from .names import Names
@@ -412,7 +412,7 @@ class Place:
 
     @property
     def dock(self):
-        return self.kind in STATIONS
+        return self.kind in STATIONS or self.kind == anchorage.KIND
 
     def fill(self, g):
         return clamp(self.stock.get(g, 0) / max(1.0, self.room.get(g, 1.0)), 0.0, 1.0)
@@ -619,7 +619,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                designing.Designers, prototypes.Provers, realm.Realms, holdings.Holdings, mechs.Machines,
                genomeships.Lineage, workships.Workers, strongholds.Founded, arcology.Arcologies, emporium.Emporia,
                lodgings.Lodgings, cybernetics.Surgeons, robots.Robots, raceways.Racing, features.Switches,
-               hollow.Hollows, prometheus.Flagship):
+               hollow.Hollows, prometheus.Flagship, anchorage.Anchorages):
     """See the module doc. size: how many systems."""
     _watched = 0.0
     heard = None  # a game's own: called with whatever's noted, (kind, key, how many)
@@ -970,6 +970,11 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
             "citadel": ["armoury", "press"], "factory": list(LINES),
             "genome": ["line_construction"], "town": ["farm", "farm", "kitchen", "lab", "atelier", "foundry", "fab"]
         }.get(p.kind)
+        if p.kind == anchorage.KIND:
+            self._anchor_works(p)
+            self._stores(p)
+            for g in p.room:
+                p.stock[g] = p.room[g] * r.uniform(0.2, 0.6)
         if kinds is None:
             return
         if p.kind == arcology.KIND:
@@ -992,20 +997,22 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                "citadel": 900, "factory": 900}.get(p.kind, 160 + 150 * p.size)
         if p.kind == arcology.KIND:
             big = 900 + 500 * self.has_module(p, "stores")
+        if p.kind == anchorage.KIND:
+            big = 400 + 600 * anchorage.count(p, "stores")
         keep = {}
         for k, _, _ in p.works:
             for g in (*WORKS[k][0], *WORKS[k][1]):
                 keep[g] = big
         for g in EATS:
             keep.setdefault(g, big * 0.5)
-        if p.kind in ("yard", "citadel", "genome"):
+        if p.kind in ("yard", "citadel", "genome", anchorage.KIND):
             for g in FITS_OUT:
                 keep.setdefault(g, big * (2.2 if g in ("construction", "manufacture") else 0.6))
         if p.kind in ("port", "town"):
             keep.setdefault("relics", 40)
         if p.dock:
             keep.setdefault("scrap", big * 0.3)
-        if p.kind in ("outpost", "refinery"):  # (whatever miners bring in)
+        if p.kind in ("outpost", "refinery", anchorage.KIND):  # (whatever miners bring in)
             for g in ORES:
                 keep.setdefault(g, big * 0.6)
         takes = {g for k, _, _ in p.works for g in WORKS[k][0]}
@@ -1208,6 +1215,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
                     self._public = True
                     self._strongholds_step(self._watched)
                     self._arcology_step(self._watched)
+                    self._anchorages_step(self._watched)
                     self._hollow_step(self._watched)
                     self._public = False
                 self._regrow()
@@ -1491,7 +1499,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         for g in p.room:
             have = p.stock[g] - (0.25 * p.room[g] if g in p.wants else 0.0)
             if have < 2 or g in arcology.PLAN_OF and p.owner == "you" and (
-                    strongholds.is_one(p) or p.kind == arcology.KIND):  # (it builds with those)
+                    strongholds.is_one(p) or p.kind in (arcology.KIND, anchorage.KIND)):  # (it builds with those)
                 continue
             for q in near:
                 if g not in q.room:
@@ -1955,7 +1963,7 @@ class Universe(crew.Crews, fleets.Wings, bailing.Lifeboats, founding.Founders,
         """[(work, price)] that could be built at a place by somebody its people trust."""
         most = MOST_LINES if p.kind == "factory" else 6
         yours = sum(w[2] == "you" for w in p.works) if p.owner != "you" else 0
-        if not p.market or self.regard(p.owner) < 0.1 or yours >= 2 or len(p.works) >= most:
+        if not p.market or p.kind == anchorage.KIND or self.regard(p.owner) < 0.1 or yours >= 2 or len(p.works) >= most:
             return []
         have = {w[0] for w in p.works}
         kinds = [k for k in WORKS if k not in have and (k != "farm" or p.kind == "town")

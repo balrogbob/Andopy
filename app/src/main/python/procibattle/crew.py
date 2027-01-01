@@ -53,7 +53,8 @@ BERTHS = {
 # who's looking for work, by the kind of place: how many, and the share that are marines
 SEEKING = {
     "port": (120, 0.2), "citadel": (160, 0.6), "town": (80, 0.15), "yard": (60, 0.1), "factory": (30, 0.0),
-    "refinery": (30, 0.0), "outpost": (20, 0.2), "genome": (100, 0.25)
+    "refinery": (30, 0.0), "outpost": (20, 0.2), "genome": (100, 0.25),
+    "anchorage": (30, 0.2)
 }
 STAYS = 1800.0  # seconds before there are other faces
 MENDING = 1.0 / 600  # of the hull a second, with the best engineers

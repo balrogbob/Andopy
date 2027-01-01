@@ -26,7 +26,8 @@ import numpy as np
 from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, rumble, scene, talk, touch
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
-from andopy_gui.maker import cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow, cosmos_prometheus
+from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow
+from andopy_gui.maker import cosmos_prometheus
 from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_rock,
                               cosmos_hideout, cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
@@ -155,7 +156,7 @@ def far_words(m):
 
 
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
-             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_city.Citizen, cosmos_cyber.Chrome,
+             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_anchor.Mooring, cosmos_city.Citizen, cosmos_cyber.Chrome,
              cosmos_hollow.Worldly, cosmos_prometheus.Captain,
              cosmos_race.Starter, cosmos_menu.Pages, cosmos_ears.Ears):
     """See the module doc. goal: what's to be done, for a corner of the screen."""
@@ -399,6 +400,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return high, self.land.slope(way, 3.0), sea
 
     def _solid(self, p, q):
+        if cosmos_anchor.ours(p):
+            return cosmos_anchor.solid(p, q)
         m = self.pic.store.station(p.kind, p.looks, p.seed, 1.0)
         if cosmos_arc.ours(p):
             return cosmos_arc.solid(p, m.made if m is not None else None, q)
@@ -530,8 +533,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         p = u.places.get(u.you.place)
         self.stride = False
         if p is not None and p.dock:
-            q, shape = sc.turned(p), skirmish.SHAPES[p.kind]
-            if s.spec["size"] in "SM":
+            q, shape = sc.turned(p), sc.shape_of(p)
+            if cosmos_anchor.ours(p):
+                s.at = sc.spot(p, sc.quay(p, self.mates.me if self.mates is not None else 0))
+            elif s.spec["size"] in "SM":
                 x, y, z, _ = shape["pads"][self._berth(p)]
                 s.at = sc.spot(p, (x, y + self._tall(), z))
             else:
@@ -616,17 +621,20 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             m = self._station_model(p)
             if m is None:
                 return False
-            x, _, z, big = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
-            back = np.linalg.inv(m.made.frame)
             at = None
-            if sc.ship.spec["size"] in "SM":
+            if cosmos_anchor.ours(p):
+                at = self._gate(p)
+            elif sc.ship.spec["size"] in "SM":
+                x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
+                back = np.linalg.inv(m.made.frame)
                 side = 1 if x < 0 else -1
                 for off in (0.36, 0.5, 0.62, 0.8):
                     q = (back @ np.array([x + side * (sc.ship.spec["long"] * off + 2.5), 0.0, z, 1.0]))
                     if m.interior.floor(q[0], q[2], 0.4) is not None:
                         at = float(q[0]), float(q[2])
                         break
-            self.deck = O.Deck(m.interior, p.owner, p.seed + int(u.time // 900), at=at, yaw=math.pi)
+            yaw = math.copysign(math.pi / 2, -at[0]) if cosmos_anchor.ours(p) else math.pi
+            self.deck = O.Deck(m.interior, p.owner, p.seed + int(u.time // 900), at=at, yaw=yaw)
             self.mode, self.house = "deck", None
             if not self.arc_level:
                 self._way_back()
@@ -679,6 +687,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         self.free, self.talking = [0.0, 0.0], None
 
     def _station_model(self, p):
+        if cosmos_anchor.ours(p):
+            return self._anchor_halls(p)
         if cosmos_arc.ours(p):  # (the deck you're on, as it is now)
             self.arc_level = self.arc_level if self.mode == "deck" else 0
             return self._arc_floor(p, self.arc_level)
@@ -983,7 +993,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             p = self.u.places.get(self.u.you.place)
             p = p if sc.tow is None else self.u.places.get(sc.tow.place)
             if (self.parked or sc.tow is not None) and p is not None and p.dock and \
-                    s.spec["size"] in "SM":              # inside the hangar
+                    not sc.alongside(p):                 # inside the hangar
                 shape = skirmish.SHAPES[p.kind]
                 v = sc.inside(p, sc.space.move(s.at, E))
                 w, h, deep = shape["bay"]
@@ -1018,6 +1028,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self.state == "play":
                 self.play(dt)
         self._arc_step()
+        self._anchor_step()
         self._flag_step()
         if self.state == "play" or self.state == "menu" and self.mode in ("fly", "aboard") and not self.parked or \
                 self.mates is not None and self.state in ("menu", "read"):
@@ -1385,6 +1396,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         sc = self.sc
         if sc.demand is not None:
             return self._answer()
+        if self._up_to_station():
+            return
         m = sc.boards()
         if m is not None:
             self._claim(m)
@@ -1790,7 +1803,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def _in_ship(self, at):
         """Whether a place on a hangar's floor is under your ship's belly."""
         p, s = self.u.places[self.u.you.place], self.sc.ship
-        if s.spec["size"] not in "SM" or self.arc_level:
+        if self.sc.alongside(p) or self.arc_level:
             return False
         m = self._station_model(p)
         x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
@@ -1820,6 +1833,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if self.arc_level or self._arc_near():
             return self._arc_near()
         p, s = self.u.places[self.u.you.place], self.sc.ship
+        if cosmos_anchor.ours(p):
+            return self._anchor_near(p)
         x, _, z, _ = skirmish.SHAPES[p.kind]["pads"][self._berth(p)]
         F = self._station_model(p).made.frame
         at = F[0, 3] + d.at[0] * F[0, 0], F[2, 3] + d.at[1] * F[2, 2]
@@ -1832,6 +1847,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             return
         if t == "ship":
             self._dim(self._board, "Aboard")
+        elif t == "rock":
+            self._dim(self._to_rock, "The lock")
         elif t == "out":
             self._dim(self._outdoors if self.house else self._out)
         elif t == "space":
@@ -2877,6 +2894,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if sc.demand is not None:
             self.prompt(dl, f"Your ship or your life: {sc.demand[1]:.0f} s      {self.press('f', 'F', 'USE')}"
                         f"{'' if self.t < self.sure else ' twice'}: hand her over", k)
+        elif (up := sc.left_at()) is not None:
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: go up to {up.name}", k)
         elif m is not None:
             what = f"{'claim' if m.empty and not sc.suited else 'go aboard'} the {ds.called(m.kind)}"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what}", k)
@@ -3115,6 +3134,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             text = words
         elif t == "ship":
             text = f"board the {self.u.ship.name}"
+        elif t == "rock":
+            text = "go down to the rock, in your suit"
         elif t == "out":
             text = "go out"
         elif t == "space":

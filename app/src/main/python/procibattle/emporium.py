@@ -19,7 +19,7 @@ import random
 from . import cybercity, mechs
 
 DELIVERY = 1800.0  # seconds: twelve hours by the clock on the wall
-HARBOURS = ("port", "yard", "citadel", "factory", "refinery", "outpost", "genome")
+HARBOURS = ("port", "yard", "citadel", "factory", "refinery", "outpost", "genome", "anchorage")
 SHELVES = {
     "arms": ("Weapons", "Side arms, rifles and what goes in them"),
     "gear": ("Gear", "What you wear and carry"),

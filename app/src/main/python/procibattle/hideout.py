@@ -186,6 +186,22 @@ class Base:
         """And the other way."""
         return ds.add(self.at, ds.qturn(self.q, tuple(map(float, p))))
 
+    def door(self, work):
+        """Where somebody in a suit would stand outside it, in the rock's axes: by an airlock if there's room there,
+        else over its top. work: the rock's Work."""
+        some = [(s.matrix @ (e * (s["size"][0] / 2 + 1.6), 1.2, 0.0, 1.0))[:3] for s in self.building.steps
+                if s.name == "airlock" for e in (-1, 1)]
+        for p in some:
+            out = self.out(p)
+            if self.air.room(p) == Air.OUT and float(work.face([out])[0]) > 1.0:
+                return out
+        way = ds.unit(self.at, (0.0, 1.0, 0.0))
+        for n in range(200):
+            p = ds.add(self.at, way, 2.0 + n)
+            if self.far(p) > 2.0 and float(work.face([p])[0]) > 1.5:
+                return p
+        return p
+
     def far(self, p):
         """How far outside all of it a place of the rock's is: metres from its box."""
         if not self.building.steps:
