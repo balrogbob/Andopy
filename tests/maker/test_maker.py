@@ -7644,6 +7644,78 @@ def frame(f):
 """
 
 
+CLOUDS = """
+import numpy as np
+from andopy_gui import clouds, gl, procgen, scene
+view = gl.window("Clouds")
+W, EYES = {}, {2: (0.0, 30.0, 0.0), 4: (0.0, 900.0, 0.0), 6: "in", 8: (0.0, 30.0, 0.0)}
+
+
+def frame(f):
+    if not W:
+        W["sky"], W["layer"], W["n"] = procgen.Sky("day", 2), clouds.Layer(420.0, 640.0, 0.5, seed=3), 0
+    W["n"] += 1
+    sky, layer, r = W["sky"], W["layer"], procgen.renderer()
+    k = max([a for a in EYES if a <= W["n"]], default=2)
+    layer.cover = 0.0 if k == 8 else 0.5
+    eye = EYES[k]
+    if eye == "in":
+        spots = [(x, 500.0, z) for x in range(-1500, 1500, 100) for z in range(-1500, 1500, 100)]
+        eye = max(spots, key=layer.thick)
+    sky.apply(r.lights)
+    r.lights.fog_near, r.lights.fog_far = 1500.0, 8000.0
+    layer.step(0.0)
+    layer.apply(r.lights, eye)
+    W["inside"] = layer.inside
+    down = (eye[0], eye[1] + (60.0 if eye[1] < 400 else -60.0), eye[2] - 100.0)
+    scene.clear(sky.clear_colour)
+    r.begin(scene.Camera(eye, down, fov=60, near=0.5, far=8000.0), f)
+    sky.draw(r)
+    layer.draw(r)
+    r.end()
+
+
+gl.run(view, frame)
+"""
+
+
+def test_clouds():
+    """Clouds with an inside: where they are is the same for rules and picture; seen from all sides."""
+    from andopy_gui import clouds
+    a, b = clouds.Layer(420.0, 640.0, 0.5, seed=3), clouds.Layer(420.0, 640.0, 0.0, seed=3)
+    spots = [(x, z) for x in range(-2000, 2000, 100) for z in range(-2000, 2000, 100)]
+    share = sum(a.cloudy(*p) > 0.05 for p in spots) / len(spots)
+    check("clouds: the cover is the share of the sky they take", 0.35 < share < 0.65, share)
+    check("clouds: none at no cover", not any(b.cloudy(*p) for p in spots))
+    most = max(a.thick((x, 500.0, z)) for x, z in spots)
+    check("clouds: thick inside, nothing under or over them", most > 0.8
+          and not any(a.thick((x, y, z)) for x, z in spots for y in (419.0, 641.0)), most)
+    sun = (0.0, 1.0, 0.0)
+    dull = max(spots, key=lambda p: a.cloudy(*p))
+    clear = min(spots, key=lambda p: a.cloudy(*p))
+    check("clouds: they take some of the sun under them", a.shadow((dull[0], 0.0, dull[1]), sun) < 0.6
+          and a.shadow((clear[0], 0.0, clear[1]), sun) == 1.0 and a.shadow((dull[0], 700.0, dull[1]), sun) == 1.0)
+    was = a.cloudy(0.0, 0.0), a.cloudy(70.0, 30.0)
+    a.step(10.0)
+    check("clouds: the wind takes them along", abs(a.cloudy(0.0, 0.0) - was[1]) < 1e-6, (was, a.cloudy(0.0, 0.0)))
+    seen = {}
+
+    def note(name):
+        return lambda view, g: seen.__setitem__(name, g["W"]["inside"])
+
+    harness.run(program("clouds.py", CLOUDS), frames=9, size=(480, 270),
+                save={3: shot("clouds_below.png"), 5: shot("clouds_above.png"), 7: shot("clouds_in.png"),
+                      9: shot("clouds_none.png")}, script={4: [note("below")], 7: [note("in")]})
+    from PIL import Image
+    pics = [np.asarray(Image.open(shot(f"clouds_{n}.png")).convert("RGB"), float)
+            for n in ("below", "above", "in", "none")]
+    check("clouds: inside is known", seen.get("below") == 0.0 and seen.get("in", 0) > 0.8, seen)
+    check("clouds: they're seen from below", np.abs(pics[0] - pics[3]).mean() > 8, np.abs(pics[0] - pics[3]).mean())
+    check("clouds: bright from above", pics[1].max(2).mean() > 130, pics[1].max(2).mean())
+    check("clouds: inside there's only fog", pics[2].std((0, 1)).max() < 9 < pics[0].std((0, 1)).max(),
+          (pics[2].std((0, 1)), pics[0].std((0, 1))))
+
+
 def test_planet_view():
     """From far off to standing on it: the planet is as big on the screen as it should be all the way, lit by day, with
     no holes in the ground and no black where the sky is."""

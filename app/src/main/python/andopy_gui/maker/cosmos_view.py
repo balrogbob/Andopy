@@ -17,7 +17,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import posture, presence, scene
+from andopy_gui import _platform, posture, presence, scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
@@ -153,6 +153,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.veil = cosmos_art.Veil()  # over the mouths of docks
         self.skins = cosmos_art.Skins()  # ships' shields, as they go through those
         self.hulls, self.passing = [], {}  # who might be; {(a dock's id, a ship's): [the ring, how big it got, when]}
+        self.mote = None
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self._machines()
         self.system, self.sky, self.sky_key = None, None, None
@@ -1367,6 +1368,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if dark > 0.1 and game.torch:
                 w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
                 self.lamps.append((w * 2.0, mul((1.0, 0.95, 0.85), 2.2 * dark), 34.0))
+                if land.cave is not None or game.roofed > 0.3:
+                    self._torch_dust(np.asarray(land.p, float), turn, w, dark)
         elif game.mode == "fly" and dark > 0.1:  # (her own lights, on the ground)
             deep, long = max(4.0, game.sc.ship.height - game.under()), game.sc.ship.spec["long"]
             if deep < 420:
@@ -1381,6 +1384,26 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if high > 60:
             return turn @ (-up * high) + w * 0.0, reach
         return w * reach * 0.6, reach
+
+    def _torch_dust(self, at, turn, ahead, dark):
+        """Dust hanging in the torch's beam under the ground: specks that stay where they are as you go by (at: where
+        you are, planet axes), lit by how near the middle of the beam they are."""
+        wide, n = 7.0, 200 if _platform.on_android() else 500
+        if self.mote is None:
+            self.mote = np.random.default_rng(5).random((500, 4))
+        f, t = self.mote[:n], self.time
+        sway = np.stack([np.sin(t * 0.31 + f[:, 3] * 40), np.sin(t * 0.23 + f[:, 3] * 71) - t * 0.05,
+                         np.cos(t * 0.27 + f[:, 3] * 53)], 1) * 0.12
+        p = (np.mod(f[:, :3] * wide + sway - at, wide) - wide / 2) @ turn.T
+        d = np.linalg.norm(p, axis=1)
+        mid = np.clip((p @ ahead / np.maximum(d, 1e-6) - 0.80) / 0.17, 0.0, 1.0)
+        k = mid * np.clip((d - 0.35) / 0.5, 0.0, 1.0) * np.clip((wide / 2 - d) / 1.2, 0.0, 1.0) * dark
+        see = k > 0.02
+        rows = np.zeros((int(see.sum()), 10))
+        rows[:, :3] = p[see]
+        rows[:, 6:9] = (0.35 + 0.5 * f[see, 3:4]) * k[see, None] * (1.0, 0.93, 0.8)
+        rows[:, 9] = 0.003 + 0.005 * f[see, 3]
+        self.glow.many(rows)
 
     def _town(self, game, p, P, dark):
         land, style = game.land, p.looks
