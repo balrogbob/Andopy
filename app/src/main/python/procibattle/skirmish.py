@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 
 from . import arcology, automata
 from . import citylife, cybercity
-from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
+from . import bailing, berthing
+from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
 from . import hideout, holdings, hollow, prometheus, prototypes, radar, rockwork, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
@@ -73,6 +74,12 @@ def port_shape(kind):
 
 
 SHAPES = {k: port_shape(k) for k in PORTS}
+
+
+def through(kind, spec):
+    """How far in from a station's mouth the middle of a ship is once all of it's through the field that's there."""
+    deep = PORTS[kind][1][2]
+    return max(deep * 0.15, min(spec["long"] * 0.55 + 3.0, deep - spec["long"] * WIDE[spec["size"]] - 4.0))
 
 
 @dataclass
@@ -153,6 +160,7 @@ class Mover:
     last: tuple = ZERO  # where it was from you
     think: float = 0.0
     into: str = ""  # the station it's going into
+    late: float = 0.0  # seconds it's been at its mouth
     keep: float = 0.0  # simulated so many seconds late (for what's far off)
     missiles: int = 0
     talk: float = 0.0
@@ -212,9 +220,9 @@ class Mover:
         return self.ship.spec["long"]
 
 
-class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
-            storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides, genomeships.Suits,
-            workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
+class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites,
+            prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
+            genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
             rockwork.Rocks, hideout.Bases):
     """See the module doc."""
 
@@ -260,7 +268,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
         self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
-        self.target, self.near = None, []
+        self.target, self.near, self.tow = None, [], None
         self._suits_start()
         u._lend()
         self.finds = finds(u, system)
@@ -310,7 +318,7 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.in_bays()
         self.ship = ds.Ship(c.kind, self.space, at=old.at, ahead=old.ahead, **c.spec())
         self.pilot = ds.Pilot(self.ship)
-        self.hull, self.shield = c.hull, 1.0
+        self.hull, self.shield, self.tow = c.hull, 1.0, None
         self._follow()
 
     def rel(self, at):
@@ -348,20 +356,26 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.events.append(("say", who, text))
 
     # ------------------------------------------------------------------ coming and going
-    def leave(self):
-        """Out of the hangar, or off the ground of a town."""
+    def shape_of(self, p):
+        return SHAPES[p.kind]
+
+    def leave(self, led=False):
+        """Out of the hangar, or off the ground of a town. led: the dock lifts her, and takes her out (see berthing)."""
         u = self.u
         p = u.places.get(u.you.place)
         u.undocked()
         self.docked, self.asked, self.auto = "", None, None
-        if p is not None and p.dock:
+        if p is not None and p.dock and led:
+            self.send_out(p)
+        elif p is not None and p.dock:
             s = SHAPES[p.kind]
             q = self.turned(p)
             small = self.ship.spec["size"] in "SM"
-            at = self.spot(p, (0.0, 0.0, s["mouth"] + 30.0)) if small else self.spot(
+            at = self.spot(p, (0.0, 0.0, s["mouth"] - through(p.kind, self.ship.spec))) if small else self.spot(
                 p, (s["arms"] + self.ship.spec["long"] * 0.3 + 60.0, 0.0, s["mouth"] + self.ship.spec["long"]))
             self.ship.at, self.ship.q = at, q
-            self.ship.vel, self.ship.spin, self.ship.stride = ds.qturn(q, (0.0, 0.0, 45.0)), ZERO, 0.0
+            self.ship.vel = ds.qturn(q, (0.0, 0.0, 24.0 if small else 45.0))
+            self.ship.spin, self.ship.stride = ZERO, 0.0
         self.ship.sense()
         self._follow()
         self.events.append(("left", p.id if p else ""))
@@ -380,6 +394,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             p.name, "You're expected. Follow the lights in."
             if self.ship.spec["size"] in "SM" else "Come alongside; we'll take your lines.")
         return True
+
+    def _berths(self, p):
+        """A dock has hold of you: it does the rest (but a suit, or a pod, is just let in)."""
+        self._arrive(p) if self.suited or self.podded else self.reel_in(p)
 
     def _arrive(self, p):
         self.docked, self.auto, self.asked = p.id, None, None
@@ -580,6 +598,8 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
             self._belts()
             self._look_out()
         hands = any(abs(v) > 0.2 for v in (*thrust, *turn))
+        if self.tow is not None:
+            thrust, turn, hands, self.auto = ZERO, ZERO, False, None
         if self.auto and hands and self.auto[0] != "match":
             self.auto = None
             self.events.append(("auto", ""))
@@ -600,13 +620,15 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
         self.combat = max(0.0, self.combat - dt) if not foes else 6.0
         was = s.at
         strolls = self.stroll is not None and self.suited
-        if self.clamped is None and not strolls:
+        if self.tow is not None:
+            self._tow_step(dt)
+        elif self.clamped is None and not strolls:
             s.step(dt, busy=bool(foes), carry=False, **want)
             if self.space.wall:
                 self._walled()
         moved = self.space.look(was, s.at)
         self.moved = moved
-        if self.clamped is None and not strolls:
+        if self.clamped is None and not strolls and not self.docked and self.tow is None:
             self._bumps(dt)
         if self.docked:
             return
@@ -724,10 +746,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 if self.asked == p.id:
                     slow = size(s.vel) < 38.0
                     if s.spec["size"] in "SM":
-                        if bay and slow and z < shape["mouth"] - d * 0.15:
-                            return self._arrive(p)
+                        if bay and slow and z < shape["mouth"] - through(p.kind, s.spec):
+                            return self._berths(p)
                     elif slow and size(q) < p_reach(p) + s.spec["long"] * 0.8 + 700:
-                        return self._arrive(p)
+                        return self._berths(p)
                 if bay:
                     edge = h / 2 - max(2.0, s.foot if hasattr(s, "foot") else r * 0.8)
                     if y < -edge:
@@ -1179,8 +1201,10 @@ class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, foundin
                 if m.goal != (inner := self.spot(place, (0.0, 0.0, shape["mouth"] - 25.0))):
                     m.goal = inner
                     return want
-                if pl.left > 90:
-                    return want
+                m.late += dt                             # (all of her goes in, or as much as does in a while)
+                if self.inside(place, s.at)[2] > shape["mouth"] - through(place.kind, m.spec) and m.late < 25.0:
+                    deep = self.spot(place, (0.0, 0.0, shape["mouth"] - shape["bay"][2] * 0.7))
+                    return pl.fly_to(deep, 2.0, fast=30.0)
             if a is not None and a.to:
                 a.plan["there"] = True
                 a.t1 = min(a.t1, u.time)

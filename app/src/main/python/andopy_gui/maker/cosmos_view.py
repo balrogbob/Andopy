@@ -149,6 +149,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.dimmed = lambda lamps: (lamps, 1.0)  # (cosmos_stuff.Stuff.lit, where there are hands to turn them down)
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
         self.veil = cosmos_art.Veil()  # over the mouths of docks
+        self.skins = cosmos_art.Skins()  # ships' shields, as they go through those
+        self.hulls, self.passing = [], {}  # who might be; {(a dock's id, a ship's): [the ring, how big it got, when]}
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self._machines()
         self.system, self.sky, self.sky_key = None, None, None
@@ -431,6 +433,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 v.lamps(self.lamps)
             v.draw(outs, a, b)
             self.veil.draw(look, a, b, self.time)
+            self.skins.draw(look, a, b, self.time)
             if a < 1.0:
                 game.hide.draw(v, self.E, a, b)
             if game.mode == "race":
@@ -451,7 +454,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 g.glClear(g.GL_DEPTH_BUFFER_BIT)
                 things(a, b)
         self.glow.dots = []
-        self.veil.some = []
+        self.veil.some, self.skins.some = [], []
         return look
 
     def _under(self, game, look, cave):
@@ -673,7 +676,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             aim = mul(sc.gun, 3000.0)
         if sc.unseen(0) and flying:
             burn = (0.5, 0.3, 1.0, 0.8)
-        low = s.body is not None and s.height < 6000 and self.pv is not None and \
+        low = sc.tow is not None or s.body is not None and s.height < 6000 and self.pv is not None and \
             s.height - game.under() < 120 and size(s.vel) < 90
         first = len(self.outs)
         self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
@@ -681,6 +684,58 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.firm += [(*q[:2], False) for q in self.outs[first:]]
         self._in_clamps(game, c, M, far)
         self._in_dock(c, M, far)
+
+    def _hulls(self, game):
+        """Ships that may go in and out of a dock: [(id, kind, style, seed, matrix, how much shield it has)]."""
+        sc, c, out = game.sc, game.u.ship, []
+        if game.mode in ("fly", "aboard") and not sc.suited and not sc.ship.landed:
+            M = game.ship_matrix(self.E)
+            if M is not None:
+                out.append((0, c.kind, c.style, c.paint, M, sc.shield))
+        for m in sc.movers.values():
+            if m.spec["size"] not in "SM" or m.fort or m.empty or m.id not in self.shapes or sc.unseen(m.id):
+                continue
+            p = sub(sc.rel(m.ship.at), self.E)
+            if size(p) < 6000:
+                out.append((m.id, m.kind, *self.shapes[m.id], matrix(m.ship.q, p),
+                            m.shield / max(1.0, m.spec["shield"])))
+        return out
+
+    def _crossed(self, game, dock, V, w, h):
+        """What ships do to the field over a dock: the rings in it, and their own shields are lit up there."""
+        rings, back, n = [], np.linalg.inv(V), V[:3, 2] / np.linalg.norm(V[:3, 2])
+        for i, kind, style, seed, M, shield in self.hulls:
+            long, q = spec_of(kind)["long"], back @ M[:, 3]
+            if abs(q[2]) > long * 1.5 or abs(q[0]) > w / 2 or abs(q[1]) > h / 2 or shield < 0.03:
+                continue
+            m = self.store.ship(kind, style, seed, 1.0 if i == 0 else self.much(long, float(np.linalg.norm(M[:3, 3]))))
+            if m is None or "body" not in m.things:
+                continue
+            t = m.things["body"]
+            ball = M @ place(t.middle) @ np.diag([*(np.maximum(t.half, 0.2) * t.fills * 1.06), 1.0])
+            reach = float(np.linalg.norm(ball[:3, :3].T @ n))      # (how far it goes, along the way through)
+            plane = float(n @ V[:3, 3])
+            off = abs(float(n @ ball[:3, 3]) - plane) - reach
+            wide, strong = max(1.2, reach * 0.42), 0.45 + 0.55 * min(1.0, shield)
+            if off < wide * 1.5:
+                self.skins.add(ball, (*n, plane), wide, strong)
+            got = cosmos_art.crossing(V, ball)
+            if got is None:
+                continue
+            (a, b, c), mid = got
+            big = (1.0 / max(a * c - b * b, 1e-9))**0.25
+            was = self.passing.get((dock, i))
+            if was is None and i == 0:
+                game.sound("shield_up", 0.4, 1.25)
+            self.passing[dock, i] = [(a, b, c), mid, max(big, was[2] if was else 0.0), self.time, strong]
+        for (d, i), ((a, b, c), mid, big, at, strong) in list(self.passing.items()):
+            since = self.time - at
+            if d == dock and 0.0 <= since < 2.5:         # (it goes on for a while, once they're through)
+                rings.append(((a, b, c, big * 0.8 + 1.0),
+                              (*mid, strong * math.exp(-since * 1.6), max(0.0, 1.0 - since * 5.0))))
+            elif not 0.0 <= since < 2.5:
+                del self.passing[d, i]
+        return rings
 
     def shudder(self, m):
         """Something's gone off inside a ship or a station (its Mover): she shakes, and sheds sparks."""
@@ -707,6 +762,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     def _outside(self, game, look):
         self.outs, self.lamps, self.vast = [], [], set()
         sc, E = game.sc, self.E
+        self.hulls = self._hulls(game) if not sc.docked else []
         self._own(game, look)
         flying = not sc.docked
         shade = None
@@ -862,8 +918,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if p.kind in skirmish.SHAPES:  # what keeps the air in
                 s = skirmish.SHAPES[p.kind]
                 w, h, _ = s["bay"]
-                self.veil.add(M @ place((0.0, 0.0, s["mouth"] - 1.2)), w, h, min(1.0, (25000 - far) / 8000),
-                              tuple(-v for v in self.E) if game.mode == "fly" and far < 2000 + wide else None)
+                V = M @ place((0.0, 0.0, s["mouth"] - 1.2))
+                self.veil.add(V, w, h, min(1.0, (25000 - far) / 8000), rings=self._crossed(game, p.id, V, w, h))
             if sc.asked == p.id:  # lights to follow in
                 s = skirmish.SHAPES[p.kind]
                 w = s["bay"][0] * 0.42

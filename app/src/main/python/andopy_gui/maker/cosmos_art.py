@@ -295,6 +295,8 @@ in vec3 v_eye;
 uniform vec2 half_size;
 uniform vec3 colour, way, by;                            // way: its face, as the eye has it; by: what goes through, and
 uniform float time, strong;                              // how near it is
+uniform vec4 rings[4], more[4];                          // where ships' shields go through: an ellipse (its middle's in
+uniform int n_rings;                                     // more) where the form's 1; more: how strong, how open
 out vec4 frag;
 float rnd(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float noise(vec2 p) {
@@ -325,8 +327,22 @@ void main() {
         0.6 * exp(-abs(off - fract(time * 0.7) * 40.0) * 0.35));
     float flat_on = abs(dot(normalize(v_eye), way));     // (seen along its face there's more of it in the way)
     float much = 0.05 + 0.13 * haze + 0.05 * rows + 0.22 * some * (0.35 + haze) + 0.10 * sweep + 0.55 * rim;
-    much = (much + wake * (0.25 + 0.7 * some)) * (1.0 + 0.9 * pow(1.0 - flat_on, 3.0)) * strong;
-    frag = vec4(colour * much, 0.30 * clamp(much, 0.0, 1.0));
+    much = (much + wake * (0.25 + 0.7 * some)) * (1.0 + 0.9 * pow(1.0 - flat_on, 3.0));
+    float open = 1.0, white = 0.0;
+    for (int i = 0; i < 4; i++) {
+        if (i >= n_rings) break;
+        vec2 p = v_at - more[i].xy;
+        float f = sqrt(max(rings[i].x * p.x * p.x + 2.0 * rings[i].y * p.x * p.y + rings[i].z * p.y * p.y, 1e-6));
+        float l = length(p), out_by = l - l / f, wide = rings[i].w;    // metres from the ring, and how big it is
+        float line = exp(-out_by * out_by / (cell * cell * 2.0)) * more[i].w;
+        float far_by = max(out_by, 0.0), run = far_by / (cell * 7.0) - time * 1.6;
+        float waves = pow(0.5 + 0.5 * sin(run * 6.2832), 3.0) * exp(-far_by / wide) * more[i].z;
+        much += waves * (0.16 + 1.1 * some) + line * 1.1;
+        white = max(white, line);
+        open *= mix(1.0, smoothstep(-cell * 0.5, 0.0, out_by), more[i].w);    // (nothing of it gets into the shield)
+    }
+    much *= open * strong;
+    frag = vec4(mix(colour, vec3(0.55, 0.9, 1.0), white * 0.7) * much, 0.30 * clamp(much, 0.0, 1.0));
 }
 """
 
@@ -339,14 +355,16 @@ class Veil:
     def __init__(self):
         self.vao, self.some = None, []
 
-    def add(self, matrix, wide, high, strong=1.0, by=None):
-        """matrix: its middle, in the picture, facing along z; by: a place in the picture that's going through."""
+    def add(self, matrix, wide, high, strong=1.0, by=None, rings=()):
+        """matrix: its middle, in the picture, facing along z; by: a place in the picture that's going through. rings:
+        what ships' shields cut out of it, [(where its form's 1: xx, xy, yy; its size), (its middle: x, y; how strongly
+        it ripples; how open it is)]."""
         m, near = np.asarray(matrix, float), (0.0, 0.0, 0.0)
         if by is not None:
             p = np.linalg.solve(m, (*by, 1.0))
             near = float(p[0]), float(p[1]), math.exp(-abs(float(p[2])) / 14.0) * \
                 (abs(p[0]) < wide * 0.6 and abs(p[1]) < high * 0.6)
-        self.some.append((m, wide / 2, high / 2, strong, near))
+        self.some.append((m, wide / 2, high / 2, strong, near, list(rings)))
 
     def draw(self, look, near, far, time):
         if not self.some:
@@ -370,7 +388,13 @@ class Veil:
         g.glEnable(g.GL_BLEND)
         g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         g.glBindVertexArray(self.vao)
-        for m, x, y, strong, by in self.some:
+        for m, x, y, strong, by, rings in self.some:
+            s.set("n_rings", min(4, len(rings)))
+            if rings:
+                a = np.zeros((2, 4, 4), np.float32)
+                a[:, :min(4, len(rings))] = np.asarray(rings[:4], np.float32).transpose(1, 0, 2)
+                g.glUniform4fv(s.uniforms["rings"][0], 4, a[0].ravel())
+                g.glUniform4fv(s.uniforms["more"][0], 4, a[1].ravel())
             s.set("model", m.astype(np.float32))
             s.set("half_size", (x, y))
             s.set("way", tuple(map(float, view[:3, :3] @ m[:3, 2])))
@@ -380,6 +404,98 @@ class Veil:
         g.glBindVertexArray(0)
         g.glDisable(g.GL_BLEND)
         g.glDepthMask(True)
+
+
+_SKIN_VS = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+layout(location = 3) in vec4 color;
+uniform mat4 view, projection, model;
+uniform mat3 turned;
+out vec3 v_at, v_eye, v_way;
+out vec2 v_cell;
+void main() {
+    vec4 w = model * vec4(position, 1.0), p = view * w;
+    v_at = w.xyz;
+    v_eye = p.xyz;
+    v_way = mat3(view) * (turned * normal);
+    v_cell = color.rg;
+    gl_Position = projection * p;
+}
+"""
+_SKIN_FS = """#version 300 es
+precision highp float;
+in vec3 v_at, v_eye, v_way;
+in vec2 v_cell;
+uniform vec4 plane;                                      // the field it's going through, and how far along it is
+uniform vec3 colour;
+uniform float time, wide, strong;                        // wide: how far from there it still shows
+out vec4 frag;
+void main() {
+    float d = abs(dot(v_at, plane.xyz) - plane.w) / wide, line = smoothstep(0.78, 0.97, v_cell.x);
+    float fres = pow(1.0 - abs(dot(normalize(v_way), normalize(v_eye))), 2.5);
+    float fade = exp(-d * d * 1.6), touch = exp(-d * d * 160.0);
+    float waves = pow(0.5 + 0.5 * sin(d * 11.0 - time * 9.0), 4.0) * exp(-d * 1.8);
+    float some = 0.75 + 0.25 * sin(time * 7.0 + v_cell.y * 40.0);
+    float a = fade * (0.07 + 0.34 * line * some + 0.35 * fres) + waves * (0.10 + 0.55 * line);
+    a += touch * (0.5 + 0.5 * line);
+    frag = vec4((colour * a + vec3(0.7, 0.85, 1.0) * touch * 0.45) * strong, 1.0);
+}
+"""
+
+
+class Skins:
+    """Ships' own shields, where they go through the field of a dock: bright along the line where the two meet, and
+    fading away from it round the hull, as from a hit."""
+    COLOUR = (0.30, 0.62, 1.0)
+
+    def __init__(self):
+        self.mesh, self.some = None, []
+
+    def add(self, matrix, plane, wide, strong=1.0):
+        """matrix: of a ball, to the picture; plane: (x, y, z, how far along), there; wide: how far it shows."""
+        self.some.append((np.asarray(matrix, float), plane, wide, strong))
+
+    def draw(self, look, near, far, time):
+        if not self.some:
+            return
+        if self.mesh is None:
+            from procibattle import shields
+            h = shields.hex_sphere(3)
+            self.mesh = scene.Mesh(h["positions"], h["normals"], h["uvs"], h["colors"], h["indices"])
+            self.shader = scene.Shader(_SKIN_VS, _SKIN_FS)
+        s = self.shader.use()
+        s.set("view", look.view)
+        s.set("projection", look.projection(near, far))
+        s.set("time", float(time % 1000.0))
+        s.set("colour", self.COLOUR)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE)
+        for m, plane, wide, strong in self.some:
+            s.set("model", m.astype(np.float32))
+            s.set("turned", np.linalg.inv(m[:3, :3]).T.astype(np.float32))
+            s.set("plane", tuple(map(float, plane)))
+            s.set("wide", float(wide))
+            s.set("strong", float(strong))
+            self.mesh.draw()
+        g.glDisable(g.GL_BLEND)
+        g.glDepthMask(True)
+
+
+def crossing(field, ball):
+    """Where a flat field (its matrix, facing along z) cuts a ball (its matrix, pulled out of shape as it may be): None,
+    or ((xx, xy, yy), (x, y)) of the ellipse in the field's axes: it's where the form, round that middle, is 1."""
+    m = np.linalg.inv(field) @ ball
+    B = np.linalg.inv(m[:3, :3])
+    c, B2 = B @ m[:3, 3], B[:, :2]
+    P = B2.T @ B2
+    mid = np.linalg.solve(P, B2.T @ c)
+    k = 1.0 - float(np.sum((B2 @ mid - c)**2))
+    return ((P[0, 0] / k, P[0, 1] / k, P[1, 1] / k), (float(mid[0]), float(mid[1]))) if k > 1e-4 else None
 
 
 # --------------------------------------------------------------------------- light that adds up

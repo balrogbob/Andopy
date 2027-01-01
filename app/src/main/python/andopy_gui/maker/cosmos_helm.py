@@ -245,7 +245,7 @@ class Helm:
     def _lever(self, dt):
         g, sc = self.game, self.game.sc
         got = next(((i, e) for i, e in enumerate(self.held) if e is not None and e[0][0] == "throttle"), None)
-        auto = bool(sc.auto)
+        auto = bool(sc.auto or sc.tow)
         if auto and not self.was_auto:
             self.moved = self.lever
         self.was_auto = auto

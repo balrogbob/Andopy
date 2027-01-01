@@ -585,8 +585,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         ground = s.landed
         u.you.more.pop("ship_way", None)
         u.you.more.pop("ship_deep", None)
+        led = sc.docked and u.you.place in u.places and u.places[u.you.place].dock
         if sc.docked:
-            sc.leave()
+            sc.berth = self.mates.me if self.mates is not None else 0
+            sc.leave(led=True)                           # (the dock lifts her, and sends her out)
         sc.landed = ""
         if ground:
             s.landed = False
@@ -595,7 +597,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             s.sense()
             self.did("off")
         self.sound("engine_jet", 0.4, 0.8)
-        self.say(f"The {u.ship.name} is away", 2.0)
+        if not led:
+            self.say(f"The {u.ship.name} is away", 2.0)
         u.note("leave")
         self.aim, self.lag = [0.0, 0.0], None
 
@@ -978,7 +981,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if s.body is not None and s.height < 4000:  # (over the ground, and the water)
                 E = self._clear_eye(s.at, E, s.n)
             p = self.u.places.get(self.u.you.place)
-            if self.parked and p is not None and p.dock and s.spec["size"] in "SM":  # inside the hangar
+            p = p if sc.tow is None else self.u.places.get(sc.tow.place)
+            if (self.parked or sc.tow is not None) and p is not None and p.dock and \
+                    s.spec["size"] in "SM":              # inside the hangar
                 shape = skirmish.SHAPES[p.kind]
                 v = sc.inside(p, sc.space.move(s.at, E))
                 w, h, deep = shape["bay"]
@@ -1134,7 +1139,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self._great_ones(dt, z):
                 return
             if rise > 0 or c.tap("space"):
-                self._dim(self._leave)
+                p = self.u.places.get(self.u.you.place)
+                self._leave() if p is not None and p.dock else self._dim(self._leave)
             elif c.tap("u"):
                 self._aboard()
             elif c.tap("f", "e") or "i" in self.hits:
@@ -1143,6 +1149,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     self.sound("ui_error", 0.3)
                     return
                 self._dim(self._out, "The lock")
+            return
+        if sc.tow is not None:                           # (the dock has her: you look round)
+            self.free[0] = math.remainder(self.free[0] + dx, 2 * math.pi)
+            self.free[1] = max(-1.2, min(1.2, self.free[1] - dy))
+            self.near, self.stride, self.aim = None, False, [0.0, 0.0]
+            if sc.tow.out and sc.tow.stage == "out":     # (and ahead again by the time she's yours)
+                self.free = [v * math.exp(-dt * 2.0) for v in self.free]
             return
         if self.walk.out:
             self.stride = False
@@ -2259,6 +2272,13 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                     self.say(f"Down on {e[1]}", 3.0)
                     self.did("land")
                 self.save()
+            elif k == "tow":
+                if not e[2]:
+                    self.say("The dock has the helm", 2.5)
+                self.sound("lever", 0.4, 0.55)
+            elif k == "cast":
+                self.say(f"The {u.ship.name} is away", 2.0)
+                self.free = [0.0, 0.0]
             elif k == "jump":
                 pic.arrive(sc)
                 self.land, self.grounds, self.fade = None, {}, 1.0
@@ -2872,7 +2892,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: call to be picked up", k)
         elif carrier is not None:
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: go aboard the {carrier.name}", k)
-        elif near is not None and not sc.combat and not s.stride and not sc.auto:
+        elif near is not None and not sc.combat and not s.stride and not sc.auto and sc.tow is None:
             what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {near.name}", k)
 

@@ -200,6 +200,10 @@ class Thing:
         self.skin = "bones" in a
         lo, hi = (a["pos"].min(0), a["pos"].max(0)) if len(a["pos"]) else (np.zeros(3), np.zeros(3))
         self.middle, self.radius = (lo + hi) / 2, float(np.linalg.norm(hi - lo)) / 2
+        self.half, self.fills = (hi - lo) / 2, 1.0       # how far it goes each way; how many times that an ellipsoid
+        if len(a["pos"]):                                # has to go to have nearly all of it inside
+            some = (a["pos"][::max(1, len(a["pos"]) // 3000)] - self.middle) / np.maximum(self.half, 1e-3)
+            self.fills = float(np.quantile(np.linalg.norm(some, axis=1), 0.97))
         self.triangles = len(idx)
 
     of = None                                            # what it was made from, if whoever made it keeps that

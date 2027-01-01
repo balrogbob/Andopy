@@ -8906,6 +8906,15 @@ def test_parlour():
         check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
 
 
+def _let_go(game):
+    """Frames of a space game till the dock that has your ship lets go of it (faster than it's drawn)."""
+    while game.sc.tow is not None:
+        for _ in range(4):
+            if game.sc.tow is not None:
+                game.sc.step(1 / 30)
+        yield
+
+
 def _until(cond, seconds=15.0):
     """Frames of a driver (yield from this) until cond() holds, in real time: for what comes over the network."""
     end = time.monotonic() + seconds
@@ -11049,6 +11058,8 @@ def test_voyage_in_a_headset():
             seen["held"] = [e and e[0][0] for e in helm.held], [h.shown for h in s.hands]
             at(0, lever + (0.0, -0.01, 0.11))                               # ahead: she casts off
             yield from _until(lambda: not game.parked, 60)
+            seen["led"] = game.sc.tow is not None and game.sc.tow.out
+            yield from _let_go(game)
             yield from _made(game, 300)
             yield from wait(4)
             seen["away"] = [e and e[0][0] for e in helm.held], game.acts["thrust"][2]
@@ -11170,6 +11181,7 @@ def test_voyage_in_a_headset():
         ["throttle", "wheel"], [False, False]), seen.get("held"))
     check("headset: the lever ahead casts off, and she goes", seen.get("away", [0, 0])[0] == ["throttle", "wheel"] and
           seen["away"][1] > 0.4, seen.get("away"))
+    check("voyage vr: and the dock sends her out", seen.get("led"), seen.get("led"))
     a = seen.get("acts", {})
     check("headset: turned to the right, she yaws right", a.get("turn", (0, 0, 0))[1] < -0.3 and
           abs(a["turn"][2]) < 0.1, a)
@@ -13094,29 +13106,104 @@ def test_voyage_dock_shield():
         yield from _made(game)
         sc, u = game.sc, game.u
         p = u.places[u.you.place]
-        game._leave()
-        for _ in range(5):
+        mouth, (w, h) = skirmish.SHAPES[p.kind]["mouth"], skirmish.SHAPES[p.kind]["bay"][:2]
+        pic, long, field = game.pic, sc.ship.spec["long"], mouth - 1.2
+
+        def rings():
+            """(the rings in the field over this dock, the shields that show), as they're drawn next."""
+            kept, some = [], pic.veil
+            add, some.add = some.add, lambda *a, **more: kept.append((a[1:3], more["rings"])) or add(*a, **more)
+            skins = pic.skins.add
+            pic.skins.add = lambda *a: kept.append(a) or skins(*a)
             yield
+            del some.add, pic.skins.add
+            seen["now"] = [r for a, r in (k for k in kept if len(k) == 2) if a == (w, h)], sum(len(k) > 2 for k in kept)
+
+        game._leave()                                    # the dock lifts her, and sends her out through the field
+        at, stages, most, i = [], [], 0, 0
+        while sc.tow is not None and i < 300:
+            yield from rings()
+            for _ in range(0 if abs(sc.inside(p)[2] - field) < 3.0 else 4):      # (faster than it's drawn)
+                if sc.tow is not None:
+                    sc.step(1 / 60)
+            at.append(sc.inside(p))
+            stages.append(sc.tow.stage if sc.tow else "")
+            most = max(most, len(seen["now"][0][0]) if seen["now"][0] else 0)
+            i += 1
+            if abs(at[-1][2] - field) < 3.0 and "out" not in seen:
+                seen["out"] = True
+                yield "leaving.png"
+        seen["leaves"] = round(at[0][2] + long / 2 - field, 1), round(at[-1][2] - long / 2 - field, 1), most, \
+            list(dict.fromkeys(stages)), round(ds.size(sc.ship.vel), 1), game.parked
         for m in list(sc.movers.values()):
             m.mode, m.quarry = "loop", -1
-        mouth, (w, h, _) = skirmish.SHAPES[p.kind]["mouth"], skirmish.SHAPES[p.kind]["bay"]
         q = sc.turned(p)
-        for name, at in (("far", (w * 0.9, h * 0.8, mouth + w * 1.9)), ("near", (0.0, 0.0, mouth + 30.0)),
-                         ("through", (4.0, 2.0, mouth + 1.0))):
-            for _ in range(60):
-                sc.ship.at, sc.ship.vel, sc.ship.spin = sc.spot(p, at), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
-                look = ds.qturn(q, ds.unit((-at[0], -at[1], mouth - 40.0 - at[2])))
-                sc.ship.q = ds.facing(look, ds.qturn(q, (0, 1, 0)))
-                yield
-            some, kept = game.pic.veil, []
-            add, some.add = some.add, lambda *a: kept.append(a[1:]) or add(*a)
-            yield f"{name}.png"
-            del some.add
-            seen[name] = [(a[0], a[1], len(some.some)) for a in kept if a[:2] == (w, h)]
 
-    _pictures(VOYAGE, play, "dock", 4000, size=(960, 540))
-    check("dock shield: there's one over the dock, once in each picture", len(seen) == 3 and
-          all(len(v) == 1 and v[0][2] < 20 for v in seen.values()), seen)
+        def put(at, ahead):
+            sc.movers.clear()                            # (nobody else goes through)
+            sc.ship.at, sc.ship.vel, sc.ship.spin = sc.spot(p, at), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+            sc.ship.q = ds.facing(ds.qturn(q, ds.unit(ahead)), ds.qturn(q, (0.0, 1.0, 0.0)))
+
+        for name, at in (("far", (w * 0.9, h * 0.8, mouth + w * 1.9)), ("nose", (4.0, 2.0, field + long * 0.36)),
+                         ("middle", (4.0, 2.0, field)), ("tail", (4.0, 2.0, field - long * 0.36))):
+            for _ in range(30):
+                put(at, (-at[0], -at[1], mouth - 40.0 - at[2]) if name == "far" else (0.0, 0.0, -1.0))
+                yield
+            yield from rings()
+            (some, ), skins = seen["now"][0], seen["now"][1]
+            seen[name] = len(some), skins, [round(v, 2) for r in some for v in r[1]]
+            yield f"{name}.png"
+        for _ in range(40):                              # (across it: a side of her, from beside)
+            put((0.0, 0.0, field), (1.0, 0.0, 0.0))
+            yield
+        yield "across.png"
+        sc.ship.shield, sc.shield = 0.0, 0.0             # with none left, there's nothing to show
+        for _ in range(4):
+            sc.shield = 0.0
+            put((4.0, 2.0, field), (0.0, 0.0, -1.0))
+            yield
+        pic.passing.clear()
+        sc.shield = 0.0
+        yield from rings()
+        seen["bare"] = len(seen["now"][0][0]), seen.pop("now")[1]
+        # in again: the dock takes her, stops her, turns her round and lowers her, with no darkness in between
+        sc.shield, sc.asked, sc.auto, stages, dark, jump = 1.0, p.id, ("dock", p.id), [], 0.0, 0.0
+        sc.ship.at, sc.ship.vel = sc.spot(p, (4.0, 2.0, field + long)), ds.qturn(q, (0.0, 0.0, -26.0))
+        was = sc.inside(p)
+        for i in range(260):
+            if sc.docked:
+                break
+            yield
+            for _ in range(4):
+                if not sc.docked:
+                    sc.step(1 / 60)
+            now, was = was, sc.inside(p)
+            jump, dark = max(jump, math.dist(now, was)), max(dark, game.black, game.fade)
+            stage = sc.tow.stage if sc.tow else ""
+            if stage and stage not in stages and sc.tow.t > sum(sc.tow.times[:len(stages)]) + \
+                    sc.tow.times[len(stages)] * 0.45:
+                stages.append(stage)
+                yield f"tow_{stage}.png"
+        yield
+        x, y, z, _ = skirmish.SHAPES[p.kind]["pads"][0]
+        seen["in"] = stages, round(jump, 2), round(dark, 2), sc.docked == p.id and game.parked, \
+            round(math.dist(sc.inside(p), (x, y + game._tall(), z)), 2), \
+            round(ds.dot(ds.qturn(sc.ship.q, (0.0, 0.0, 1.0)), ds.qturn(q, (0.0, 0.0, 1.0))), 3)
+        for _ in range(20):
+            yield
+        yield "landed.png"
+
+    _pictures(VOYAGE, play, "dock", 6000, size=(960, 540))
+    check("dock shield: the dock lifts you, and sends you out through it", seen["leaves"][0] < 0 < seen["leaves"][1] and
+          seen["leaves"][2] >= 1 and seen["leaves"][3][:2] == ["up", "out"] and seen["leaves"][4] > 15 and
+          not seen["leaves"][5], seen)
+    check("dock shield: it takes you in, turns you round and lands you, and nothing goes dark",
+          seen["in"][0] == ["in", "turn", "down"] and seen["in"][1] < 4.0 and seen["in"][2] == 0.0 and
+          seen["in"][3] and seen["in"][4] < 0.1 and seen["in"][5] > 0.999, seen)
+    check("dock shield: your shield shows where you go through, and it's open there",
+          seen["far"][1] == 0 and not any(seen["far"][2][3:4]) and
+          all(seen[k][:2] == (1, 1) and seen[k][2][3] == 1.0 for k in ("nose", "middle", "tail")), seen)
+    check("dock shield: not without a shield", seen["bare"] == (0, 0), seen)
 
 
 def test_voyage_spacewalk():
