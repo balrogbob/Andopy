@@ -458,8 +458,9 @@ class Meet(net.Lobby):
                 self._sent["doors"] = doors
                 self.room.send(["doors", doors])
             for w in self.shelf.worlds[:MOST_DOORS]:
+                file = w.seen()
                 try:
-                    at = os.stat(w.picture).st_mtime_ns
+                    at = file, os.stat(file).st_mtime_ns
                 except OSError:
                     continue
                 if self._sent.get(w.mark) != at:
@@ -468,7 +469,7 @@ class Meet(net.Lobby):
                     def then(msg, mark=w.mark):
                         self._pics[mark] = msg
                         self._out.extend((id, msg) for id in self._told)
-                    self._do(lambda w=w: ["picture", w.mark, *packed(w.picture)], then)
+                    self._do(lambda w=w, file=file: ["picture", w.mark, *packed(file)], then)
         elif self.doors is not None:                     # (what you've come by since then opens some)
             self._match()
 

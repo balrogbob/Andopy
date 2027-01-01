@@ -390,8 +390,9 @@ class Place:
     def look_at(self, w):
         """Its picture, as it is now."""
         pixels = getattr(w, "pixels", None)              # (a friend's: it's in no file)
+        file = w.seen() if hasattr(w, "seen") else w.picture
         try:
-            at = os.stat(w.picture).st_mtime_ns
+            at = file, os.stat(file).st_mtime_ns
         except OSError:
             at = None if pixels is None else id(pixels)
         was = self.pictures.get(w.name)
@@ -404,7 +405,7 @@ class Place:
             tex = scene.Texture(np.ascontiguousarray(pixels), repeat=False)
         elif at is not None:
             try:
-                a = pngio.read_png(w.picture)
+                a = pngio.read_png(file)
                 a = a[::max(1, a.shape[1] // 640), ::max(1, a.shape[1] // 640)]
                 tex = scene.Texture(np.ascontiguousarray(a), repeat=False)
             except (OSError, ValueError):

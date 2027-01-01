@@ -136,7 +136,7 @@ setup(
     package_dir={"": os.path.relpath(STAGE, PC)},
     packages=packages(),
     py_modules=[f[:-3] for f in SHARED_FILES],
-    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_gui.hub": ["cards/*.png"],
+    package_data={"procibattle": ["VERSION", "LICENSE"], "andopy_gui.hub": ["cards/*.png", "views/*.png"],
                   "andopy_pc": ["examples/*.py", "skills/*.md", "lib/*"]},
     ext_modules=extensions(),
     cmdclass={"build_ext": BuildExt},

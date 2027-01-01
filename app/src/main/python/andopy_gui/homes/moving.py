@@ -6,7 +6,7 @@ in their hand, or was the last to, says where it is until it lies still; for all
     m.heard(who, rows)                        # what somebody says of them: a ValueError if it's nonsense
     m.greet(who)                              # (the host's) what isn't where it was built, for somebody new
 
-A place belongs to a house as it was built (its mark): one that's been changed since has everything back where it was put.
+A place belongs to a house as it was built (its mark): in one that's been changed since, all is back where it was put.
 """
 import math
 import time
