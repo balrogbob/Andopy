@@ -24,6 +24,7 @@ from andopy_gui.leaves import Leaves
 SOME = 16                                                # things that are drawn in one go
 PIECES, DENSE, HEAVY, DEEP = 12, 400.0, 30.0, -6.0       # of a loose body; kg a cubic metre, kg; m
 SWING = 1.5                                              # how fast a door opens that nobody has hold of, in a second
+HAUL = 2.4                                               # a hangar's door goes up so fast: metres a second
 LIFT, WAITS, BY = 1.7, 0.7, 1.3                          # a lift: metres a second; who WAITS that near has it come
 
 
@@ -77,6 +78,7 @@ class Door:
 
     def __init__(self, leaf, gpu, step):
         self.leaf, self.gpu, self.step, self.want = leaf, gpu, step, None
+        self.high = 0.0
         self.kind, self.group, self.waits = "turn", 0, 0.0       # (see joinery.Thing; how long somebody's been by it)
         self.away = np.eye(4)
 
@@ -246,6 +248,32 @@ class Site:
         except (ValueError, RuntimeError):
             pass
 
+    def settle(self, world=None, base=None, leaves=None):
+        """It's in another world from now on, or in none, and stands there somewhere else. What's been drawn stays."""
+        for body in self.bodies.values():
+            body.remove()
+        self.bodies, old = {}, self.doors
+        for d in old.values():
+            gpu, d.gpu = d.gpu, None
+            self._off(d)
+            d.gpu = gpu
+        for q in self.loose.values():
+            q.drop()
+        self.world, self.base, self._lamps = world, np.eye(4) if base is None else np.array(base, float), None
+        self.shared, self.leaves = leaves is not None, leaves or (Leaves(world) if world is not None else None)
+        self.doors = {}
+        for k, was in old.items():
+            d = self.doors[k] = self._hang(self.things[k])
+            d.gpu, d.step = was.gpu, was.step
+            d.leaf.set(was.share)
+        if world is not None:
+            for k in self.of:
+                body = self._solid(self.things[k])
+                if body is not None:
+                    self.bodies[k] = body
+        for name, q in self.loose.items():
+            self._embody(name, q, [self.things[k] for k in q.keys])
+
     def let(self, free):
         """Whether what's loose can be taken; if it can't, it's all where it was put."""
         if free != self.free:
@@ -287,6 +315,8 @@ class Site:
             leaf = Leaf(None, shapes, base, name, way, (0.0, a), slide)
         d = Door(leaf, None, t.step)
         d.kind, d.group, leaf.locked = kind, group, kind == "lift"
+        if self.b.steps[t.step].name == "hangar":        # (no hand lifts that)
+            d.high, leaf.locked = self.b.steps[t.step]["size"][1], True
         d.away[:3, 3] = [-v for v in place]
         return d
 
@@ -332,15 +362,21 @@ class Site:
         """The one that's before you, or None."""
         best = None
         for d in self.doors.values():
-            leaf = d.leaf
-            m = np.linalg.inv(leaf.matrix)
+            leaf = d.leaf                                # (what's slid out of the way is where it'd be if it were shut)
+            m = np.linalg.inv(leaf.matrix if d.kind != "slide" else leaf.base)
             p, v = m[:3, :3] @ eye + m[:3, 3], m[:3, :3] @ way
             with np.errstate(divide="ignore", invalid="ignore"):
                 a, b = (leaf.lo - 0.05 - p) / v, (leaf.hi + 0.05 - p) / v
             lo, hi = np.nanmax(np.minimum(a, b)), np.nanmin(np.maximum(a, b))
             if hi >= max(lo, 0.0) and lo < far and (best is None or lo < best[0]):
                 best = lo, d
-        return best[1] if best is not None else None
+        if best is not None:
+            return best[1]
+        back = np.linalg.inv(self.base)                  # (or what opens a hangar's, that's gone up out of reach)
+        hit = self.b.ray(back[:3, :3] @ eye + back[:3, 3], back[:3, :3] @ way, far)
+        if hit is not None and self.b.steps[hit[3]].name == "hangar":
+            return next((d for d in self.doors.values() if d.step == hit[3]), None)
+        return None
 
     def touch(self, d):
         """Opens a door (its other half too), or shuts it."""
@@ -354,7 +390,7 @@ class Site:
                 elif to:                                 # (an airlock's other hatch has to be shut first)
                     q.want = 0.0
         if d.kind == "slide":
-            self.sound("door", 0.35, 1.3, d.leaf.base[:3, 3])
+            self.sound("lever", 0.35, 1.5, d.leaf.base[:3, 3])
         else:
             self.sound("footstep_wood", 0.35, 0.7, d.leaf.base[:3, 3])
 
@@ -370,7 +406,7 @@ class Site:
         to = (now + 1) % len(some) if to is None else to
         if abs(some[to] - d.share) > 1e-3:
             d.want = some[to]
-            self.sound("door", 0.3, 0.8, d.leaf.matrix[:3, 3])
+            self.sound("lever", 0.3, 0.8, d.leaf.matrix[:3, 3])
 
     def _comes(self, d, dt, who):
         """A lift comes to somebody who waits by it: who: the feet of all that are there."""
@@ -398,13 +434,14 @@ class Site:
             for what, leaf in self.leaves.events:
                 if what == "locked":                     # (a hand on a lift's panel)
                     for d in self.doors.values():
-                        if d.leaf is leaf and d.kind == "lift" and d.want is None:
-                            self.send(d)
+                        if d.leaf is leaf and d.want is None and (d.kind == "lift" or d.high):
+                            (self.send if d.kind == "lift" else self.touch)(d)
+                            break
                 elif what == "end" and leaf.share < 0.01 and leaf.kind == "door" and \
                         any(d.leaf is leaf for d in self.doors.values()):
                     self.sound("footstep_wood", 0.4, 0.6, leaf.base[:3, 3])
         for q in self.loose.values() if self.free else ():
-            if q.body is not None and q.body.p[1] < DEEP:                # (it's fallen out of the world)
+            if q.body is not None and q.body.p[1] < self.base[1, 3] + DEEP:     # (it's fallen out of the world)
                 q.body.put(q.home)
         for d in self.doors.values():
             if any(h is not None for h in d.leaf.hold):
@@ -414,7 +451,9 @@ class Site:
                                                             for q in self.doors.values()):
                     continue
                 by, most = d.want - d.share, SWING * dt
-                if d.kind == "lift":
+                if d.high:                               # (a hangar's: all of its parts get there together)
+                    most = HAUL * dt / d.high
+                elif d.kind == "lift":
                     most = LIFT * dt / max(d.leaf.high, 0.01)
                 d.leaf.set(d.share + max(-most, min(most, by)))
                 if abs(by) <= most:

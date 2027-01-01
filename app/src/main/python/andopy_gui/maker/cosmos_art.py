@@ -14,6 +14,7 @@ a thread makes them while the game goes on (roughly at first, then in full), and
 
 matrix(q, at, size) and turn_y(yaw, at) make the 4x4 matrices everything's drawn with.
 """
+import math
 import heapq
 import itertools
 import os
@@ -270,6 +271,115 @@ class Store:
 
     def afield(self, kind, style="league", seed=0):
         return self.get(("afield", kind, style, seed), 4.2)
+
+
+# --------------------------------------------------------------------------- what keeps a dock's air in
+_VEIL_VS = """#version 300 es
+precision highp float;
+layout(location = 0) in vec2 corner;
+uniform mat4 view, projection, model;
+uniform vec2 half_size;
+out vec2 v_at;
+out vec3 v_eye;
+void main() {
+    v_at = corner * half_size;
+    vec4 p = view * model * vec4(v_at, 0.0, 1.0);
+    v_eye = p.xyz;
+    gl_Position = projection * p;
+}
+"""
+_VEIL_FS = """#version 300 es
+precision highp float;
+in vec2 v_at;
+in vec3 v_eye;
+uniform vec2 half_size;
+uniform vec3 colour, way, by;                            // way: its face, as the eye has it; by: what goes through, and
+uniform float time, strong;                              // how near it is
+out vec4 frag;
+float rnd(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(rnd(i), rnd(i + vec2(1, 0)), f.x), mix(rnd(i + vec2(0, 1)), rnd(i + vec2(1, 1)), f.x), f.y);
+}
+// little squares that come and go, each in its own time; what's too small to be seen is even
+float bits(vec2 p, float cell, float rate) {
+    vec2 q = p / cell, w = fwidth(q), c = floor(q);
+    float seen = 1.0 - smoothstep(0.25, 0.8, max(w.x, w.y));
+    float r = rnd(c), t = time * rate + r * 17.0, on = mix(rnd(c + floor(t)), rnd(c + floor(t) + 1.0), fract(t));
+    vec2 e = abs(fract(q) - 0.5);
+    float square = 1.0 - smoothstep(0.34, 0.44, max(e.x, e.y));
+    return mix(0.16, square * smoothstep(0.62, 1.0, on), seen);
+}
+void main() {
+    float cell = clamp(half_size.y / 40.0, 0.06, 0.6);
+    vec2 edge = half_size - abs(v_at);
+    float rim = exp(-min(edge.x, edge.y) / (cell * 5.0));
+    vec2 drift = vec2(time * 0.11, -time * 0.23) * 0.5;
+    float haze = noise(v_at / (cell * 14.0) + drift) * 0.6 + noise(v_at / (cell * 5.0) - drift * 1.7) * 0.4;
+    float line = v_at.y / (cell * 1.5) - time * 1.3, thin = 1.0 - smoothstep(0.3, 0.9, fwidth(line));
+    float rows = mix(0.5, 0.5 + 0.5 * sin(line * 6.2832), thin);
+    float sweep = pow(0.5 + 0.5 * sin(v_at.y / half_size.y * 2.2 - time * 0.8), 14.0);
+    float some = bits(v_at, cell, 1.1) * 0.9 + bits(v_at + 31.0, cell * 4.0, 0.5) * 0.35;
+    float off = length(v_at - by.xy), wake = by.z * (exp(-off * off / 500.0) +
+        0.6 * exp(-abs(off - fract(time * 0.7) * 40.0) * 0.35));
+    float flat_on = abs(dot(normalize(v_eye), way));     // (seen along its face there's more of it in the way)
+    float much = 0.05 + 0.13 * haze + 0.05 * rows + 0.22 * some * (0.35 + haze) + 0.10 * sweep + 0.55 * rim;
+    much = (much + wake * (0.25 + 0.7 * some)) * (1.0 + 0.9 * pow(1.0 - flat_on, 3.0)) * strong;
+    frag = vec4(colour * much, 0.30 * clamp(much, 0.0, 1.0));
+}
+"""
+
+
+class Veil:
+    """Flat fields over the mouths of docks: a haze of small lights that come and go in squares, in rows that creep up.
+    One isn't a ship's shield, and doesn't look it: nothing of it is round, or has six sides."""
+    COLOUR = (0.16, 0.85, 0.62)
+
+    def __init__(self):
+        self.vao, self.some = None, []
+
+    def add(self, matrix, wide, high, strong=1.0, by=None):
+        """matrix: its middle, in the picture, facing along z; by: a place in the picture that's going through."""
+        m, near = np.asarray(matrix, float), (0.0, 0.0, 0.0)
+        if by is not None:
+            p = np.linalg.solve(m, (*by, 1.0))
+            near = float(p[0]), float(p[1]), math.exp(-abs(float(p[2])) / 14.0) * \
+                (abs(p[0]) < wide * 0.6 and abs(p[1]) < high * 0.6)
+        self.some.append((m, wide / 2, high / 2, strong, near))
+
+    def draw(self, look, near, far, time):
+        if not self.some:
+            return
+        if self.vao is None:
+            self.shader = scene.Shader(_VEIL_VS, _VEIL_FS)
+            self.vao, self.buffer = g.glGenVertexArrays(1), g.glGenBuffers(1)
+            g.glBindVertexArray(self.vao)
+            g.glBindBuffer(g.GL_ARRAY_BUFFER, self.buffer)
+            g.glBufferData(g.GL_ARRAY_BUFFER, np.array((-1, -1, 1, -1, -1, 1, 1, 1), np.float32), g.GL_STATIC_DRAW)
+            g.glEnableVertexAttribArray(0)
+            g.glVertexAttribPointer(0, 2, g.GL_FLOAT, g.GL_FALSE, 8, 0)
+        s, view = self.shader.use(), np.asarray(look.view, float)
+        s.set("view", look.view)
+        s.set("projection", look.projection(near, far))
+        s.set("time", float(time % 1000.0))
+        s.set("colour", self.COLOUR)
+        g.glEnable(g.GL_DEPTH_TEST)
+        g.glDepthMask(False)
+        g.glDisable(g.GL_CULL_FACE)
+        g.glEnable(g.GL_BLEND)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
+        g.glBindVertexArray(self.vao)
+        for m, x, y, strong, by in self.some:
+            s.set("model", m.astype(np.float32))
+            s.set("half_size", (x, y))
+            s.set("way", tuple(map(float, view[:3, :3] @ m[:3, 2])))
+            s.set("by", by)
+            s.set("strong", float(strong))
+            g.glDrawArrays(g.GL_TRIANGLE_STRIP, 0, 4)
+        g.glBindVertexArray(0)
+        g.glDisable(g.GL_BLEND)
+        g.glDepthMask(True)
 
 
 # --------------------------------------------------------------------------- light that adds up

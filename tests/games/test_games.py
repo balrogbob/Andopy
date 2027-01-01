@@ -12842,6 +12842,8 @@ def test_voyage_asteroid():
         seen["lodes"] = len(sc.lodes_of(k))
         way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
         w = sc.works[k.key]
+        ways = [ds.unit(ds.add(way, (x / 2, y / 2, z / 2))) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)]
+        way = min(ways, key=lambda d: float(w.whole(ds.mul(d, w._out(d) - 7.0))[0]))    # (not in a ridge's side)
         seen["why"], seen["ship"] = sc.may_walk(), game.u.ship
         game.get_out()
         yield
@@ -12850,7 +12852,7 @@ def test_voyage_asteroid():
         yield
 
     def play(game, head, s):
-        sc, w, u, k, c = game.sc, game.walk, game.u, seen.pop("rock"), seen.pop("ship")
+        sc, w, k, c = game.sc, game.walk, seen.pop("rock"), seen.pop("ship")
         for i, x in enumerate((-0.3, 0.3)):
             head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
         for _ in range(20):
@@ -12925,6 +12927,196 @@ def test_voyage_asteroid():
     check("asteroid: the cutter digs a way in", seen["digs"] > 10 and seen["deep"] > 1.0 and seen["open"] > 0, seen)
     check("asteroid: its ore is in your ship, and the hole's kept", seen["ore"][0] > 0.5 and
           seen["kept"] == seen["digs"], seen)
+
+
+def test_voyage_hideout():
+    """A base on an asteroid and in it: begun from a spacewalk, its airlock gone through, and a house in a cavern."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, hideout, housein
+
+        from andopy_gui.homes import shelf
+        game = g["game"]
+        k = yield from _by_a_rock(g, game)
+        sc, w, hide, c = game.sc, game.walk, game.hide, game.u.ship
+        c.cargo["construction"] = 8.0
+        seen["out"] = game.go_outside()
+        way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, sc.work_on(k)._out(way) + 6.0)))
+        w.face(sc.rel(k.at))
+
+        def wait(n):
+            for _ in range(n):
+                yield
+
+        def tap(key):
+            game.ctl.tapped.add(key)
+            yield from wait(3)
+
+        def put(p, yaw):
+            """You, at a place in the building's axes: your feet."""
+            sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), hide.base.out((p[0], p[1] + 1.0, p[2]))))
+            w.yaw, w.pitch, w.climber.v = yaw, 0.0, np.zeros(3)
+            yield
+
+        for _ in range(4):                               # (you turn over as you look down at it)
+            yield from wait(8)
+            w.face(sc.rel(k.at))
+        yield
+        yield from tap("b")
+        b = hide.base
+        seen["begun"] = hide.building, b is not None and b.name, round(c.cargo["construction"], 1)
+        up = ds.qturn(b.q, (0.0, 1.0, 0.0))
+        seen["up"] = round(ds.dot(up, way), 2)
+        seen["level"] = round(float(w.F[:, 1] @ up), 3)
+        yield from wait(20)
+        B = hide.builder
+        plan = hideout.first()                           # a room, its airlock, a ladder down, and a cavern with a house
+        plan.shaft((-1.8, -5.2, 0), (1.4, 5.4, 1.4), "hull", "black")
+        plan.chamber((-1.8, -12.0, 5), (18, 7, 18), "hull", "inside")
+        seen["fits"] = B._all([*plan.steps])
+        yield from wait(3)
+        housein.add(B.b, shelf.cottage(), (-3.0, -11.8, 7.0), 0.0, "house")
+        seen["house"] = B._all([*B.b.steps])
+        yield from wait(60)
+        work = sc.works[k.key]
+        seen["dug"] = round(float(work.at(np.array([b.out((-1.8, -8.0, 5))]))[0]), 1)
+        seen["air"] = len(b.air.rooms), len(set(b.air.together()[0]))
+        yield "begun.png"
+        yield from tap("escape")
+        seen["done"] = not hide.building
+        yield from put((7.6, 0.2, 0.0), -math.pi / 2)
+        yield from wait(10)
+        seen["outside"] = hide.near, hide.weighs, sc.indoors, (hide.before() or ("", ))[0]
+        yield "lock.png"
+        yield from tap("f")
+        yield from wait(60)
+        game.ctl.held.add("w")
+        for _ in range(150):
+            yield
+            if hide._own(1.0)[0] < 4.9:
+                break
+        game.ctl.held.discard("w")
+        yield from wait(10)
+        seen["vented"] = hide.weighs, sc.indoors, round(b.air.at(hide._own(1.0)), 1)
+        w.yaw = math.pi / 2
+        yield from wait(2)
+        yield from tap("f")
+        yield from wait(160)
+        seen["filled"] = sc.indoors, round(b.air.at(hide._own(1.0)), 1), w.climber.on
+        was = game.u.you.more["air"] = 100.0
+        yield from wait(30)
+        seen["breathes"] = sc.air > was + 5
+        w.yaw = -math.pi / 2
+        yield from wait(2)
+        yield "inside_lock.png"
+        yield from tap("f")
+        yield from wait(60)
+        game.ctl.held.add("w")
+        yield from wait(60)
+        game.ctl.held.discard("w")
+        yield from wait(20)
+        seen["room"] = [round(v, 1) for v in hide._own(0.0)], sc.indoors, b.air.kind(hide._own(1.0))
+        w.yaw = math.pi / 3
+        yield from wait(2)
+        yield "room.png"
+        yield from put((-1.8, -2.0, 0.0), 0.0)
+        yield from wait(10)
+        seen["shaft"] = hide.weighs, b.air.kind(hide._own(1.0))
+        yield from put((-1.8, -11.7, -2.5), 0.0)
+        yield from wait(60)
+        seen["cavern"] = hide.weighs, w.climber.on, round(hide._own(0.0)[1], 2), sc.indoors
+        yield "house.png"
+        seen["marked"] = [(n, by) for _, n, by in sc.bases()]
+        yield from tap("b")                              # (a hangar's door, and glass, in the big cavern)
+        B = hide.builder
+        B.b.hangar((-1.8, -11.8, 13.9), (9.0, 4.5, 0.5), "hull", "steel")
+        B.b.porthole((-10.72, -11.0, 5.0), (5.0, 2.0, 0.3), "hull", "steel", kind="wall", turn=-90)
+        B.b.porthole((-1.8, -10.5, -3.92), (1.6, 1.6, 0.3), "hull", "steel", turn=180)
+        seen["glass"] = B._all([*B.b.steps]) if B.b.steps else None
+        yield from wait(40)
+        yield from tap("escape")
+        yield from put((1.0, -11.7, 9.0), 0.0)
+        yield from wait(30)
+        yield "hangar.png"
+        d = next(d for d in hide.site.doors.values() if d.high)
+        hide.site.touch(d)
+        air = b.air.at(hide._own(1.0))
+        yield from wait(75)
+        seen["hangar"] = round(d.share, 2), round(air, 1), round(b.air.at(hide._own(1.0)), 1)
+        yield "hangar_open.png"
+        i = d.step                                       # (and one with a field over it)
+        b.building.put(i, b.building.steps[i].but(kind="shielded"))
+        b.air.full[:] = [1.0] * len(b.air.full)
+        yield from wait(5)
+        for d in hide.site.doors.values():
+            if d.high and d.share < 0.5 and d.want is None:
+                hide.site.touch(d)
+                break
+        yield from wait(75)
+        seen["shielded"] = round(b.air.at(hide._own(1.0)), 1)
+        yield "hangar_field.png"
+        yield from put((-7.6, -11.7, 2.4), -math.pi * 0.42)
+        yield from wait(20)
+        yield "glass.png"
+        yield from put((9.0, 14.0, 20.0), -2.6)          # (from over it)
+        w.pitch = -0.5
+        yield from wait(40)
+        seen["left"] = hide.near
+        yield "over.png"
+
+    _pictures(VOYAGE, play, "hideout", 9000, size=(960, 540))
+    check("hideout: it's begun on the rock, for a few supplies, and up is away from it", seen["out"] and
+          seen["begun"] == (True, "hideout", 3.0) and seen["up"] > 0.7 and seen["level"] > 0.999, seen)
+    check("hideout: rooms make their own space, and have air", seen["fits"] and seen["house"] and seen["dug"] > 1 and
+          seen["air"][0] == 4 and seen["air"][1] == 2, seen)
+    check("hideout: in by the airlock, which loses its air and has it again", seen["done"] and
+          seen["outside"] == (True, False, False, "open it") and seen["vented"][:2] == (True, False) and
+          seen["filled"][0] and seen["filled"][2] and seen["breathes"], seen)
+    check("hideout: you walk about in its rooms", seen["room"][1:] == (True, "chamber") and
+          abs(seen["room"][0][1] - 0.2) < 0.15, seen)
+    check("hideout: no pull in the shaft, and a house in the cavern", seen["shaft"] == (False, "shaft") and
+          seen["cavern"][0] and seen["cavern"][1] and seen["cavern"][3], seen)
+    check("hideout: a hangar's door goes up, and the air's gone", seen["hangar"] == (1.0, 1.0, 0.0) and
+          seen["shielded"] == 1.0, seen)
+    check("hideout: it's there to be found again", seen["marked"] == [("hideout", "")], seen)
+
+
+def test_voyage_dock_shield():
+    """The field over a station's dock: from outside, on the way in, and from the deck behind it."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, skirmish
+        game = g["game"]
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        sc, u = game.sc, game.u
+        p = u.places[u.you.place]
+        game._leave()
+        for _ in range(5):
+            yield
+        for m in list(sc.movers.values()):
+            m.mode, m.quarry = "loop", -1
+        mouth, (w, h, _) = skirmish.SHAPES[p.kind]["mouth"], skirmish.SHAPES[p.kind]["bay"]
+        q = sc.turned(p)
+        for name, at in (("far", (w * 0.9, h * 0.8, mouth + w * 1.9)), ("near", (0.0, 0.0, mouth + 30.0)),
+                         ("through", (4.0, 2.0, mouth + 1.0))):
+            for _ in range(60):
+                sc.ship.at, sc.ship.vel, sc.ship.spin = sc.spot(p, at), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+                look = ds.qturn(q, ds.unit((-at[0], -at[1], mouth - 40.0 - at[2])))
+                sc.ship.q = ds.facing(look, ds.qturn(q, (0, 1, 0)))
+                yield
+            some, kept = game.pic.veil, []
+            add, some.add = some.add, lambda *a: kept.append(a[1:]) or add(*a)
+            yield f"{name}.png"
+            del some.add
+            seen[name] = [(a[0], a[1], len(some.some)) for a in kept if a[:2] == (w, h)]
+
+    _pictures(VOYAGE, play, "dock", 4000, size=(960, 540))
+    check("dock shield: there's one over the dock, once in each picture", len(seen) == 3 and
+          all(len(v) == 1 and v[0][2] < 20 for v in seen.values()), seen)
 
 
 def test_voyage_spacewalk():

@@ -24,7 +24,8 @@ about Y, or about Y, X and Z. What there is (SPEC has every number, and how far 
 
     primitives    box, wedge, pyramid, can, ball, dome, torus, tube, prism, stairs, slab (any outline)
     parts         floor, wall, door, window, roof, column, rail
-    ships         chamber, corridor, airlock, hatch, crawlway, shaft, lift, and what's in them (hullparts.py)
+    ships         chamber, corridor, airlock, hatch, hangar, porthole, crawlway, shaft, lift, and what's in them
+                  (hullparts.py)
     kit           any of procibattle's models, by its name: kit("kitbash/pipe", at)
     mesh          a form that's none of these, one of the building's own shapes: mesh("statue", at, colour)
 
@@ -110,8 +111,10 @@ SPEC = {
     "column": (*_SHAPE, _whole("sides", 3, 64, 20), _TURN),
     "rail": (*_SHAPE, ("every", 1, 0.03, 10.0, 0.12), _TURN),
     "hatch": (*_SHAPE, ("kind", hullparts.HATCHES, 0, 0, "double"), _TURN),
+    "hangar": (*_SHAPE, ("kind", hullparts.HANGARS, 0, 0, "plain"), _TURN),
+    "porthole": (*_SHAPE, ("kind", hullparts.PORTS, 0, 0, "round"), _TURN),
     "lift": (*_SHAPE, ("storey", 1, 2.5, 20.0, 3.0), _TURN),
-    **{_k: (*_SHAPE, _TURN) for _k in hullparts.NAMES if _k not in ("hatch", "lift")},
+    **{_k: (*_SHAPE, _TURN) for _k in hullparts.NAMES if _k not in ("hatch", "hangar", "porthole", "lift")},
     "kit": (_AT, _TURN, _SCALE),
     "mesh": (_AT, _TURN, _SCALE),
 }

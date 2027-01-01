@@ -581,7 +581,9 @@ class Bails:
             if m.empty <= 0.01 or size(m.last) > 9e4:
                 self.movers.pop(m.id)
                 self.target = None if self.target == m.id else self.target
-        if self.suited and not cybernetics.airless(self.u):
+        if self.suited and self.indoors:  # (in a base with air in it)
+            self.u.you.more["air"] = min(AIR, self.air + dt * 20.0)
+        elif self.suited and not cybernetics.airless(self.u):
             was = self.air
             self.u.you.more["air"] = now = was - dt
             for t in (300, 120, 30):

@@ -309,7 +309,7 @@ digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 A building is a Python file in the game's `models` folder whose `build()` returns a `procibattle.joinery.Building`
 (see that module: walls, floors, doors, windows, roofs, stairs, primitives, cuts, kit models). The editor's
 **Buildings** tab makes them on a workbench, copies one of the player's homes, and puts them in the level.
-A ship's rooms are there too (`b.chamber`, `b.corridor`, `b.airlock`, `b.hatch`, `b.lift`...: `procibattle.hullparts`).
+A ship's rooms are there too (`b.chamber`, `b.corridor`, `b.airlock`, `b.hatch`, `b.hangar`, `b.porthole`, `b.lift`...: `procibattle.hullparts`).
 It reads a `.glb`, `.gltf`, `.fbx` or `.obj` of a building too (`procibattle.housein.read(path)` in a program).
 What it says is loose (`b.prop("stool")`) can be picked up and thrown by a player in a headset.
 

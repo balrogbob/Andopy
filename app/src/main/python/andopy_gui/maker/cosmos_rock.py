@@ -189,7 +189,8 @@ class Stones:
     def tool(self):
         """What's in your right hand out there."""
         c = self.game.walk.climber
-        return "cutter" if self.rock is not None and c.holds[1] is None else None
+        h = self.game.hide
+        return "cutter" if self.rock is not None and c.holds[1] is None and not (h.building or h.weighs) else None
 
     def _aims(self):
         """(whether it's on, where it's held, which way it points) in your own axes."""

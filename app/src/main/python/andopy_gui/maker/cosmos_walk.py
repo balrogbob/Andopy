@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 
-from andopy_gui import afoot, physics, vr
+from andopy_gui import afoot, physics, posture, vr
 from andopy_gui.maker.cosmos_art import matrix
 from procibattle import colossus, deepspace as ds, skirmish
 
@@ -17,6 +17,7 @@ HULL, GONE = 20.0, 26.0                                  # how near a hull is wh
 NEAR, AGAIN = 9.0, 3.0                                   # metres round you that's in the world; when it's redone
 SLOW, FAST = (5.0, 12.0), (25.0, 80.0)                   # m/s, and in a hurry: by a hull; far from any
 HARD = 12.0                                              # m/s that a suit takes on a hull
+WALK, RUN, FLY = 2.2, 4.6, 3.2                           # m/s, where there's a pull; and building, through anything
 UP = np.array([0.0, 1.0, 0.0])
 
 
@@ -51,7 +52,8 @@ class Walk:
         self.F = np.eye(3)                               # your axes (up is over your head) in its own, or the chart's
         self.yaw = self.pitch = 0.0
         self.push, self.fast, self.kick, self.took, self.was = np.zeros(3), False, False, [], "chase"
-        self.version = 0
+        self.version, self.low, self.pulls = 0, 0.0, False
+        self.roll, self.slip = 0.0, np.zeros(3)          # what the picture still has to turn and go, to be level
         self.far, self.since, self.hulls = math.inf, 9.0, {}     # (how near what you're beside is)
 
     @property
@@ -127,6 +129,8 @@ class Walk:
         """Finds what you're beside now: your own axes go along with it from then on."""
         self.since += dt
         sc, best = self.game.sc, None
+        if self.game.hide.near:                          # (in a base, or by it: that's where you are)
+            return
         gone = self.on is not None and hasattr(self.on, "ship") and sc.movers.get(self.on.id) is not self.on
         if not gone and (self.climber.held or self.since < 0.25 and self.since * np.linalg.norm(self.climber.v) < 2.0):
             return
@@ -200,7 +204,7 @@ class Walk:
         self.pitch -= dy
         over = self.pitch - max(-1.3, min(1.3, self.pitch))
         self.pitch -= over
-        if self._headset() is None and self.climber is not None and not self.climber.held:
+        if not self.game.hide.near and self._headset() is None and self.climber is not None and not self.climber.held:
             if over:                                     # (nothing says which way's up: over you go)
                 self._tip((-math.cos(self.yaw), 0.0, math.sin(self.yaw)), over)
             if roll:
@@ -221,6 +225,59 @@ class Walk:
         c.p, c.v = R.T @ mid - UP * MID, R.T @ c.v
         self._put()
 
+    def level(self, R):
+        """Your axes are a base's from now on. R: those, in its rock's: 3x3."""
+        look, top, eye = (self.F @ d for d in (self.look(), UP, UP * (TALL - MID)))
+        c, mid = self.climber, self.F @ (self.climber.p + UP * MID)
+        v, self.F = self.F @ c.v, R
+        c.p, c.v, c.holds = R.T @ mid - UP * MID, R.T @ v, [None, None]
+        look, top = R.T @ look, R.T @ top
+        self.yaw, self.pitch = math.atan2(look[0], look[2]), max(-1.3, min(1.3, math.asin(max(-1, min(1, look[1])))))
+        if self._headset() is not None:                  # (no world turns over round anybody's head)
+            self.game.fade = max(self.game.fade, 1.0)
+        else:
+            look = self.look()
+            a, b = (d - look * float(d @ look) for d in (UP, top))
+            self.roll = math.atan2(float(look @ np.cross(a, b)), float(a @ b)) if np.linalg.norm(b) > 0.05 else 0.0
+            self.slip = R.T @ eye - UP * (TALL - MID)
+        self._put()
+
+    def _pulled(self, on):
+        """There's a pull from now on, or there isn't any more: your eyes stay where they are."""
+        c = self.climber
+        self.pulls, c.gravity = on, 9.8 if on else 0.0
+        if on:
+            eye = c.p + UP * TALL
+            got = self.world.ray(eye, -UP, TALL, physics.THINGS)
+            if got is not None:                          # (legs were drawn in: on your feet, over the floor)
+                c.slack = UP * (c.p[1] - got[2][1])
+                c.p = c.p - c.slack
+            c.on, c.off = False, True
+        else:
+            c.p, c.slack, c.on = c.at - UP * self.low, np.zeros(3), False
+            self.low = 0.0
+        c.low = self.low
+
+    def _afoot(self, dt, x, z, turn, free):
+        """In a room with a pull: walking about, as anywhere."""
+        g, c, flat = self.game, self.climber, self._headset() is None
+        ahead = np.array((math.sin(self.yaw), 0.0, math.cos(self.yaw)))
+        want = (ahead * z + np.cross(ahead, UP) * x) / max(1.0, math.hypot(x, z)) * (RUN if self.fast else WALK)
+        if flat:
+            to = max(posture.sink(g.gl), 0.75 if g.hide.tight() else 0.0)
+            by = to - self.low
+            low = self.low + max(-dt * 3.5, min(dt * 3.5, by))
+            if low < self.low and not c._room(c.p):      # (there's something over you)
+                low = self.low
+            self.low = c.low = low
+            c.landed, c.holds, c.took = 0.0, [None, None], []
+            c._go(dt, want, self.kick)
+        else:
+            self.low = 0.0
+            c.step(dt, c.p, ahead, want, self.kick, free, turn)
+        if c.on:
+            g._footsteps(dt, float(np.linalg.norm(c.v[[0, 2]])), "footstep_stone")
+
     def step(self, dt):
         """Before the rules' own step: where you go in it."""
         g, sc = self.game, self.game.sc
@@ -237,8 +294,13 @@ class Walk:
         mid = self._from(q) if q is not None else np.zeros(3)
         p = self.F.T @ mid - UP * MID
         v = T.T @ np.asarray(ds.sub(s.vel, self._middle(q)[1]) if q is not None else s.vel, float)
-        if not c.held or np.linalg.norm(p - c.p) > 0.05:  # (something else may have moved you)
-            c.p, c.v = p, v
+        if not c.held and not self.pulls or np.linalg.norm(p - c.at) > 0.05:  # (something else may have moved you)
+            c.p, c.v, c.slack = p, v, np.zeros(3)
+        ease = math.exp(-dt * 5.0)
+        self.roll, self.slip = self.roll * ease, self.slip * ease
+        if g.hide.weighs != self.pulls:
+            self._pulled(g.hide.weighs)
+        self.world.gravity = (0.0, -9.81 if g.hide.near else 0.0, 0.0)
         self._fill(mid)
         x, rise, z = self.push
         look, turn, free = self.look(), None, (False, False)
@@ -260,7 +322,14 @@ class Walk:
                 c.v = c.v * math.exp(-dt * 1.6)
         elif want.any():
             want = c.v + want * 0.6
-        c.step(dt, c.p, look, want, self.kick, free, turn)
+        if g.hide.building:
+            c.p, c.v, c.holds, c.landed, c.took = c.p + way / n * (FLY * (2.5 if self.fast else 1.0)) * dt, \
+                np.zeros(3), [None, None], 0.0, []
+        elif self.pulls:
+            self._afoot(dt, x, z, turn, free)
+        else:
+            c.tucked = g.hide.tight()
+            c.step(dt, c.p, look, want, self.kick, free, turn)
         self.kick, self.took = False, list(c.took)
         for _ in self.took:
             g.sound("footstep_wood", 0.35, 1.5)
@@ -269,7 +338,7 @@ class Walk:
         if c.landed > HARD:
             sc.hurt_you((c.landed - HARD) * 0.03 * s.spec["hull"], shield=False)
         ahead, top = (self._turn(q) @ self.F @ d for d in (look, UP))
-        sc.strolls(q, *(tuple(map(float, self.F @ d)) for d in (c.p + UP * MID, c.v)),
+        sc.strolls(q, *(tuple(map(float, self.F @ d)) for d in (c.at + UP * MID, c.v)),
                    ds.facing(tuple(map(float, ahead)), tuple(map(float, top))))
 
     def after(self, dt):
@@ -279,11 +348,17 @@ class Walk:
         if self.climber is not None and self.game.state == "play":
             frame = np.eye(4)
             frame[:3, :3] = self._turn(self.on) @ self.F
-            self.world.step(dt, self.climber.p + UP * TALL, frame)
+            leaves = self.world.leaves
+            if leaves is not None:
+                leaves.step(dt, frame)
+            self.world.step(dt, self.climber.at + UP * TALL, frame)
+            if leaves is not None:
+                leaves.after()
 
     def close(self):
         """You're not out there any more, or watch from behind."""
         if self.world is not None:
+            self.game.hide.off()
             self.world.close()
             self.world = None
         g = self.game
@@ -302,8 +377,12 @@ class Walk:
 
     def eye(self):
         """(where from the middle of you, ahead, up) in the chart's axes."""
-        T = self.axes
-        return tuple(tuple(map(float, T @ d)) for d in (UP * (TALL - MID), self.look(), UP))
+        T, look, up = self.axes, self.look(), UP
+        if self.roll:
+            side = np.cross(look, UP)
+            up = UP - look * float(UP @ look)
+            up = up * math.cos(self.roll) + side * math.sin(self.roll)
+        return tuple(tuple(map(float, T @ d)) for d in (UP * (TALL - MID - self.low) + self.slip, look, up))
 
     def stands(self):
         """Where you stand, as a matrix from your feet (+Z ahead) to the picture round your eyes."""
@@ -311,5 +390,5 @@ class Walk:
         s, k = math.sin(self.yaw), math.cos(self.yaw)
         T = self.axes
         m[:3, :3] = T @ np.array(((k, 0.0, s), (0.0, 1.0, 0.0), (-s, 0.0, k)))
-        m[:3, 3] = T @ UP * -TALL
+        m[:3, 3] = T @ UP * (self.low - TALL)
         return m

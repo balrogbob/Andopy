@@ -4,6 +4,8 @@
     b.corridor((6, 0, 0), (7, 2.8, 2.4), "hull", "inside")         # along x; it's open wherever it runs into a room
     b.airlock((11, 0, 0), (3.4, 2.8, 2.4), "hull", "inside")       # a hatch at each end: one's shut while one's open
     b.hatch((0, 0.2, 2.5), (1.2, 2.1, 0.25), "inside", "dark")     # goes in a wall, or two that touch; slides
+    b.hangar((0, 0.2, 9.9), (16, 7, 0.5), "hull", "dark")          # a big door, for ships (kind="shielded")
+    b.porthole((0, 1, 2.5), (1.2, 1.2, 0.3), "glass", "inside")    # round, wide, or a wall of glass
     b.crawlway((0, 1, 5), (6, 1.2, 1.2), "hull", "dark")           # a round tube with rungs, along x
     b.shaft((0, 2.8, 0), (1.2, 4, 1.2), "hull", "dark")            # the same, upright: a ladder's in it
     b.lift((4, 0, 0), (2.4, 6, 2.4), "hull", "inside", storey=3)   # a car that goes up and down
@@ -12,7 +14,8 @@
 
 Those that are hollow (HOLLOW) make room for each other: what's inside one is free of all the others' walls, and where
 the end of a corridor meets another there's a way through. Everywhere else they're shut: what's built of them alone
-holds air, all but its hatches that open outside. Put them on one height: their floors are FLOOR over their foot.
+holds air, all but its hatches and hangar doors that open outside. Put them on one height: their floors are FLOOR over
+their foot.
 
 The lights, screens and cushions have looks of their own (LOOKS), whatever else the building's of.
 """
@@ -40,10 +43,14 @@ LIGHT, DECK, DARK, HAZARD, METAL = (_N[n] for n in ("light", "deck", "dark", "ha
 HOLLOW = ("chamber", "corridor", "airlock", "crawlway", "shaft", "lift")
 WALLS = ("bulkhead", "plating")
 STAND = ("helm", "console", "screen", "seat", "sleeper", "bunk", "locker")
-NAMES = (*HOLLOW, "hatch", *WALLS, *STAND)
-HATCHES = ("single", "double", "round")
+NAMES = (*HOLLOW, "hatch", *WALLS, *STAND, "hangar", "porthole")
+HATCHES, PORTS = ("single", "double", "round"), ("round", "wide", "wall")
+HANGARS = ("plain", "shielded")                          # (the second's field keeps the air in while it's open)
+SETS = ("hatch", "hangar", "porthole")                   # these go in a wall
+LEAF = 0.09                                              # how thick each part of a hangar's door is
 LEAST = {"chamber": (1.2, 1.2, 1.2), "corridor": (0.8, 1.2, 1.2), "airlock": (1.6, 1.6, 1.4), "lift": (1.6, 2.6, 1.6),
-         "crawlway": (0.6, 0.7, 0.7), "shaft": (0.7, 0.6, 0.7), "hatch": (0.4, 0.4, 0.05)}         # (and the rest: 0.1)
+         "crawlway": (0.6, 0.7, 0.7), "shaft": (0.7, 0.6, 0.7), "hatch": (0.4, 0.4, 0.05),
+         "hangar": (2.0, 2.0, 0.05), "porthole": (0.25, 0.25, 0.02)}         # (and the rest: 0.1)
 
 
 class Mouth:
@@ -241,6 +248,81 @@ def _hatch(q, f, x, y, z, c, t):
     hole = [(-x / 2, 0.0), (x / 2, 0.0), (x / 2, y), (-x / 2, y)]
     q.mouths.append(Mouth(_along(hole, -deep / 2, deep / 2, None).moved(_side), True, own=False))
     _slides(q, 0.0, 0.0, x, y, c, 0, 0, 0.0, 1 if f["kind"] == "single" else 2)
+
+
+def _through(q, outline, z):
+    """What goes in a wall makes its hole: outline: [(x, y)]."""
+    deep = max(z, 0.25) + 0.25
+    q.mouths.append(Mouth(_along(outline, -deep / 2, deep / 2, None).moved(_side), True, own=False))
+
+
+def sections(y):
+    """How many parts a hangar's door that's so high is of: one stays over the opening, and the others go up to it."""
+    return max(3, min(8, round(y / 1.5)))
+
+
+def _hangar(q, f, x, y, z, c, t):
+    n = sections(y)
+    _through(q, [(-x / 2, 0.0), (x / 2, 0.0), (x / 2, y), (-x / 2, y)], z)
+    deep = max(z, n * LEAF + 0.06, 0.34)
+    put, high = q.stay.append, y / n
+    for e in (-1, 1):                                    # posts, a beam, and a sill that's flush
+        put(("box", (e * (x / 2 + 0.17), 0, 0), (0.36, y + 0.35, deep), t, {}))
+        for d in (-1, 1):
+            put(("box", (e * (x / 2 + 0.17), 0.1, d * deep / 2), (0.20, y * 0.9, 0.05), HAZARD, {}))
+            put(("box", (e * x * 0.3, y + 0.10, d * deep / 2), (min(1.6, x * 0.12), 0.10, 0.06), _N["amber"], {}))
+        put(("box", (e * x * 0.15, y + 0.12, deep / 2), (x * 0.14, 0.08, 0.10), LIGHT, {}))    # (and it's lit outside)
+    put(("box", (0, y - 0.01, 0), (x, 0.34, deep), t, {}))
+    put(("box", (0, -0.02, 0), (x, 0.03, deep), HAZARD, {}))
+    for d in (-1, 1):                                    # (what opens it, by your hand, on both sides)
+        put(("box", (x / 2 + 0.17, 1.00, d * (deep / 2 + 0.03)), (0.24, 0.36, 0.10), DARK, {}))
+        put(("box", (x / 2 + 0.17, 1.18, d * (deep / 2 + 0.085)), (0.15, 0.10, 0.03), _N["green"], {}))
+    ribs = max(2, round(x / 2.5))
+    for k in range(n):
+        off, up = (k - (n - 1) / 2) * LEAF, k * high
+        tall = high + (0.05 if k < n - 1 else -0.01)
+        rows = [("box", (0, up, off), (x - 0.01, tall, LEAF), c, {})]
+        if k in (0, n - 1):                              # (only those at the ends have room for more than paint)
+            d = -1 if k == 0 else 1
+            for j in range(ribs):
+                rows.append(("box", (x * ((j + 0.5) / ribs - 0.5), up + high * 0.2, off + d * (LEAF / 2 + 0.01)),
+                             (x / ribs * 0.72, high * 0.6, 0.05), t, {}))
+            if k == 0:
+                rows.append(("box", (0, up, off - LEAF / 2 - 0.012), (x - 0.02, high * 0.12, 0.05), HAZARD, {}))
+        if k == n - 1:
+            q.stay += rows
+        else:
+            q.move.append(((0.0, 0.0, 0.0), (n - 1 - k) * high, rows, (0, 1, 0), "slide", 0))
+
+
+def _porthole(q, f, x, y, z, c, t):
+    glass, deep = _N["glass"], max(z, 0.2) + 0.08
+    high, wide = (min(x, y) + 0.10, 0.3) if f["kind"] == "round" else (y + 0.08, min(1.6, x * 0.5))
+    q.stay.append(("box", (0, high, deep / 2 + 0.02), (wide, 0.05, 0.10), LIGHT, {}))      # a lamp on what's outside
+    if f["kind"] == "round":
+        r = min(x, y)
+        _through(q, _ring(r, 0.0, r, 20), z)
+        q.stay.append(("tube", (0, r / 2, -deep / 2), (r + 0.18, deep, r + 0.18), t,
+                       {"thick": 0.11, "sides": 32, "turn": (0, 90, 0)}))
+        q.stay.append(("can", (0, r / 2, -0.03), (r + 0.01, 0.06, r + 0.01), glass, {"sides": 32, "turn": (0, 90, 0)}))
+        for k in range(8):                               # (its bolts)
+            a = math.pi * (k + 0.5) / 4
+            for e in (-1, 1):
+                q.stay.append(("box", ((r / 2 + 0.035) * math.cos(a), r / 2 + (r / 2 + 0.035) * math.sin(a) - 0.02,
+                                       e * deep / 2), (0.04, 0.04, 0.02), DARK, {}))
+        return
+    put, rim = q.stay.append, 0.07
+    _through(q, [(-x / 2, 0.0), (x / 2, 0.0), (x / 2, y), (-x / 2, y)], z)
+    put(("box", (0, 0, 0), (x + 0.01, y + 0.005, 0.06), glass, {}))
+    for e in (-1, 1):
+        put(("box", (e * (x / 2 + 0.01), 0, 0), (2 * rim, y + rim, deep), t, {}))
+        put(("box", (0, -rim if e < 0 else y - rim, 0), (x + 4 * rim - 0.02, 2 * rim, deep + 0.01), t, {}))
+    if f["kind"] == "wall":                              # and a post every so often, with a rail at your hand's height
+        n = max(1, round(x / 1.6))
+        for k in range(1, n):
+            put(("box", (x * (k / n - 0.5), 0, 0), (0.07, y, deep * 0.7), t, {}))
+        if y > 1.6:
+            put(("box", (0, 1.0, 0), (x, 0.05, deep * 0.6), t, {}))
 
 
 _side = ((0, 0, 1, 0), (0, 1, 0, 0), (-1, 0, 0, 0), (0, 0, 0, 1))      # (what's drawn along x, along z)

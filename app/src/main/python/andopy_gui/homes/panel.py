@@ -17,6 +17,7 @@ from andopy_gui.homes import builder as B
 PARTS = (("wall", "Wall"), ("floor", "Floor"), ("roof", "Roof"), ("door", "Door"), ("window", "Window"),
          ("stairs", "Stairs"), ("column", "Column"), ("rail", "Rail"))
 SHIP = (("chamber", "Room"), ("corridor", "Corridor"), ("airlock", "Airlock"), ("hatch", "Hatch"),
+        ("hangar", "Hangar"), ("porthole", "Porthole"),
         ("crawlway", "Crawlway"), ("shaft", "Ladder"), ("lift", "Lift"), ("bulkhead", "Inner wall"),
         ("plating", "Outer wall"), ("window", "Window"), ("helm", "Helm"), ("console", "Console"), ("screen", "Panel"),
         ("seat", "Seat"), ("sleeper", "Sleeper"), ("bunk", "Bunk"), ("locker", "Locker"))
@@ -31,7 +32,18 @@ STUFF = (("paint", "Paint"), ("boards", "Boards"), ("brick", "Brick"), ("blocks"
          ("hazard", "Hazard stripes"), ("plant", "Leaves"), ("rock", "Rock"), ("shell", "Shell"), ("rubber", "Rubber"),
          ("lit", "Glowing"))
 KINDS = {"door": joinery.DOORS, "window": joinery.WINDOWS, "roof": joinery.ROOFS,
-         "hatch": hullparts.HATCHES}
+         "hatch": hullparts.HATCHES, "porthole": hullparts.PORTS, "hangar": hullparts.HANGARS}
+SIZES = {  # some that there's a button for: (its name, its fields)
+    "hangar": (("Small ships", dict(size=(18.0, 8.0, 0.6))), ("Medium ships", dict(size=(44.0, 20.0, 0.9))),
+               ("Cars, mechs", dict(size=(6.0, 5.0, 0.4)))),
+    "porthole": (("Small", dict(size=(0.6, 0.6, 0.3), kind="round")),
+                 ("Middling", dict(size=(1.2, 1.2, 0.3), kind="round")),
+                 ("Large", dict(size=(2.0, 2.0, 0.3), kind="round")),
+                 ("Wide", dict(size=(2.4, 1.1, 0.3), kind="wide")),
+                 ("Very wide", dict(size=(5.0, 1.4, 0.3), kind="wide")),
+                 ("Glass wall", dict(size=(6.0, 2.3, 0.3), kind="wall"))),
+    "chamber": (("Small", dict(size=(6.0, 3.0, 5.0))), ("Hall", dict(size=(16.0, 6.0, 14.0))),
+                ("Small hangar", dict(size=(24.0, 11.0, 34.0))), ("Medium hangar", dict(size=(54.0, 24.0, 96.0))))}
 NUMBERS = {  # what else can be said of them: (field, its name, from, to)
     "roof": (("over", "Eaves", 0.0, 1.5), ("thick", "Thick", 0.05, 0.5)), "door": (("open", "Opens", -170.0, 170.0),),
     "pyramid": (("sides", "Sides", 3, 16),), "prism": (("sides", "Sides", 3, 16),), "can": (("top", "Top", 0.0, 2.0),),
@@ -148,9 +160,20 @@ class Panel:
                              1.8)
             if got:
                 out["kind"] = got
+        for word, fields in SIZES.get(name, ()):
+            if fields == {k: now.get(k) for k in fields}:
+                break
+        else:
+            word = None
+        if name in SIZES:
+            got = self._grid([(w, w) for w, _ in SIZES[name]], word, wide, size, 3, 1.8)
+            if got:
+                out.update(dict(SIZES[name])[got])
+                return out
         if "size" in now:
-            v = list(now["size"])
+            v, big = list(now["size"]), name in ("chamber", "hangar")
             for i, (word, most) in enumerate((("Wide", 24.0), ("High", 12.0), ("Deep", 24.0))):
+                most *= (4.0, 2.0, 4.0)[i] if big else 1.0
                 imgui.set_next_item_width(wide * 0.62)
                 changed, x = imgui.slider_float(word, v[i], 0.02, most, "%.2f m", imgui.SliderFlags_.logarithmic)
                 if changed:

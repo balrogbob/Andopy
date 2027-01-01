@@ -148,6 +148,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.sharp = cosmos_art.Glow()  # what's lit in the rooms you're in
         self.dimmed = lambda lamps: (lamps, 1.0)  # (cosmos_stuff.Stuff.lit, where there are hands to turn them down)
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
+        self.veil = cosmos_art.Veil()  # over the mouths of docks
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self._machines()
         self.system, self.sky, self.sky_key = None, None, None
@@ -429,6 +430,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 v.dark = shaded
                 v.lamps(self.lamps)
             v.draw(outs, a, b)
+            self.veil.draw(look, a, b, self.time)
+            if a < 1.0:
+                game.hide.draw(v, self.E, a, b)
             if game.mode == "race":
                 self._race_shell(game, look, a, b)
             if a < 1.0 and game.mode == "foot":
@@ -447,6 +451,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 g.glClear(g.GL_DEPTH_BUFFER_BIT)
                 things(a, b)
         self.glow.dots = []
+        self.veil.some = []
         return look
 
     def _under(self, game, look, cave):
@@ -499,6 +504,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.glow.draw(look, a, b)
             self._take(look, a, b)
         self.glow.dots = []
+        self.veil.some = []
         return look
 
     def _no_walls(self):
@@ -533,6 +539,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.glow.draw(look, far * 0.05, far * 4.0)
         self._take(look, far * 0.05, far * 4.0)
         self.glow.dots = []
+        self.veil.some = []
         return look
 
     def _sky(self, look, near):
@@ -653,7 +660,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return  # (you're in its rooms)
         if game.walk.climber is not None and game.walk.out:  # (it's what you wear)
             fast = float(np.linalg.norm(game.walk.climber.v))
-            return self.held(game, game.stones.tool(), game.walk.stands(), "idle" if fast < 1.0 else "fall", None,
+            clip = "idle" if fast < 1.0 else "fall" if not game.walk.pulls else "walk" if fast < 3.5 else "run"
+            return self.held(game, game.stones.tool(), game.walk.stands(), clip, fast if game.walk.pulls else None,
                              game.walk.pitch)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
@@ -775,7 +783,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if s is None:
             return
         deep = -float(s.work.whole(game.sc.in_rock(k, self.E))[0])
-        dark = min(1.0, max(0.25, deep / 5.0))
+        dark = min(1.0, max(0.25, deep / 5.0)) * (0.35 if game.hide.weighs else 1.0)
         w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
         self.lamps.append((w * 0.4, mul((1.0, 0.95, 0.85), 1.9 * dark), 30.0))
         if game.stones.beam is not None:
@@ -851,6 +859,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                     self.glow.dot((M @ np.array([*at, 1.0]))[:3], 3.0, mul(colour, 0.6))
             if m.interior is not None and far < 4000 and "inside" in m.things and game.mode != "deck" and not stormed:
                 self.outs.append((m.things["inside"], M @ m.made.frame))
+            if p.kind in skirmish.SHAPES:  # what keeps the air in
+                s = skirmish.SHAPES[p.kind]
+                w, h, _ = s["bay"]
+                self.veil.add(M @ place((0.0, 0.0, s["mouth"] - 1.2)), w, h, min(1.0, (25000 - far) / 8000),
+                              tuple(-v for v in self.E) if game.mode == "fly" and far < 2000 + wide else None)
             if sc.asked == p.id:  # lights to follow in
                 s = skirmish.SHAPES[p.kind]
                 w = s["bay"][0] * 0.42
@@ -941,6 +954,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if m is None or "body" not in m.things:
                 continue
             self.outs.append((m.things["body"], matrix(sc.turned(k), p, k.size)))
+        self.game.hide.rows(self)
         for k in sc.pods:
             p = sub(sc.rel(k.at), E)
             m = self.store.afield("lifeboat" if k.good == "people" else "pod")

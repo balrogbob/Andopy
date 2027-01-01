@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from . import arcology, automata
 from . import citylife, cybercity
 from . import bailing, boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import holdings, hollow, prometheus, prototypes, radar, rockwork, storming, workships
+from . import hideout, holdings, hollow, prometheus, prototypes, radar, rockwork, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -215,7 +215,7 @@ class Mover:
 class Scene(drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites, prototypes.Gifts,
             storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides, genomeships.Suits,
             workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
-            rockwork.Rocks):
+            rockwork.Rocks, hideout.Bases):
     """See the module doc."""
 
     def __init__(self, u, seed=0):

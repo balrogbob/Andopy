@@ -127,6 +127,7 @@ class Climber:
         self.p, self.v, self.slack, self.landed = np.zeros(3), np.zeros(3), np.zeros(3), 0.0
         self._past, self._since = [], 0.0
         self.low = 0.0                                   # how far the player's crouching (andopy_gui.posture)
+        self.tucked = False                              # weightless: with legs drawn in, for a tight place
 
     at = property(lambda self: self.p + self.slack, doc="Where your feet would be, for your eyes to be where they are.")
     held = property(lambda self: any(h is not None for h in self.holds))
@@ -282,9 +283,10 @@ class Climber:
         if want.any():
             self.v += (want - self.v) * min(1.0, dt * 1.2)
         n = max(1, math.ceil(float(np.linalg.norm(self.v)) * dt / 0.1))
+        spots = (self.tall - 0.3, self.tall - 0.1) if self.tucked else (0.25, 0.7, 1.15, self.tall - 0.1)
         for _ in range(n):
             to = self.p + self.v * dt / n
-            self.p = self._apart(to, (0.25, 0.7, 1.15, self.tall - 0.1), self.WIDE)
+            self.p = self._apart(to, spots, self.WIDE)
             off = self.p - to
             far = float(np.linalg.norm(off))
             if far > 1e-5:                               # (a soft bump, and a little way back)
@@ -321,7 +323,7 @@ class Climber:
         n = max(1, math.ceil(float(np.linalg.norm(by)) / 0.1))
         for _ in range(min(n, 8)):                       # (your head and chest stay out of the wall; legs tuck in)
             self.p = self._apart(self.p + by / n, (self.tall - 0.02,), 0.13)
-            self.p = self._apart(self.p, (self.tall - 0.45,), 0.12, True)
+            self.p = self._apart(self.p, (self.tall - 0.45,), 0.12, True) if not self.tucked else self.p
         if over:
             self.p[1] = max(self.p[1], self._ground(np.array([self.p[0], was[1], self.p[2]])))
         self._past.append((dt, self.p - was))

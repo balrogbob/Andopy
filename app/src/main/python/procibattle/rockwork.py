@@ -28,6 +28,7 @@ DENSE, STONE = 0.25, 0.02                                # tonnes a cubic metre:
 MOST, SCARS = 6000, 900                                  # bites a rock: all told, and those that are only shots
 KEPT = 60                                                # rocks that are remembered, besides those with a base
 DEEP = 4.0                                               # metres: further from its face than that it's all the same
+TOLD = 150                                               # bites in one message to a friend
 HAUL = 3000.0                                            # metres: what you cut by hand gets to your ship from so far
 CREEP = 0.5                                              # m/s: no rock's face goes faster than that, turning
 
@@ -507,7 +508,7 @@ class Rocks:
         self.mined[k.key] = self.mined.get(k.key, 0.0) + ore
         self._keep_rock(k, w)
         if self.u.shared is not None and not told:
-            self.u.shared.put("dig", list(k.key), *w.digs[-1])
+            self.u.shared.put("dig", list(k.key), self.rock_kept(k)["turn"], *w.digs[-1])
         return got
 
     def cut_rock(self, k, at, r):
@@ -531,12 +532,33 @@ class Rocks:
                 self._cut[g] = 0.0
         return got
 
-    def _told_dig(self, key, g):
-        """A friend's bite."""
+    def _told_dig(self, key, turn, *bites):
+        """A friend's bites, in a rock that's about or isn't."""
         key = (key[0], *map(int, key[1:]))
-        k = self._stones.get(key)
-        if k is not None and len(g) in (4, 10):
-            self.dig_rock(k, g[:3], g[3], None if len(g) == 4 else (g[3:6], g[6:10]), told=True)
+        k, r = self._stones.get(key), self._worked().get(name_of(key))
+        if key[0] not in self.u.places:
+            return
+        if r is None:
+            r = self._worked()[name_of(key)] = {"key": list(key), "turn": turn, "mined": self.mined.get(key, 0.0)}
+        had = {tuple(g) for g in r.get("digs", ())}
+        for g in bites:
+            if len(g) not in (4, 10) or tuple(g) in had:
+                continue
+            if k is not None:
+                self.dig_rock(k, g[:3], g[3], None if len(g) == 4 else (g[3:6], g[6:10]), told=True)
+            elif len(r.setdefault("digs", [])) < MOST:
+                r["digs"].append(list(g))
+
+    def tell_rocks(self):
+        """For a friend who's just come: how the rocks of this system have been dug, and what's built on them."""
+        for r in list(self._worked().values()):
+            p = self.u.places.get(r["key"][0])
+            if p is None or p.system != self.system:
+                continue
+            digs = r.get("digs", [])
+            for i in range(0, len(digs), TOLD):
+                self.u.shared.put("dug", r["key"], r["turn"], digs[i:i + TOLD])
+            self.send_base(r["key"])
 
     def lodes_of(self, k):
         """Where a rock's ore is: they're known from now on."""
@@ -607,7 +629,7 @@ class Rocks:
         if got is not None:
             self._keep_rock(k, w)
             if self.u.shared is not None:
-                self.u.shared.put("dig", list(k.key), *w.digs[-1])
+                self.u.shared.put("dig", list(k.key), self.rock_kept(k)["turn"], *w.digs[-1])
 
 
 def _between(a, g):

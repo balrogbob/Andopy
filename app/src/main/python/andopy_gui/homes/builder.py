@@ -34,7 +34,7 @@ TOOLS = (("put", "Build", "Puts one there: press, or draw it out"),
          ("paint", "Paint", "Gives it the colour that's chosen"),
          ("away", "Take away", "Undo has it back"))
 RUN = ("wall", "rail", "corridor", "airlock", "crawlway", *hullparts.WALLS)            # drawn from end to end
-SET = ("door", "window", "hatch")                        # they go in a wall
+SET = ("door", "window", *hullparts.SETS)                      # they go in a wall
 USUAL = {  # how big they are to begin with, and what else there's to them
     "wall": dict(size=(3.0, 2.7, 0.2)), "floor": dict(size=(4.0, 0.2, 4.0)),
     "door": dict(size=(0.95, 2.1, 0.2), kind="panelled"), "window": dict(size=(1.2, 1.2, 0.2)),
@@ -47,6 +47,7 @@ USUAL = {  # how big they are to begin with, and what else there's to them
     # a ship's, or a base's
     "chamber": dict(size=(6.0, 3.0, 5.0)), "corridor": dict(size=(5.0, 2.8, 2.4)),
     "airlock": dict(size=(3.4, 2.8, 2.4)), "hatch": dict(size=(1.2, 2.1, 0.25)),
+    "hangar": dict(size=(16.0, 7.0, 0.5)), "porthole": dict(size=(1.2, 1.2, 0.3), kind="round"),
     "crawlway": dict(size=(4.0, 1.3, 1.3)), "shaft": dict(size=(1.3, 5.0, 1.3)),
     "lift": dict(size=(2.4, 6.0, 2.4)), "bulkhead": dict(size=(3.0, 2.65, 0.12)),
     "plating": dict(size=(3.0, 3.0, 0.3)), "helm": dict(size=(1.8, 1.45, 1.0)),
@@ -57,7 +58,8 @@ USUAL = {  # how big they are to begin with, and what else there's to them
 LOOKS = {  # what they're of, if the building has such: (the thing itself, its frame)
     "wall": ("plaster", None), "floor": ("oak", None), "door": ("door", "white"), "window": ("glass", "white"),
     "roof": ("tiles", "plaster"), "column": ("white", "white"), "rail": ("white", "white"), "stairs": ("oak", None),
-    **{k: ("hull", "inside") for k in hullparts.NAMES}, "hatch": ("inside", "hull"), "bulkhead": ("inside", "hull"),
+    **{k: ("hull", "inside") for k in hullparts.NAMES}, "hatch": ("inside", "hull"),
+    "hangar": ("hull", "steel"), "porthole": ("hull", "steel"), "bulkhead": ("inside", "hull"),
     "plating": ("hull", "steel")
 }
 HULL = {  # the colours those need, for a building that hasn't any such
@@ -239,6 +241,7 @@ class Builder:
         self.brush = n
 
     brush = None
+    deck = 0.0                                           # how high the ground is that's built on
 
     @property
     def colour(self):
@@ -370,8 +373,8 @@ class Builder:
     def meet(self, but=()):
         """What the line comes to: see spot. None if there's nothing."""
         hit = self.b.ray(self.eye, self.way, FAR, but)
-        if self.way[1] < -1e-4 and self.eye[1] > 0:
-            t = -self.eye[1] / self.way[1]
+        if self.way[1] < -1e-4 and self.eye[1] > self.deck:
+            t = (self.deck - self.eye[1]) / self.way[1]
             if t < (hit[0] if hit is not None else FAR):
                 return t, self.eye + self.way * t, np.array((0.0, 1.0, 0.0)), None
         return None if hit is None else (hit[0], np.array(hit[1]), np.array(hit[2]), hit[3])
@@ -514,7 +517,7 @@ class Builder:
                 q = p + n * (size[2] / 2)
                 along = np.array((n[2], 0.0, -n[0]))
                 q = q + along * (self.on_grid(q @ along, 0.5) - q @ along)
-                q[1] = max(0.0, float(self.on_grid(p[1] - size[1] / 2, 0.5)))
+                q[1] = max(self.deck, float(self.on_grid(p[1] - size[1] / 2, 0.5)))
                 return self._step(q, turn=_yaw(n))
             if n[1] < -0.5:                              # under a ceiling
                 return self._step(self._snapped(p) - (0, size[1], 0))
@@ -526,7 +529,8 @@ class Builder:
         if i is None or abs(n[1]) > 0.3:
             return None
         s, (w, h, _) = self.b.steps[i], size
-        door = (self.kind if self._held is None else self._held["steps"][0].name) in ("door", "hatch")
+        name = self.kind if self._held is None else self._held["steps"][0].name
+        door = name in ("door", "hatch", "hangar")
         if s.name in SET:                                # (the wall it's in, then)
             i = next((k for k, q in enumerate(self.b.steps) if q.name not in SET and i in self.with_it(k)), None)
             if i is None:
@@ -537,10 +541,15 @@ class Builder:
             q, face = (np.linalg.inv(m) @ (*p, 1.0))[:3], m[:3, :3].T @ n
             a = 0 if abs(face[0]) > abs(face[2]) else 2
             e = 1.0 if q[a] > 0 else -1.0
+            if name in ("hangar", "porthole"):           # (as much of it as there's wall for)
+                w = min(w, max(0.5, 2 * (half[2 - a] - hullparts.WALL) - (1.4 if s.name == "chamber" else 0.5)))
+                h = min(h, max(0.5, s["size"][1] - hullparts.WALL - hullparts.FLOOR - 0.35))
             room = max(0.0, half[2 - a] - hullparts.WALL - w / 2)
             q[2 - a] = max(-room, min(room, float(self.on_grid(q[2 - a], 0.5))))
             q[a] = e * (half[a] - (0.05 if a == 0 and s.name != "chamber" else hullparts.WALL / 2))
-            q[1] = hullparts.FLOOR if door else max(hullparts.FLOOR, float(self.on_grid(q[1] - h / 2, 0.5)))
+            low = hullparts.FLOOR + (0.0 if name != "porthole" else 0.15)
+            most = s["size"][1] - hullparts.WALL - 0.15 - h if name == "porthole" else 1e9
+            q[1] = hullparts.FLOOR if door else max(low, min(most, float(self.on_grid(q[1] - h / 2, 0.5))))
             face = np.zeros(3)
             face[a] = e if self.kind != "window" else -e
             return (m @ (*q, 1.0))[:3], (w, h, max(0.25, size[2])), _yaw(m[:3, :3] @ face)
@@ -562,7 +571,7 @@ class Builder:
         if door:
             at[1] = self.b.things() and min(t.box[0][1] for t in self.b.things() if t.step == i)
         else:
-            at[1] = max(0.0, float(self.on_grid(at[1], 0.5)))
+            at[1] = max(self.deck, float(self.on_grid(at[1], 0.5)))
         return at, (w, h, 0.4), _yaw(n)
 
     def room(self, i):
@@ -776,8 +785,8 @@ class Builder:
         """How high what's under a place is, if that's near its height."""
         hit = self.b.ray(np.asarray(p, float) + (1e-4, up, 1e-4), (0.0, -1.0, 0.0), up + down, but)
         best = hit[1][1] if hit is not None else None
-        if p[1] - down <= 0.0 and best is None:
-            best = 0.0
+        if p[1] - down <= self.deck and best is None:
+            best = self.deck
         return best
 
     def _carried(self):
@@ -808,7 +817,7 @@ class Builder:
             to[1] = foot[1] + by[1]
         if h["rests"] and not exact and h["by"] == "line":
             low = self._under(to + (0, 0.6, 0), h["who"], 0.0, 60.0)
-            to[1] = low if low is not None else 0.0
+            to[1] = low if low is not None else self.deck
         to[1] += h["up"]
         m = np.eye(4)
         m[:3, :3] = _turned(yaw) * h["size"]

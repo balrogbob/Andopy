@@ -64,9 +64,10 @@ class Ghosts:
             self._made[kind] = None, hifi_view.Thing(q.solid().arrays())
         return self._made[kind][1]
 
-    def draw(self, v, back, beam=None):
-        """beam: the matrix of the hand that points (along its -z), or None."""
-        b, rows = self.builder, []
+    def draw(self, v, back, beam=None, near=0.05, far=200.0, through=False):
+        """beam: the matrix of the hand that points (along its -z), or None; near, far: how the picture's depth goes;
+        through: whether what there'd be is seen through what's before it (rock, say)."""
+        b, rows, reach = self.builder, [], (near, far)
         t = self.part("ghost", b.ghosts())
         if t is not None:
             cut = any(s.how == "cut" for s in b.ghosts())
@@ -78,8 +79,14 @@ class Ghosts:
             burn = (1.0, 0.25, 0.1, 0.6) if b.tool == "away" else (1.0, 0.75, 0.25, 0.45)
             rows.append((t, back @ _swollen(b.b.steps[i], b.b), {"burn": burn}))
         if rows:
-            v.draw(rows, 0.05, 200.0, seeing=0.55)
-        lit, over = [(self.simple("edge"), back)], []
+            if through:
+                g.glDepthFunc(g.GL_ALWAYS)
+                v.draw(rows, *reach, seeing=0.25)
+                g.glDepthFunc(g.GL_LESS)
+            v.draw(rows, *reach, seeing=0.55)
+        m = np.eye(4)
+        m[1, 3] = b.deck
+        lit, over = [(self.simple("edge"), back @ m)], []
         for p, _, _ in b.handles() if b.tool == "size" else ():
             m = np.eye(4)
             m[:3, 3] = p
@@ -92,10 +99,10 @@ class Ghosts:
             m = np.eye(4)
             m[:3, 3] = b.spot[1]
             lit.append((self.simple("ball"), back @ m @ np.diag((*[0.02 + 0.004 * b.spot[0]] * 3, 1.0))))
-        v.draw(lit, 0.03, 200.0)
+        v.draw(lit, *reach)
         if over:                                         # (its handles are in the middle of its sides: seen through it)
             g.glDepthFunc(g.GL_ALWAYS)
-            v.draw(over, 0.03, 200.0)
+            v.draw(over, *reach)
             g.glDepthFunc(g.GL_LESS)
 
     def delete(self):

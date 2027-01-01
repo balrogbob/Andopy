@@ -79,6 +79,7 @@ class Friend:
         self.pose, self.posed = None, 0.0  # on foot: where they are and what they're doing there, and since when
         self.look = {"people": "human", "role": "pilot"}  # for whoever draws them
         self.agents, self.ids = set(), set()
+        self.rocks = None  # the system whose rocks they've been told of: how they're dug, and what's on them
 
 
 def number(v, lo=-1e13, hi=1e13):
@@ -609,6 +610,11 @@ class Convoy:
     def _hear_me(self, who, m):
         f = self.friends[who]
         f.system, f.place = int(number(m[1], 0, len(self.u.systems) - 1)), word(m[2])
+        if self.scene is not None:
+            here = self.scene.system if f.system == self.scene.system else None
+            if here is not None and f.rocks != here:
+                self.scene.tell_rocks()
+            f.rocks = here
         f.ship, f.kind = word(m[3]), word(m[4])
         f.hull, f.shield, f.at = number(m[5], -1, 9), number(m[6], -1, 9), three(m[7])
         f.heard = True
@@ -802,7 +808,24 @@ class Convoy:
     def _hear_dig(self, who, m):
         """Somebody's dug into a rock."""
         if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
-            self.scene._told_dig([word(m[2][0])] + [int(v) for v in m[2][1:]], [number(v, -1e3, 1e3) for v in m[3:]])
+            self.scene._told_dig([word(m[2][0])] + [int(v) for v in m[2][1:]], number(m[3], -99, 99),
+                                 [number(v, -1e3, 1e3) for v in m[4:]])
+
+    def _hear_dug(self, who, m):
+        """What had been dug before you came."""
+        if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
+            self.scene._told_dig([word(m[2][0])] + [int(v) for v in m[2][1:]], number(m[3], -99, 99),
+                                 *[[number(v, -1e3, 1e3) for v in g] for g in m[4][:1000]])
+
+    def _hear_base(self, who, m):
+        """Somebody's built on a rock."""
+        from .joinery import JoineryError
+        if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
+            try:
+                self.scene.hear_base([word(m[2][0])] + [int(v) for v in m[2][1:]], number(m[3], -99, 99), int(m[4]),
+                                     int(m[5]), m[6], m[7], self.friends[who].name)
+            except (AttributeError, JoineryError):
+                pass
 
     def _hear_took(self, who, m):
         """Somebody has picked up what was adrift."""
