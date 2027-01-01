@@ -597,7 +597,7 @@ class Fleets:
         self.u._lend()
         s = ds.Ship(new.kind, self.space, at=at, ahead=self.ship.ahead, **new.spec())
         s.vel, s.q = vel, q or self.ship.q
-        self.ship, self.pilot, self.tow, self.setting = s, ds.Pilot(s), None, None
+        self.ship, self.pilot, self.tow, self.setting, self.rising = s, ds.Pilot(s), None, None, None
         self.hull, self.shield, self.auto = new.hull, 1.0, None
         s.sense()
         for m in self.movers.values():

@@ -269,6 +269,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         moved = np.asarray(game.sc.moved if going else (0.0, 0.0, 0.0))
         self.sparks.step(dt, moved)
         self.dirt.step(dt)
+        self._legs_step(game, dt)
+        if going:
+            self._wash(game, dt)
         self._machines_step(dt)
         self.drift = np.mod(self.drift + moved / 120.0 + 1.0, 2.0) - 1.0
         for q in self.flash:
@@ -282,6 +285,64 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 q[4] -= dt
             some[:] = [q for q in some if q[4] > 0]
         self.store.step()
+
+    legs, legs_down = 1.0, True                          # your ship's: how far out they are; and whether they're to be
+
+    def _legs_step(self, game, dt):
+        """She draws them in once she's clear of the ground, and lets them down as she comes to it again."""
+        sc, s = game.sc, game.sc.ship
+        r = sc.rising
+        stands = s.landed or sc.docked or sc.tow is not None or sc.setting is not None or sc.perched is not None
+        high = s.height - game.under() if s.body is not None and self.pv is not None else 1e9
+        up = ds.dot(s.vel, s.n)
+        if stands or r is not None and r.up < r.clear * 0.6:
+            self.legs_down = True
+        elif r is not None or high > 120 or size(s.vel) > 90 or up > 4.0:
+            self.legs_down = False
+        elif up < -0.8:
+            self.legs_down = True
+        if stands or game.mode == "foot":
+            self.legs = 1.0
+        else:
+            self.legs += max(-dt / 1.4, min(dt / 1.4, float(self.legs_down) - self.legs))
+
+    def _wash(self, game, dt):
+        """What her engines blow along the ground, or off the sea, as she leaves it or comes down to it."""
+        sc, s, land = game.sc, game.sc.ship, game.land
+        if s.landed or s.body is None or land is None or sc.suited or sc.podded or self.pv is None or \
+                land.body != sc.space.bodies.index(s.body) - 1:
+            return
+        long, high, r = s.spec["long"], s.height - game.under() - game._tall(), sc.rising
+        k = (1.0 - high / (12.0 + long * 0.7)) * (r.wind if r is not None else min(1.0, 0.5 + s.push[1]))
+        if high < -1.0 or k <= 0.05 or s.deep:
+            return
+        self.blown = getattr(self, "blown", 0.0) + k * dt * (110 if _platform.on_android() else 260)
+        n, self.blown = int(self.blown), self.blown % 1.0
+        way = tuple(map(float, s.body.inside(s.n)))
+        x = unit(cross(way, (0.3, 1.0, 0.2)))
+        z = cross(x, way)
+        sea = land.sea and land.high(way) < 0.0
+        day = 0.25 + 0.75 * max(0.0, min(1.0, 0.15 + 2.0 * ds.dot(s.n, tuple(map(float, self.look.sun)))))
+        c = mul((0.42, 0.50, 0.54) if sea else (0.34, 0.29, 0.22), day)
+        for _ in range(n):
+            a, out = random.uniform(0, 2 * math.pi), random.uniform(0.2, 0.5) * long
+            side = add(mul(x, math.cos(a)), z, math.sin(a))
+            d = land.put_flat(way, math.cos(a) * out, math.sin(a) * out)
+            low = max(land.high(d), 0.0) if land.sea else land.high(d)
+            v = add(mul(side, (7.0 + 0.28 * long) * random.uniform(0.5, 1.3) * (0.4 + 0.6 * k)), way,
+                    random.uniform(0.3, 2.4) * (1.6 if sea else 1.0))
+            self.dirt.one(mul(d, land.R + low + 0.25), v, mul(c, random.uniform(0.07, 0.2)),
+                          (0.45 + long * 0.02) * random.uniform(0.6, 1.4), random.uniform(0.8, 1.9), 0.9 + long * 0.04)
+
+    def _jets(self, M, s, k):
+        """What she stands on, in the air near the ground: four of them, under her hull."""
+        long, down = s.spec["long"], -M[:3, 1]
+        for x in (-0.09, 0.09):
+            for z in (-0.2, 0.2):
+                p = (M @ np.array([x * long, -long * 0.035, z * long, 1.0]))[:3]
+                f = k * (0.9 + 0.1 * math.sin(self.time * 47 + x * 90 + z * 31))
+                self.glow.dot(p, long * 0.018 + 0.1, mul((0.55, 0.75, 1.0), 0.6 * f))
+                self.glow.streak(p, p + down * long * (0.05 + 0.13 * f), long * 0.016, mul((0.45, 0.7, 1.0), 0.7 * f))
 
     def much(self, long, far):
         """How much of the screen's height something so long fills."""
@@ -626,9 +687,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             more["burn"] = burn
         self.outs.append((m.things["body"], M, more))
         if m.key[-1] > 0.3:
-            if gear and "gear" in m.things:
-                self.outs.append((m.things["gear"], M))
-            if gear and "ramp" in m.things and own:
+            if gear and "gear" in m.things:              # (or a share of them: they're drawn up into her)
+                self.outs.append((m.things["gear"], M if gear is True or gear >= 1.0 else
+                                  M @ np.diag([1.0, max(0.02, gear), 1.0, 1.0])))
+            if gear is True and "ramp" in m.things and own:
                 self.outs.append((m.things["ramp"], M))
             if s.turrets and "turret" in m.things and far < spec["long"] * 60:
                 back = np.linalg.inv(M[:3, :3])
@@ -689,12 +751,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             aim = mul(sc.gun, 3000.0)
         if sc.unseen(0) and flying:
             burn = (0.5, 0.3, 1.0, 0.8)
-        down = sc.tow is not None or sc.setting is not None or sc.perched is not None
-        low = down or s.body is not None and s.height < 6000 and self.pv is not None and \
-            s.height - game.under() < 120 and size(s.vel) < 90
+        gear = True if not flying or self.legs >= 1.0 and s.speed < 0.5 else self.legs if self.legs > 0.02 else False
         first = len(self.outs)
-        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
+        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=gear, aim=aim, burn=burn, own=True,
                      swing=sc.swings.get(0))
+        if flying and sc.setting is None and s.body is not None and s.push[1] > 0.05 and \
+                s.height - game.under() < 400 and not s.deep and not sc.suited and not colossus.stands(c.kind):
+            self._jets(M, s, min(1.0, s.push[1] * 1.3))
         self.firm += [(*q[:2], False) for q in self.outs[first:]]
         self._in_clamps(game, c, M, far)
         self._in_dock(c, M, far)

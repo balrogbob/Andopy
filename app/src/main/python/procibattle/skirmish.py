@@ -27,7 +27,7 @@ from . import anchorage, arcology, automata
 from . import citylife, cybercity
 from . import bailing, berthing, clans
 from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import hideout, holdings, hollow, perching, prometheus, prototypes, radar, rockwork, storming, workships
+from . import hideout, holdings, hollow, liftoff, perching, prometheus, prototypes, radar, rockwork, storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -224,7 +224,7 @@ class Mover:
 class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites,
             prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
             genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
-            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches, clans.Dens):
+            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches, liftoff.Rises, clans.Dens):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -270,7 +270,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
         self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
-        self.target, self.near, self.tow, self.setting = None, [], None, None
+        self.target, self.near, self.tow, self.setting, self.rising = None, [], None, None, None
         self._suits_start()
         u._lend()
         self.finds = finds(u, system)
@@ -320,7 +320,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self.in_bays()
         self.ship = ds.Ship(c.kind, self.space, at=old.at, ahead=old.ahead, **c.spec())
         self.pilot = ds.Pilot(self.ship)
-        self.hull, self.shield, self.tow, self.setting = c.hull, 1.0, None, None
+        self.hull, self.shield, self.tow, self.setting, self.rising = c.hull, 1.0, None, None, None
         self._follow()
 
     def rel(self, at):
@@ -634,7 +634,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             want = dict(want, stride=False)
         foes = [m for m in self.movers.values() if self._foe(m) and size(self.rel(m.ship.at)) < HOLD and m.quarry == 0]
         self.combat = max(0.0, self.combat - dt) if not foes else 6.0
-        was = s.at
+        was, rose = s.at, False
         strolls = self.stroll is not None and self.suited
         if self.tow is not None:
             self._tow_step(dt)
@@ -642,13 +642,16 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             self._setting_step(dt, held)
         elif self.perched is not None and self._perch_step(thrust):
             pass
+        elif self.rising is not None and (rose := self._rise_step(dt, hands)):
+            pass
         elif self.clamped is None and not strolls:
-            s.step(dt, busy=bool(foes), carry=False, **want)
+            self._levels(want, dt)
+            s.step(dt, busy=bool(foes), carry=False, **(self._eased(want, dt) if self._way_on else want))
             if self.space.wall:
                 self._walled()
         moved = self.space.look(was, s.at)
         self.moved = moved
-        if self.clamped is None and not strolls and not self.docked and self.tow is None:
+        if self.clamped is None and not strolls and not self.docked and self.tow is None and not rose:
             self._bumps(dt)
         if self.docked:
             return

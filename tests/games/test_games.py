@@ -15162,6 +15162,161 @@ def test_voyage_ears():
     check("steps on the left", len(n) >= 2 and all(p[0] < -1.0 for p in n), n)
 
 
+def test_voyage_takeoff():
+    """Off a town's pad: she winds up, rises, folds her legs and hangs there, with no darkness and no jump; and down."""
+    from procibattle import deepspace as ds
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        game._board()
+        game.view, sc, s = "chase", game.sc, game.sc.ship
+        for _ in range(20):
+            yield
+
+        def fly(until, name="", at=(), stop=400):
+            """[(how high, how far the eye is from where it was, how dark it is, her legs)]"""
+            path, todo, eye = [], list(at), seen.pop("eye", None)
+            for i in range(stop):
+                game.frame_begin(1 / 30)                 # (most of it isn't drawn)
+                game.eye()
+                if i % 20 == 19:
+                    yield
+                e = s.body.inside(ds.sub(game.eye_at, s.body.at))
+                path.append((s.height - game.under() - game._tall(), ds.size(ds.sub(e, eye or e)),
+                             max(game.black, game.fade), game.pic.legs, len(game.pic.dirt.a)))
+                eye = e
+                if todo and path[-1][0] >= todo[0]:
+                    yield
+                    yield f"{name}_{todo.pop(0)}.png"
+                    eye = None
+                if until():
+                    break
+            seen["eye"] = eye
+            return path
+
+        where = game._pad(game.land, game.u.places[game.u.you.place])
+        seen["stands"] = s.landed and game.parked, game.pic.legs
+        game.free = [0.9, 0.0]                           # (from her side)
+        game.ctl.tapped.add("space")
+        yield
+        up = yield from fly(lambda: sc.rising is None and not game.parked, "up", (0.0, 3.0, 12.0))
+        seen["up"] = [round(f(p[i] for p in up), 2) for i, f in ((0, max), (1, max), (2, max), (3, min), (4, max))]
+        seen["hangs"] = round(s.speed, 2), game.mode, game.parked, sc.ship.landed
+        yield from fly(lambda: False, stop=40)
+        seen["stays"] = s.height - game.under() > up[-1][0] - 2, game.pic.legs, game.u.you.place
+        yield "aloft.png"
+        here = s.body.outside(where)
+        s.at, s.vel = s.body.above(here, s.height), (0.0, 0.0, 0.0)
+        down = []
+        for _ in range(900):                             # and by hand, down again
+            s.vel = ds.mul(s.n, -max(1.5, min(9.0, (s.height - game.under() - game._tall()) * 0.5)))
+            down += yield from fly(lambda: True, stop=1)
+            if len(down) % 20 == 0:
+                yield
+            if down[-1][0] < 5.0 and "near" not in seen:
+                seen["near"] = len(down)
+                yield "down.png"
+            if game.parked:
+                break
+        seen["down"] = game.parked, s.landed, max(p[2] for p in down), game.pic.legs, \
+            round(max(p[1] for p in down), 2), max(p[4] for p in down)
+        game.view = "cockpit"                            # from her seat, and taken before she's done
+        for _ in range(10):
+            yield
+        game.ctl.tapped.add("space")
+        yield
+        r = sc.rising
+        yield from fly(lambda: r.up > r.clear * 0.5)
+        yield "seat.png"
+        down_ = game.ctl.down
+        game.ctl.down = lambda *k: "w" in k or down_(*k)
+        seen["early"] = sc.rising is r
+        path = yield from fly(lambda: sc.rising is None)
+        seen["taken"] = round(r.up / r.top, 2), round(r.clear / r.top, 2), path[-1][2]
+        yield from fly(lambda: False, stop=60)
+        game.ctl.down = down_
+        seen["away"] = ds.dot(s.vel, s.ahead) > 15, s.height - game.under() > r.clear
+
+    _pictures(VOYAGE, play, "takeoff", 6000, size=(640, 360))
+    check("take-off: she stands on her legs", seen["stands"] == (True, 1.0), seen)
+    high, jump, dark, legs, dust = seen["up"]
+    check("take-off: up, with no darkness and no jump", high > 12 and jump < 2.5 and dark == 0.0, seen)
+    check("take-off: her legs go in, and the ground smokes", legs < 0.05 and dust > 30, seen)
+    check("take-off: she hangs there, yours", seen["hangs"][0] < 1.0 and seen["hangs"][1:] == ("fly", False, False) and
+          seen["stays"][0] and seen["stays"][1] == 0.0, seen)
+    check("take-off: and down again, on her legs", seen["down"][:4] == (True, True, 0.0, 1.0) and
+          seen["down"][4] < 2.5 and seen["down"][5] > 30, seen)
+    check("take-off: had sooner by whoever asks, once she's clear", seen["early"] and
+          seen["taken"][1] <= seen["taken"][0] < 0.8 and seen["taken"][2] == 0.0 and all(seen["away"]), seen)
+
+
+def test_voyage_headset_takeoff():
+    """Off the ground from her seat, in a headset: the lever's pushed ahead and held, she rises, and then flies ahead."""
+    from andopy_gui import vr
+    from andopy_gui.maker import cosmos_helm as H
+    from procibattle import deepspace as ds
+    seen, F = {}, H.FLIP[:3, :3]
+
+    def play(view, g):
+        head = vr.Pretend(size=(320, 320))
+        kept, keeps = dict(vr.settings()), vr.keep
+        vr.keep = lambda **what: vr.settings().update(what)
+        vr.settings().update(inside=True, helm=True, swapped=False)
+        vr.start(view, head, samples=1)
+        game = g["game"]
+        helm = game.helm
+
+        def at(p):
+            head.grip[0] = head.aim[0] = vr.Pose(F @ np.asarray(p, float), vr.turned(0.0, 0.0))
+
+        try:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            game._board()
+            game.view, sc, s = "cockpit", game.sc, game.sc.ship
+            yield from _until(lambda: helm.fly and game.fade == 0.0, 5)     # (the game itself has faded in)
+            yield
+            lever = helm.grips()["throttle", 0][:3, 3]
+            at(lever)
+            yield
+            yield
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            seen["sits"] = helm.fly, s.landed, helm.held[0] is not None
+            at(lever + (0.0, -0.01, 0.11))
+            yield from _until(lambda: not game.parked, 5)
+            r, dark, steps, was = sc.rising, 0.0, [], s.height
+            seen["rises"] = r is not None
+            for i in range(600):
+                if sc.rising is None:
+                    break
+                game.frame_begin(1 / 30)
+                dark, was = max(dark, game.black, game.fade), steps.append(s.height - was) or s.height
+                if i % 30 == 29:
+                    yield
+            seen["hers"] = round(r.up / r.top, 2), round(max(steps), 2), dark
+            yield "headset_takeoff"
+            for i in range(60):
+                game.frame_begin(1 / 30)
+            yield
+            seen["away"] = helm.lever > 0.25, ds.dot(s.vel, s.ahead) > 15, s.height - game.under() > r.clear
+        finally:
+            vr.keep = keeps
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 6000, size=(480, 270))
+    check("headset, taking off: in her seat on the ground, a hand on the lever", seen["sits"] == (True, True, True), seen)
+    check("headset, taking off: she rises, with no darkness and no jump", seen["rises"] and seen["hers"][2] == 0.0 and
+          0.4 < seen["hers"][0] < 0.9 and seen["hers"][1] < 1.0, seen)
+    check("headset, taking off: and flies ahead, the lever still held", all(seen["away"]), seen)
+
+
 def test_voyage_digging():
     """A planet dug into: a canyon, a pit, a tunnel into a hill, a base in a hall of it, and out again; all of it kept."""
     import json

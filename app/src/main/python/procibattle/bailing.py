@@ -252,7 +252,7 @@ class Bails:
         why = self.may_leave()
         if why:
             return why
-        if self.docked or self.landed or s.landed or self.tow is not None or self.setting is not None:
+        if self.docked or self.landed or s.landed or self.tow or self.setting or self.rising:
             return "Not in here"
         if s.stride or self.auto and self.auto[0] == "match":
             return "Not while she's striding"

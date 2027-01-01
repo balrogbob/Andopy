@@ -585,7 +585,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         return (1, -1)[seat % 2], seat // 2
 
     def _leave(self):
-        """Off: out of the hangar, or up."""
+        """Off: out of the hangar, or up. (The dock, or your ship herself, sees to the first of it.)"""
         u, sc, s = self.u, self.sc, self.sc.ship
         self.parked, self.mode, self.deck, self.house, self.talking = False, "fly", None, None, None
         ground = s.landed
@@ -595,13 +595,16 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if sc.docked:
             sc.berth = self.mates.me if self.mates is not None else 0
             sc.leave(led=True)                           # (the dock lifts her, and sends her out)
-        sc.landed = ""
-        if ground:
+        if ground and sc.lift_off():                     # (she winds up, and rises: see liftoff)
+            led = True
+            self.did("off")
+        elif ground:
             s.landed = False
             s.at = add(s.at, s.n, 1.5)
             s.vel = add(s.vel, s.n, 7.0)
             s.sense()
             self.did("off")
+        sc.landed = ""
         self.sound("engine_jet", 0.4, 0.8)
         if not led:
             self.say(f"The {u.ship.name} is away", 2.0)
@@ -1157,8 +1160,7 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             if self._great_ones(dt, z):
                 return
             if rise > 0 or c.tap("space"):
-                p = self.u.places.get(self.u.you.place)
-                self._leave() if p is not None and p.dock else self._dim(self._leave)
+                self._leave()
             elif c.tap("u"):
                 self._aboard()
             elif c.tap("f", "e") or "i" in self.hits:
@@ -1178,6 +1180,18 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if sc.setting is not None or sc.perched is not None:
             self._on_a_rock(dx, dy, x, rise, z)
             return
+        if sc.rising is not None:                        # (she takes herself up: you look round, or ask for her)
+            self.free[0] = math.remainder(self.free[0] + dx, 2 * math.pi)
+            self.free[1] = max(-1.2, min(1.2, self.free[1] - dy))
+            self.near, self.stride, self.aim = None, False, [0.0, 0.0]
+            a = self.acts
+            a.update(dict.fromkeys(("boost", "fire", "beam", "scan", "missile"), False), thrust=(-x, rise, z),
+                     turn=(0.0, 0.0, -c.axis(("q", ), ("e", ))))
+            self.helm.feed(a)
+            a.update(dict.fromkeys(("boost", "fire", "beam", "scan", "missile"), False))
+            return
+        if self.free != [0.0, 0.0]:                      # (and ahead again, now she's yours)
+            self.free = [v * math.exp(-dt * 5.0) if abs(v) > 1e-3 else 0.0 for v in self.free]
         if self.walk.out:
             self.stride = False
             if self.helm.stage is not None and self.stones.tool():
@@ -2352,6 +2366,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             elif k == "lifted":
                 self.free = [0.0, 0.0]
                 self.sound("lever", 0.35, 0.9)
+            elif k == "aloft":
+                self.say(f"The {u.ship.name} is away", 2.0)
             elif k == "cast":
                 self.say(f"The {u.ship.name} is away", 2.0)
                 self.free = [0.0, 0.0]
@@ -2921,6 +2937,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 dl, f"{go}: {'cast off' if big else 'take off'}      {leave}"
                 f"{self._ahead_words()}"
                 f"{self.press('tab', 'Tab', 'MENU')}: {'the market, jobs and yard' if p else 'pages'}", k)
+            return
+        if sc.rising is not None:                        # (nothing's to be asked of her yet)
+            self._places(dl, f, k)
             return
         if sc.perched is not None:
             up, out, rooms = self.press("r", "R", "UP"), self.press("f", "F", "USE"), ""
