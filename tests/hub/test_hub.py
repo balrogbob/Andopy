@@ -472,7 +472,7 @@ def test_the_way_back():
     head = vr.Pretend(size=(480, 480))
     s = vr.start(view, head, canvas=(960, 600), scale=1.2)
     ui, cam, mesh = imgui.Renderer(view), scene.Camera((0, 0, 3), (0, 0, 0)), scene.Mesh.cube(1.0)
-    seen, saved, n, real = {}, [], [0], imgui.button
+    seen, saved, n, real, steady, liked = {}, [], [0], imgui.button, [0, None], dict(vr.settings())
     s.leaving = lambda: saved.append(1)
 
     def button(label, *size):
@@ -493,7 +493,9 @@ def test_the_way_back():
             x = np.cross((0.0, 1.0, 0.0), z)
             x /= np.linalg.norm(x)
             head.aim[1] = head.grip[1] = vr.Pose(hand, np.stack([x, np.cross(z, x), z], 1))
-            head.trigger[1] = 1.0 if n[0] % 12 > 6 else 0.0
+            # (a window's first frames aren't where it ends up: a press then would be of whatever has come to be there)
+            steady[:] = (steady[0] + 1 if spot == steady[1] else 0), spot
+            head.trigger[1] = 1.0 if steady[0] % 12 > 6 else 0.0
         scene.clear((0.2, 0.3, 0.4, 1))
         scene.draw(mesh, cam, f, color=(0.8, 0.5, 0.2))
         ui.new_frame(f)
@@ -508,6 +510,7 @@ def test_the_way_back():
     check("the way back's there, and no way to quit besides", "Quit" not in seen and
           "Save, and warp back to the hub" in seen, list(seen))
     check("and it's over, saved", s.quitting and saved == [1] and n[0] < 900, (s.quitting, saved, n))
+    check("nothing else was touched", vr.settings() == liked, (vr.settings(), liked))
     vr.stop(view)
     view.master.destroy()
 
