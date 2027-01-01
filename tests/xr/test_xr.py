@@ -847,12 +847,14 @@ def test_own_body():
         head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(yaw=120))
         yield from frames("turned", 60)
         check("it turns after the head", 60 < math.degrees(b.yaw) < 115, math.degrees(b.yaw))
+        real = b.step                                    # (at a headset's own pace, not this computer's)
+        b.step = lambda dt: real(1 / 60)
         head.head = vr.Pose((0.22, -0.05, 0.0))
         yield from frames("back", 80)
         head.head = vr.Pose((0.0, 0.0, 0.0))
         yield from frames("middle", 80)
         here = joint("foot.l")
-        for i in range(40):                              # (as long as that takes somebody)
+        for i in range(40):                              # (two thirds of a second: as long as that takes somebody)
             head.head = vr.Pose((0.2 * (i + 1) / 40, -0.001 * (i + 1), 0.0))
             yield
         yield from frames("leant", 20)
@@ -860,8 +862,6 @@ def test_own_body():
         check("but the neck goes along", abs(joint("neck")[0] - 0.2) < 0.07, joint("neck"))
         head.head = vr.Pose((0.0, 0.0, 0.0))
         yield from frames("again", 80)
-        real = b.step                                    # (at a headset's own pace, not this computer's)
-        b.step = lambda dt: real(1 / 60)
         yield from frames("steady", 40)
         here, went = [joint("foot." + q) for q in "lr"], None
         gone, paces = 0.0, []
