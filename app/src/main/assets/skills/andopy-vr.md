@@ -109,6 +109,19 @@ if handson.allowed():                                    # (it says that this ga
 they're only touched: always so for children. `procibattle.touching` has rules for what they make of it, in towns, rooms
 and fights; the space game has all of it (`Voyage.takes_hold = False` for a game that would rather not).
 
+A first-person game with an `afoot.Feet` needn't work out the rest: a `Folk` knows how long they're held, pulls them
+along, and carries and throws what's small:
+```python
+folk = handson.Folk(view, feet)                          # folk.close() on a new level
+near = [handson.around(foe, foe.pos, foe.yaw, (wide, high, long), light=small, bites=small) for foe in ...]
+for e in folk.step(dt, eye, near):                       # before feet.step(); folk.after() follows it
+    e.kind                                               # also "tap" (USE), "loose", "bite" and "lands"
+if folk.how(foe):                                        # "carry", "limb", "flies": skip its own mind this frame
+    foe.pos = folk.place(foe, foe.pos, dt, push_out)     # push_out(p): p, out of the walls
+```
+`light` ones are picked up; `grab=False` is for bosses, giants and children. For creatures with physics of their own,
+`folk.pull(who, pos)`, `folk.to(who)` and `folk.thrown(who)` give speeds and places (see `voxel_survival.py`).
+
 ## Wheels, sticks and levers to hold
 ```python
 got = cab.by_hand(view)                # procgen.Cockpit, in the seat: {"steer": 0.4}, only what's held; {} otherwise

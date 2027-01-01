@@ -16274,6 +16274,253 @@ def test_blockhaven_headset():
     check("haven, headset: bread's in the hand too", seen["bread"] == (1, False), seen)
 
 
+def _hands_about(head, s, game, eye):
+    """For the three below: (to, wait, off): a hand to a place in the game (the left), seconds of the game's to go by,
+    and where it's out of the way."""
+    from andopy_gui import vr
+    off = vr.Pose((-0.5, -0.9, 0.3), np.eye(3))
+    head.grip[0] = head.aim[0] = off
+    head.grip[1] = head.aim[1] = vr.Pose((0.5, -0.9, 0.3), np.eye(3))
+
+    def to(p):
+        q = s.world.origin[:3, :3].T @ (np.asarray(p, float) - game["pos"] - (0, eye, 0))
+        head.grip[0] = head.aim[0] = vr.Pose(q, np.eye(3))
+
+    def wait(seconds, each=None):
+        t = game["time"]
+        while game["time"] - t < seconds:
+            if each is not None:
+                each(game["time"] - t)
+            yield
+    return to, wait, off
+
+
+def _hands_on_foes(example, begin, name, new):
+    """The left hand on a crypt's foes: off till it's chosen; one wakes and is led till it's loose; a slime is carried,
+    bites, and is thrown. new(g, kind, pos): a foe."""
+    from andopy_gui import handson, vr
+    seen = {}
+
+    def play(view, g):
+        kept = dict(vr.settings())
+        vr.settings().update(people={})
+        yield from begin(view, g)
+        head = vr.Pretend(size=(480, 480))
+        s, game = vr.start(view, head, samples=1), g["game"]
+        s.world.want = True
+        hurt, felt = g["hurt"], []
+        g["hurt"] = lambda n, why, *a: felt.append(why)
+        folk = g["folk"]
+        to, wait, off = _hands_about(head, s, game, g["EYE"])
+        try:
+            game["foes"][:] = []
+            yield from wait(0.3)
+            way = s.world.origin[:3, :3] @ (0.0, 0.0, -1.0)
+            at = game["pos"] + way * 0.7
+            big = new(g, 1, at.copy())                  # (a skeleton)
+            big.update(state="idle", t=0.0, cool=99.0, hp=1e4)
+            game["foes"][:] = [big]
+            posture, g["posture"].quiet = g["posture"].quiet, lambda v: 0.0      # (it's sound asleep)
+            chest = lambda foe: foe["pos"] + (0, 1.1, 0) - way * 0.18            # noqa: E731
+            yield from wait(0.2, lambda t: to(chest(big)))
+            seen["off"] = big["state"], handson.allowed()
+            to(chest(big) - way * 0.5)
+            vr.keep(people={handson.afar.game(): True})
+            yield from wait(0.1)
+            yield from wait(0.1, lambda t: to(chest(big)))
+            seen["woken"] = big["state"]
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            seen["held"] = folk.how(big)
+            start, had = chest(big), big["pos"].copy()
+            yield from wait(1.0, lambda t: to(start - way * 0.35 * min(1.0, t)))
+            yield "held.png"
+            big["cool"] = 0.0                           # (it would strike, if it could)
+            seen["led"] = float((had - big["pos"]) @ way), folk.how(big)
+            yield from wait(0.6, lambda t: to(big["pos"] + (0, 1.1, 0) - way * 0.18))
+            seen["still"] = big["state"], list(felt)
+            yield from wait(1.6)
+            seen["loose"] = folk.how(big)
+            head.squeeze[0] = 0.0
+            head.grip[0] = head.aim[0] = off
+            slime = new(g, 0, game["pos"] + way * 0.6)
+            slime.update(state="idle", t=0.0, cool=99.0, hp=1e4)
+            felt.clear()
+            game["foes"][:] = [slime]
+            yield from wait(0.2)
+            top = slime["pos"] + (0, 0.45, 0)
+            yield from wait(0.1, lambda t: to(top))
+            head.squeeze[0] = 1.0
+            yield
+            yield from wait(1.1, lambda t: to(top + (0, 0.9 * min(1.0, t * 2), 0)))
+            seen["carried"] = folk.how(slime), float(slime["pos"][1]), len(felt)
+            yield "carried.png"
+            up = top + (0, 0.9, 0)
+            yield from wait(0.15, lambda t: to(up + way * 4.0 * t))
+            head.squeeze[0] = 0.0
+            to(up + way * 0.6)
+            yield
+            yield
+            seen["thrown"] = folk.how(slime), float(slime["pos"][1])
+            head.grip[0] = head.aim[0] = off
+            slime["cool"] = 99.0
+            put, n = slime["pos"].copy(), 0
+            while folk.how(slime) and n < 2000:
+                n += 1
+                yield
+            seen["down"] = float(slime["pos"][1]), float((slime["pos"] - put) @ way), not g["solid"](
+                *g["cell_of"](slime["pos"]))
+            slime["hp"] = 1.0
+            g["posture"].quiet = posture
+        finally:
+            g["hurt"] = hurt
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(example, play, name, 20000, size=(480, 300))
+    check(f"{name}: off till it's chosen", seen["off"] == ("idle", False), seen)
+    check(f"{name}: a touch wakes it", seen["woken"] == "chase", seen)
+    check(f"{name}: it's held, and comes along", seen["held"] == "limb" and seen["led"][0] > 0.05, seen)
+    check(f"{name}: and can't strike", seen["still"] == ("chase", []), seen)
+    check(f"{name}: till it's loose", seen["loose"] == "", seen)
+    check(f"{name}: a slime's picked up, and bites", seen["carried"][0] == "carry" and seen["carried"][1] > 0.6 and
+          seen["carried"][2] == 1, seen)
+    check(f"{name}: and thrown", seen["thrown"][0] == "flies" and seen["down"][0] == 0.0 and seen["down"][1] > 0.1 and
+          seen["down"][2], seen)
+
+
+def test_hands_on_crypt_foes():
+    def begin(view, g):
+        for old in ("loader", "ward"):
+            g["game"].pop(old, None)
+        g["game"].update(state="loading", hard=1, hp=100, gold=0, loader=g["procgen"].Loader(g["new_level"]("crypt", 3, 1), "x"))
+        while g["game"]["state"] != "play":
+            yield
+
+    def new(g, kind, pos):
+        return {"kind": kind, "speed": 2.0, "dmg": 6, "pos": pos, "yaw": 0.0, "hit": 0.0}
+    _hands_on_foes("fps_crypt.py", begin, "crypt_hands", new)
+
+
+def test_hands_on_spiral_foes():
+    _hands_on_foes("ashen_spiral.py", _played(lambda g: g["start_run"]()), "spiral_hands",
+                   lambda g, kind, pos: g["new_foe"](kind, pos, 1, random.Random(1)))
+
+
+def test_hands_on_blockhaven():
+    """Blockhaven's people and creatures under a hand: a villager turns round, trades at a tap and is led along; a fox
+    is picked up and thrown; a ceratopsian won't be held."""
+    from andopy_gui import handson, vr
+    seen = {}
+
+    def play(view, g):
+        kept = dict(vr.settings())
+        head = vr.Pretend(size=(480, 480))
+        st, s, folk = vr.start(view, head, samples=1), g["game"], g["folk"]
+        st.world.want = True
+        vr.settings().update(people={handson.afar.game(): True})
+        to, wait, off = _hands_about(head, st, s, g["EYE"])
+        try:
+            yield
+            s.update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+            while s["state"] != "play":
+                yield
+            w = s["world"]
+            x, z = (int(math.floor(c)) for c in s["pos"][[0, 2]])
+            y = w.top(x, z)
+            for dx in range(-7, 8):                      # (a clearing, whatever grew there)
+                for dz in range(-7, 8):
+                    for dy in range(1, 6):
+                        w.set(x + dx, y + dy, z + dz, 0)
+                    w.set(x + dx, y, z + dz, "stone")
+            s["pos"], s["vel"] = np.array((x + 0.5, y + 1.01, z + 0.5), np.float32), np.zeros(3, np.float32)
+            s["spawn_t"], s["msg_t"] = 1e9, 0.0
+            way = (st.world.origin[:3, :3] @ (0.0, 0.0, -1.0)).round().astype(np.float32)
+
+            def one(kind, far):
+                s["mobs"][:] = []
+                g["spawn_mob"](kind, s["pos"] + way * far)
+                m = s["mobs"][0]
+                m.update(timer=99.0, yaw=math.degrees(math.atan2(way[0], way[2])))       # (its back to you)
+                return m
+            m = one("peasant", 0.8)
+            yield from wait(0.5)
+            chest = lambda: m["pos"] + (0, 1.1, 0) - way * 0.22                  # noqa: E731
+            yield from wait(0.5, lambda t: to(chest()))
+            round_ = (m["yaw"] - math.degrees(math.atan2(way[0], way[2])) + 180) % 360 - 180
+            seen["turned"] = m["talk"] > 0, abs(round_), s["msg"]
+            head.squeeze[0] = 1.0
+            yield from wait(0.12, lambda t: to(chest()))
+            head.squeeze[0] = 0.0
+            yield
+            yield
+            seen["trade"] = s["trade"] is m
+            s["trade"] = None
+            head.grip[0] = head.aim[0] = off
+            yield from wait(0.2)
+            to(chest())
+            yield
+            yield
+            head.squeeze[0] = 1.0
+            start, had = chest(), m["pos"].copy()
+            yield from wait(1.5, lambda t: to(start + np.array((way[2], 0, way[0])) * 0.3 * min(1.0, t)))
+            seen["led"] = folk.how(m), float(np.linalg.norm(m["pos"] - had)), s["trade"] is None
+            yield "led.png"
+            head.squeeze[0] = 0.0
+            yield
+            yield
+            seen["let"] = folk.how(m)
+            head.grip[0] = head.aim[0] = off
+            m = one("fox", 0.6)
+            yield from wait(0.5)
+            back = m["pos"] + (0, 0.45, 0)
+            yield from wait(0.1, lambda t: to(back))
+            head.squeeze[0] = 1.0
+            yield
+            yield from wait(0.8, lambda t: to(back + (0, 0.8 * min(1.0, t * 2), 0)))
+            seen["carried"] = folk.how(m), float(m["pos"][1] - s["pos"][1])
+            yield "fox.png"
+            up = back + (0, 0.8, 0)
+            yield from wait(0.15, lambda t: to(up + way * 4.0 * t))
+            head.squeeze[0] = 0.0
+            to(up + way * 0.6)
+            put = m["pos"].copy()
+            yield
+            yield
+            seen["thrown"] = folk.how(m), float(m["vel"] @ way)
+            head.grip[0] = head.aim[0] = off
+            n = 0
+            while not m["ground"] and n < 2000:
+                n += 1
+                yield
+            seen["down"] = m["ground"], float((m["pos"] - put) @ way)
+            m = one("ceratopsian", 1.1)
+            yield from wait(0.3)
+            to(m["pos"] + (0, 0.5, 0))
+            yield
+            head.squeeze[0] = 1.0
+            yield from wait(0.3, lambda t: to(m["pos"] + (0, 0.5, 0)))
+            seen["big"] = folk.how(m), m["angry"] <= 0, folk.hands.on[0] is m
+            head.squeeze[0] = 0.0
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "haven_hands", 20000, size=(480, 300))
+    check("haven hands: a villager turns round, and says so", seen["turned"][0] and seen["turned"][1] > 90 and
+          seen["turned"][2].startswith("Peasant:"), seen)
+    check("haven hands: a tap trades", seen["trade"], seen)
+    check("haven hands: led along", seen["led"][0] == "limb" and seen["led"][1] > 0.05 and seen["led"][2], seen)
+    check("haven hands: and let go of", seen["let"] == "", seen)
+    check("haven hands: a fox is picked up", seen["carried"][0] == "carry" and seen["carried"][1] > 0.5, seen)
+    check("haven hands: and thrown", seen["thrown"][0] == "" and seen["thrown"][1] > 1.5 and seen["down"][0] and
+          seen["down"][1] > 0.3, seen)
+    check("haven hands: too big to hold", seen["big"] == ("", True, True), seen)
+
+
 def test_prizes_crypts():
     """The nickel and the cube in Crypt Crawler and the Ashen Spiral."""
     def crypt(g):

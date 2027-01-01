@@ -31,7 +31,7 @@ import random
 
 import numpy as np
 from andopy_gui import afoot, awards, belt, blows, carried, controls, gl, handling, imgui, pausing, prizes, procgen
-from andopy_gui import rumble, saves, scene
+from andopy_gui import handson, rumble, saves, scene
 from andopy_gui import ears, posture, talk, touch, wayback
 import andopy_texel as tx
 from procibattle import dungeon as layouts
@@ -145,6 +145,7 @@ ctl.pads.bind({"rt": ("@fire", "Fire"), "a": ("c", "Jump"), "x": ("@use", "Use")
                "y": ("@flask", "Flask"), "b": ("@ward", "Ward"), "ls": ("z", "Crouch"),
                "start": ("@pause", "Pause")})            # a gamepad
 feet = afoot.Feet(view, lambda: gpu["solid"])  # jumping; and climbing by hand in a headset
+folk = handson.Folk(view, feet)                # and hands on the foes, if the player likes
 keys, tapped = ctl.held, ctl.tapped
 slot = saves.Slot("ashen_spiral_run")
 pause = pausing.Pause(
@@ -437,6 +438,7 @@ def new_floor(variant, seed, depth):
     gpu["solid"] = [static, ceiling(d, st["height"], st["cap"])]
     gpu["level"] = procgen.Static.merge([(m, scene.identity()) for m in gpu["solid"]])
     feet.reset()
+    folk.close()
     yield 0.7, "Placing doors, chests and traps"
     lights = []
     for name, pos in procgen.sockets(full).items():
@@ -861,6 +863,47 @@ def floor(p):
     return None if solid(*cell_of(p)) else 0.0
 
 
+def grasped(dt):
+    """In a headset: what comes of a hand on a foe, if the player's chosen that (andopy_gui.handson)."""
+    s, about = game, []
+    for foe in s["foes"]:
+        if foe["state"] != "dead" and (folk.how(foe) or np.linalg.norm(foe["pos"] - s["pos"]) < 3.0):
+            (x0, y0, z0), (x1, y1, z1) = foe["rig"].bounds
+            small = y1 - y0 < 0.6 and not foe["boss"]
+            size = np.array((x1 - x0, y1 - y0, z1 - z0)) * foe["scale"]
+            about.append(handson.around(foe, foe["pos"], foe["yaw"], size,
+                                        light=small, bites=small, grab=not foe["boss"]))
+    for e in folk.step(dt, s["pos"] + (0, EYE + feet.lift, 0), about):
+        foe = e.who
+        if foe["state"] == "dead":
+            continue
+        if foe["state"] == "idle":                       # (it was asleep)
+            foe["state"] = "chase"
+            voice(foe, "alert")
+        if e.kind == "touch":
+            continue
+        foe["state"], foe["cool"] = "chase", max(foe["cool"], 0.8)
+        if e.kind == "bite":
+            voice(foe, "attack")
+            hurt(foe["dmg"] * 0.5, f"{upper(foe['name'])} bites your hand")
+        elif e.kind == "lands":
+            procgen.play("blunt_hit", 0.5, 1.2, at=foe["pos"], camera=cam)
+            s["fx"].spawn("smoke", foe["pos"] + (0, 0.2, 0), 0.5, color=(0.6, 0.6, 0.65, 0.5))
+
+
+def led(foe, dt):
+    """Whether a hand has that foe, or has thrown it: then it does nothing else."""
+    if foe["state"] == "dead" or not folk.how(foe):
+        foe["pos"][1] = max(0.0, foe["pos"][1] - 6.0 * dt)
+        return False
+    foe["state"] = "chase"
+    if folk.how(foe) == "limb":
+        to = game["pos"] - foe["pos"]
+        foe["yaw"] = math.degrees(math.atan2(to[0], to[2]))
+    foe["pos"] = folk.place(foe, foe["pos"], dt, lambda p: push_out(p, 0.35 * foe["scale"]))
+    return True
+
+
 # --------------------------------------------------------------------------- one step of the game
 
 def step(dt):
@@ -880,7 +923,9 @@ def step(dt):
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
     speed = 4.2 * mult("speed") * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt, tap=low_btn.pressed)
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
+    grasped(dt)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), floor)      # (and up what a hand has hold of, in VR)
+    folk.after()
     if feet.jumped or feet.landed:
         procgen.play("footstep_stone", 0.25 if feet.jumped else 0.5, 1.3 if feet.jumped else 0.8)
     if at is not None:
@@ -1002,6 +1047,7 @@ def foes_step(dt):
     for foe in s["foes"]:
         foe["t"] += dt
         foe["hit"] = max(0.0, foe["hit"] - dt)
+        handled = led(foe, dt)
         if foe["state"] == "dead":
             continue
         if foe["burn"] > 0:
@@ -1012,6 +1058,8 @@ def foes_step(dt):
                 continue
         foe["slow"] = max(0.0, foe["slow"] - dt)
         foe["reels"] = max(0.0, foe.get("reels", 0.0) - dt)
+        if handled:
+            continue
         if foe["reels"] > 0:                             # its blow was parried
             continue
         to = s["pos"] - foe["pos"]
@@ -1195,7 +1243,7 @@ def draw_foes(r):
         if np.linalg.norm(foe["pos"] - s["pos"]) > 26:
             continue
         clip = {"idle": "idle", "chase": "run" if foe["speed"] > 2.5 else "walk", "attack": "attack",
-                "dead": "die"}[foe["state"]]
+                "dead": "die"}["idle" if folk.how(foe) == "limb" else foe["state"]]
         tint = (1.0, 0.45, 0.45, 1) if foe["hit"] > 0 else (0.7, 0.85, 1.3, 1) if foe["slow"] > 0 else (1, 1, 1, 1)
         foe["rig"].draw(r, procgen.yaw_matrix(*foe["pos"], foe["yaw"], foe["scale"]), clip=clip, time=foe["t"],
                         tint=tint)

@@ -19,6 +19,8 @@ Keyboard: WASD to move, arrows to look, space to jump, F to mine, R to place, T 
 mines, the right places, the middle uses and the wheel picks from the hotbar. II (P or Esc; Start on a gamepad)
 pauses. In a headset, squeeze a grip on a block's edge that juts out to hold on to it, and climb. What you hold is in
 your hand: swing a tool at a block or a monster (the trigger works too), and hold it across to block a blow or an arrow.
+The headset's options let you touch and take hold of people and creatures as well: lead a villager along, pat a dog,
+pick up a fox, a compy or a slime. An empty hand does it, so choose an empty slot to have the right one free.
 """
 import io
 import math
@@ -27,8 +29,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import andopy_voxel as vx
-from andopy_gui import afoot, awards, blows, carried, controls, ears, gl, imgui, pausing, posture, prizes, procgen
-from andopy_gui import rumble, vr
+from andopy_gui import afoot, awards, blows, carried, controls, ears, gl, handson, imgui, pausing, posture
+from andopy_gui import prizes, procgen, rumble, vr
 from andopy_gui import saves, scene, touch
 from andopy_gui.gl import gles as g
 from andopy_gui.maker import digging
@@ -174,6 +176,7 @@ ctl.pads.bind({"rt": ("@mine", "Mine"), "lt": ("@place", "Place"), "a": ("@jump"
               menus={"y": "e"})         # a gamepad: the sticks move and look
 strokes = afoot.Strokes()                                   # and swimming with your arms
 feet = afoot.Feet(view, lambda: game["world"], tall=EYE, hops=False)   # climbing by hand, in a headset
+folk = handson.Folk(view, feet)                            # and hands on whoever's about, if the player likes
 keys, tapped = ctl.held, ctl.tapped
 
 
@@ -339,6 +342,7 @@ def new_world(seed, saved=None):
         icon(name)
     game.clear()
     feet.reset()
+    folk.close()
     game.update(state="play", world=world, seed=seed, centre=centre, spawn=np.array(
         [centre[0] + 0.5, centre[1], centre[2] - 4.5], np.float32), clock=0.04, time=0.0, mobs=[], drops=[],
         arrows=[], inv=[None] * SLOTS, sel=0, cursor=None, bag=False, trade=None, msg="", msg_t=0.0, hurt=0.0,
@@ -667,7 +671,9 @@ def physics(dt):
             sound("swim_stroke", 0.4)
     else:
         strokes.stop()
+    grasped(dt)
     at = feet.step(dt, s["pos"], fwd, wish, jumping, floor)      # up what a hand has hold of, in a headset
+    folk.after()
     if at is not None:
         s["pos"], s["vel"], s["ground"], s["top"] = np.asarray(at, s["pos"].dtype), np.zeros(3), True, float(at[1])
         v = s["vel"]
@@ -1007,6 +1013,70 @@ def spawning(dt):
                       np.array([x + 0.5, yy, z + 0.5], np.float32))
 
 
+SMALL = ("fox", "compy", "slime")                         # what a hand can pick up
+TOUCHED = ("Yes?", "Oh! You startled me.", "Need something?", "Hm? What is it?")
+HELD = ("Let go, please.", "Hey! Hands off.", "All right, all right. I'm coming.", "I can walk by myself, thank you.")
+
+
+def grasped(dt):
+    """In a headset: what comes of a hand on somebody, if the player's chosen that (andopy_gui.handson)."""
+    s, about = game, []
+    for m in s["mobs"]:
+        if m["state"] != "die" and (folk.how(m) or np.linalg.norm(m["pos"] - s["pos"]) < 3.5):
+            spec, vm = MOBS[m["kind"]], gpu["mobs"][m["kind"]]
+            small = m["kind"] in SMALL
+            about.append(handson.around(
+                m, m["pos"], m["yaw"], (vm.bounds[1] - vm.bounds[0]) * spec["scale"], grab=not spec.get("charges"),
+                light=small, bites=small and spec["kind"] == "hostile",
+                lasts=5.0 if spec["kind"] == "villager" else 2.5))
+    for e in folk.step(dt, eye(), about):
+        m, spec = e.who, MOBS[e.who["kind"]]
+        if m["state"] == "die":
+            continue
+        person, foe = spec["kind"] == "villager", spec["kind"] == "hostile"
+        lines = {"touch": TOUCHED, "take": HELD}.get(e.kind)
+        if person and lines and s["msg_t"] <= 0:
+            say(f"{m['kind'].capitalize()}: {random.choice(lines)}", 2.5)
+        if e.kind == "touch":
+            if person:
+                m["talk"] = max(m["talk"], 3.0)
+            elif m["kind"] == "dog":
+                m["wag"], m["still"] = 2.0, 0.0
+                sound("whine" if not m["tame"] else "bark", 0.4, 1.1, at=m["pos"])
+            elif spec.get("charges"):
+                sound(spec["noise"], 0.5, at=m["pos"])   # (it warns you, and no more than that)
+            elif spec.get("shy"):
+                m["flee"] = max(m["flee"], 2.0)
+            elif not foe:                                # a calm hand
+                m["want"], m["timer"] = np.zeros(3, np.float32), 2.0
+        elif e.kind == "take" and "noise" in spec:
+            sound(spec["noise"], 0.5, 1.2, at=m["pos"])
+        elif e.kind == "bite":
+            sound(spec["noise"], 0.6, at=m["pos"])
+            hurt(spec["damage"] * 0.5, f"The {m['kind']} bites your hand.")
+        elif e.kind == "tap" and person and not s["bag"]:       # as USE does it
+            s["trade"], m["talk"] = m, 4.0
+        elif e.kind == "tap" and m["kind"] == "dog":
+            befriend(m, held())
+        if e.kind in ("let", "loose", "tap"):
+            m["cool"] = max(m["cool"], 0.8)
+            if spec["kind"] == "passive":
+                m["flee"] = 3.0
+
+
+def led(m, dt):
+    """What a hand has of somebody: "carry" (they're where it is), "limb" (they come along), or "" (they're free)."""
+    s, vm, how = game, gpu["mobs"][m["kind"]], folk.how(m)
+    if how == "flies":                                   # thrown: it falls like anything else from here
+        m["vel"], how = np.asarray(folk.thrown(m), np.float32), ""
+        m["ground"] = False
+    elif how == "carry":
+        m["pos"], _ = s["world"].move(m["pos"], folk.to(m) - m["pos"], vm.half, vm.height)
+        m["vel"], m["ground"] = np.zeros(3, np.float32), False
+        m["state"] = "run"
+    return how
+
+
 def dog_wants(m, to, dist):
     """Where your dog goes and what it does: (velocity, clip). It keeps near you, turns up beside you when it's
     left behind, and goes for monsters (and anything charging you) that come close."""
@@ -1061,12 +1131,18 @@ def mob_step(m, dt):
     if spec["kind"] == "hostile" and daylight() > 0.6 and w.light_at(*(int(c) for c in m["pos"] + (0, 1, 0))) > 12 \
             and dist > 12 and random.random() < dt * 0.1:
         return False  # they fade away by day
+    how = led(m, dt)
+    if how == "carry":
+        return True
     want = np.zeros(3, np.float32)
     clip = "idle"
     alive = s["state"] == "play"
     if dist < spec.get("shy", 0) * posture.quiet(view):
         m["flee"] = max(m["flee"], 1.5)
-    if m["tame"]:
+    if how:                                              # (by a hand, and no mind of its own meanwhile)
+        want, m["talk"] = folk.pull(m, m["pos"]).astype(np.float32), 0.2
+        clip = "walk" if np.any(want) else "idle"
+    elif m["tame"]:
         want, clip = dog_wants(m, to, dist)
         dist = 1e9                                          # it may have just turned up beside you
     elif (spec["kind"] == "hostile" or m["angry"] > 0) and alive and \
