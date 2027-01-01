@@ -1184,6 +1184,7 @@ def test_the_arcade_upstairs_by_hand():
     from andopy_gui.hub import playhall
     v = Visit({"echo": ECHO})
     h, A, head = v.hub, v.hub.arcade, v.heads[-1]
+    A.begin = lambda c: None                             # (or a press starts its game: one more program, drawing)
     v.until(lambda: h.mode == "house" and h.shut == 0, what="the house is up")
     c = A.all[-1]
     p = (c.at @ (0, 0, 0.9, 1))[:3]
@@ -1206,7 +1207,7 @@ def test_the_arcade_upstairs_by_hand():
         if hand is not None:
             held.update(c.held)
             apart.append(math.dist(hand.matrix[:3, 3], (W @ (*s.hands[1].grip.p, 1.0))[:3]))
-    held, apart, end = set(), [], v.time + 5
+    held, apart, end = set(), [], v.time + 3             # (once round them all, and a bit)
     v.until(lambda: v.time > end, 20, "every button's been tried", at)
     check("its buttons go down", len(held) >= 5, held)
     check("and nothing keeps the hand from them", len(apart) > 9 and np.median(apart) < 0.06, np.median(apart))
