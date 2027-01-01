@@ -17,6 +17,7 @@ from procibattle import citycars
 from procibattle.deepspace import size
 
 FAR = 1.0e7                                              # (how loud things are far off is the game's own say)
+OVER = 110.0                                             # metres: the flying cars that are heard
 INDOORS = ("deck", "aboard", "raid")
 
 
@@ -96,7 +97,7 @@ class Ears:
         if ear is None:
             return
         if self.hums is None:
-            self.hums = ears.Hums(ear, reach=FAR, most=4)
+            self.hums = ears.Hums(ear, reach=FAR, most=6)
             self.tread = ears.Steps(ear, reach=14.0, volume=0.35)
         self.hums.update(self._engines() if on else (), dt)
         if on:
@@ -127,6 +128,10 @@ class Ears:
                     out.append((id(q), "engine_jet" if hover else "engine_truck",
                                 self.ashore(L.city.out(q.x, 0.8, q.z)), 0.22 / (1.0 + (far / 9.0) ** 2),
                                 1.5 if hover else 1.1))
+            for kind, _, x, y, z, _, which in L.air_cars(OVER, 3):           # (those over the streets hum by)
+                far = math.dist((x, y, z), here)
+                out.append((("over", *which), "engine_jet", self.ashore(L.city.out(x, y, z)),
+                            0.2 / (1.0 + (far / 24.0) ** 2), 0.9 if kind == "lifter" else 1.25))
         return out
 
     def _treads(self):

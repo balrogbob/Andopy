@@ -15030,6 +15030,15 @@ def test_voyage_cyber_city():
             for _ in range(4):
                 game.frame_begin(1 / 30)
 
+        go(next(q for q in c.doors if q.what == "guns"))
+        hum = {}
+        for _ in range(30):                              # the flying cars over the street
+            yield
+            for which, name, at, loud, _ in game._engines():
+                if isinstance(which, tuple) and at() is not None:
+                    hum.setdefault(which, []).append((*at(), loud))
+        seen["over"] = [(len(h), math.dist(h[0][:3], h[-1][:3]), h[-1][1], h[-1][3]) for h in hum.values()]
+
         def enter(what):
             d = next(q for q in c.doors if q.what == what)
             go(d)
@@ -15122,6 +15131,8 @@ def test_voyage_cyber_city():
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
     check("voyage: a ship lands on a city's pad", seen["down"] == (True, True), seen)
     check("voyage: people and cars are about in it", seen["about"] == (True, True), seen)
+    check("voyage: flying cars hum by overhead", any(n > 15 and 1 < way < 60 and high > 15 and 0.003 < loud <= 0.2
+                                                     for n, way, high, loud in seen["over"]), seen)
     check("voyage: its shops are gone into", seen["shop"] == ("deck", True, True), seen)
     check("voyage: a save in there has you at the door", seen["saved"] == "foot", seen)
     check("voyage: and out again", seen["out"] == ("foot", True), seen)
