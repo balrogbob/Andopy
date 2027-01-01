@@ -353,6 +353,8 @@ class Storm:
                 continue
             if k == "shot":
                 self._shot(*e[1:])
+            elif k in ("loosed", "stopped", "spent"):
+                self._in_the_way(e, self.aboard)
             elif k == "hit":
                 self.hit, self.kill = 1.0, False
             elif k == "boom":
@@ -387,6 +389,26 @@ class Storm:
             elif k == "slain":
                 self._slain(e[1])
                 return
+
+    def _in_the_way(self, e, there):
+        """A shot that can be seen coming (procibattle.warding): it's fired, or met, or it's come to nothing."""
+        k, at = e[:2]
+        who = self.land if self.mode == "foot" else self.deck
+        far = math.dist(at, who.eye())
+        if k == "loosed":
+            self.sound("laser", 0.3 / (1 + far / 15), random.uniform(0.85, 1.0), at=there(at))
+        elif k == "stopped":
+            self.sound("ricochet", 0.45, 1.3 if e[2] == "parry" else 0.95, at=there(at))
+            rumble.pulse(0.06, 0.5)
+        if k != "loosed":
+            many, c = {"parry": 14, "block": 9}.get(e[2] if k == "stopped" else "", 5), (1.0, 0.8, 0.45)
+            if self.mode == "foot":
+                self.pic.dirt.burst(at, many, 3.0, c, 0.04, 0.3)
+            else:
+                for _ in range(many):
+                    way = ds.unit([random.gauss(0, 1) for _ in range(3)])
+                    self.tracers.append([ds.add(at, way, 0.05), ds.add(at, way, random.uniform(0.1, 0.3)), c,
+                                         random.uniform(0.06, 0.14)])
 
     def _bursts(self, at, wide):
         """A grenade's gone off in there."""

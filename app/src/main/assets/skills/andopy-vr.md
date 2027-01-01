@@ -311,6 +311,9 @@ what = b.stops(was, now)                   # each shot of theirs, each frame: wh
 
 Give the player half a second between the start of a foe's swing and its landing. The trigger stays the game's own blow.
 
+Shots that land the moment they're fired can't be met: have them fly while `blows.of(view)` has a blade to meet them
+with. The space game's rules do it with `land.ward` (`procibattle.warding`), which can be mixed into other rules.
+
 ## The player's own body: `andopy_gui.body`
 
 Nothing to do for it: seen from the inside, looking down shows the player's own chest, arms (to their hands, or to the

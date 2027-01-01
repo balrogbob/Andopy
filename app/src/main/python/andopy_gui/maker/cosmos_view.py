@@ -1702,6 +1702,12 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.sharp.streak(p, q, 0.010, (1.6 * k, ) * 3)
             self.sharp.dot(q, 0.16, mul(c, 1.8 * k))
             self.sharp.dot(p, 0.05, mul(c, 1.0 * k))
+        for q in getattr(game.deck, "incoming", ()) if game.mode == "raid" else ():
+            p, v = (B @ np.array([*q.p, 1.0]))[:3], B[:3, :3] @ np.array(q.vel) * 0.03
+            c = (0.45, 0.9, 1.0) if q.back else (1.0, 0.42, 0.18)
+            self.sharp.streak(p - v, p, 0.045, mul(c, 1.7))
+            self.sharp.streak(p - v, p, 0.014, (1.7, ) * 3)
+            self.sharp.dot(p, 0.14, mul(c, 1.5))
         self.outs = keep
         return B, out, inn
 

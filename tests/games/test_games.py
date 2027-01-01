@@ -13568,6 +13568,201 @@ def test_voyage_headset_bag():
           seen.get("own") == (True, "pistol"), seen)
 
 
+def _warding(where, setup):
+    """A blade in the hand, and shots at you: seen coming, blocked, sent back with a swing, or with the trigger for
+    who'd rather. Without one they're there at once. setup: a generator, with tried(health, fires, hits) in it."""
+    from andopy_gui import carried, vr
+    seen, off = {}, np.array((0.22, -0.7, -0.05))        # (the hand by your hip)
+    flat = np.array(((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))       # the blade across you
+
+    def tried(game, head, s, health, fires, hits):
+        """(what each way of holding it did to you, what it did to them), by name; fires(): they do, straight at you."""
+        who = game.land if game.mode == "foot" else game.deck
+        out, kit = {}, game.kit
+
+        def hand(p, R=flat):
+            head.grip[1] = head.aim[1] = vr.Pose(np.asarray(p, float), R)
+
+        def until(done=lambda: not who.incoming, each=None):
+            n = 0
+            while not done() and n < 900:
+                n += 1
+                if each is not None:
+                    each()
+                yield
+
+        def shot(name, each=None, picture=""):
+            """One's fired, and that's done till it's come to something."""
+            t = s.time
+            while s.time - t < 0.5:                      # (till the hand's at rest)
+                if each is not None:
+                    each()
+                yield
+            them = hits()
+            fires()
+            flew = len(who.incoming)
+            if picture:
+                start = math.dist(who.incoming[0].p, who.eye())
+                yield from until(lambda: not who.incoming or
+                                 math.dist(who.incoming[0].p, who.eye()) < 0.6 * start, each)
+                yield where + picture
+            yield from until(each=each)
+            out[name] = flew, round(90.0 - health(), 1), round(them - hits(), 1)
+        kit.hand = "gun"
+        hand(off, np.eye(3))
+        yield from shot("gun")
+        kit.hand = "knife"
+        yield from shot("aside", lambda: hand(off, np.eye(3)))
+        across = (0.12, -0.45, -0.42)                    # (before the chest)
+        yield from shot("block", lambda: hand(across), "_block.png")
+
+        def swings():
+            """It's swung to and fro there, fast."""
+            hand((0.12, -0.45 + 0.16 * math.sin(s.time * 24.0), -0.42))
+        yield from shot("parry", swings)
+        vr.settings()["blows"] = False                   # (they'd rather press a button)
+        try:
+            yield from shot("button_up", lambda: hand(off, np.eye(3)))
+
+            def holds():
+                hand(off, np.eye(3))
+                head.trigger[1] = 1.0
+            yield from shot("button", holds)
+            head.trigger[1] = 0.0
+
+            def pulls():
+                hand(off, np.eye(3))
+                head.trigger[1] = float(any(math.dist(q.p, who.eye()) < 4.5 and not q.back for q in who.incoming))
+            yield from shot("button_back", pulls)
+            head.trigger[1] = 0.0
+        finally:
+            vr.settings().pop("blows", None)
+        kit.hand = "gun"
+        yield
+        yield
+        seen[where] = out
+        seen[where + "_away"] = who.ward is None
+
+    def headset(view, g):
+        head, kept = vr.Pretend(size=(320, 320)), dict(vr.settings())
+        vr.settings().update(inside=True)
+        vr.settings().pop("blows", None)
+        s, game = vr.start(view, head, samples=1), g["game"]
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.7, 0.1), np.eye(3))
+        try:
+            yield from setup(g, game, head, lambda *how: tried(game, head, s, *how), seen)
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        _pictures(VOYAGE, headset, "warding", 9000, size=(640, 360))
+    finally:
+        del os.environ["ANDOPY_HUB"]
+        carried.bag().out = None
+    w = seen.get(where) or {}
+    check(f"warding, {where}: with a gun they're there at once", w and w["gun"][0] == 0 and w["gun"][1] > 0, seen)
+    check(f"warding, {where}: seen coming, and they hit you", w["aside"][0] == 1 and w["aside"][1] > 0, seen)
+    check(f"warding, {where}: a blade across stops one", w["block"] == (1, 0, 0), seen)
+    check(f"warding, {where}: a swing sends it back", w["parry"][:2] == (1, 0) and w["parry"][2] > 0, seen)
+    check(f"warding, {where}: or the trigger, held or just in time", w["button_up"][1] > 0 and
+          w["button"] == (1, 0, 0) and w["button_back"][1] == 0 and w["button_back"][2] > 0, seen)
+    check(f"warding, {where}: and no more once it's put away", seen[where + "_away"], seen)
+    return seen
+
+
+def test_voyage_headset_warding():
+    """Shots met with a blade, on a planet: the game's own knife, and the hub's."""
+    from andopy_gui import carried, vr
+    from procibattle import deepspace as ds
+
+    def setup(g, game, head, tried, seen):
+        flat = np.array(((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        L = game.land
+        m = _raider(L, 9.0, 1e4)
+        m.mode = "down"                              # (it does nothing of itself)
+        m.t = 1e9
+        L.pitch, L.f["shield"] = 0.0, 0.0
+        stands = m.p
+        L._stands = lambda by: ds.add(stands, L.up, 1.1)
+        L._paid = lambda by: setattr(m, "health", m.health - 30.0)
+
+        def fires():
+            L.f["health"], L.f["shield"], L.calm = 90.0, 0.0, 0.0
+            a = ds.add(stands, L.up, 1.4)
+            if not L._looses(a, L._middles()[0], True, 9.0, "Raider", m.id, "raider"):
+                L.hurt(9.0, "Raider")
+        L.f["health"] = 90.0
+        yield from tried(lambda: L.f["health"], fires, lambda: m.health)
+        b = _brought()                               # a knife from the hub does as well
+        knife = next((w for w in b.weapons if w["speed"] <= 0), None) or carried.weapon("knife", "service")
+        if knife not in b.weapons:
+            b.things.append(knife)
+        b.out = knife
+        for _ in range(20):
+            head.grip[1] = head.aim[1] = vr.Pose((0.12, -0.45, -0.42), flat)
+            yield
+        fires()
+        n = len(L.incoming)
+        for _ in range(900):
+            if not L.incoming:
+                break
+            yield
+        seen["hub"] = n, 90.0 - L.f["health"]
+        b.out = None
+    seen = _warding("foot", setup)
+    check("warding: the hub's knife as well", seen["hub"] == (1, 0.0), seen)
+
+
+def test_voyage_headset_warding_aboard():
+    """And in a station's rooms, when you've stormed it."""
+    from procibattle import crew, outland as O
+
+    def setup(g, game, head, tried, seen):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        c = u.ship
+        c.crew += [crew.Hand(800 + i, f"N{i}", "marine", 5) for i in range(20)]
+        p = u.places[u.you.place]
+        c.kind, c.style, u.you.likes[p.owner] = "marauder", "patched", 0.4
+        c.place = u.you.place = p.id
+        sc.enter(u.you.system)
+        game._moved()
+        game.parked = True
+        yield from _made(game, 300)
+        game.storm_in()
+        game.storm_in()
+        for _ in range(900):
+            yield
+            if game.mode == "raid":
+                break
+            time.sleep(0.01)
+        d = game.deck
+        seen["raid_on"] = game.mode
+        f = d.up("theirs")[0]
+        d.folk, d.theirs, d.yields, d.rest = [f], [], False, []
+        d.pitch, d._fill, d.sees, d.rng.random = 0.0, lambda: None, lambda a, b: True, lambda: 0.0
+        ways = [k * math.pi / 8 for k in range(16)]  # (whichever way there's room)
+        d.yaw = max(ways, key=lambda a: sum(d.clear(d.at[0] + math.sin(a) * n, d.at[1] + math.cos(a) * n)
+                                            for n in np.arange(0.3, 7.0, 0.3)))
+        f.at = d.at[0] + math.sin(d.yaw) * 5.5, d.at[1] + math.cos(d.yaw) * 5.5
+        f.hits, f.think, f.cool, f.foe, f.holds = 99, 1e9, 1e9, 0, True
+        f.yaw, you = d.yaw + math.pi, O.foot(u)
+
+        def shoots():
+            you["health"], you["shield"], d.calm = 90.0, 0.0, 0.0
+            d._fires(f, d, 5.5)
+        you["health"], you["shield"] = 90.0, 0.0
+        yield from tried(lambda: you["health"], shoots, lambda: f.hits)
+    seen = _warding("raid", setup)
+    check("warding: aboard", seen["raid_on"] == "raid", seen)
+
+
 def test_voyage_in_space():
     """A space game: out of the harbour, its pages, a fight, rock cut, a gate gone through, about the ship."""
     from procibattle import crew, deepspace as ds, founding, outland as O, universe

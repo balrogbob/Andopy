@@ -292,6 +292,8 @@ class Caravan:
             return
         rows = []
         for e in self.land.events:
+            if e[0] == "loosed":  # (it's on its way to your blade: to them it's a shot like any other)
+                e = ("shot", *e[1:], 0)
             if e[0] in SEEN and type(e) is not Told and len(rows) < 40:
                 if e[0] == "shot" and e[4] == -1:
                     e = (*e[:4], 0)

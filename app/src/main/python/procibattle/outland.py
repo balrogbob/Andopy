@@ -43,6 +43,7 @@ from .mechs import Pilots
 from .names import Names
 from .taming import Tamer
 from .underground import Delver
+from .warding import Warded
 from .universe import CLIMATE, FACTIONS
 
 add, sub, mul, dot, cross, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.cross, ds.unit, ds.size
@@ -376,7 +377,7 @@ def species_of(u, system, body):
 
 
 class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fixers, citylife.Townsfolk,
-              robots.Impostors, touching.Handled):
+              robots.Impostors, touching.Handled, Warded):
     """See the module doc. at: where you stand: a town, or a direction from the planet's middle (its own axes)."""
 
     def __init__(self, u, body, at=None, ground=None, system=None):
@@ -883,6 +884,7 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
         self._works_step(dt)
         self._wear(dt)
         self._act(dt, fire, dig, scan)
+        self._come(dt)
         self._mobs(dt)
         self._city_step(dt)
         self._barrage(dt)
@@ -2071,12 +2073,27 @@ class Outland(Delver, Tamer, Pilots, Barrage, strongholds.Footholds, citywork.Fi
                 (0.8 if not self.on else 1.0)
             hit = r.random() < odds
             miss = add(b, (r.uniform(-1, 1), r.uniform(-1, 1), r.uniform(-1, 1)), 1.6) if clear else b
-            self.events.append(("shot", a, b if hit else miss, m.kind, -1 if hit else 0))
             self._face_you(m, 1.0)
             made = m.look.get("make")
             m.wait *= 0.5 if made else 1.0
+            n = (1.8 if made else 1.0) * 5.0 if m.kind != "warden" else 15.0
+            if self.whom is None and self.mech is None and self._looses(a, b if hit else miss, hit, n, m.name, m.id,
+                                                                        m.kind, not clear):
+                return
+            self.events.append(("shot", a, b if hit else miss, m.kind, -1 if hit else 0))
             if hit:
-                self.hurt((1.8 if made else 1.0) * 5.0 if m.kind != "warden" else 15.0, m.name)
+                self.hurt(n, m.name)
+
+    def _middles(self):
+        return add(add(self.p, self.up, 1.1 - 0.8 * min(1.0, self.low)), self.lean, 0.7), add(self.sights(), self.up,
+                                                                                            -0.05)
+
+    def _stands(self, by):
+        m = self.mobs.get(by)
+        return add(m.p, unit(m.p), 1.1) if m is not None and m.mode != "down" else None
+
+    def _paid(self, by):
+        self.strike(self.mobs[by], KNIFE[0])
 
     def hidden(self, a, b):
         """Whether the ground (or your base's walls) is in the way from a to b."""

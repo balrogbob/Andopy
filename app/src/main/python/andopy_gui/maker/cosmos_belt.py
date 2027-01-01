@@ -1,13 +1,18 @@
 """What's worn in the space game, in a headset (andopy_gui.belt), on your own feet where there's fighting: your guns in
 holsters, a knife at the hip, and medkits and grenades on the belt. Voyage.kit is a Kit: without a headset it has the
-gun in your hand, as ever, and grenades to throw with a key."""
+gun in your hand, as ever, and grenades to throw with a key. A blade in your hand (the knife, or one from the hub) stops
+shots that it's in the way of, and sends them back with a swing: procibattle.warding, andopy_gui.blows."""
 import numpy as np
 
-from andopy_gui import belt, carried, rumble
+from andopy_gui import belt, blows, carried, rumble
 from procibattle import outland as O
 from procibattle.hifi.geo import place
 
 KNIFE = place(pitch=115.0)                               # (it's drawn by its handle: its blade goes down)
+BLADE = (0.0, 0.05, 0.0), (0.0, 0.225, 0.0)              # where it begins and ends, in the hand's frame
+NEAR, OUT = 0.3, 0.15                                    # metres from it that a shot's met; and how far before you it is
+RAISED, CAUGHT = 1.1, 0.3                                # metres: how near a pull of the trigger stops a shot; and the
+# seconds after one that it's sent back
 FAST, SLOW = 1.7, 0.9                                    # metres a second: a blow, and the end of one
 
 
@@ -20,6 +25,7 @@ class Kit:
         self.holsters, self.told = belt.Holsters(), False
         self.holsters.swap("hip_left", "knife")
         self.struck, self.pulled = False, False
+        self.warding, self.raised = None, 9.0            # (whose shots it stops; seconds since the trigger was pulled)
 
     where = property(lambda self: self.holsters.where)
 
@@ -48,6 +54,7 @@ class Kit:
         """Each frame, before the game reads its keys."""
         g = self.game
         b = self.belt = self._wanted()
+        self._wards(dt)
         if b is None:
             self.hand = "gun"
             if g.state == "play" and (g.ctl.tap("x", "1", "2", "3", "4") or g.ctl.wheel):
@@ -122,6 +129,48 @@ class Kit:
         g.sound("equip", 0.3, 0.7)
         return True
 
+    # ------------------------------------------------------------------ a blade in the way
+    def _bladed(self):
+        """Whether there's a blade in your hand."""
+        out = self.game.bag.out
+        return self.belt is not None and (self.has == "knife" or out is not None and out["speed"] <= 0)
+
+    def _wards(self, dt):
+        """Shots at you can be seen coming while there's something to stop them with."""
+        g = self.game
+        who = (g.land if g.mode == "foot" else g.deck if g.mode == "raid" else None) if self._bladed() else None
+        if self.warding is not None and self.warding is not who:
+            self.warding.ward = None
+        self.warding = who
+        if who is None:
+            return
+        who.ward = self._stops
+        h = self.belt.stage.hands[1]
+        self.raised = self.raised + dt if h.here and h.trigger > 0.6 else 0.0
+        b = blows.of(g.gl)
+        if b is not None and self.has == "knife":
+            b.hold(None, 0.3, 2.0, BLADE)
+
+    def _stops(self, was, now):
+        """One went from was to now, in the rules' places: "parry", "block" or None."""
+        g = self.game
+        if self.belt is None:
+            return None
+        b, s, was, now = blows.of(g.gl), self.belt.stage, self._seen(was), self._seen(now)
+        chest = (s.world.origin @ np.append(s.head.p - (0.0, 0.3, 0.0), 1.0))[:3]
+        way = (now - was) / max(1e-9, float(np.linalg.norm(now - was)))
+        if b is not None:                                # (it's held out: at your hip it's in nothing's way)
+            at = b.middle if b.on else None
+            return b.stops(was, now, NEAR) if at is not None and float((chest - at) @ way) > OUT else None
+        if blows.wanted() or not self.raised:
+            return None
+        ahead = s.world.origin[:3, :3] @ s.head.R @ np.array([0.0, 0.0, -1.0])       # (they'd rather press a button)
+        near = was + way * min(float(np.linalg.norm(now - was)), max(0.0, float((chest - was) @ way)))
+        if float(way @ ahead) > -0.3 or np.linalg.norm(near - chest) > RAISED:
+            return None
+        s.hands[1].buzz(0.8, 0.08)
+        return "parry" if self.raised < CAUGHT else "block"
+
     # ------------------------------------------------------------------ the picture's places, and the rules'
     def _along(self, v):
         """A way in the picture, in the axes of where you are."""
@@ -138,6 +187,16 @@ class Kit:
         if g.stuff.seen is None:
             return np.asarray(g.deck.eye(), float)
         return (np.linalg.inv(g.stuff.seen[1]) @ np.append(np.asarray(p, float), 1.0))[:3]
+
+    def _seen(self, p):
+        """And a place of the rules', in the picture."""
+        g = self.game
+        if g.mode == "foot":
+            on = g.pic.on
+            return np.asarray(g.climb.pic_turn()) @ (np.asarray(p, float) - np.asarray(g.land.eye(), float)) * (
+                on[2] if on is not None else 1.0)
+        return (np.asarray(g.stuff.seen[1]) @ np.append(np.asarray(p, float), 1.0))[:3] if g.stuff.seen is not None \
+            else np.asarray(p, float)
 
     def _cuts(self, b):
         """A swing of the knife, or a pull of its trigger, cuts whoever's in front of the blade: once each."""

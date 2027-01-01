@@ -386,6 +386,12 @@ class Machinery:
             self.glow.streak(a, seen(sub(q.p, mul(v, long))), r, mul(c, 0.9))
             if "missiles" in q.what and random.random() < 0.8:
                 self.dirt.one(q.p, [random.gauss(0, 0.8) for _ in range(3)], (0.24, 0.22, 0.20), 0.25, 0.9, 0.7)
+        for q in getattr(land, "incoming", ()):          # (what's coming at a blade: procibattle.warding)
+            a, b = np.asarray(seen(q.p)), np.asarray(seen(sub(q.p, mul(q.vel, 0.03))))
+            c, r = (0.45, 0.9, 1.0) if q.back else (1.0, 0.42, 0.18), max(0.035, size(a) * 0.0016)
+            self.glow.dot(a, r * 3.5, c)
+            self.glow.streak(b, a, r, mul(c, 1.5))
+            self.glow.streak(b, a, r * 0.35, (1.5, ) * 3)
         for a, b, c, r, t, long in self.beams:
             k = t / long
             if a is b or a == b:

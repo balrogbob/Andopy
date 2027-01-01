@@ -2374,6 +2374,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                            at=None if mine else self.ashore(a))
                 if mine and e[4]:
                     pic.quiet["mob", e[4]] = pic.time + 0.12
+            elif k in ("loosed", "stopped", "spent"):
+                self._in_the_way(e, self.ashore)
             elif k == "hit":
                 self.hit, self.kill = 1.0, False
             elif k == "fell":

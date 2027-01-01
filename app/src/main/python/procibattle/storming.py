@@ -35,6 +35,7 @@ from . import cybernetics, touching
 from .deepspace import add, mul, size, sub, unit
 from .outland import GRENADE, GUNS, KNIFE, Deck, Folk, foot, spend
 from .robots import chromed, kind_of, strength
+from .warding import Warded
 
 ZERO = (0.0, 0.0, 0.0)
 FOE = -0.35  # universe's: under this they shoot at you
@@ -79,7 +80,7 @@ class Fighter(Folk):
     meek: bool = False  # it's nobody's soldier: it keeps out of the way
 
 
-class Melee(Deck):
+class Melee(Deck, Warded):
     """The fight aboard. It's a Deck: .folk (Fighters), .at, .yaw, .pitch, .walk()."""
     yields = True  # the last of them give up
 
@@ -519,6 +520,7 @@ class Melee(Deck):
         self.t += dt
         self.calm += dt
         self._grenades(dt)
+        self._come(dt)
         g = foot(self.u)
         most, b = cybernetics.shield(self.u), cybernetics.body(self.u)
         g["shield"] = min(most, g["shield"] + dt * 12.0 * b["regen"] * (self.calm > 5.0))
@@ -667,16 +669,33 @@ class Melee(Deck):
         if you:
             b = add(self.eye(), (0.0, -0.05, 0.0)) if head else (b[0], b[1] - 0.8 * min(1.0, self.low), b[2])
             stop = self.cover(a, b) if self.cover is not None else None
+            if stop is not None and self._looses(a, tuple(stop), False, 0.0, "", f.id, f.side, True):
+                return
             if stop is not None:  # (into what you're behind)
                 self.events.append(("shot", a, tuple(stop), f.side, 0))
                 return
         if not hit:
             b = b[0] + r.choice((-1, 1)) * r.uniform(0.4, 0.9), b[1] + r.uniform(-0.3, 0.6), b[2] + r.uniform(-0.5, 0.5)
+        if you and self._looses(a, b, hit, BLOW[0] + BLOW[1] * f.level, self.raid.name, f.id, f.side):
+            return
         self.events.append(("shot", a, b, f.side, 0))
         if hit and you:
             self.hurt(BLOW[0] + BLOW[1] * f.level, self.raid.name)
         elif hit:
             self._hit(foe)
+
+    def _middles(self):
+        x, y, z = self.eye()
+        return (self.at[0] + 0.7 * self.lean[0], self.y + 1.15 - 0.8 * min(1.0, self.low),
+                self.at[1] + 0.7 * self.lean[1]), (x, y - 0.05, z)
+
+    def _stands(self, by):
+        f = next((f for f in self.folk if f.id == by and f.down < 0 and not f.given), None)
+        return (f.at[0], f.y + 1.1, f.at[1]) if f is not None else None
+
+    def _paid(self, by):
+        self._wound(next(f for f in self.folk if f.id == by), LIFE)
+        self.events.append(("hit", by))
 
     def take(self):
         out, self.events = self.events, []
