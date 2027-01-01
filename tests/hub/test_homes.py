@@ -326,6 +326,130 @@ def test_at_home():
     v.close()
 
 
+def hideout(name="hideout"):
+    """A base of a ship's parts: rooms on two floors, a corridor, an airlock, a lift and a ladder."""
+    b = joinery.Building(name, shelf.COLOURS)
+    b.chamber((0, 0, 0), (7, 3, 6), "hull", "inside")
+    b.chamber((0, 3, 0), (7, 3, 6), "hull", "inside")
+    b.corridor((6.4, 0, 0), (6, 2.8, 2.4), "hull", "inside")
+    b.airlock((11.05, 0, 0), (3.3, 2.8, 2.4), "hull", "inside")
+    b.lift((-4.7, 0, 0), (2.4, 6, 2.4), "hull", "inside")
+    b.shaft((2.2, 0.2, -2.1), (1.3, 4.2, 1.3), "hull", "inside", turn=0)
+    b.hatch((0, 0.2, 2.925), (1.2, 2.1, 0.25), "inside", "hull")
+    b.helm((0.3, 0.2, -2.1), (1.8, 1.45, 1.0), "inside", "hull")
+    b.seat((0.3, 0.2, -1.0), (0.75, 1.35, 0.8), "hull", "inside", turn=180)
+    b.console((-2.2, 0.2, -2.1), (1.6, 1.35, 0.8), "inside", "hull")
+    b.screen((3.3, 1.2, 1.6), (1.4, 0.9, 0.1), "hull", turn=270)
+    b.sleeper((-2.4, 3.2, -1.5), (1.05, 1.05, 2.3), "inside", "hull")
+    b.bunk((0, 3.2, -1.6), (1.0, 2.1, 2.1), "hull", "inside")
+    b.locker((-2.2, 0.2, 2.4), (0.8, 2.0, 0.55), "hull", "inside", turn=180)
+    b.plating((4, 0, 6), (4, 3, 0.3), "hull", "steel")
+    b._did.clear()
+    return b
+
+
+def test_a_base():
+    """Built of a ship's parts: with the builder's tools, and walked about in."""
+    b = shelf.plot()
+    b.colours.pop("hull")
+    b = Builder(b)
+    b.pick_kind("chamber")
+    check("its colours come with it", "hull" in b.b.colours, list(b.b.colours))
+    check("a room, drawn out", drawn(b, (-3, 0, -3), (3, 0, 2), (0.1, 8.0, 0.2)), b.said)
+    b.pick_kind("corridor")
+    check("a corridor from its side", drawn(b, (3, 1, 0), (9, 0, 0), (9.0, 3.0, 4.0)), b.said)
+    s = b.b.steps[-1]
+    check("level with it", s.name == "corridor" and s["at"][1] == 0.0 and abs(s["at"][2]) < 0.3, s["at"])
+    inside = [q for q in b.b.things() if q.step == 0]
+    check("and open into it", not any(t.shape.holds((2.95, 1.2, s["at"][2])) for t in inside))
+    b.pick_kind("hatch")
+    b.aim((0, 1.7, 8.0), (0, -0.05, -1))
+    check("a hatch in its wall", b.press() and b.let_go(), b.said)
+    s = b.b.steps[-1]
+    check("on its floor, in the middle of the wall", np.allclose(s["at"][1:], (0.2, 1.925), atol=0.01), s["at"])
+    b.tool = "move"
+    check("it goes along with the room", len(b.with_it(0)) == 1, b.with_it(0))
+
+
+class Base(Visit):
+    """In a base of one's own."""
+
+    def __init__(self):
+        super().__init__()
+        h = self.home
+        h.build(True)
+        self.frames(2)
+        h.put(hideout(self.shelf.new_name("hideout")))
+        h.build(False)
+        self.until(lambda: h.ready and h.plots[0].sites[0].painted, 40, "it's there")
+        self.site = s = h.plots[0].sites[0]
+        self.steps = {q.name: i for i, q in enumerate(s.b.steps)}
+
+    def go(self, x, y, z, way):
+        B = self.site.base
+        p, d = (B @ (x, y, z, 1.0))[:3], B[:3, :3] @ np.array(way, float)
+        self.stand(p[0], p[2], math.degrees(math.atan2(d[0], d[2])), p[1])
+        self.frames(4)
+
+    at = property(lambda self: np.linalg.inv(self.site.base)[:3] @ (*self.home.p, 1.0))
+
+    def doors(self, name):
+        return sorted((d for d in self.site.doors.values() if d.step == self.steps[name]), key=lambda d: d.group)
+
+    def ahead(self, when, most=6, what=""):
+        self.key("w")
+        self.until(when, most, what)
+        self.key("w", "Release")
+
+
+def test_in_a_base():
+    """Hatches and an airlock, walked through."""
+    v = Base()
+    v.go(0, 0.25, 6.0, (0, 0, -1))
+    v.shot("base_outside")
+    v.ahead(lambda: v.at[2] < 2.9, 3)
+    check("a shut hatch", v.at[2] > 2.95, v.at)
+    v.tap("e")
+    v.until(lambda: v.doors("hatch")[0].share > 0.99, 5, "it slides open")
+    v.ahead(lambda: v.at[2] < 1.5, 5, "and in")
+    v.go(-1.0, 0.25, 2.3, (0.4, 0, -1))
+    v.shot("base_room")
+    v.go(5.0, 0.25, 0, (1, 0, 0))
+    v.shot("base_corridor")
+    v.ahead(lambda: v.at[0] > 9.0)
+    check("down the corridor to the airlock", 8.0 < v.at[0] < 9.5, v.at)
+    near, far = v.doors("airlock")[::2]
+    v.tap("e")
+    v.until(lambda: near.share > 0.99, 5, "its first hatch")
+    v.site.touch(far)
+    v.frames(2)
+    check("one's shut before the other opens", far.share < 0.01 and near.want == 0.0, (far.share, near.want))
+    v.until(lambda: far.share > 0.99, 6, "then it does")
+    v.frames(3)
+    check("and is shut", near.share < 0.01 and near.leaf.locked, (near.share, near.leaf.locked))
+    v.close()
+
+
+def test_a_bases_lift():
+    """A lift takes one up, and comes to who waits for it."""
+    v = Base()
+    lift = v.doors("lift")[0]
+    v.go(-4.7, 0.25, 0, (1, 0, 0.9))
+    v.shot("base_lift")
+    v.site.touch(lift)
+    v.until(lambda: lift.share > 0.99, 8, "up")
+    v.frames(5)
+    check("and somebody in it", abs(v.at[1] - 3.2) < 0.06, v.at)
+    v.go(-4.7, v.at[1], 0, (1, 0, 0))
+    v.ahead(lambda: v.at[0] > -2.0, 6, "out on the next floor")
+    check("still up there", abs(v.at[1] - 3.2) < 0.06, v.at)
+    v.go(1.5, 3.25, 2.2, (-0.75, 0, -1))
+    v.shot("base_sleeper")
+    v.go(-3.0, 0.25, 0, (-1, 0, 0))
+    v.until(lambda: lift.share < 0.01, 9, "it comes to who waits for it")
+    v.close()
+
+
 def test_a_name_for_it():
     s = shelf.Shelf(tempfile.mkdtemp(prefix="andopy-shelf-"))
     v = Visit(shelf_=s)

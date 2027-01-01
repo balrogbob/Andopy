@@ -699,13 +699,14 @@ class Home:
         s.strip, s.more = CARD[0], [self.tools]
 
     def _sites(self, dt):
+        feet = [self.walker.p, *(q.at for q in self.company.there if q.at is not None)]
         for q in self.plots.values():
             if q.own and q.sites:
                 q.sites[0].update()
                 if q.sites[0].changed:
                     self._version += 1
             for s in q.sites:
-                s.step(dt)
+                s.step(dt, feet)
         self.leaves.step(dt)
         self.world.step(dt, self.eye())
         self.leaves.after()

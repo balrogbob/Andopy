@@ -24,6 +24,7 @@ about Y, or about Y, X and Z. What there is (SPEC has every number, and how far 
 
     primitives    box, wedge, pyramid, can, ball, dome, torus, tube, prism, stairs, slab (any outline)
     parts         floor, wall, door, window, roof, column, rail
+    ships         chamber, corridor, airlock, hatch, crawlway, shaft, lift, and what's in them (hullparts.py)
     kit           any of procibattle's models, by its name: kit("kitbash/pipe", at)
     mesh          a form that's none of these, one of the building's own shapes: mesh("statue", at, colour)
 
@@ -58,7 +59,7 @@ import zlib
 
 import numpy as np
 
-from . import csg, made, signing
+from . import csg, hullparts, made, signing
 from .hifi import surfaces
 
 FAR = 200.0                                              # metres: nothing's further off, or bigger, than that
@@ -108,6 +109,9 @@ SPEC = {
              _SCALE),
     "column": (*_SHAPE, _whole("sides", 3, 64, 20), _TURN),
     "rail": (*_SHAPE, ("every", 1, 0.03, 10.0, 0.12), _TURN),
+    "hatch": (*_SHAPE, ("kind", hullparts.HATCHES, 0, 0, "double"), _TURN),
+    "lift": (*_SHAPE, ("storey", 1, 2.5, 20.0, 3.0), _TURN),
+    **{_k: (*_SHAPE, _TURN) for _k in hullparts.NAMES if _k not in ("hatch", "lift")},
     "kit": (_AT, _TURN, _SCALE),
     "mesh": (_AT, _TURN, _SCALE),
 }
@@ -117,7 +121,7 @@ WHOLE = ("sides", "steps", "panes")
 # materials that show on a building's model, and how many of their pictures (hifi.surfaces) go across a tile of its
 # atlas
 COVERS = {"brick": 2, "blocks": 1, "boards": 1, "tiles": 1, "shingles": 1, "concrete": 1, "rock": 1}
-TRIMMED = ("door", "window", "roof", "column", "rail")   # those have a second colour
+TRIMMED = ("door", "window", "roof", "column", "rail", *hullparts.NAMES)          # those have a second colour
 _ASSET = re.compile(r"(?!mine/)[a-z0-9_]{1,40}/[a-z0-9_]{1,60}")
 
 
@@ -201,6 +205,8 @@ def step(name, colour=-1, trim=-1, label="", of="", asset="", **fields):
         raise JoineryError("tube: it's thicker than there's room for")
     if name == "torus" and got["size"][1] >= min(got["size"][0], got["size"][2]) / 2:
         raise JoineryError("torus: its bar (as thick as it's high) has to leave a hole")
+    if name in hullparts.NAMES and any(a < b for a, b in zip(got["size"], hullparts.LEAST.get(name, (0.1, 0.1, 0.02)))):
+        raise JoineryError(f"{name}: it's too small to be one")
     if name == "slab":
         try:
             csg.slab(got["outline"], got["high"], 0)
@@ -530,7 +536,9 @@ def _free(p, tris):
 
 class Thing:
     """Something in a building: step (which one it's from), label, shape (a csg.Shape, in the building's metres), and
-    if it moves, hinge: (a place on it, the way it goes, how far it opens in degrees). mesh: a kit's model instead of a
+    if it moves, hinge: (a place on it, the way it goes, how far it opens in degrees), and for a hull's also its kind
+    ("turn", "lid", or in metres "slide", "lift") and its group (an airlock's two hatches are 0 and 1).
+    mesh: a kit's model instead of a
     shape: (points, normals, triangles, colours (red, green, blue, glow) of each triangle)."""
     __slots__ = ("step", "label", "shape", "hinge", "mesh")
 
@@ -759,7 +767,7 @@ class Building:
         """[Thing]: only what has changed is worked out again."""
         if self._things is not None:
             return self._things
-        self._fresh, self._effort, out, holes = {}, 0, [], []
+        self._fresh, self._effort, out, holes, hulls = {}, 0, [], [], []
         for i, s in enumerate(self.steps):
             if s.name == "kit":
                 out.append([i, s.label, None, None, self._kept(("kit", s), lambda s=s: self._model(s)), (s, ), False])
@@ -769,6 +777,17 @@ class Building:
             elif s.name == "roof":
                 for k, q in enumerate(self._kept(("roof", s), lambda s=s: [q.moved(s.matrix) for q in _roof(s)])):
                     out.append([i, s.label, q, None, None, (s, k), True])
+            elif s.name in hullparts.NAMES:
+                q = self._kept(("hull", s), lambda s=s: self._hull(s))
+                hulls.append((i, s, q))
+                for k, shape in enumerate(q.shells):
+                    out.append([i, s.label, shape, None, None, (s, "shell", k), "hull"])
+                for k, shape in enumerate(q.fit):
+                    out.append([i, s.label, shape, None, None, (s, "fit", k), "fit"])
+                for k, shape in enumerate(q.stay):
+                    out.append([i, s.label, shape, None, None, (s, "stay", k), False])
+                for k, (hinge, shape) in enumerate(q.move):
+                    out.append([i, s.label, shape, hinge, None, (s, "swing", k), False])
             elif s.name in ("door", "window", "column", "rail"):
                 taken, stay, swing = self._kept(("part", s), lambda s=s: self._built(s))
                 holes += taken
@@ -797,6 +816,7 @@ class Building:
                 else:
                     for t in some:
                         self._work(t, s.how, q, (s, ))
+        self._opened(out, hulls)
         for key, mid, q in holes:
             for t in out:
                 if t[6] and t[2] is not None and t[2].holds(mid):
@@ -805,6 +825,52 @@ class Building:
         self._things = [Thing(i, label, q, hinge, mesh) for i, label, q, hinge, mesh, _, _ in out
                         if mesh is not None or q.pieces]
         return self._things
+
+    def _opened(self, out, hulls):
+        """What's hollow makes room for the rest of it, and is open where it meets: see hullparts."""
+        rooms = [(i, s, q.void) for i, s, q in hulls if q.void is not None]
+        for i, s, void in rooms:
+            for t in out:
+                if t[0] != i and t[6] in ("hull", "fit"):
+                    self._work(t, "cut", void, (s, "void"))
+        for i, s, q in hulls:
+            for k, mouth in enumerate(q.mouths):
+                if not mouth.always:
+                    by = [(o, v) for j, o, v in hulls if j != i and v.void is not None and
+                          not csg._apart(mouth.hole.box, v.shells[0].box)]
+                    if not by or not self._kept((s, k, "meets", *[o for o, _ in by]),
+                                                lambda m=mouth, by=by: [self._meets(m, [v for _, v in by])])[0]:
+                        continue
+                for t in out:
+                    if t[0] != i and t[6] or t[0] == i and mouth.own and t[6] == "hull":
+                        self._work(t, "cut", mouth.hole, (s, "mouth", k))
+
+    @staticmethod
+    def _meets(mouth, others):
+        """Whether all of a mouth comes out in others, with nothing between them."""
+        return all(any(v.void.holds(p) for v in others) for p in mouth.far) and \
+            all(any(v.void.holds(p) or v.shells[0].holds(p) for v in others) for p in mouth.near)
+
+    def _hull(self, s):
+        """A ship's part, in the building's metres: see hullparts.Part."""
+        q = hullparts.part(s, s.trim if s.trim >= 0 else s.colour, s.colour)
+        m = s.matrix
+
+        def made(row, at=None):
+            p = _prim(row)
+            return shape_of(p).moved(m @ (p.matrix if at is None else at @ p.matrix))
+        q.shells = [v.moved(m) for v in q.shells]
+        q.void = None if q.void is None else q.void.moved(m)
+        q.mouths = [h.moved(m) for h in q.mouths]
+        q.stay, q.fit = ([made(r) for r in rows if min(r[2]) >= 0.001] for rows in (q.stay, q.fit))
+        moves = []
+        for pin, far, rows, way, kind, group in q.move:
+            got = [made(r) for r in rows if min(r[2]) >= 0.001]
+            hinge = (tuple(float(v) for v in (m @ (*pin, 1))[:3]), tuple(float(v) for v in m[:3, :3] @ way), far, kind,
+                     group)
+            moves.append((hinge, csg.Shape([f for g in got for f in g.faces], [p for g in got for p in g.pieces])))
+        q.move = moves
+        return q
 
     def _work(self, t, how, q, key):
         if how == "cut" and (t[2].box is None or q.box is None or csg._apart(t[2].box, q.box)):
@@ -892,12 +958,12 @@ class Building:
 
     def look(self, n):
         """A colour's as hifi.geo has them."""
-        return list(self.colours.values())[n]
+        return hullparts.LOOKS[n] if n >= hullparts.FIRST else list(self.colours.values())[n]
 
     def solid(self, things=None):
         """A hifi.geo.Solid of it all; or of some of its Things."""
         from .hifi.geo import Solid
-        s, looks = Solid(), list(self.colours.values())
+        s = Solid()
         rows, many = {}, 0
         for t in self.things() if things is None else things:
             if t.mesh is not None:
@@ -920,7 +986,7 @@ class Building:
                 uv += _laid(f)
                 idx += [(n, n + k, n + k + 1) for k in range(1, m - 1)]
                 n += m
-            s.add(np.array(pos, float), np.array(nor, float), looks[look], np.array(idx, int), np.array(uv, float))
+            s.add(np.array(pos, float), np.array(nor, float), self.look(look), np.array(idx, int), np.array(uv, float))
         return s
 
     def solids(self, still=True):
@@ -949,8 +1015,12 @@ class Building:
                 for k, c in m.colours.items():
                     kits[asset, k] = f"{asset.split('/')[-1]} {k}"
                     colours[kits[asset, k]] = c
+        names = {**dict(enumerate(self.colours)), **hullparts.NAMED}
+        for k in {f.look for t in self.things() if t.mesh is None for f in t.shape.faces
+                  if (f.look or 0) >= hullparts.FIRST}:
+            colours[names[k]] = hullparts.LOOKS[k]
         m = Made(self.name.replace(" ", "_").replace("-", "_"), colours, smooth=30)
-        body, top, frames, doors, names = m.part("building"), None, None, {}, list(self.colours)
+        body, top, frames, doors = m.part("building"), None, None, {}
         props = {}
         for name in self._loose():
             some = [t.box for t in self.things() if t.label == name and t.hinge is None]
@@ -983,10 +1053,10 @@ class Building:
             for f in t.shape.faces:
                 rows.setdefault(f.look or 0, []).append(f)
             for look, faces in rows.items():
-                pts, polys, uv, over = [], [], [], COVERS.get(self.colours[names[look]][0])
+                pts, polys, uv, over = [], [], [], COVERS.get(self.look(look)[0])
                 if over:
                     m.covered[names[look]] = over
-                    size = surfaces.MATERIALS[self.colours[names[look]][0]][0] * over
+                    size = surfaces.MATERIALS[self.look(look)[0]][0] * over
                 for f in faces:
                     for piece in _tiled(f.points, _laid(f), size) if over else [[(p, (0.5, 0.5)) for p in f.points]]:
                         polys.append(tuple(range(len(pts), len(pts) + len(piece))))
@@ -996,7 +1066,11 @@ class Building:
         if doors:
             from .made import turn_of
             tracks = {}
-            for n, (_, way, far) in doors.items():
+            for n, (pin, way, far, *kind) in doors.items():
+                if kind and kind[0] in ("slide", "lift"):
+                    tracks[n] = [(0.6 * k / 4, tuple(p + w * far * k / 4 for p, w in zip(pin, way)), None)
+                                 for k in range(5)]
+                    continue
                 tracks[n] = [(0.6 * k / 4, None, turn_of(_about(way, far * k / 4))) for k in range(5)]
                 if way[1] > 0.999:
                     m.meta.setdefault("joints", []).append({"part": n, "type": "rotate", "axis": "y",

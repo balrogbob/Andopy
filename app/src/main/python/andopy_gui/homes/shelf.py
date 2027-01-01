@@ -31,6 +31,7 @@ COLOURS = {  # what a new one has to be built of
     "yellow": ("paint", (0.85, 0.62, 0.16)), "black": ("paint", (0.05, 0.05, 0.06)),
     "steel": ("metal", (0.55, 0.57, 0.60)), "concrete": ("concrete", (0.55, 0.55, 0.53)),
     "cloth": ("cloth", (0.40, 0.18, 0.20)), "leaves": ("plant", (0.20, 0.36, 0.13)),
+    "hull": ("plating", (0.50, 0.53, 0.58)), "inside": ("composite", (0.66, 0.69, 0.73)),
     "lamp": ("lit", (1.0, 0.80, 0.52), 3.0), "neon": ("lit", (0.35, 0.75, 1.0), 3.0)
 }
 
