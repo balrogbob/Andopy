@@ -12860,7 +12860,8 @@ def test_voyage_asteroid():
         t = sc.turned(k)                                 # (it's straight ahead of you then, however it's turned by now)
         sc.ship.q = ds.facing(ds.qturn(t, ds.mul(way, -1.0)), ds.qturn(t, (0.0, 1.0, 0.1)))
         game.get_out()
-        yield
+        for _ in range(5):                               # (the game turns you to your ship, a frame or two on)
+            yield
         sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, w._out(way) + 3.0)))
         game.walk.face(sc.rel(k.at))
         yield
