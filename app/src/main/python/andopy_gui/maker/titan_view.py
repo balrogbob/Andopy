@@ -14,7 +14,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, rumble, scene
+from andopy_gui import clouds, imgui, procgen, rumble, scene
 from andopy_gui.maker import titan
 
 VIEWS = ("chase", "bridge")
@@ -86,6 +86,9 @@ class Field:
             look = (self.weather.preset["sky"] if self.weather is not None else None) or \
                 SKY.get(b.spec["land"], "day")
         self.sky = procgen.Sky(look, seed)
+        # (round the chest of the tallest of them, and well over the others' heads)
+        low = b.ground(b.x, b.z)
+        self.clouds = clouds.Layer(low + 178.0, low + 226.0, 0.7 * clouds.cover(look), seed, size=2600.0)
         for name in SOUNDS:
             procgen.sound(name)
         self.fx = procgen.Effects()
@@ -302,6 +305,8 @@ class Field:
             L.fog_near, L.fog_far = max(L.fog_near * 14.0, 250.0), max(L.fog_far * 14.0, 1700.0)
         else:
             L.fog_near, L.fog_far = max(L.fog_near, 2500.0), max(L.fog_far, 9000.0)
+        self.clouds.step(dt)
+        self.clouds.apply(L, self.cam.position)
         scene.clear(self.sky.clear_colour)
         r.begin(self.cam, f)
         self.sky.draw(r)
@@ -319,6 +324,7 @@ class Field:
             self.rig.draw(r, self.matrix(), clip=self.clip, time=self.clip_t)
         for e in b.foes:
             self._foe(r, e)
+        self.clouds.draw(r)
         self.fx.draw(r)
         if self.weather is not None:
             self.weather.draw(r)

@@ -492,6 +492,11 @@ raised again with a note naming the step.
 ## World: sky, weather, terrain, water
 - `sky = procgen.Sky("day"|"dawn"|"dusk"|"night"|"overcast"|"storm", seed)`: `sky.apply(r.lights)`
   before begin (sun, ambient, fog), `scene.clear(sky.clear_colour)`, then `sky.draw(r)` first after begin.
+- `andopy_gui.clouds`: clouds to fly through, over a flat world. `layer = clouds.Layer(base=420.0, top=640.0,
+  cover=clouds.cover("day"), seed=3)` (metres; cover 0 to 1); each frame `layer.step(dt)`, then
+  `layer.apply(r.lights, cam.position)` after the sky and the weather and before begin (fog inside a cloud, less sun
+  under one), and `layer.draw(r)` after everything solid. `layer.thick(at)` is 0 in clear air to 1 deep in a cloud,
+  for hiding from radar, icing or rain.
 - `w = procgen.Weather("rain", seed, box=(40, 20, 40))` (clear, drizzle, rain, storm, snow, blizzard, hail,
   fog, sandstorm, ashfall, embers, autumn): `w.step(dt, cam.position)`, `w.apply(r.lights)` after the sky,
   `w.draw(r)` last. `w.preset["sky"]` names the sky to go with it, `["ambient"]` a sound loop, `["wet"]`

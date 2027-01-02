@@ -28,7 +28,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from . import deepspace as ds
+from . import anchorage, deepspace as ds
 from . import hollow, homes
 
 KIND = "genome"
@@ -578,22 +578,30 @@ class Batteries:
     def _batteries_step(self, dt):
         """Your stations' turrets."""
         for p in self.near:
-            if p.kind != KIND or p.owner != "you":
+            if p.owner != "you":
                 continue
             foes = None
-            for i, m in enumerate(modules_of(p)):
-                if m.kind != "turret" or not m.done:
-                    continue
+            for i, at, good, stray in self._mounts(p):
                 key = p.id, i
                 wait = self._batteries.get(key, 0.3 * i) - dt
                 if wait <= 0:
                     if foes is None:
                         foes = [o for o in self.movers.values()
                                 if self._foe(o) and not self.unseen(o.id) and not self._spared(o)]
-                    at = ds.add(self.rel(p.at), ds.qturn(self.turned(p), ds.add(middle_of(m.at), (0.0, 12.0, 0.0))))
-                    mount = _Mount(self.turned(p), 0.006 if m.crew else 0.022)
-                    wait = self._turret(mount, 4, foes, "you", -9, at, quality(p)) if foes else 1.0
+                    at = ds.add(self.rel(p.at), ds.qturn(self.turned(p), at))
+                    wait = self._turret(_Mount(self.turned(p), stray), 4, foes, "you", -9, at, good) if foes else 1.0
                 self._batteries[key] = wait
+
+    @staticmethod
+    def _mounts(p):
+        """[(which, where: the station's axes, how good, how far off it shoots)] of its turrets."""
+        if p.kind == KIND:
+            return [(i, ds.add(middle_of(m.at), (0.0, 12.0, 0.0)), quality(p), 0.006 if m.crew else 0.022)
+                    for i, m in enumerate(modules_of(p)) if m.kind == "turret" and m.done]
+        if p.kind == "anchorage":  # (procibattle.anchorage)
+            return [(i, m.out((0.0, 18.0, 14.0)), 1.0, 0.016)
+                    for i, m in enumerate(anchorage.parts_of(p)) if m.kind == "turret" and m.done]
+        return []
 
     def _has_leapt(self, i, old, to, mine):
         u = self.u

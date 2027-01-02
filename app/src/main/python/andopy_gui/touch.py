@@ -16,8 +16,9 @@ owner from the moment it lands until it lifts.
 
 Owners are asked in order when a finger lands: Dear ImGui first (an imgui.Renderer on the view
 claims fingers that land on its windows or while a popup is open), then regions in the order they
-were made, then catch-all handlers (OrbitCamera.attach, layer.on_touch). So one finger can hold an
-ImGui slider while two others move and look.
+were made (but a button before any drag area it lies on, whichever was made first), then catch-all
+handlers (OrbitCamera.attach, layer.on_touch). So one finger can hold an ImGui slider while two
+others move and look.
 
 Coordinates are pixels with (0, 0) at the view's top-left. Regions are (x0, y0, x1, y1) fractions
 of the view (0..1), or a function (x, y, width, height) -> bool.
@@ -313,7 +314,11 @@ class TouchLayer:
         return self._add(Drag(self, area, **kw))
 
     def button(self, area, **kw):
-        return self._add(Button(self, area, **kw))
+        """A Button. It's asked before the drag areas: in the middle of one, a tap is still the button's."""
+        b = Button(self, area, **kw)
+        k = next((i for i, r in enumerate(self._regions) if isinstance(r, Drag)), len(self._regions))
+        self._regions.insert(k, b)
+        return b
 
     def _add(self, r):
         self._regions.append(r)

@@ -62,6 +62,7 @@ pad = touch.layer(view)
 flare_btn = pad.button((0.8, 0.55, 1, 1), name="flare")
 ward_btn = pad.button((0.62, 0.72, 0.8, 1), name="ward")
 jump_btn = pad.button((0.8, 0.32, 1, 0.53), name="jump")
+low_btn = pad.button((0.62, 0.48, 0.8, 0.7), name="crouch")
 move = pad.stick((0, 0.3, 0.45, 1), radius=70)
 look = pad.drag((0.45, 0.12, 1, 1))
 cam = scene.Camera(fov=72, near=0.05, far=80)
@@ -76,7 +77,8 @@ keys, tapped = ctl.held, ctl.tapped
 def how_to_play():
     return ("WASD moves, the mouse looks. A click flares, Space (or C) jumps, Ctrl (or Z) crouches, "
             "the middle button (or R) raises the ward. P or Esc pauses." if ctl.mouse else
-            "Left thumb moves, right thumb looks. FLARE, WARD and JUMP are on the right, II pauses.")
+            "Left thumb moves, right thumb looks. FLARE, WARD, JUMP and CROUCH are on the right, "
+            "II pauses.")
 
 
 pause = pausing.Pause(ctl, how=how_to_play, leave="Leave the hill", awards=CUPS, lost="This vigil will be over.")
@@ -315,7 +317,7 @@ def step(dt):
     my += ("s" in keys or "down" in keys) - ("w" in keys or "up" in keys)
     yaw = math.radians(s["yaw"])
     fwd, right = np.array([-math.sin(yaw), 0, -math.cos(yaw)]), np.array([math.cos(yaw), 0, -math.sin(yaw)])
-    speed = SPEED * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt)
+    speed = SPEED * min(1.0, math.hypot(mx, my)) * posture.keys(view, ctl, dt, tap=low_btn.pressed)
     want = scene.normalize(fwd * -my + right * mx) * speed if speed > 0 else np.zeros(3)
     at = feet.step(dt, s["pos"], fwd, want, ctl.jump(jump_btn), under)      # (and up what a hand has hold of, in VR)
     if feet.jumped or feet.landed:
@@ -483,6 +485,7 @@ def hud(f):
         ward_label = "WARD" if ward.ready else ("UP" if ward.up else f"{ward.cooldown_left:.0f}s")
         for btn, label, on, col in ((flare_btn, "FLARE", ready, (1, 0.7, 0.3)),
                                     (ward_btn, ward_label, ward.ready, (0.45, 0.7, 1.0)),
+                                    (low_btn, "UP" if posture.crouched(view) else "CROUCH", True, (1.0, 1.0, 1.0)),
                                     (jump_btn, "JUMP", True, (1.0, 1.0, 1.0))):
             x0, y0, x1, y1 = btn.rect()
             dl.add_circle_filled(((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) * 0.35,

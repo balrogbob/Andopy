@@ -18,7 +18,7 @@ WITHIN = dict(sky=(0.46, 0.50, 0.54), ground=(0.24, 0.27, 0.26))  # light comes 
 GOLD, RED, FINE = (1.0, 0.8, 0.4, 1.0), (1.0, 0.7, 0.4, 1.0), (0.6, 0.8, 0.65, 1.0)
 BRIGHT = (1.0, 0.85, 0.5, 1.0)
 KINDS = {"outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
-         "factory": "Factory", "town": "Town", "genome": "Genome station"}
+         "factory": "Factory", "town": "Town", "genome": "Genome station", "anchorage": "Asteroid station"}
 SKIN = "terran"  # what its inside looks like
 
 _ROUND_FS = """#version 300 es

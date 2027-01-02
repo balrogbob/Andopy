@@ -14,6 +14,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from test_maker import EDIT, WORK, busy, check, failures, harness, program, shot
 
 STAGED = """
@@ -574,7 +575,93 @@ def play_cosmos_foot(game, seen, me):
     seen["goes on"] = game.u.time > was + 0.3
 
 
-PLAYS = {"trouble": play_trouble, "cosmos": play_cosmos, "foot": play_cosmos_foot,
+def play_loose(game, seen, me):
+    """Lantern crypt: what lies about in it is moved by each of them, and something shoots at each of them."""
+    from andopy_gui import physics
+    from andopy_gui.maker import things
+    co, p = game.company, game.player
+    other = next(iter(co.friends.values()))
+    for e in game.entities:
+        if e.kind in ("enemy", "unit"):
+            e.alive = e.visible = False
+    p.health = p.max_health = 1000.0
+    yield from until(lambda: other.here, 20)
+    seen["closed"] = game.things.world is None
+    yield from tell(game, "there")
+    if me:                                                  # the guest's hands: as if in a headset
+        things.Things.wanted = property(lambda self: True)
+        yield from until(lambda: game.things.world is not None)
+
+    def body(name):
+        return next(q.body for q in game.things.loose if q.key == name)
+
+    def moved(name, by):
+        """One moves it, and both say where it has come to lie."""
+        b = body(name)
+        was = b.p.copy()
+        if me == by:
+            grip, m = physics.Grip(game.things.world), b.matrix
+            grip.at(m, 1 / 60)
+            grip.take(b)
+            for _ in range(40):
+                m[1, 3] = min(was[1] + 0.9, m[1, 3] + 0.04)
+                grip.at(m, 1 / 60)
+                yield from until(lambda: False, 0.02)
+        else:
+            seen[f"{name} lifted"] = yield from until(lambda: body(name).p[1] > was[1] + 0.6, 20)
+        yield from tell(game, name + "up")
+        if me == by:
+            grip.drop()
+        yield from until(lambda: b.asleep and not co.lying._said and not co.lying._mine, 30)
+        yield from tell(game, name + "down")
+        yield from until(lambda: False, 0.5)
+        seen[name] = [round(float(v), 1) + 0.0 for v in b.p]
+        seen[name + " turned"] = math.dist(b.p, was) > 0.02
+    if me:                                                  # (the first thing opens the host's world)
+        names = sorted(q.key for q in game.things.loose if 0.5 < q.body.mass < 20.0)[:2]
+        co.order("flags", {"names": names}, [])
+        game.flags["names"] = names
+        b = body(names[0])
+        b.go((0.0, 2.0, 0.0))
+        co.lying._mine.add((0, 0, names[0]))
+    yield from until(lambda: game.flags.get("names") and game.things.world is not None, 30)
+    seen["on a screen"] = game.things.world is not None and game.things.world.hands is None
+    yield from tell(game, "open")
+    for by, name in enumerate(game.flags["names"]):
+        yield from moved(name, 1 - by)
+    # somebody shoots at the guest, who stands there; and then doesn't; and at the host
+    if not me:
+        at = next(q for q in ([game.level.walk(other.pos.copy(), (x * 5.0, 0, z * 5.0)) for x, z in (
+            (1, 0), (-1, 0), (0, 1), (0, -1))]) if other.distance(q) > 4 and game.level.clear_line(other.pos, q))
+        game.spawn("enemy", at, name="Shooter", health=500, damage=10, range=9.0, rate=99.0, speed=0.0, aggro=0.1)
+    yield from until(lambda: any(e.name == "Shooter" for e in game.entities), 15)
+    foe = next(e for e in game.entities if e.name == "Shooter")
+    foe.cool, seen["darts"] = 1e9, []
+    yield from tell(game, "foe")
+    for k in range(3):
+        aim, before = 1 if k < 2 else 0, p.health
+        if not me:
+            foe.strike(other if aim else p)
+        got = yield from until(lambda: game.darts, 10)
+        mine = got and game.darts[0]["at"] is None
+        if k == 1 and me:                                   # aside
+            v = game.darts[0]["vel"] / np.linalg.norm(game.darts[0]["vel"])
+            p.pos = max((game.level.walk(p.pos, (1.2 * math.cos(a), 0, 1.2 * math.sin(a))) for a in range(7)),
+                        key=lambda q: abs(float((q - p.pos)[0] * v[2] - (q - p.pos)[2] * v[0])))
+        yield from until(lambda: not game.darts, 10)
+        seen["darts"].append([got, mine, round(before - p.health)])
+        yield from tell(game, f"shot{k}")
+    from andopy_gui.homes import moving                     # nonsense
+    row = co.lying._row((0, 0, game.flags["names"][0]), 0)
+    for bad in (None, [5], [row[:4]], [[*row[:-1], 9]], [row] * (moving.ROWS + 1), [[0, 0, 7, *row[3:]]]):
+        co.party.say(["lies", co.visit, bad])
+    for bad in ([foe.key, 99, [0, 0, 0], [0, 0, 0], 1, 1], [foe.key, 0, ["a"], 0, 1, 1], ["none", 0], [[], {}]):
+        co.party.say(["dart", co.visit, *bad])
+    yield from tell(game, "nonsense")
+    seen["after"] = [len(game.darts)] + [round(float(v), 1) + 0.0 for v in body(game.flags["names"][0]).p]
+
+
+PLAYS = {"loose": play_loose, "trouble": play_trouble, "cosmos": play_cosmos, "foot": play_cosmos_foot,
          "quest": play_quest, "claim": play_claim, "table": play_table,
          "tactics": play_tactics, "racing": play_racing, "platformer": play_platformer,
          "tower": play_tower, "strategy": play_strategy}
@@ -678,6 +765,8 @@ def pair(k, name, how, choice, picture=None):
         yield from until(lambda: len(game.party.room.people) == 2, 60)
         game.party.choice.update(choice)
         yield
+        if hasattr(game, "_brought") and how in OWN:                                      # (what the guest brings is on its way)
+            yield from until(lambda: game._brought, 30)
         yield picture and picture.replace(".png", "_lobby.png")
         seen["why"] = game.party._why(game.party.room)
         game.party.deal()
@@ -892,6 +981,20 @@ def test_friends_quest():
     check("friends quest: it's drawn", busy(shot("friends_quest.png")) > 10)
 
 
+def test_friends_loose():
+    a, b = pair(25, "crypt", "loose", {"level": 0})
+    names = [k for k in a if k + " turned" in a]
+    check("friends loose: two things were moved", len(names) == 2 and all(a[n + " turned"] or b[n + " turned"]
+                                                                          for n in names), (a, b))
+    same("loose", a, b, *names, "after")
+    check("friends loose: each sees the other lift one", [d.get(n + " lifted") for d, n in zip((a, b), names)] ==
+          [True, True], (a, b))
+    check("friends loose: they're loose on a screen once one has moved", a.get("closed") and a.get("on a screen"), a)
+    check("friends loose: a shot at the guest, one that's stepped aside of, and one at the host; all seen by both",
+          a.get("darts") == [[True, False, 0], [True, False, 0], [True, True, 10]]
+          and b.get("darts") == [[True, True, 10], [True, True, 0], [True, False, 0]], (a.get("darts"), b.get("darts")))
+
+
 def test_friends_bringing():
     a, b = pair(23, "village", "bringing", {"level": 0, "bring": True})
     check("friends bringing: each has what they had, and what has happened is the host's", a.get("mine") == (
@@ -1014,7 +1117,7 @@ TESTS = [test_friends_setting, test_friends_board, test_friends_track, test_frie
          test_friends_cosmos_kept, test_friends_trouble_cosmos,
          test_friends_quest, test_friends_claim, test_friends_trouble_table, test_friends_trouble_tactics,
          test_friends_trouble_racing, test_friends_trouble_platformer, test_friends_trouble_tower,
-         test_friends_trouble_crypt]
+         test_friends_trouble_crypt, test_friends_bringing, test_friends_fleets, test_friends_loose]
 
 
 def main():
@@ -1031,7 +1134,10 @@ def main():
             bad = [name for name in pool.map(alone, TESTS) if name]
         print("FAILED: " + ", ".join(bad) if bad else "all friends tests passed")
         sys.exit(1 if bad else 0)
-    for t in [t for t in TESTS if len(sys.argv) < 2 or t.__name__ in sys.argv[1:]]:
+    unknown = set(sys.argv[1:]) - {t.__name__ for t in TESTS}
+    if unknown:
+        sys.exit("no such test: " + ", ".join(sorted(unknown)))
+    for t in [t for t in TESTS if t.__name__ in sys.argv[1:]]:
         print("--", t.__name__, flush=True)
         try:
             t()

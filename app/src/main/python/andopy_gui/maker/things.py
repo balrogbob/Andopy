@@ -5,7 +5,8 @@ lids go with the hand that has hold of them or pushes (andopy_gui.leaves). A gri
 USE; a hand on gold or a potion takes it.
 
     game.things.world                         # the physics.World, or None when it isn't seen through a headset (in a
-                                              # level where nothing weighs anything it's there on a screen too)
+                                              # level where nothing weighs anything, and once a friend has moved
+                                              # something, it's there on a screen too)
     entity.body                              # an entity's physics.Body, if it can be picked up"""
 
 import math
@@ -148,7 +149,7 @@ class Things:
     def wanted(self):
         g = self.game
         stage = vr.stage(g.view)
-        there = stage is not None and stage.world.want or g.level.weightless
+        there = stage is not None and stage.world.want or g.level.weightless or g.company.shifted
         return there and g.project.mode == "first_person" and not g.map2d.on
 
     # ------------------------------------------------------------------ making it
@@ -197,6 +198,7 @@ class Things:
         for n, (at, gpu, shapes, mass, layout) in loose.items():
             b = w.free(shapes, at, mass)
             b.data = _Loose(b, gpu, at, layout)
+            b.data.key = n
             b.data.name = _word(n).replace("_", " ").removeprefix("prop ")
             self._lie(b, mass)
             self.loose.append(b.data)
@@ -297,13 +299,14 @@ class Things:
         self._swing(dt)
         if self.blocks is not None:
             self.blocks.step(g.player.pos)
+        g.company.lies(dt)
         w.step(dt, eye)
         self.leaves.after()
         self.grasp.after()
         for e in g.entities:
             body = e.body
-            if body is not None and not body.asleep:
-                m = body.matrix
+            if body is not None and (not body.asleep or np.abs(body.p - e.pos).max() > 1e-3):
+                m = body.matrix                          # (a friend may have laid it there)
                 e.pos = m[:3, 3].astype(np.float32)
                 e.yaw = math.degrees(math.atan2(m[0, 2], m[2, 2]))
                 e._put = e.pos.copy(), e.yaw

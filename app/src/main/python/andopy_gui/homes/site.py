@@ -16,12 +16,16 @@ import math
 
 import numpy as np
 
+from procibattle import hullparts
+
 from andopy_gui import physics
 from andopy_gui.leaves import Leaves
 
 SOME = 16                                                # things that are drawn in one go
 PIECES, DENSE, HEAVY, DEEP = 12, 400.0, 30.0, -6.0       # of a loose body; kg a cubic metre, kg; m
 SWING = 1.5                                              # how fast a door opens that nobody has hold of, in a second
+HAUL = 2.4                                               # a hangar's door goes up so fast: metres a second
+LIFT, WAITS, BY = 1.7, 0.7, 1.3                          # a lift: metres a second; who WAITS that near has it come
 
 
 def _key(b, t):
@@ -31,15 +35,29 @@ def _key(b, t):
 
 def glowing(b, things, base):
     """What glows of a building's things: [(where, colour, how far it reaches)]."""
-    looks, out = list(b.colours.values()), []
+    looks, out, hulls = list(b.colours.values()), [], {}
     for t in things:
         c = looks[b.steps[t.step].colour] if t.mesh is None else ("", )
-        if len(c) > 2 and c[2] > 0 and b.steps[t.step].name not in ("wall", "floor", "roof"):
+        if t.mesh is None and b.steps[t.step].name in hullparts.NAMES and t.hinge is None:
+            if any(f.look == hullparts.LIGHT for f in t.shape.faces):
+                hulls.setdefault(t.step, []).append(t.box)
+        elif len(c) > 2 and c[2] > 0 and b.steps[t.step].name not in ("wall", "floor", "roof"):
             lo, hi = (np.array(v) for v in t.box)
             much = min(3.0, 0.6 + 1.2 * float(np.linalg.norm(hi - lo))) * min(2.0, c[2] / 2.5)
             up = max(0.0, float(lo[1]) - 2.0)            # (one that's high up is there to light the ground)
             out.append(((base @ (*((lo + hi) / 2), 1.0))[:3], np.array(c[1]) * much * (2.4 + 1.2 * up),
                         7.0 + 5.0 * much + up))
+    for k, boxes in hulls.items():                       # (a room's, or a corridor's: one lamp for every few metres)
+        s = b.steps[k]
+        x, y, z = s["size"]
+        rows = np.array(boxes).mean(1)
+        a = int(np.argmax(np.ptp(rows, axis=0)))
+        rows = rows[np.argsort(rows[:, a])]
+        long, white = max(x, z) if s.name not in ("shaft", "lift") else y, np.array(hullparts.LOOKS[hullparts.LIGHT][1])
+        for some in np.array_split(rows, min(len(rows), max(1, round(long / 6.0)))):
+            p = some.mean(0) - (0.0, 0.35, 0.0)
+            wide = min(long, 7.0)
+            out.append(((base @ (*p, 1.0))[:3], white * (1.5 + 0.9 * wide), 5.0 + 1.4 * wide))
     return out
 
 
@@ -60,6 +78,8 @@ class Door:
 
     def __init__(self, leaf, gpu, step):
         self.leaf, self.gpu, self.step, self.want = leaf, gpu, step, None
+        self.high = 0.0
+        self.kind, self.group, self.waits = "turn", 0, 0.0       # (see joinery.Thing; how long somebody's been by it)
         self.away = np.eye(4)
 
     share = property(lambda self: self.leaf.share)
@@ -228,6 +248,32 @@ class Site:
         except (ValueError, RuntimeError):
             pass
 
+    def settle(self, world=None, base=None, leaves=None):
+        """It's in another world from now on, or in none, and stands there somewhere else. What's been drawn stays."""
+        for body in self.bodies.values():
+            body.remove()
+        self.bodies, old = {}, self.doors
+        for d in old.values():
+            gpu, d.gpu = d.gpu, None
+            self._off(d)
+            d.gpu = gpu
+        for q in self.loose.values():
+            q.drop()
+        self.world, self.base, self._lamps = world, np.eye(4) if base is None else np.array(base, float), None
+        self.shared, self.leaves = leaves is not None, leaves or (Leaves(world) if world is not None else None)
+        self.doors = {}
+        for k, was in old.items():
+            d = self.doors[k] = self._hang(self.things[k])
+            d.gpu, d.step = was.gpu, was.step
+            d.leaf.set(was.share)
+        if world is not None:
+            for k in self.of:
+                body = self._solid(self.things[k])
+                if body is not None:
+                    self.bodies[k] = body
+        for name, q in self.loose.items():
+            self._embody(name, q, [self.things[k] for k in q.keys])
+
     def let(self, free):
         """Whether what's loose can be taken; if it can't, it's all where it was put."""
         if free != self.free:
@@ -253,18 +299,24 @@ class Site:
         return body
 
     def _hang(self, t):
-        place, way, far = t.hinge
+        place, way, far, *more = t.hinge
+        kind, group = more or ("turn", 0)
+        slide = kind in ("slide", "lift")
         base = np.eye(4)
         base[:3, 3] = place
         base = self.base @ base
         shapes = [physics.Solid(np.array(p.points) - place) for p in t.shape.pieces]
-        a = math.radians(far)
+        a = far if slide else math.radians(far)
+        name = {"slide": "drawer", "lid": "lid"}.get(kind, "door")
         if self.leaves is not None:
-            leaf = self.leaves.add(shapes, base, "door", way, (0.0, a))
+            leaf = self.leaves.add(shapes, base, name, way, (0.0, a), slide)
         else:
             from andopy_gui.leaves import Leaf
-            leaf = Leaf(None, shapes, base, "door", way, (0.0, a))
+            leaf = Leaf(None, shapes, base, name, way, (0.0, a), slide)
         d = Door(leaf, None, t.step)
+        d.kind, d.group, leaf.locked = kind, group, kind == "lift"
+        if self.b.steps[t.step].name == "hangar":        # (no hand lifts that)
+            d.high, leaf.locked = self.b.steps[t.step]["size"][1], True
         d.away[:3, 3] = [-v for v in place]
         return d
 
@@ -310,40 +362,110 @@ class Site:
         """The one that's before you, or None."""
         best = None
         for d in self.doors.values():
-            leaf = d.leaf
-            m = np.linalg.inv(leaf.matrix)
+            leaf = d.leaf                                # (what's slid out of the way is where it'd be if it were shut)
+            m = np.linalg.inv(leaf.matrix if d.kind != "slide" else leaf.base)
             p, v = m[:3, :3] @ eye + m[:3, 3], m[:3, :3] @ way
             with np.errstate(divide="ignore", invalid="ignore"):
                 a, b = (leaf.lo - 0.05 - p) / v, (leaf.hi + 0.05 - p) / v
             lo, hi = np.nanmax(np.minimum(a, b)), np.nanmin(np.maximum(a, b))
             if hi >= max(lo, 0.0) and lo < far and (best is None or lo < best[0]):
                 best = lo, d
-        return best[1] if best is not None else None
+        if best is not None:
+            return best[1]
+        back = np.linalg.inv(self.base)                  # (or what opens a hangar's, that's gone up out of reach)
+        hit = self.b.ray(back[:3, :3] @ eye + back[:3, 3], back[:3, :3] @ way, far)
+        if hit is not None and self.b.steps[hit[3]].name == "hangar":
+            return next((d for d in self.doors.values() if d.step == hit[3]), None)
+        return None
 
     def touch(self, d):
         """Opens a door (its other half too), or shuts it."""
+        if d.kind == "lift":
+            return self.send(d)
         to = 0.0 if (d.share if d.want is None else d.want) > 0.5 else 1.0
         for q in self.doors.values():
             if q.step == d.step:
-                q.want = to
-        self.sound("footstep_wood", 0.35, 0.7, d.leaf.base[:3, 3])
+                if q.group == d.group:
+                    q.want = to
+                elif to:                                 # (an airlock's other hatch has to be shut first)
+                    q.want = 0.0
+        if d.kind == "slide":
+            self.sound("lever", 0.35, 1.5, d.leaf.base[:3, 3])
+        else:
+            self.sound("footstep_wood", 0.35, 0.7, d.leaf.base[:3, 3])
 
-    def step(self, dt):
-        """Before the world's own step()."""
+    def floors(self, d):
+        """How far up a lift each of its floors is, 0 to 1."""
+        some = hullparts.stops(self.b.steps[d.step])
+        return [v / max(some[-1], 1e-6) for v in some]
+
+    def send(self, d, to=None):
+        """A lift to one of its floors (by number), or to the next: up, and from the top all the way down."""
+        some = self.floors(d)
+        now = min(range(len(some)), key=lambda k: abs(some[k] - (d.share if d.want is None else d.want)))
+        to = (now + 1) % len(some) if to is None else to
+        if abs(some[to] - d.share) > 1e-3:
+            d.want = some[to]
+            self.sound("lever", 0.3, 0.8, d.leaf.matrix[:3, 3])
+
+    def _comes(self, d, dt, who):
+        """A lift comes to somebody who waits by it: who: the feet of all that are there."""
+        s = self.b.steps[d.step]
+        back, size, some = np.linalg.inv(self.base @ s.matrix), np.array(s["size"]), hullparts.stops(s)
+        by = None
+        for p in who:
+            q = (back @ (*p, 1.0))[:3]
+            if (np.abs(q[[0, 2]]) < size[[0, 2]] / 2).all() and -0.5 < q[1] < size[1]:
+                d.waits = 0.0                            # (there's somebody in it)
+                return
+            k = min(range(len(some)), key=lambda k: abs(some[k] + hullparts.FLOOR - q[1]))
+            if (np.abs(q[[0, 2]]) < size[[0, 2]] / 2 + BY).all() and abs(some[k] + hullparts.FLOOR - q[1]) < 0.6:
+                by = k
+        d.waits = d.waits + dt if by is not None and d.want is None else 0.0
+        if d.waits > WAITS and abs(some[by] / max(some[-1], 1e-6) - d.share) > 1e-3:
+            d.waits = 0.0
+            self.send(d, by)
+
+    def step(self, dt, who=()):
+        """Before the world's own step(). who: where the feet are of everybody there, for lifts."""
         if self.leaves is not None and not self.shared:
             self.leaves.step(dt)
         if self.leaves is not None:
             for what, leaf in self.leaves.events:
-                if what == "end" and leaf.share < 0.01 and any(d.leaf is leaf for d in self.doors.values()):
+                if what == "locked":                     # (a hand on a lift's panel)
+                    for d in self.doors.values():
+                        if d.leaf is leaf and d.want is None and (d.kind == "lift" or d.high):
+                            (self.send if d.kind == "lift" else self.touch)(d)
+                            break
+                elif what == "end" and leaf.share < 0.01 and leaf.kind == "door" and \
+                        any(d.leaf is leaf for d in self.doors.values()):
                     self.sound("footstep_wood", 0.4, 0.6, leaf.base[:3, 3])
         for q in self.loose.values() if self.free else ():
-            if q.body is not None and q.body.p[1] < DEEP:                # (it's fallen out of the world)
+            if q.body is not None and q.body.p[1] < self.base[1, 3] + DEEP:     # (it's fallen out of the world)
                 q.body.put(q.home)
         for d in self.doors.values():
             if any(h is not None for h in d.leaf.hold):
                 d.want = None
             if d.want is not None:
-                by = d.want - d.share
-                d.leaf.set(d.share + max(-SWING * dt, min(SWING * dt, by)))
-                if abs(by) <= SWING * dt:
+                if d.want > 0 and d.kind == "slide" and any(q.step == d.step and q.group != d.group and q.share > 0.01
+                                                            for q in self.doors.values()):
+                    continue
+                by, most = d.want - d.share, SWING * dt
+                if d.high:                               # (a hangar's: all of its parts get there together)
+                    most = HAUL * dt / d.high
+                elif d.kind == "lift":
+                    most = LIFT * dt / max(d.leaf.high, 0.01)
+                d.leaf.set(d.share + max(-most, min(most, by)))
+                if abs(by) <= most:
                     d.want = None
+            elif d.kind == "lift":
+                self._comes(d, dt, who)
+            elif d.kind == "slide" and d.share > 0.01:   # (and by hand neither of them opens while the other is)
+                for q in self.doors.values():
+                    if q.step == d.step and q.group != d.group:
+                        q.leaf.locked = True
+            elif d.kind == "slide":
+                for q in self.doors.values():
+                    if q.step == d.step and q.group != d.group:
+                        q.leaf.locked = any(r.step == d.step and r.group == d.group and r.share > 0.01
+                                            for r in self.doors.values())

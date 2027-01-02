@@ -4,7 +4,7 @@ the pavements, cars on the roads and in the air over them, gangs, and the police
     land.city                                    # a Here: .p its Place, .c its City, .xz(way), .out(x, y, z)
     land.autos                                   # [Auto]: cars on the roads near you: .kind .paint .x .y .z .yaw .law
     land.parked()                                # [(key, kind, paint, x, z, yaw)] standing about near you
-    land.air_cars()                              # [(kind, paint, x, y, z, yaw)] over the streets, by the clock
+    land.air_cars()                              # [(kind, paint, x, y, z, yaw, which)] over the streets, by the clock
     land.heat                                    # how badly the police want you, 0 to 5
     land.near(), land.use(thing)                 # kinds "auto" (somebody's car: you take it), "door", "folk"
     land.call_car(car)                           # one of yours is brought round to you
@@ -681,8 +681,9 @@ class Townsfolk:
         return out
 
     def air_cars(self, far=420.0, most=36, w=None, at=None):
-        """[(kind, paint, x, y, z, yaw in radians)]: those that go over the streets. They keep to their hours. w, at: a
-        Here, and what (planet's axes) to have them round, if it isn't the city you're in and you."""
+        """[(kind, paint, x, y, z, yaw in radians, which)]: those that go over the streets, the nearest first. They keep
+        to their hours, and which is the same for one of them as long as it flies. w, at: a Here, and what (planet's
+        axes) to have them round, if it isn't the city you're in and you."""
         w, out = w or self.city, []
         if w is None:
             return out
@@ -708,7 +709,8 @@ class Townsfolk:
                         a = at + (way if axis else -way) * (wide + 3.0)
                         out.append((kinds[tag % 6], tag % citycars.PAINTS,
                                     *((a, high, k) if not axis else (k, high, a)),
-                                    (0.0 if way > 0 else math.pi) if not axis else math.pi / 2 * way))
+                                    (0.0 if way > 0 else math.pi) if not axis else math.pi / 2 * way,
+                                    (axis, i, way, round((k - t * fast * way - i * 37.0) / step))))
         out.sort(key=lambda q: (q[2] - x)**2 + (q[4] - z)**2)
         return out[:most]
 

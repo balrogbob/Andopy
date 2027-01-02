@@ -4727,6 +4727,7 @@ def test_racing_play():
         seen["speed"], seen["pedals"] = game.meet.me.speed, game.pedals
         game.view_k = 3                                                 # from the driver's seat
         harness.touch(view, "up", 860, 420, 2)
+        harness.touch(view, "down", 672, 300, 3)                        # DRIFT
         game.keys.held.add("s")
 
     def brake(view, g):
@@ -4736,7 +4737,8 @@ def test_racing_play():
         game.keys.tapped.add("c")
         game.controls(0.0)
         seen["out"] = (game.view_k, game.cam.fov)
-        seen["brake"] = game.pedals[:2]
+        seen["brake"], seen["drift"] = game.pedals[:2], game.hand
+        harness.touch(view, "up", 672, 300, 3)
         game.keys.held.discard("s")
         seen["marks"] = sorted(game.scripts.errors)
         game.meet.reset()
@@ -4772,6 +4774,7 @@ def test_racing_play():
     check("racing: a flight round the track, skipped with a tap, the camera level after",
           seen.get("intro") and seen.get("skipped"), seen)
     check("racing: GAS drives", seen.get("speed", 0) > 5 and seen["pedals"][0] == 1.0, seen)
+    check("racing: DRIFT is the handbrake", seen.get("drift") == 1.0, seen)
     check("racing: S brakes", seen.get("brake") == (0.0, 1.0), seen)
     check("racing: reset stands on the track", seen.get("reset") == (0.0, True), seen)
     check("racing: a win is worth three stars and opens the next", seen.get("over") == "won" and seen["place"] == 1
@@ -7641,6 +7644,77 @@ def frame(f):
 """
 
 
+CLOUDS = """
+import numpy as np
+from andopy_gui import clouds, gl, procgen, scene
+view = gl.window("Clouds")
+W, EYES = {}, {2: (0.0, 30.0, 0.0), 4: (0.0, 900.0, 0.0), 6: "in", 8: (0.0, 30.0, 0.0)}
+
+
+def frame(f):
+    if not W:
+        W["sky"], W["layer"], W["n"] = procgen.Sky("day", 2), clouds.Layer(420.0, 640.0, 0.5, seed=3), 0
+    W["n"] += 1
+    sky, layer, r = W["sky"], W["layer"], procgen.renderer()
+    k = max([a for a in EYES if a <= W["n"]], default=2)
+    layer.cover = 0.0 if k == 8 else 0.5
+    eye = EYES[k]
+    if eye == "in":
+        spots = [(x, 500.0, z) for x in range(-1500, 1500, 100) for z in range(-1500, 1500, 100)]
+        eye = max(spots, key=layer.thick)
+    sky.apply(r.lights)
+    r.lights.fog_near, r.lights.fog_far = 1500.0, 8000.0
+    layer.step(0.0)
+    layer.apply(r.lights, eye)
+    W["inside"] = layer.inside
+    down = (eye[0], eye[1] + (60.0 if eye[1] < 400 else -60.0), eye[2] - 100.0)
+    scene.clear(sky.clear_colour)
+    r.begin(scene.Camera(eye, down, fov=60, near=0.5, far=8000.0), f)
+    sky.draw(r)
+    layer.draw(r)
+    r.end()
+
+
+gl.run(view, frame)
+"""
+
+
+def test_clouds():
+    """Clouds with an inside: where they are is the same for rules and picture; seen from all sides."""
+    from andopy_gui import clouds
+    a, b = clouds.Layer(420.0, 640.0, 0.5, seed=3), clouds.Layer(420.0, 640.0, 0.0, seed=3)
+    spots = [(x, z) for x in range(-2000, 2000, 100) for z in range(-2000, 2000, 100)]
+    share = sum(a.cloudy(*p) > 0.05 for p in spots) / len(spots)
+    check("clouds: the cover is the share of the sky they take", 0.35 < share < 0.65, share)
+    check("clouds: none at no cover", not any(b.cloudy(*p) for p in spots))
+    most = max(a.thick((x, 500.0, z)) for x, z in spots)
+    check("clouds: thick inside, nothing under or over them", most > 0.8
+          and not any(a.thick((x, y, z)) for x, z in spots for y in (419.0, 641.0)), most)
+    sun = (0.0, 1.0, 0.0)
+    dull = max(spots, key=lambda p: a.cloudy(*p))
+    clear = min(spots, key=lambda p: a.cloudy(*p))
+    check("clouds: they take some of the sun under them", a.shadow((dull[0], 0.0, dull[1]), sun) < 0.6
+          and a.shadow((clear[0], 0.0, clear[1]), sun) == 1.0 and a.shadow((dull[0], 700.0, dull[1]), sun) == 1.0)
+    was = a.cloudy(0.0, 0.0), a.cloudy(70.0, 30.0)
+    a.step(10.0)
+    check("clouds: the wind takes them along", abs(a.cloudy(0.0, 0.0) - was[1]) < 1e-6, (was, a.cloudy(0.0, 0.0)))
+    seen = {}
+
+    def note(name):
+        return lambda view, g: seen.__setitem__(name, g["W"]["inside"])
+
+    harness.run(program("clouds.py", CLOUDS), frames=9, size=(480, 270),
+                save={3: shot("clouds_below.png"), 5: shot("clouds_above.png"), 7: shot("clouds_in.png"),
+                      9: shot("clouds_none.png")}, script={4: [note("below")], 7: [note("in")]})
+    pics = [np.asarray(pngio.read_png(shot(f"clouds_{n}.png")), float)[..., :3]
+            for n in ("below", "above", "in", "none")]
+    check("clouds: inside is known", seen.get("below") == 0.0 and seen.get("in", 0) > 0.8, seen)
+    check("clouds: they're seen from below", np.abs(pics[0] - pics[3]).mean() > 8, np.abs(pics[0] - pics[3]).mean())
+    check("clouds: bright from above", pics[1].max(2).mean() > 130, pics[1].max(2).mean())
+    check("clouds: inside there's only fog", pics[2].std((0, 1)).max() < 9 < pics[0].std((0, 1)).max(),
+          (pics[2].std((0, 1)), pics[0].std((0, 1))))
+
+
 def test_planet_view():
     """From far off to standing on it: the planet is as big on the screen as it should be all the way, lit by day, with
     no holes in the ground and no black where the sky is."""
@@ -8288,6 +8362,13 @@ def test_backrooms_play():
             yield
         game.keys.held.discard("w")
         seen["walked"] = math.hypot(r.x - x, r.z - z)
+        x0, y0, x1, y1 = game.buttons["torch"].rect()    # (a finger's tap on TORCH, twice: on and off)
+        seen["taps"] = []
+        for how in ("down", "up", "down", "up"):
+            harness.touch(view, how, (x0 + x1) / 2, (y0 + y1) / 2, 7)
+            yield
+            yield
+            seen["taps"].append(r.torch)
         game.keys.tapped.add("f")
         yield
         yield
@@ -8338,6 +8419,8 @@ def test_backrooms_play():
         save={3: shot("maker_backrooms_title.png"), 40: shot("maker_backrooms.png")}, drive=drive)
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
+    check("backrooms: a tap on TORCH is the torch's, in the middle of where one looks round",
+          seen["taps"] == [True, True, False, False], seen["taps"])
     check("backrooms: W walks", seen.get("title") == "title" and seen.get("walked", 0) > 0.8, seen)
     check("backrooms: F is the torch", seen.get("torch") == (True, True), seen)
     check("backrooms: a note's read, and put away", seen.get("aim") == "note" and seen.get("note") and seen["read"] == 1
@@ -9242,6 +9325,20 @@ def test_gamepad_walk():
     def crypt(view, g, p):
         game = g["game"]
         yield from ready(game, p)
+        x0, y0, x1, y1 = game.mode.low_btn.rect()
+        for how in ("down", "up", "down", "up"):         # (a tap of the screen's own button, and another)
+            harness.touch(view, how, (x0 + x1) / 2, (y0 + y1) / 2, 7)
+            for _ in range(20):
+                yield
+            seen.setdefault("button", []).append(game.mode.pace)
+        x0, y0, x1, y1 = game.mode.jump_btn.rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 7)
+        for _ in range(8):
+            yield
+            seen["hop"] = max(seen.get("hop", 0.0), game.player.lift)
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 7)
+        for _ in range(40):
+            yield
         yield from p.wake()
         at, yaw = game.player.pos.copy(), game.player.yaw
         yield from p.hold(12, ly=-1.0)
@@ -9310,6 +9407,8 @@ def test_gamepad_walk():
         harness.pad_run(program(f"pad_{name}.py", PLAY % {"work": WORK, "name": name}), play_, size=(640, 400))
     check("gamepad: the first person walks, looks, attacks", seen["walk"] > 0.3 and seen["look"] > 15
           and seen["attack"] and seen["prompt"] == "X", seen)
+    check("touch: JUMP jumps", 0.1 < seen["hop"] < 1.5, seen["hop"])
+    check("touch: CROUCH goes down, and gets up again", seen["button"][1::2] == [0.5, 1.0], seen["button"])
     check("gamepad: A jumps", 0.1 < seen["up"] < 1.5, seen)
     check("gamepad: the left stick crouches, and gets up again", seen["down"] == (0.9, 0.5, 0.5, -0.7) and
           seen["stood"] == (1.6, 1.0, 1.0, 0.0), seen)

@@ -435,11 +435,8 @@ def _bumps(d, seed, waves, rough=0.55, first=1.6):
     return out
 
 
-def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, craters=None, flat=0.0, ice=False):
-    """A stone or an asteroid, `size` metres across. vein: the colour of the ore in it (lit a little, so it's found);
-    craters: how many (more, usually, on what's large); flat: 0 to 1, for one that lies on the ground."""
-    rng = rng_for("hifi-rock", seed, round(size, 3))
-    n = max(6, int((44 if size > 8 else 26) * detail**0.7))
+def cube_sides(n):
+    """Directions all round: (6, n + 1, n + 1, 3), a side of a cube each: +X, -X, +Y, -Y, +Z, -Z."""
     a = np.linspace(-1, 1, n + 1)
     sides = []
     U, V = np.meshgrid(np.tan(a * math.pi / 4), np.tan(a * math.pi / 4), indexing="ij")
@@ -448,8 +445,12 @@ def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, cra
             d = np.zeros(U.shape + (3, ))
             d[..., ax], d[..., (ax + 1) % 3], d[..., (ax + 2) % 3] = s, U * s, V
             sides.append(d / np.linalg.norm(d, axis=-1, keepdims=True))
-    D = np.stack(sides)
-    d = D.reshape(-1, 3)
+    return np.stack(sides)
+
+
+def rock_form(seed=0, size=1.0, waves=5, craters=None, flat=0.0):
+    """What a rock() is like: (its dice, its noise's seed, how long each way, how far out its face is some way)."""
+    rng = rng_for("hifi-rock", seed, round(size, 3))
     shape = rng.uniform(0.62, 1.15, 3)
     shape[1] *= 1.0 - 0.45 * flat
     seed_ = int(rng.integers(1 << 30))
@@ -458,7 +459,7 @@ def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, cra
             for _ in range(int(rng.integers(5, 12)) if craters is None and size > 8 else craters or 0)]
 
     def high(q):
-        r = 1.0 + 0.20 * _bumps(q, seed_, 5 if detail > 0.4 else 3)
+        r = 1.0 + 0.20 * _bumps(q, seed_, waves)
         r += 0.035 * np.abs(_bumps(q, seed_ + 1, 4, 0.7, 6.0))
         for w in cut:  # broken faces
             r = np.minimum(r, 0.86 / np.maximum(q @ w, 1e-3))
@@ -467,6 +468,38 @@ def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, cra
             r += np.where(x < 1.35, 0.16 * big * np.where(x < 1, x * x * 1.5 - 1.2, 0.3 * (1.35 - x) / 0.35), 0.0)
         return r
 
+    return rng, seed_, shape, high
+
+
+def rock_ore(d, seed_):
+    """How much ore shows in a rock()'s face, some ways: 0 to 1."""
+    return np.clip(1.0 - np.abs(_bumps(d, seed_ + 9, 4, 0.6, 2.2)) * 7.0, 0, 1)
+
+
+def rock_crystals(s, rng, at, size, vein):
+    """Crystals of its ore, standing out of a rock: into a Solid. Where each stands, one for each of its parts."""
+    out = []
+    for _ in range(int(rng.integers(4, 9))):
+        w = rng.normal(size=3)
+        w /= np.linalg.norm(w)
+        p = at(w[None])[0] * size / 2
+        for _ in range(int(rng.integers(2, 5))):
+            q = w + rng.normal(size=3) * 0.35
+            big = size * float(rng.uniform(0.04, 0.10))
+            n = len(s.parts)
+            s.lathe([(big * 0.18, -big * 1.0), (big * 0.26, big * 0.5), (0, big)], ("crystal", vein, 0.25), 6,
+                    pointing(p, q), 5.0)
+            out += [p] * (len(s.parts) - n)
+    return out
+
+
+def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, craters=None, flat=0.0, ice=False):
+    """A stone or an asteroid, `size` metres across. vein: the colour of the ore in it (lit a little, so it's found);
+    craters: how many (more, usually, on what's large); flat: 0 to 1, for one that lies on the ground."""
+    n = max(6, int((44 if size > 8 else 26) * detail**0.7))
+    D = cube_sides(n)
+    d = D.reshape(-1, 3)
+    rng, seed_, shape, high = rock_form(seed, size, 5 if detail > 0.4 else 3, craters, flat)
     r = high(d)
     P = (d * r[:, None] * shape * size / 2).reshape(D.shape)
     e = 0.02
@@ -489,7 +522,7 @@ def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, cra
     k = (n + 1)**2
     ore = None
     if vein is not None:
-        ore = np.clip(1.0 - np.abs(_bumps(d, seed_ + 9, 4, 0.6, 2.2)) * 7.0, 0, 1)
+        ore = rock_ore(d, seed_)
         hue = hue + (np.array(vein) - hue) * ore[:, None] * 0.9
     for i in range(6):
         j = slice(i * k, (i + 1) * k)
@@ -506,16 +539,8 @@ def rock(seed=0, size=1.0, detail=1.0, colour=(0.42, 0.39, 0.36), vein=None, cra
             m[:, 1] = ore[j] * 0.35
             p[4] = m
         s.parts[-1] = tuple(p)
-    if vein is not None and detail > 0.4:  # crystals of it
-        for _ in range(int(rng.integers(4, 9))):
-            w = rng.normal(size=3)
-            w /= np.linalg.norm(w)
-            p = at(w[None])[0] * size / 2
-            for _ in range(int(rng.integers(2, 5))):
-                q = w + rng.normal(size=3) * 0.35
-                big = size * float(rng.uniform(0.04, 0.10))
-                s.lathe([(big * 0.18, -big * 1.0), (big * 0.26, big * 0.5), (0, big)], ("crystal", vein, 0.25), 6,
-                        pointing(p, q), 5.0)
+    if vein is not None and detail > 0.4:
+        rock_crystals(s, rng, at, size, vein)
     return s
 
 

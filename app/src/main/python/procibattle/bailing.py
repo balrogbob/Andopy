@@ -173,6 +173,7 @@ class Bails:
     """For Scene."""
 
     stroll = None  # in a suit that the game moves: what strolls() was told
+    beside = ()  # and what else, by that
     hugs = None  # what the game keeps you out of itself, by its true shape: a Mover, a Place, a Rock
 
     demand = None  # (the Mover who wants your ship, seconds left to say)
@@ -251,7 +252,7 @@ class Bails:
         why = self.may_leave()
         if why:
             return why
-        if self.docked or self.landed or s.landed:
+        if self.docked or self.landed or s.landed or self.tow or self.setting or self.rising:
             return "Not in here"
         if s.stride or self.auto and self.auto[0] == "match":
             return "Not while she's striding"
@@ -279,8 +280,9 @@ class Bails:
         new = u._craft("suit", old.style, "Suit", lent=True)
         way = ds.qturn(s.q, (side, 0.0, 0.0))
         out = max(3.0, spec["long"] * {"S": 0.24, "M": 0.20}.get(spec["size"], 0.15)) + 3.0
-        self._change(old, new, self.space.move(s.at, mul(way, out)), s.vel, s.q)
-        self.stroll = self.hugs = None
+        at = self._beside_her() or self.space.move(s.at, mul(way, out))
+        self._change(old, new, at, s.vel, s.q)
+        self.stroll, self.hugs, self.beside = None, None, ()
         old.order, old.task, old.system = "follow", "", u.you.system
         self._join(old, *was)
         u.you.more["walk"] = old.id
@@ -311,12 +313,12 @@ class Bails:
         self.events.append(("bailed", new.kind, old.name, 0, "", False, ""))
         return True
 
-    def strolls(self, hugs, at, vel, q):
+    def strolls(self, hugs, at, vel, q, too=()):
         """Where the game has whoever's in the suit, till it says otherwise. hugs: what they go along with (a Mover or a
         Place), `at` from its middle and `vel` against it in its own axes; or None, with `at` left out and both in the
-        chart's. q: how they're turned, on the chart."""
+        chart's. q: how they're turned, on the chart. too: what else the game keeps them out of (a ship on a rock)."""
         self.stroll = (hugs, at, vel, q) if self.suited else None
-        self.hugs = hugs if self.suited else None
+        self.hugs, self.beside = (hugs, too) if self.suited else (None, ())
 
     def _strolled(self, dt):
         s = self.ship
@@ -581,7 +583,9 @@ class Bails:
             if m.empty <= 0.01 or size(m.last) > 9e4:
                 self.movers.pop(m.id)
                 self.target = None if self.target == m.id else self.target
-        if self.suited and not cybernetics.airless(self.u):
+        if self.suited and self.indoors:  # (in a base with air in it)
+            self.u.you.more["air"] = min(AIR, self.air + dt * 20.0)
+        elif self.suited and not cybernetics.airless(self.u):
             was = self.air
             self.u.you.more["air"] = now = was - dt
             for t in (300, 120, 30):

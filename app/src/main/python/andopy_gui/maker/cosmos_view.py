@@ -17,10 +17,10 @@ import random
 
 import numpy as np
 
-from andopy_gui import presence, scene
+from andopy_gui import _platform, posture, presence, scene
 from andopy_gui import gl
 from andopy_gui.gl import gles as g
-from andopy_gui.maker import cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
+from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_art, cosmos_hollow, cosmos_prometheus
 from andopy_gui.maker import hifi_view, planet_view, texel_screen
 from andopy_gui.maker.cosmos_art import frame, matrix, turn_y
 from andopy_gui.maker.cosmos_city import CITY, Skyline
@@ -32,7 +32,8 @@ from andopy_gui.maker.cosmos_work import Racks
 from procibattle import convoy
 from procibattle import deepspace as ds
 from procibattle import citycars, cybercity, hollow, prometheus
-from procibattle import arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space, underground
+from procibattle import anchorage, arcology, bailing, colossus, genomeships, holdings, outland, skirmish, space
+from procibattle import underground
 from procibattle.hifi import people
 from procibattle.hifi.geo import place, pointing
 from procibattle.deepspace import spec_of
@@ -48,6 +49,7 @@ FIRE = {
 VEIN = {
     "stone": None, "ore": (0.95, 0.50, 0.18), "silica": (0.85, 0.85, 0.70), "copper": (0.35, 0.80, 0.62),
     "nickel": (0.80, 0.84, 0.72), "rock": (0.42, 0.39, 0.36), "ice": (0.55, 0.80, 1.0),
+    "titan": (0.62, 0.72, 0.88), "gold": (1.0, 0.78, 0.22), "gem": (0.30, 0.85, 1.0),
     "scrap": (0.55, 0.30, 0.12), "crystal": (0.75, 0.45, 1.0), "metal": (0.95, 0.55, 0.22)
 }
 STONE = {
@@ -138,7 +140,7 @@ class Sparks:
         return out
 
 
-class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology,
+class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.Arcology, cosmos_anchor.Anchored,
               cosmos_hollow.Hollow, cosmos_prometheus.Flagship):
     """See the module doc. detail: 1 for a PC, less for something slower."""
 
@@ -148,6 +150,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.sharp = cosmos_art.Glow()  # what's lit in the rooms you're in
         self.dimmed = lambda lamps: (lamps, 1.0)  # (cosmos_stuff.Stuff.lit, where there are hands to turn them down)
         self.view, self.glow = hifi_view.View(detail), cosmos_art.Glow()
+        self.veil = cosmos_art.Veil()  # over the mouths of docks
+        self.skins = cosmos_art.Skins()  # ships' shields, as they go through those
+        self.hulls, self.passing = [], {}  # who might be; {(a dock's id, a ship's): [the ring, how big it got, when]}
+        self.mote = None
         self.sparks, self.dirt = Sparks(), Sparks()  # round your ship; and on the ground, planet axes
         self._machines()
         self.system, self.sky, self.sky_key = None, None, None
@@ -159,7 +165,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.time, self.flash, self.look, self.pv, self.on = 0.0, [], None, None, None
         self.gone = {}  # {who: (when, how many strides since they stood)}, of those whose pace changes
         self.zaps, self.rays, self.rings = [], [], []
-        self.wrecks, self.quiet, self.grown = [], {}, {}
+        self.wrecks, self.quiet, self.grown, self.dug = [], {}, {}, None
         self.dust = np.random.default_rng(3).uniform(-1, 1, (260, 3))
         self.drift = np.zeros(3)
         self.shaken = {}  # hulls something's gone off in (a mover's id, or a place's): when
@@ -195,8 +201,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         here = u.places.get(u.you.place)
         keys.append(("ship", "suit", c.style, 0, 1.0 if self.detail > 0.8 else 0.5))
         for p in near:
+            if cosmos_anchor.ours(p):
+                keys += cosmos_anchor.keys_of(p)[1:]
+                continue
             keys.append(("station", p.kind, p.looks, p.seed % 3, 0.2))
-        if here is not None and here.kind != "town":
+        if cosmos_anchor.ours(here):
+            keys += cosmos_anchor.keys_of(here)
+        elif here is not None and here.kind != "town":
             keys.append(("station", here.kind, here.looks, here.seed % 3, 1.0))
             if cosmos_arc.ours(here):
                 keys += cosmos_arc.keys_of(here, game.arc_level)
@@ -258,6 +269,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         moved = np.asarray(game.sc.moved if going else (0.0, 0.0, 0.0))
         self.sparks.step(dt, moved)
         self.dirt.step(dt)
+        self._legs_step(game, dt)
+        if going:
+            self._wash(game, dt)
         self._machines_step(dt)
         self.drift = np.mod(self.drift + moved / 120.0 + 1.0, 2.0) - 1.0
         for q in self.flash:
@@ -271,6 +285,64 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 q[4] -= dt
             some[:] = [q for q in some if q[4] > 0]
         self.store.step()
+
+    legs, legs_down = 1.0, True                          # your ship's: how far out they are; and whether they're to be
+
+    def _legs_step(self, game, dt):
+        """She draws them in once she's clear of the ground, and lets them down as she comes to it again."""
+        sc, s = game.sc, game.sc.ship
+        r = sc.rising
+        stands = s.landed or sc.docked or sc.tow is not None or sc.setting is not None or sc.perched is not None
+        high = s.height - game.under() if s.body is not None and self.pv is not None else 1e9
+        up = ds.dot(s.vel, s.n)
+        if stands or r is not None and r.up < r.clear * 0.6:
+            self.legs_down = True
+        elif r is not None or high > 120 or size(s.vel) > 90 or up > 4.0:
+            self.legs_down = False
+        elif up < -0.8:
+            self.legs_down = True
+        if stands or game.mode == "foot":
+            self.legs = 1.0
+        else:
+            self.legs += max(-dt / 1.4, min(dt / 1.4, float(self.legs_down) - self.legs))
+
+    def _wash(self, game, dt):
+        """What her engines blow along the ground, or off the sea, as she leaves it or comes down to it."""
+        sc, s, land = game.sc, game.sc.ship, game.land
+        if s.landed or s.body is None or land is None or sc.suited or sc.podded or self.pv is None or \
+                land.body != sc.space.bodies.index(s.body) - 1:
+            return
+        long, high, r = s.spec["long"], s.height - game.under() - game._tall(), sc.rising
+        k = (1.0 - high / (12.0 + long * 0.7)) * (r.wind if r is not None else min(1.0, 0.5 + s.push[1]))
+        if high < -1.0 or k <= 0.05 or s.deep:
+            return
+        self.blown = getattr(self, "blown", 0.0) + k * dt * (110 if _platform.on_android() else 260)
+        n, self.blown = int(self.blown), self.blown % 1.0
+        way = tuple(map(float, s.body.inside(s.n)))
+        x = unit(cross(way, (0.3, 1.0, 0.2)))
+        z = cross(x, way)
+        sea = land.sea and land.high(way) < 0.0
+        day = 0.25 + 0.75 * max(0.0, min(1.0, 0.15 + 2.0 * ds.dot(s.n, tuple(map(float, self.look.sun)))))
+        c = mul((0.42, 0.50, 0.54) if sea else (0.34, 0.29, 0.22), day)
+        for _ in range(n):
+            a, out = random.uniform(0, 2 * math.pi), random.uniform(0.2, 0.5) * long
+            side = add(mul(x, math.cos(a)), z, math.sin(a))
+            d = land.put_flat(way, math.cos(a) * out, math.sin(a) * out)
+            low = max(land.high(d), 0.0) if land.sea else land.high(d)
+            v = add(mul(side, (7.0 + 0.28 * long) * random.uniform(0.5, 1.3) * (0.4 + 0.6 * k)), way,
+                    random.uniform(0.3, 2.4) * (1.6 if sea else 1.0))
+            self.dirt.one(mul(d, land.R + low + 0.25), v, mul(c, random.uniform(0.07, 0.2)),
+                          (0.45 + long * 0.02) * random.uniform(0.6, 1.4), random.uniform(0.8, 1.9), 0.9 + long * 0.04)
+
+    def _jets(self, M, s, k):
+        """What she stands on, in the air near the ground: four of them, under her hull."""
+        long, down = s.spec["long"], -M[:3, 1]
+        for x in (-0.09, 0.09):
+            for z in (-0.2, 0.2):
+                p = (M @ np.array([x * long, -long * 0.035, z * long, 1.0]))[:3]
+                f = k * (0.9 + 0.1 * math.sin(self.time * 47 + x * 90 + z * 31))
+                self.glow.dot(p, long * 0.018 + 0.1, mul((0.55, 0.75, 1.0), 0.6 * f))
+                self.glow.streak(p, p + down * long * (0.05 + 0.13 * f), long * 0.016, mul((0.45, 0.7, 1.0), 0.7 * f))
 
     def much(self, long, far):
         """How much of the screen's height something so long fills."""
@@ -376,6 +448,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.sample is not None and game.state == "menu":
             return self._sample(f, game)
         cave = game.land.cave if game.mode == "foot" and game.land is not None else None
+        game._feel_rock()
         near = self._planets(sc, look)
         if self.system.inside:
             self._land_all_round(look)
@@ -412,7 +485,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if shade is not None:
             def round_it(reach, least):
                 return [
-                    t for t in outs if least < t[0].radius < reach * 6 and
+                    t for t in outs if t[0] in self.vast or least < t[0].radius < reach * 6 and
                     np.linalg.norm(np.asarray(t[1])[:3, 3] - shade[0]) < reach * 2.5 + t[0].radius * 1.3
                 ]
 
@@ -425,10 +498,17 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         def things(a, b):
             v.begin(look, planet=planet if planet is not None and planet.seen < 2.0e5 else None,
                     **(cosmos_hollow.WITHIN if self.system.inside else {}))
+            if a < 100.0 and game.roofed > 0.0:          # (under the rock, by the light that gets in)
+                v.outside = 1.0 - game.roofed
+                v.sky, v.ground = (c * (1.0 - 0.96 * game.roofed) for c in (v.sky, v.ground))
             if a < 2000.0:
                 v.dark = shaded
                 v.lamps(self.lamps)
             v.draw(outs, a, b)
+            self.veil.draw(look, a, b, self.time)
+            self.skins.draw(look, a, b, self.time)
+            if a < 1.0:
+                game.hide.draw(v, self.E, a, b)
             if game.mode == "race":
                 self._race_shell(game, look, a, b)
             if a < 1.0 and game.mode == "foot":
@@ -447,6 +527,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                 g.glClear(g.GL_DEPTH_BUFFER_BIT)
                 things(a, b)
         self.glow.dots = []
+        self.veil.some, self.skins.some = [], []
         return look
 
     def _under(self, game, look, cave):
@@ -499,6 +580,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.glow.draw(look, a, b)
             self._take(look, a, b)
         self.glow.dots = []
+        self.veil.some = []
         return look
 
     def _no_walls(self):
@@ -533,6 +615,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         self.glow.draw(look, far * 0.05, far * 4.0)
         self._take(look, far * 0.05, far * 4.0)
         self.glow.dots = []
+        self.veil.some = []
         return look
 
     def _sky(self, look, near):
@@ -579,8 +662,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return None
         pv = self.ground(sc, i)
         pv.sink = 0.15 if self.game.house else 0.0  # (its floor's level with the ground)
-        pv.dry = bool(self.game.house) or self.game.mode == "foot" and self.game.land is not None and \
-            self.game.land.cave is not None
+        pv.delfs = self.game.land.delfs if self.game.land is not None and self.game.land.body == i else []
+        pv.dry = bool(self.game.house) or self.game.roofed > 0.3 or (
+            self.game.mode == "foot" and self.game.land is not None and self.game.land.cave is not None)
         pv.follow(look)
         if s["seen"] > b.true * 1.2 and pv.ready < 0.9 and self.ball(i) is not None and s["seen"] > b.true * 2.9:
             return None
@@ -603,9 +687,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             more["burn"] = burn
         self.outs.append((m.things["body"], M, more))
         if m.key[-1] > 0.3:
-            if gear and "gear" in m.things:
-                self.outs.append((m.things["gear"], M))
-            if gear and "ramp" in m.things and own:
+            if gear and "gear" in m.things:              # (or a share of them: they're drawn up into her)
+                self.outs.append((m.things["gear"], M if gear is True or gear >= 1.0 else
+                                  M @ np.diag([1.0, max(0.02, gear), 1.0, 1.0])))
+            if gear is True and "ramp" in m.things and own:
                 self.outs.append((m.things["ramp"], M))
             if s.turrets and "turret" in m.things and far < spec["long"] * 60:
                 back = np.linalg.inv(M[:3, :3])
@@ -648,12 +733,14 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if game.mode == "foot" and game.land.mech is not None and game.land.mech.get("craft"):
             return  # (she's what you're walking in, or driving)
         far = float(np.linalg.norm(M[:3, 3]))
-        flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed
+        flying = game.mode in ("fly", "aboard") and not sc.docked and not s.landed and sc.perched is None
         if game.mode == "aboard" or game.mode == "fly" and game.view == "cockpit" and in_a_room(c):
             return  # (you're in its rooms)
         if game.walk.climber is not None and game.walk.out:  # (it's what you wear)
             fast = float(np.linalg.norm(game.walk.climber.v))
-            return self.held(game, None, game.walk.stands(), "idle" if fast < 1.0 else "fall", None, game.walk.pitch)
+            clip = "idle" if fast < 1.0 else "fall" if not game.walk.walks else "walk" if fast < 3.5 else "run"
+            return self.held(game, game.stones.tool(), game.walk.stands(), clip, fast if game.walk.walks else None,
+                             game.walk.pitch)
         power = min(1.0, 0.18 + abs(s.push[2]) * 0.6 + (0.5 if s.stride else 0.0)) if flying else 0.0
         burn = (1.0, 0.45, 0.15, min(0.8, s.heat * 0.9)) if flying and s.heat > 0.05 else None
         if self.quiet.get("shield", 0) > self.time:
@@ -664,14 +751,68 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             aim = mul(sc.gun, 3000.0)
         if sc.unseen(0) and flying:
             burn = (0.5, 0.3, 1.0, 0.8)
-        low = s.body is not None and s.height < 6000 and self.pv is not None and \
-            s.height - game.under() < 120 and size(s.vel) < 90
+        gear = True if not flying or self.legs >= 1.0 and s.speed < 0.5 else self.legs if self.legs > 0.02 else False
         first = len(self.outs)
-        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=not flying or low, aim=aim, burn=burn, own=True,
+        self.ship_at(c.kind, c.style, c.paint, M, far, power, gear=gear, aim=aim, burn=burn, own=True,
                      swing=sc.swings.get(0))
+        if flying and sc.setting is None and s.body is not None and s.push[1] > 0.05 and \
+                s.height - game.under() < 400 and not s.deep and not sc.suited and not colossus.stands(c.kind):
+            self._jets(M, s, min(1.0, s.push[1] * 1.3))
         self.firm += [(*q[:2], False) for q in self.outs[first:]]
         self._in_clamps(game, c, M, far)
         self._in_dock(c, M, far)
+
+    def _hulls(self, game):
+        """Ships that may go in and out of a dock: [(id, kind, style, seed, matrix, how much shield it has)]."""
+        sc, c, out = game.sc, game.u.ship, []
+        if game.mode in ("fly", "aboard") and not sc.suited and not sc.ship.landed:
+            M = game.ship_matrix(self.E)
+            if M is not None:
+                out.append((0, c.kind, c.style, c.paint, M, sc.shield))
+        for m in sc.movers.values():
+            if m.spec["size"] not in "SM" or m.fort or m.empty or m.id not in self.shapes or sc.unseen(m.id):
+                continue
+            p = sub(sc.rel(m.ship.at), self.E)
+            if size(p) < 6000:
+                out.append((m.id, m.kind, *self.shapes[m.id], matrix(m.ship.q, p),
+                            m.shield / max(1.0, m.spec["shield"])))
+        return out
+
+    def _crossed(self, game, dock, V, w, h):
+        """What ships do to the field over a dock: the rings in it, and their own shields are lit up there."""
+        rings, back, n = [], np.linalg.inv(V), V[:3, 2] / np.linalg.norm(V[:3, 2])
+        for i, kind, style, seed, M, shield in self.hulls:
+            long, q = spec_of(kind)["long"], back @ M[:, 3]
+            if abs(q[2]) > long * 1.5 or abs(q[0]) > w / 2 or abs(q[1]) > h / 2 or shield < 0.03:
+                continue
+            m = self.store.ship(kind, style, seed, 1.0 if i == 0 else self.much(long, float(np.linalg.norm(M[:3, 3]))))
+            if m is None or "body" not in m.things:
+                continue
+            t = m.things["body"]
+            ball = M @ place(t.middle) @ np.diag([*(np.maximum(t.half, 0.2) * t.fills * 1.06), 1.0])
+            reach = float(np.linalg.norm(ball[:3, :3].T @ n))      # (how far it goes, along the way through)
+            plane = float(n @ V[:3, 3])
+            off = abs(float(n @ ball[:3, 3]) - plane) - reach
+            wide, strong = max(1.2, reach * 0.42), 0.45 + 0.55 * min(1.0, shield)
+            if off < wide * 1.5:
+                self.skins.add(ball, (*n, plane), wide, strong)
+            got = cosmos_art.crossing(V, ball)
+            if got is None:
+                continue
+            (a, b, c), mid = got
+            big = (1.0 / max(a * c - b * b, 1e-9))**0.25
+            was = self.passing.get((dock, i))
+            if was is None and i == 0:
+                game.sound("shield_up", 0.4, 1.25)
+            self.passing[dock, i] = [(a, b, c), mid, max(big, was[2] if was else 0.0), self.time, strong]
+        for (d, i), ((a, b, c), mid, big, at, strong) in list(self.passing.items()):
+            since = self.time - at
+            if d == dock and 0.0 <= since < 2.5:         # (it goes on for a while, once they're through)
+                rings.append(((a, b, c, big * 0.8 + 1.0),
+                              (*mid, strong * math.exp(-since * 1.6), max(0.0, 1.0 - since * 5.0))))
+            elif not 0.0 <= since < 2.5:
+                del self.passing[d, i]
+        return rings
 
     def shudder(self, m):
         """Something's gone off inside a ship or a station (its Mover): she shakes, and sheds sparks."""
@@ -696,8 +837,9 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         return M @ turn
 
     def _outside(self, game, look):
-        self.outs, self.lamps = [], []
+        self.outs, self.lamps, self.vast = [], [], set()
         sc, E = game.sc, self.E
+        self.hulls = self._hulls(game) if not sc.docked else []
         self._own(game, look)
         flying = not sc.docked
         shade = None
@@ -705,7 +847,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self._station(sc, p, game)
         if sc.docked and game.mates is not None and game.mode not in ("raid", "race"):
             p = game.u.places.get(game.u.you.place)
-            if p is not None and p.dock and p.kind in skirmish.SHAPES:
+            if p is not None and p.dock and (p.kind in skirmish.SHAPES or cosmos_anchor.ours(p)):
                 self._ships_in(game, p)
         if flying or game.mode == "foot":
             for m in sc.movers.values():
@@ -759,10 +901,35 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return self.outs, shade
         long = spec_of(game.u.ship.kind)["long"]
         if game.mode == "fly" and game.view != "cockpit":
+            if game.stones.rock is not None:
+                self._by_a_rock(game)
+                return self.outs, (np.zeros(3), 26.0)
             M = game.ship_matrix(E)
             if M is not None:
                 return self.outs, (M[:3, 3], long * 0.8)
         return self.outs, shade
+
+    def _by_a_rock(self, game):
+        """Out in your suit by an asteroid: your lamp, brighter where no sun comes, and the cutter."""
+        k = game.stones.rock
+        s = game.stones.shape(k)
+        if s is None:
+            return
+        deep = -float(s.work.whole(game.sc.in_rock(k, self.E))[0])
+        dark = min(1.0, max(0.25, deep / 5.0)) * (0.35 if game.hide.weighs else 1.0)
+        w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
+        self.lamps.append((w * 0.4, mul((1.0, 0.95, 0.85), 1.9 * dark), 30.0))
+        if game.stones.beam is not None:
+            a, b, hits = game.stones.beam
+            a, b = (np.asarray(q) - self.E for q in (a, b))
+            self.glow.streak(a, b, 0.03, (1.0, 0.55, 0.2))
+            if hits:
+                self.glow.dot(b, 0.3 + 0.1 * math.sin(self.time * 60), (1.0, 0.6, 0.25))
+                self.lamps.append((b + (a - b) * 0.15, (1.6, 0.9, 0.4), 6.0))
+
+    def chips(self, p, v, ore=False):
+        """Bits of rock fly off, from a place (from you), some way."""
+        self.sparks.burst(p, 9, 3.0, (0.9, 0.6, 0.3) if ore else (0.5, 0.45, 0.4), 0.05, 0.9, v)
 
     def _space_places(self, sc):
         return [p for p in sc.u.spots() if p.kind not in ("town", "belt", "razed")]
@@ -775,6 +942,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         far = size(q)
         if (p.was or p.kind) in holdings.OUTWORKS:
             return self._outwork(sc, p, q, far)
+        if anchorage.is_one(p):
+            M = matrix(sc.turned(p), q)
+            if p.id in self.shaken and game.mode != "raid":
+                M = self._shaking(p.id, anchorage.reach_of(p), M)
+            return self._anchorage(sc, p, game, M, far)
         wide = 5 * skirmish.GATE if p.was == hollow.WELL else 2 * skirmish.GATE if p.kind == "gate" else \
             2 * arcology.reach_of(p) if arcology.KIND in (p.kind, p.was) else {
                 "outpost": 260, "refinery": 700, "port": 900, "yard": 1400, "citadel": 2200, "factory": 1000
@@ -825,6 +997,11 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                     self.glow.dot((M @ np.array([*at, 1.0]))[:3], 3.0, mul(colour, 0.6))
             if m.interior is not None and far < 4000 and "inside" in m.things and game.mode != "deck" and not stormed:
                 self.outs.append((m.things["inside"], M @ m.made.frame))
+            if p.kind in skirmish.SHAPES:  # what keeps the air in
+                s = skirmish.SHAPES[p.kind]
+                w, h, _ = s["bay"]
+                V = M @ place((0.0, 0.0, s["mouth"] - 1.2))
+                self.veil.add(V, w, h, min(1.0, (25000 - far) / 8000), rings=self._crossed(game, p.id, V, w, h))
             if sc.asked == p.id:  # lights to follow in
                 s = skirmish.SHAPES[p.kind]
                 w = s["bay"][0] * 0.42
@@ -907,12 +1084,15 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         for k in sc.rocks:
             p = sub(sc.rel(k.at), E)
             far = size(p)
+            if (rows := self.game.stones.rows(k, matrix(sc.turned(k), p))) is not None:  # (near to, as it is)
+                self.outs += rows
+                self.vast.add(rows[0][0])
+                continue
             m = self.rock(k.seed, (0.40, 0.37, 0.34), VEIN.get(k.good, VEIN["ore"]), far, k.size)
             if m is None or "body" not in m.things:
                 continue
-            a = self.time * (0.02 + (k.seed % 5) * 0.008) + k.seed
-            q = ds.qabout(unit((math.sin(k.seed), 1.0, math.cos(k.seed * 1.7))), a)
-            self.outs.append((m.things["body"], matrix(q, p, k.size)))
+            self.outs.append((m.things["body"], matrix(sc.turned(k), p, k.size)))
+        self.game.hide.rows(self)
         for k in sc.pods:
             p = sub(sc.rel(k.at), E)
             m = self.store.afield("lifeboat" if k.good == "people" else "pod")
@@ -1193,6 +1373,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             dark = 1.0
         elif self.pv.under > 40.0:  # (down there it's always night)
             dark = max(dark, min(1.0, (self.pv.under - 40.0) / 140.0))
+        dark = max(dark, game.roofed)
         for p in land.towns:
             q = mul(p.way, land.R + p.has.get("high", 0.0))
             if near(q, 6000):
@@ -1250,6 +1431,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if dark > 0.1 and game.torch:
                 w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
                 self.lamps.append((w * 2.0, mul((1.0, 0.95, 0.85), 2.2 * dark), 34.0))
+                if land.cave is not None or game.roofed > 0.3:
+                    self._torch_dust(np.asarray(land.p, float), turn, w, dark)
         elif game.mode == "fly" and dark > 0.1:  # (her own lights, on the ground)
             deep, long = max(4.0, game.sc.ship.height - game.under()), game.sc.ship.spec["long"]
             if deep < 420:
@@ -1264,6 +1447,26 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         if high > 60:
             return turn @ (-up * high) + w * 0.0, reach
         return w * reach * 0.6, reach
+
+    def _torch_dust(self, at, turn, ahead, dark):
+        """Dust hanging in the torch's beam under the ground: specks that stay where they are as you go by (at: where
+        you are, planet axes), lit by how near the middle of the beam they are."""
+        wide, n = 7.0, 200 if _platform.on_android() else 500
+        if self.mote is None:
+            self.mote = np.random.default_rng(5).random((500, 4))
+        f, t = self.mote[:n], self.time
+        sway = np.stack([np.sin(t * 0.31 + f[:, 3] * 40), np.sin(t * 0.23 + f[:, 3] * 71) - t * 0.05,
+                         np.cos(t * 0.27 + f[:, 3] * 53)], 1) * 0.12
+        p = (np.mod(f[:, :3] * wide + sway - at, wide) - wide / 2) @ turn.T
+        d = np.linalg.norm(p, axis=1)
+        mid = np.clip((p @ ahead / np.maximum(d, 1e-6) - 0.80) / 0.17, 0.0, 1.0)
+        k = mid * np.clip((d - 0.35) / 0.5, 0.0, 1.0) * np.clip((wide / 2 - d) / 1.2, 0.0, 1.0) * dark
+        see = k > 0.02
+        rows = np.zeros((int(see.sum()), 10))
+        rows[:, :3] = p[see]
+        rows[:, 6:9] = (0.35 + 0.5 * f[see, 3:4]) * k[see, None] * (1.0, 0.93, 0.8)
+        rows[:, 9] = 0.003 + 0.005 * f[see, 3]
+        self.glow.many(rows)
 
     def _town(self, game, p, P, dark):
         land, style = game.land, p.looks
@@ -1372,7 +1575,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
         x, y = int((a + 1) / 2 * n), int((b + 1) / 2 * n)
         k = int(reach / across) + 1
         N, U, V = (np.array(q, float) for q in outland.L.FACES[f])
-        if len(self.grown) > 1500:
+        if len(self.grown) > 1500 or self.dug != (land.key, len(land.dug())):
+            self.dug = land.key, len(land.dug())
             self.grown.clear()
         made = 0
         for i in range(x - k, x + k + 1):
@@ -1387,7 +1591,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
                     d = N + U * ((i + r.random()) * 2 / n - 1) + V * ((j + r.random()) * 2 / n - 1)
                     d = tuple(map(float, d / np.linalg.norm(d)))
                     h = land.high(d)
-                    if h < land.sea + 1.0 or land.built(d) or r.random() < 0.25 or dot(land.slope(d), d) < 0.86:
+                    if h < land.sea + 1.0 or land.built(d) or (
+                            land.delfs and land.gone(mul(d, land.R + h))) or r.random() < 0.25 or dot(land.slope(d), d) < 0.86:
                         got = self.grown[key] = ()
                     else:
                         got = self.grown[key] = (mul(d, land.R + h - 0.03), r.choice(small), r.randrange(1, 5),
@@ -1478,11 +1683,14 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
 
     def _ships_in(self, game, p):
         """Friends' ships in the harbour you're docked at."""
-        sc, shape, mine = game.sc, skirmish.SHAPES[p.kind], game.mates.me
-        taken = {game._berth(p, mine)} if sc.ship.spec["size"] in "SM" else set()
+        sc, mine = game.sc, game.mates.me
+        shape = sc.shape_of(p)
+        taken = {game._berth(p, mine)} if not sc.alongside(p) else set()
         for seat, who in game.mates.berthed(p):
             long = spec_of(who.kind)["long"]
-            if spec_of(who.kind)["size"] in "SM":
+            if shape["bay"] is None:
+                at = sc.quay(p, seat, long)
+            elif spec_of(who.kind)["size"] in "SM":
                 n = game._berth(p, seat)
                 if n in taken:  # (there's no more room to show it)
                     continue
@@ -1592,8 +1800,13 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return
         w = m.made
         pose = w.pose(clip, self.strides("you", clip, speed), speed=speed)
-        cast = pose.copy()
         k = high / w.eye[1]  # (your eyes are where the picture's are)
+        low = posture.sink(game.gl)
+        if low > 0.01:  # (a crouch by key: knees bend, and what they can't do is under the ground)
+            was = pose[0, 1, 3]
+            presence.crouch(w, pose, low / k)
+            M = M @ place((0.0, (was - pose[0, 1, 3]) * k - low, 0.0))
+        cast = pose.copy()
         M = M @ place((0.0, 0.0, -0.09))
         M[:3, :3] = M[:3, :3] * k
         w.within(pose, pitch)
@@ -1697,6 +1910,12 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             self.sharp.streak(p, q, 0.010, (1.6 * k, ) * 3)
             self.sharp.dot(q, 0.16, mul(c, 1.8 * k))
             self.sharp.dot(p, 0.05, mul(c, 1.0 * k))
+        for q in getattr(game.deck, "incoming", ()) if game.mode == "raid" else ():
+            p, v = (B @ np.array([*q.p, 1.0]))[:3], B[:3, :3] @ np.array(q.vel) * 0.03
+            c = (0.45, 0.9, 1.0) if q.back else (1.0, 0.42, 0.18)
+            self.sharp.streak(p - v, p, 0.045, mul(c, 1.7))
+            self.sharp.streak(p - v, p, 0.014, (1.7, ) * 3)
+            self.sharp.dot(p, 0.14, mul(c, 1.5))
         self.outs = keep
         return B, out, inn
 
@@ -1729,7 +1948,7 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
     # ------------------------------------------------------------------ the weather
     def _weather(self, land, turn, up, high):
         kind, hard = land.weather()
-        if hard <= 0.02 or high > 400:
+        if hard <= 0.02 or high > 400 or self.game.roofed > 0.3:
             return
         n = int(260 * hard * self.detail)
         fall, wind, colour, r, long = {

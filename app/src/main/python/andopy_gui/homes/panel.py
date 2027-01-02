@@ -8,7 +8,7 @@ the Game Maker.
 """
 import numpy as np
 
-from procibattle import joinery
+from procibattle import hullparts, joinery
 
 from andopy_gui import imgui
 from andopy_gui.homes import brought
@@ -16,6 +16,11 @@ from andopy_gui.homes import builder as B
 
 PARTS = (("wall", "Wall"), ("floor", "Floor"), ("roof", "Roof"), ("door", "Door"), ("window", "Window"),
          ("stairs", "Stairs"), ("column", "Column"), ("rail", "Rail"))
+SHIP = (("chamber", "Room"), ("corridor", "Corridor"), ("airlock", "Airlock"), ("hatch", "Hatch"),
+        ("hangar", "Hangar"), ("porthole", "Porthole"),
+        ("crawlway", "Crawlway"), ("shaft", "Ladder"), ("lift", "Lift"), ("bulkhead", "Inner wall"),
+        ("plating", "Outer wall"), ("window", "Window"), ("helm", "Helm"), ("console", "Console"), ("screen", "Panel"),
+        ("seat", "Seat"), ("sleeper", "Sleeper"), ("bunk", "Bunk"), ("locker", "Locker"))
 SHAPES = (("box", "Box"), ("ball", "Sphere"), ("can", "Cylinder"), ("pyramid", "Pyramid"), ("wedge", "Wedge"),
           ("prism", "Prism"), ("dome", "Dome"), ("torus", "Ring"), ("tube", "Pipe"))
 HOWS = (("add", "Add"), ("cut", "Cut out"), ("join", "Join"), ("common", "Overlap"))
@@ -23,13 +28,28 @@ SAID = {"add": "It stands there by itself", "cut": "It's a hole in whatever's th
         "join": "It's one with what it touches", "common": "Only what's in both is left"}
 STUFF = (("paint", "Paint"), ("boards", "Boards"), ("brick", "Brick"), ("blocks", "Stone"), ("concrete", "Plaster"),
          ("tiles", "Tiles"), ("shingles", "Shingles"), ("glass", "Glass"), ("metal", "Metal"), ("cloth", "Cloth"),
-         ("plant", "Leaves"), ("rock", "Rock"), ("shell", "Shell"), ("rubber", "Rubber"), ("lit", "Glowing"))
-KINDS = {"door": joinery.DOORS, "window": joinery.WINDOWS, "roof": joinery.ROOFS}
+         ("plating", "Hull plates"), ("composite", "Composite"), ("grille", "Grating"), ("tread", "Tread"),
+         ("hazard", "Hazard stripes"), ("plant", "Leaves"), ("rock", "Rock"), ("shell", "Shell"), ("rubber", "Rubber"),
+         ("lit", "Glowing"))
+KINDS = {"door": joinery.DOORS, "window": joinery.WINDOWS, "roof": joinery.ROOFS,
+         "hatch": hullparts.HATCHES, "porthole": hullparts.PORTS, "hangar": hullparts.HANGARS}
+SIZES = {  # some that there's a button for: (its name, its fields)
+    "hangar": (("Small ships", dict(size=(18.0, 8.0, 0.6))), ("Medium ships", dict(size=(44.0, 20.0, 0.9))),
+               ("Cars, mechs", dict(size=(6.0, 5.0, 0.4)))),
+    "porthole": (("Small", dict(size=(0.6, 0.6, 0.3), kind="round")),
+                 ("Middling", dict(size=(1.2, 1.2, 0.3), kind="round")),
+                 ("Large", dict(size=(2.0, 2.0, 0.3), kind="round")),
+                 ("Wide", dict(size=(2.4, 1.1, 0.3), kind="wide")),
+                 ("Very wide", dict(size=(5.0, 1.4, 0.3), kind="wide")),
+                 ("Glass wall", dict(size=(6.0, 2.3, 0.3), kind="wall"))),
+    "chamber": (("Small", dict(size=(6.0, 3.0, 5.0))), ("Hall", dict(size=(16.0, 6.0, 14.0))),
+                ("Small hangar", dict(size=(24.0, 11.0, 34.0))), ("Medium hangar", dict(size=(54.0, 24.0, 96.0))))}
 NUMBERS = {  # what else can be said of them: (field, its name, from, to)
     "roof": (("over", "Eaves", 0.0, 1.5), ("thick", "Thick", 0.05, 0.5)), "door": (("open", "Opens", -170.0, 170.0),),
     "pyramid": (("sides", "Sides", 3, 16),), "prism": (("sides", "Sides", 3, 16),), "can": (("top", "Top", 0.0, 2.0),),
     "tube": (("thick", "Thick", 0.02, 0.5), ("arc", "Round", 5.0, 360.0)), "torus": (("arc", "Round", 5.0, 360.0),),
-    "stairs": (("steps", "Steps", 2, 30),), "rail": (("every", "A bar each", 0.06, 1.0),)}
+    "lift": (("storey", "Floors", 2.5, 8.0),), "stairs": (("steps", "Steps", 2, 30),),
+    "rail": (("every", "A bar each", 0.06, 1.0),)}
 
 
 class Panel:
@@ -98,8 +118,11 @@ class Panel:
             b.pick_tool(got)
         imgui.text_disabled(next(q[2] for q in B.TOOLS if q[0] == b.tool))
         now = b.kind if b.tool == "put" else None
-        for rows in (PARTS, SHAPES):
-            got = self._grid(rows, now, wide, size, 4 if rows is PARTS else 3)
+        self.ship = {"House": False, "Ship": True, None: self.ship}[
+            self._grid((("House", "House"), ("Ship", "Ship and base")), "Ship" if self.ship else "House", wide, size, 2,
+                       1.8)]
+        for rows in (SHIP if self.ship else PARTS, SHAPES):
+            got = self._grid(rows, now, wide, size, 3 if rows is SHAPES else 4)
             if got:
                 b.pick_kind(got)
             imgui.spacing()
@@ -137,9 +160,20 @@ class Panel:
                              1.8)
             if got:
                 out["kind"] = got
+        for word, fields in SIZES.get(name, ()):
+            if fields == {k: now.get(k) for k in fields}:
+                break
+        else:
+            word = None
+        if name in SIZES:
+            got = self._grid([(w, w) for w, _ in SIZES[name]], word, wide, size, 3, 1.8)
+            if got:
+                out.update(dict(SIZES[name])[got])
+                return out
         if "size" in now:
-            v = list(now["size"])
+            v, big = list(now["size"]), name in ("chamber", "hangar")
             for i, (word, most) in enumerate((("Wide", 24.0), ("High", 12.0), ("Deep", 24.0))):
+                most *= (4.0, 2.0, 4.0)[i] if big else 1.0
                 imgui.set_next_item_width(wide * 0.62)
                 changed, x = imgui.slider_float(word, v[i], 0.02, most, "%.2f m", imgui.SliderFlags_.logarithmic)
                 if changed:
@@ -220,7 +254,9 @@ class Panel:
         if b.tool not in ("paint", "put"):
             b.pick_tool("paint")
         if b.kind in joinery.TRIMMED or b.tool == "paint":
-            got = self._grid(((False, "The thing itself"), (True, "Its frame")), b.frame, wide, size, 2, 1.8)
+            words = ("Outside", "Inside") if b.tool == "put" and b.kind in hullparts.HOLLOW else \
+                ("The thing itself", "Its frame")
+            got = self._grid(((False, words[0]), (True, words[1])), b.frame, wide, size, 2, 1.8)
             if got is not None:
                 b.frame = got
         else:
@@ -311,6 +347,7 @@ class Panel:
         imgui.end_child()
 
     _owns, _seen = [], False
+    ship = False                                         # whether it's a ship's parts that are offered
 
     def _own(self, pack, size):
         """The things of one of your own packs."""

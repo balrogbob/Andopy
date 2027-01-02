@@ -20,7 +20,7 @@ import math
 import random
 
 import numpy as np
-from andopy_gui import awards, controls, gl, imgui, procgen, rumble, saves, scene, talk, touch
+from andopy_gui import awards, clouds, controls, gl, imgui, procgen, rumble, saves, scene, talk, touch
 from procibattle import craft, voices
 from procibattle.names import Names
 
@@ -248,6 +248,7 @@ class Game:
                      "splash", "small_explosion", "ui_confirm"):
             procgen.sound(name)
         out["sky"] = procgen.Sky(sky, seed)
+        out["clouds"] = clouds.Layer(420.0, 640.0, clouds.cover(sky), seed)
         out["water"] = procgen.Water(SEA * 2, SEA * 2, 0.0, seed=seed, tile=9.0)
         yield 1.0, "Ready"
         return out
@@ -667,6 +668,8 @@ class Game:
         self.sky.apply(r.lights)
         L = r.lights
         L.fog_near, L.fog_far = max(L.fog_near, 400.0), max(L.fog_far, 2400.0)
+        self.clouds.step(dt)
+        self.clouds.apply(L, self.cam.position)
         scene.clear(self.sky.clear_colour)
         r.begin(self.cam, f)
         self.sky.draw(r)
@@ -687,6 +690,7 @@ class Game:
             if not self.inside():
                 self.rig.draw(r, self.craft_matrix(self.me, self.rig.model),
                               joints=self.joints(self.me, self.rig, self.spin))
+        self.clouds.draw(r)
         self.fx.draw(r)
         if self.inside():
             self.cab.draw(r, self.dials())

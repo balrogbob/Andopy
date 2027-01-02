@@ -352,6 +352,9 @@ class Assets:
             imgui.text_colored((1.0, 0.6, 0.45, 1.0), "There's been fighting here: building and mending are slow.")
         if imgui.small_button("Set a course"):
             self.set_course(("place", p.id))
+        if p.was == "anchorage" and p.kind == "site":
+            self._anchor_work(p)
+            return
         if p.kind == "site":
             who = next((o for o in u.you.ships if o.builds == p.id), None)
             imgui.progress_bar(p.built, (-1, 6), "")
@@ -383,6 +386,9 @@ class Assets:
         if p.kind == "genome" and imgui.button("Its modules, docks and yard", (-1, 32)):
             self._arc_state()["id"] = p.id
             self.tab = "Station"
+        if p.kind == "anchorage" and imgui.button("Its parts, and more of them", (-1, 32)):
+            self._anchor_state()["id"] = p.id
+            self.tab = "Asteroid station"
         if u.is_yard(p) and imgui.collapsing_header("Ships", imgui.TreeNodeFlags_.default_open):
             self._yard_of(p)
         if strongholds.is_one(p):

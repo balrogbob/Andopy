@@ -249,7 +249,8 @@ class Walker(Mode):
 class FirstPerson(Walker):
     jumps = True
     pad = dict(Walker.pad, a=("c", "Jump"), x=("@use", "Use"), rs=("r", "Reload"), ls=("z", "Crouch"))
-    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up, JUMP jumps. "
+    help = ("Left thumb: move. Right thumb: look. FIRE attacks, USE talks, opens and picks up, JUMP jumps, "
+            "CROUCH goes down and gets up. "
             "Keys: WASD or arrows, Q/E to turn (or drag with the mouse), space to attack, F to use, C to jump, "
             "Ctrl or Z to crouch. "
             "If the game gives you a ward, WARD (G) raises it.")
@@ -261,6 +262,7 @@ class FirstPerson(Walker):
         super().__init__(game)
         self.hands = None
         self.jump_btn = self.own(game.pad.button((0.62, 0.46, 0.8, 0.7), name="jump"))
+        self.low_btn = self.own(game.pad.button((0.47, 0.8, 0.61, 1), name="crouch"))
         self.hop, self.climber, self.safe = afoot.Hop(), None, None
         self.belt, self.holsters, self.worn = None, belt.Holsters(), {}
         self.blade = None                                # and what's swung: a blows.Blows
@@ -368,6 +370,8 @@ class FirstPerson(Walker):
                 loot.strike(g, e, power)
             else:
                 g.struck(e, power)
+        if g.digging is not None:
+            g.digging.swung(b)
 
     def guard(self, by):
         """A blow of theirs lands: how much of it gets through (andopy_gui.blows)."""
@@ -404,7 +408,8 @@ class FirstPerson(Walker):
         p.pitch = max(-70.0, min(70.0, p.pitch - dy / g.pad.scale * 0.3))
         p.yaw += (k.any("q") - k.any("e")) * 120 * dt
         riding = g.works is not None and g.works.riding is not None
-        self.pace = posture.keys(g.view, k, dt, not (riding or g.level.weightless or g.level.swimming(p.pos)))
+        self.pace = posture.keys(g.view, k, dt, not (riding or g.level.weightless or g.level.swimming(p.pos)),
+                                 self.low_btn.pressed)
         p.head, p.quiet = posture.head(g.view).astype(np.float32), posture.quiet(g.view)
         jump = k.jump(self.jump_btn)
         self.wear()
@@ -555,6 +560,7 @@ class FirstPerson(Walker):
     def hud(self, f, dl):
         super().hud(f, dl)
         self.button(dl, self.jump_btn, "JUMP")
+        self.button(dl, self.low_btn, "UP" if posture.crouched(self.game.view) else "CROUCH")
 
 
 class ThirdPerson(Walker):

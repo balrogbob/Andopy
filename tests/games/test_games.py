@@ -3739,6 +3739,13 @@ def test_apexridge_racing():
         for _ in range(40):
             game.step(1 / 30)
         seen["moving"] = game.player.speed > 5.0
+        x0, y0, x1, y1 = g["drift_btn"].rect()
+        harness.touch(view, "down", (x0 + x1) / 2, (y0 + y1) / 2, 9)
+
+    def drifts(view, g):
+        seen["drift"] = g["game"].handbrake()
+        x0, y0, x1, y1 = g["drift_btn"].rect()
+        harness.touch(view, "up", (x0 + x1) / 2, (y0 + y1) / 2, 9)
 
     def steer(view, g):
         game = g["game"]
@@ -3811,12 +3818,13 @@ def test_apexridge_racing():
                     save={4: shot("racing_intro.png"), 7: shot("racing_lights.png"), 12: shot("racing_chase.png"),
                           20: shot("racing_bumper.png"), 23: shot("racing_cockpit.png"),
                           42: shot("racing_results.png")},
-                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 14: [steer], 22: [views], 25: [out],
-                            26: [reset], 30: [finish]})
+                    script={3: [start], 5: [skip], 6: [lights], 8: [go], 11: [drifts], 14: [steer], 22: [views],
+                            25: [out], 26: [reset], 30: [finish]})
     if os.environ.get("ANDOPY_TEST_VERBOSE"):
         print(seen)
     check("racing ran", r.frames == 44)
     check("racing: the menu first", seen.get("menu"))
+    check("racing: DRIFT is the handbrake", seen.get("drift"), seen)
     check("racing: four cars on the grid, you at the back", seen.get("grid") == ("intro", 4, 3, "You")
           and seen.get("back"))
     check("racing: the flyover cutscene stays above the land", seen.get("intro") == (
@@ -7284,6 +7292,14 @@ def test_racing_two():
             for _ in range(5):
                 yield
             seen["thumbs"] = a.steer > 0 and a.brake == 0 and b.brake == 1 and b.steer == 0
+            harness.touch(view, "down", *mid(both[0][3]), 3)
+            for _ in range(3):
+                yield
+            hands = []
+            for game.seat in (1, 0):
+                hands.append(game.handbrake())
+            seen["drift"] = hands
+            harness.touch(view, "up", *mid(both[0][3]), 3)
             yield "two_tall.png"
             harness.touch(view, "up", *mid(both[0][1]), 1)
             harness.touch(view, "up", *mid(both[1][2]), 2)
@@ -7308,6 +7324,7 @@ def test_racing_two():
     _pictures("apexridge_racing.py", play, "racing", 7000, size=(400, 760))
     for name in ("gas", "thumbs", "home", "after"):
         check(f"racing for two, upright: {name}", seen.get(name), seen)
+    check("two racers: DRIFT is the handbrake of whoever taps it", seen.get("drift") == [False, True], seen)
 
 
 def _race_bot(g, seen):
@@ -8887,6 +8904,15 @@ def test_parlour():
     for name in ("parlour_menu.png", "parlour_patience.png", "parlour_gems.png", "parlour_sudoku.png",
                  "parlour_jigsaw.png", "parlour_draughts.png"):
         check(f"parlour: {name} is drawn", busy(shot(name)) > 10)
+
+
+def _let_go(game):
+    """Frames of a space game till the dock that has your ship lets go of it (faster than it's drawn)."""
+    while game.sc.tow is not None:
+        for _ in range(4):
+            if game.sc.tow is not None:
+                game.sc.step(1 / 30)
+        yield
 
 
 def _until(cond, seconds=15.0):
@@ -11032,6 +11058,8 @@ def test_voyage_in_a_headset():
             seen["held"] = [e and e[0][0] for e in helm.held], [h.shown for h in s.hands]
             at(0, lever + (0.0, -0.01, 0.11))                               # ahead: she casts off
             yield from _until(lambda: not game.parked, 60)
+            seen["led"] = game.sc.tow is not None and game.sc.tow.out
+            yield from _let_go(game)
             yield from _made(game, 300)
             yield from wait(4)
             seen["away"] = [e and e[0][0] for e in helm.held], game.acts["thrust"][2]
@@ -11153,6 +11181,7 @@ def test_voyage_in_a_headset():
         ["throttle", "wheel"], [False, False]), seen.get("held"))
     check("headset: the lever ahead casts off, and she goes", seen.get("away", [0, 0])[0] == ["throttle", "wheel"] and
           seen["away"][1] > 0.4, seen.get("away"))
+    check("voyage vr: and the dock sends her out", seen.get("led"), seen.get("led"))
     a = seen.get("acts", {})
     check("headset: turned to the right, she yaws right", a.get("turn", (0, 0, 0))[1] < -0.3 and
           abs(a["turn"][2]) < 0.1, a)
@@ -12213,6 +12242,46 @@ def test_crouch_key():
               (True, False), seen)
 
 
+def test_crouch_button():
+    """On a touch screen a tap of CROUCH goes down, and another gets up."""
+    from andopy_gui import posture
+
+    def blocks(g):
+        g["game"].update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+
+    def crypt(g):
+        g["game"].update(state="loading", loading=("crypt", 5, 1), hard=g["menu"]["hard"])
+
+    for name, start in (("fps_crypt", crypt), ("ashen_spiral", lambda g: g["start_run"]()),
+                        ("cinderhill_vigil", lambda g: g["begin"](3)), ("voxel_survival", blocks)):
+        seen = {}
+
+        def play(view, g):
+            yield from _played(start)(view, g)
+            for _ in range(5):
+                yield
+            x0, y0, x1, y1 = g["low_btn"].rect()
+            seen["fits"] = [n.name for n in g["pad"]._regions if n.name not in ("crouch", "drag") and _over(
+                n.rect(), (x0, y0, x1, y1))]
+            for what in ("up", "down", "again"):
+                if what != "up":
+                    for how in ("down", "up"):
+                        harness.touch(view, how, (x0 + x1) / 2, (y0 + y1) / 2, 7)
+                        for _ in range(20):
+                            yield
+                seen[what] = posture.crouched(view), posture.sink(view) > 0.4
+                if what == "down":
+                    yield "down.png"
+        _pictures(f"{name}.py", play, f"{name}_crouch", 4000, size=(960, 540))
+        check(f"crouch button: {name}", seen == {"fits": [], "up": (False, False), "down": (True, True),
+                                                 "again": (False, False)}, seen)
+
+
+def _over(a, b):
+    """Whether two rects (x0, y0, x1, y1) have any of the screen in common."""
+    return min(a[2], b[2]) - max(a[0], b[0]) > 1 and min(a[3], b[3]) - max(a[1], b[1]) > 1
+
+
 def test_blocks_crawl_by_key():
     """At a screen Ctrl gets you through a gap one block high; let go of in there, you stay down till you're out."""
     seen = {}
@@ -12740,6 +12809,632 @@ def test_voyage_weightless():
     check("weightless: and down again", seen["down"][1] or not seen["down"][0], seen)
 
 
+def _by_a_rock(g, game, least=70.0, most=220.0):
+    """Your ship stands by an asteroid, and the two of you wait till it's been made: yields, and gives the rock."""
+    from procibattle import deepspace as ds
+    yield from _set_out(g, "pilot")
+    yield from _made(game)
+    game._leave()
+    for _ in range(5):
+        yield
+    sc, u = game.sc, game.u
+    for s in u.systems:
+        s.danger = 0
+    p = next((p for p in u.spots() if p.kind == "belt" and p.body < 0), None)
+    if p is None:
+        p = next(p for p in u.places.values() if p.kind == "belt" and p.body < 0)
+        u.you.system = p.system
+        sc.enter(p.system)
+    sc.ship.at, sc.ship.vel = p.at, (0.0, 0.0, 0.0)
+    for _ in range(80):
+        yield
+    for m in list(sc.movers.values()):
+        m.mode, m.quarry = "loop", -1
+    k = min((k for k in sc.rocks if least < k.size < most), key=lambda k: ds.size(sc.rel(k.at)))
+    way = ds.unit(sc.rel(k.at))
+    sc.ship.at = sc.space.move(k.at, ds.mul(way, -k.size * 0.5 - 45.0))
+    sc.ship.vel, sc.ship.q = (0.0, 0.0, 0.0), ds.facing(way, (0.0, 1.0, 0.1))
+    for _ in range(200):
+        yield
+        if game.stones.shape(k) is not None:
+            break
+    return k
+
+
+def test_voyage_asteroid():
+    """An asteroid: scanned, held on to, pulled along, and dug into by hand till there's ore in the hold."""
+    from andopy_gui import physics, vr
+    from procibattle import deepspace as ds
+    seen = {}
+
+    def start(g, game):
+        k = seen["rock"] = yield from _by_a_rock(g, game)
+        sc = game.sc
+        seen["made"] = game.stones.shape(k) is not None
+        seen["lodes"] = len(sc.lodes_of(k))
+        way = ds.unit((0.3, 0.5, 0.8))                  # (the same each time, however long it took to be made)
+        w = sc.works[k.key]
+        ways = [ds.unit(ds.add(way, (x / 2, y / 2, z / 2))) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)]
+        way = min(ways, key=lambda d: float(w.whole(ds.mul(d, w._out(d) - 7.0))[0]))    # (not in a ridge's side)
+        seen["why"], seen["ship"] = sc.may_walk(), game.u.ship
+        t = sc.turned(k)                                 # (it's straight ahead of you then, however it's turned by now)
+        sc.ship.q = ds.facing(ds.qturn(t, ds.mul(way, -1.0)), ds.qturn(t, (0.0, 1.0, 0.1)))
+        game.get_out()
+        for _ in range(5):                               # (the game turns you to your ship, a frame or two on)
+            yield
+        sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, w._out(way) + 3.0)))
+        game.walk.face(sc.rel(k.at))
+        yield
+
+    def play(game, head, s):
+        sc, w, k, c = game.sc, game.walk, seen.pop("rock"), seen.pop("ship")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(20):
+            yield
+        seen["by"] = w.on is k, w.mesh is not None, game.stones.tool(), round(w.far, 1)
+        yield "rock_by.png"
+        head.stick[0] = (0.0, 1.0)
+        for _ in range(60):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(30):
+            yield
+        C = w.climber
+        eye = C.p + (0, 1.66, 0)
+        near = w.world.near(eye, 4.0, physics.THINGS)
+        seen["stopped"] = round(near[0][1], 2) if near else None
+        if near:
+            q = near[0][2] + (eye - near[0][2]) / np.linalg.norm(eye - near[0][2]) * 0.05
+            T = s.world.ground.T @ s.world.origin[:3, :3]
+            head.grip[1] = head.aim[1] = vr.Pose((0.5, -0.5, 0.3), np.eye(3))    # (or the left takes the cutter's grip)
+            head.grip[0] = head.aim[0] = vr.Pose(T.T @ (q - eye), np.eye(3))
+            for _ in range(3):
+                yield
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            seen["held"], was = C.held, C.p.copy()
+            h = head.grip[0].p.copy()
+            for i in range(20):
+                head.grip[0] = head.aim[0] = vr.Pose(h - (0, 0.3 * (i + 1) / 20, 0), np.eye(3))
+                yield
+            seen["pulled"] = np.round(C.p - was, 2).tolist()
+            yield "rock_held.png"
+            head.squeeze[0] = 0.0
+            for i in range(20):                          # (and back)
+                yield
+        for i, x in enumerate((-0.3, 0.25)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.3, -0.35), np.eye(3))
+        C.v[:] = 0
+        load = sum(c.cargo.values())
+        work = sc.works[k.key]
+        aim = game.stones._aims()[3]                     # (some ore's put where it'll be dug)
+        seen["aims"], ahead = round(float(aim @ w.look()), 2), w.F @ aim
+        work.lodes[0].at = tuple(map(float, np.asarray(w._from(k)) + ahead * (w.far + 4.0)))
+        seen["solid"] = len(work.digs)
+        head.trigger[1] = 1.0
+        for i in range(260):                             # a tunnel, with the jets on, straight in
+            head.stick[0] = (0.0, 0.5 if i > 60 else 0.0)
+            yield
+            if i == 30:
+                yield "rock_cut.png"
+        seen["beam"] = game.stones.beam is not None
+        head.trigger[1] = 0.0
+        head.stick[0] = (0.0, 0.0)
+        for _ in range(20):
+            yield
+        yield "rock_in.png"
+        mid = w._from(k)
+        seen["digs"], seen["deep"] = len(work.digs), round(-float(work.whole(mid)[0]), 1)
+        seen["open"] = round(float(work.at(mid)[0]), 2)
+        seen["ore"] = round(sum(c.cargo.values()) - load, 2), {g: round(n, 2) for g, n in sc._cut.items()}
+        seen["kept"] = len(sc.rock_kept(k)["digs"])
+        head.head = vr.Pose(head.head.p, np.diag([-1.0, 1.0, -1.0]))     # (a look back at the way in)
+        for _ in range(4):
+            yield
+        yield "rock_back.png"
+
+    _pictures(VOYAGE, _by_hand(start, play), "asteroid", 9000, size=(640, 360))
+    check("asteroid: you're by it, with the cutter", seen.get("made") and seen["by"][:3] == (True, True, "cutter"),
+          seen)
+    check("asteroid: it stops you, and can be held and climbed", seen["stopped"] is not None and seen["held"] and
+          seen["pulled"][1] > 0.15, seen)
+    check("asteroid: the cutter digs a way in", seen["digs"] > 7 and seen["deep"] > 1.0 and seen["open"] > 0, seen)
+    check("asteroid: its ore is in your ship, and the hole's kept", seen["ore"][0] > 0.5 and
+          seen["kept"] == seen["digs"], seen)
+
+
+def test_voyage_clans():
+    """The pirates: their page in the menu, a big base of theirs from near to, and its clan got rid of."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import anchorage, clans, deepspace as ds
+        yield from _set_out(g, "pilot")
+        yield from _made(g["game"])
+        game = g["game"]
+        u, sc = game.u, game.sc
+        game._leave()
+        seen["some"] = len(u.clans), {c["stage"] for c in u.clans.values()}
+        game.open("Pirates")
+        for _ in range(12):
+            yield
+        yield "page.png"
+        game.shut()
+        i, c = next(iter(u.clans.items()))
+        while c["stage"] < 5:
+            c["ships"], c["hoard"] = clans.FULL[c["stage"]], clans.HOARD[c["stage"] + 1] + 1.0
+            u._clans_step(5.0)
+        for _ in range(40):
+            u._clan_base_step(i, c)
+        p = u.clan_base(i)
+        u.you.ships[0].hull = 1e6
+        seen["parts"] = sorted(r[0] for r in anchorage.rows(p))
+        off = ds.mul(ds.unit((0.55, 0.35, 0.9)), 1500.0)
+        u.you.system = p.system
+        sc.enter(p.system, at=ds.add(p.at, off), ahead=ds.unit(ds.mul(off, -1.0)))
+        sc.spared = True
+        for _ in range(200):
+            sc.ship.at, sc.ship.vel = ds.add(p.at, off), (0.0, 0.0, 0.0)
+            yield
+            k = sc.rock_of(p)
+            if k is not None:
+                break
+        out = ds.unit(ds.sub(sc.rel(p.at), sc.rel(k.at)))  # (from its docks' side, with the sun on it)
+        sun = ds.unit(ds.mul(sc.rel((0.0, 0.0, 0.0)), 1.0))
+        off = ds.mul(ds.unit(ds.add(ds.add(out, sun, 0.7), (0.0, 1.0, 0.0), 0.25)), 1250.0)
+        for _ in range(120):
+            sc.ship.at, sc.ship.vel = ds.add(p.at, off), (0.0, 0.0, 0.0)
+            sc.ship.q = ds.facing(ds.unit(ds.mul(off, -1.0)), (0.0, 1.0, 0.0))
+            yield
+        for m in list(sc.movers.values()):
+            m.mode, m.quarry = "loop", -1
+        yield from _made(game)
+        game.view = "chase"
+        yield "base.png"
+        seen["rock"] = k is not None and round(k.size), sc.base_on(k) is not None
+        u.clan_lost(i, c["ships"], "you")
+        for _ in range(8):
+            yield
+        seen["won"] = u.rewards() == [i], bool(c["gone"])
+        game.open("Pirates")
+        for _ in range(12):
+            yield
+        yield "reward.png"
+        u.take_reward(i, "base")
+        seen["yours"] = p.owner, u.rewards()
+        game.shut()
+        for _ in range(10):
+            yield
+
+    _pictures(VOYAGE, play, "voyage_clans", 9000, size=(960, 540))
+    check("pirates: clans begin small", seen["some"][0] >= 1 and seen["some"][1] <= {1}, seen["some"])
+    check("pirates: a big clan's base has docks, a factory and a shipyard", {"factory", "yard"} <= set(seen["parts"]),
+          seen["parts"])
+    check("pirates: it stands on a big rock with rooms in it", seen["rock"][0] and seen["rock"][1], seen["rock"])
+    check("pirates: with its last ship gone it's yours to have", seen["won"] == (True, True) and seen["yours"] == ("you", []),
+          (seen["won"], seen["yours"]))
+
+
+def test_voyage_hideout():
+    """A base on an asteroid and in it: begun from a spacewalk, its airlock gone through, and a house in a cavern."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, hideout, housein
+
+        from andopy_gui.homes import shelf
+        game = g["game"]
+        k = yield from _by_a_rock(g, game)
+        sc, w, hide, c = game.sc, game.walk, game.hide, game.u.ship
+        c.cargo["construction"] = 8.0
+        seen["out"] = game.go_outside()
+        way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, sc.work_on(k)._out(way) + 6.0)))
+        w.face(sc.rel(k.at))
+
+        def wait(n):
+            for _ in range(n):
+                yield
+
+        def tap(key):
+            game.ctl.tapped.add(key)
+            yield from wait(3)
+
+        def put(p, yaw):
+            """You, at a place in the building's axes: your feet."""
+            sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), hide.base.out((p[0], p[1] + 1.0, p[2]))))
+            w.yaw, w.pitch, w.climber.v = yaw, 0.0, np.zeros(3)
+            yield
+
+        for _ in range(4):                               # (you turn over as you look down at it)
+            yield from wait(8)
+            w.face(sc.rel(k.at))
+        yield
+        yield from tap("b")
+        b = hide.base
+        seen["begun"] = hide.building, b is not None and b.name, round(c.cargo["construction"], 1)
+        up = ds.qturn(b.q, (0.0, 1.0, 0.0))
+        seen["up"] = round(ds.dot(up, way), 2)
+        seen["level"] = round(float(w.F[:, 1] @ up), 3)
+        yield from wait(20)
+        B = hide.builder
+        plan = hideout.first()                           # a room, its airlock, a ladder down, and a cavern with a house
+        plan.shaft((-1.8, -5.2, 0), (1.4, 5.4, 1.4), "hull", "black")
+        plan.chamber((-1.8, -12.0, 5), (18, 7, 18), "hull", "inside")
+        seen["fits"] = B._all([*plan.steps])
+        yield from wait(3)
+        housein.add(B.b, shelf.cottage(), (-3.0, -11.8, 7.0), 0.0, "house")
+        seen["house"] = B._all([*B.b.steps])
+        yield from wait(60)
+        work = sc.works[k.key]
+        seen["dug"] = round(float(work.at(np.array([b.out((-1.8, -8.0, 5))]))[0]), 1)
+        seen["air"] = len(b.air.rooms), len(set(b.air.together()[0]))
+        yield "begun.png"
+        yield from tap("escape")
+        seen["done"] = not hide.building
+        yield from put((7.6, 0.2, 0.0), -math.pi / 2)
+        yield from wait(10)
+        seen["outside"] = hide.near, hide.weighs, sc.indoors, (hide.before() or ("", ))[0]
+        yield "lock.png"
+        yield from tap("f")
+        yield from wait(60)
+        game.ctl.held.add("w")
+        for _ in range(150):
+            yield
+            if hide._own(1.0)[0] < 4.9:
+                break
+        game.ctl.held.discard("w")
+        yield from wait(10)
+        seen["vented"] = hide.weighs, sc.indoors, round(b.air.at(hide._own(1.0)), 1)
+        w.yaw = math.pi / 2
+        yield from wait(2)
+        yield from tap("f")
+        yield from wait(160)
+        seen["filled"] = sc.indoors, round(b.air.at(hide._own(1.0)), 1), w.climber.on
+        was = game.u.you.more["air"] = 100.0
+        yield from wait(30)
+        seen["breathes"] = sc.air > was + 5
+        w.yaw = -math.pi / 2
+        yield from wait(2)
+        yield "inside_lock.png"
+        yield from tap("f")
+        yield from wait(60)
+        game.ctl.held.add("w")
+        yield from wait(60)
+        game.ctl.held.discard("w")
+        yield from wait(20)
+        seen["room"] = [round(v, 1) for v in hide._own(0.0)], sc.indoors, b.air.kind(hide._own(1.0))
+        w.yaw = math.pi / 3
+        yield from wait(2)
+        yield "room.png"
+        yield from put((-1.8, -2.0, 0.0), 0.0)
+        yield from wait(10)
+        seen["shaft"] = hide.weighs, b.air.kind(hide._own(1.0))
+        yield from put((-1.8, -11.7, -2.5), 0.0)
+        yield from wait(60)
+        seen["cavern"] = hide.weighs, w.climber.on, round(hide._own(0.0)[1], 2), sc.indoors
+        yield "house.png"
+        seen["marked"] = [(n, by) for _, n, by in sc.bases()]
+        yield from tap("b")                              # (a hangar's door, and glass, in the big cavern)
+        B = hide.builder
+        B.b.hangar((-1.8, -11.8, 13.9), (9.0, 4.5, 0.5), "hull", "steel")
+        B.b.porthole((-10.72, -11.0, 5.0), (5.0, 2.0, 0.3), "hull", "steel", kind="wall", turn=-90)
+        B.b.porthole((-1.8, -10.5, -3.92), (1.6, 1.6, 0.3), "hull", "steel", turn=180)
+        seen["glass"] = B._all([*B.b.steps]) if B.b.steps else None
+        yield from wait(40)
+        yield from tap("escape")
+        yield from put((1.0, -11.7, 9.0), 0.0)
+        yield from wait(30)
+        yield "hangar.png"
+        d = next(d for d in hide.site.doors.values() if d.high)
+        hide.site.touch(d)
+        air = b.air.at(hide._own(1.0))
+        yield from wait(75)
+        seen["hangar"] = round(d.share, 2), round(air, 1), round(b.air.at(hide._own(1.0)), 1)
+        yield "hangar_open.png"
+        i = d.step                                       # (and one with a field over it)
+        b.building.put(i, b.building.steps[i].but(kind="shielded"))
+        b.air.full[:] = [1.0] * len(b.air.full)
+        yield from wait(5)
+        for d in hide.site.doors.values():
+            if d.high and d.share < 0.5 and d.want is None:
+                hide.site.touch(d)
+                break
+        yield from wait(75)
+        seen["shielded"] = round(b.air.at(hide._own(1.0)), 1)
+        yield "hangar_field.png"
+        yield from put((-7.6, -11.7, 2.4), -math.pi * 0.42)
+        yield from wait(20)
+        yield "glass.png"
+        yield from put((9.0, 14.0, 20.0), -2.6)          # (from over it)
+        w.pitch = -0.5
+        yield from wait(40)
+        seen["left"] = hide.near
+        yield "over.png"
+
+    _pictures(VOYAGE, play, "hideout", 9000, size=(960, 540))
+    check("hideout: it's begun on the rock, for a few supplies, and up is away from it", seen["out"] and
+          seen["begun"] == (True, "hideout", 3.0) and seen["up"] > 0.7 and seen["level"] > 0.999, seen)
+    check("hideout: rooms make their own space, and have air", seen["fits"] and seen["house"] and seen["dug"] > 1 and
+          seen["air"][0] == 4 and seen["air"][1] == 2, seen)
+    check("hideout: in by the airlock, which loses its air and has it again", seen["done"] and
+          seen["outside"] == (True, False, False, "open it") and seen["vented"][:2] == (True, False) and
+          seen["filled"][0] and seen["filled"][2] and seen["breathes"], seen)
+    check("hideout: you walk about in its rooms", seen["room"][1:] == (True, "chamber") and
+          abs(seen["room"][0][1] - 0.2) < 0.15, seen)
+    check("hideout: no pull in the shaft, and a house in the cavern", seen["shaft"] == (False, "shaft") and
+          seen["cavern"][0] and seen["cavern"][1] and seen["cavern"][3], seen)
+    check("hideout: a hangar's door goes up, and the air's gone", seen["hangar"] == (1.0, 1.0, 0.0) and
+          seen["shielded"] == 1.0, seen)
+    check("hideout: it's there to be found again", seen["marked"] == [("hideout", "")], seen)
+
+
+def test_voyage_anchorage():
+    """An asteroid station: a dock on a base's rock, more parts joined to it, its halls, and the way down again."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import anchorage, deepspace as ds, hideout
+        from procibattle.hifi import anchors
+        game = g["game"]
+        k = yield from _by_a_rock(g, game)
+        sc, u, w, hide, c = game.sc, game.u, game.walk, game.hide, game.u.ship
+        c.cargo = {"construction": 9000.0, "manufacture": 9000.0, "energy": 900.0}
+        game.go_outside()
+        way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, sc.work_on(k)._out(way) + 6.0)))
+
+        def wait(n):
+            for _ in range(n):
+                sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+                yield
+
+        for _ in range(4):
+            w.face(sc.rel(k.at))
+            yield from wait(8)
+        game.ctl.tapped.add("b")
+        yield from wait(3)
+        hide.builder._all([*hideout.first().steps])
+        yield from wait(20)
+        seen["nowhere"] = hide.anchor("dock") is None, game.msg     # (that's among the rooms)
+        work = sc.works[k.key]
+        some = np.random.default_rng(3).normal(size=(80, 3))
+        foot = next(q for v in some if (q := ds.mul(ds.unit(tuple(map(float, v))), work._out(ds.unit(tuple(v))))) and
+                    not sc.may_anchor(k, "dock", q))
+        hide._ground = lambda k, most=0: (foot, None)
+        p = hide.anchor("dock")
+        del hide._ground
+        seen["begun"] = p is not None and (p.kind, p.was, p.name), sc.station_on(k) is p
+        yield from wait(4)
+        hide.done()
+
+        def look(at, to, name):
+            """From a place of the station's own axes, with the rest of the world's things out of the way."""
+            E, q = sc.spot(p, at), sc.turned(p)
+            for _ in range(3):
+                sc.ship.at, sc.ship.vel = E, (0.0, 0.0, 0.0)
+                w.face(ds.qturn(q, ds.sub(to, at)))
+                yield from wait(5)
+            yield from _made(game)
+            sc.ship.at, sc.ship.vel = E, (0.0, 0.0, 0.0)
+            yield from wait(2)
+            yield name
+
+        u.raise_part(p, [c.cargo], 75.0)
+        yield from look((170.0, 90.0, 210.0), (0.0, -20.0, 0.0), "site.png")
+        for _ in range(40):
+            u.raise_part(p, [c.cargo], 5.0)
+        seen["open"] = p.kind, p.dock
+        for kind, slot in (("factory", (0, "fore")), ("yard", (0, "aft")), ("quarters", (0, "top")),
+                           ("turret", (1, "roof")), ("stores", (1, "end"))):
+            seen[kind] = game.join_part(p, kind, slot) or u.may_join(p, kind, slot)
+            for _ in range(120 if kind != "stores" else 0):
+                u.raise_part(p, [c.cargo], 5.0)
+        hold, c.cargo, p.stock = c.cargo, {}, dict.fromkeys(p.stock, 0.0)  # (and that's all there is, for now)
+        seen["parts"] = [(q.kind, q.done) for q in anchorage.parts_of(p)]
+        yield from look((420.0, 190.0, 380.0), (0.0, 0.0, -40.0), "whole.png")
+        yield from look((70.0, 130.0, -420.0), (0.0, 60.0, -150.0), "yard.png")
+        m = sc.walked                                    # your ship's by her arm, and you by its end
+        m.ship.at = sc.spot(p, (300.0, 30.0, 0.0))
+        yield from look((94.0, 9.0, 12.0), (0.0, 0.0, 0.0), "arm.png")
+        seen["hull"] = w.on is p, w.mesh is not None, round(w.far, 1)
+        # back aboard her, and in
+        sc.ship.at = sc.space.move(m.ship.at, (0.0, m.long * 0.4, 0.0))
+        yield from wait(4)
+        game._ask()
+        yield from wait(6)
+        seen["aboard"] = sc.suited, u.ship is c
+        sc.ship.at = sc.spot(p, (900.0, 200.0, 100.0))
+        sc.ship.vel = (0.0, 0.0, 0.0)
+        game._ask()
+        yield from wait(3)
+        game.view = "chase"
+        game._ask()
+        for i in range(2400):
+            if sc.docked:
+                break
+            yield from wait(1)
+            for _ in range(4):
+                if not sc.docked:
+                    sc.step(1 / 60)
+            if sc.tow is not None and sc.tow.stage == "down" and "towed" not in seen:
+                seen["towed"] = True
+                yield "alongside.png"
+        yield from wait(10)
+        seen["docked"] = sc.docked == p.id, game.parked, [round(v) for v in sc.inside(p)]
+        yield "docked.png"
+        for _ in range(900):
+            if game.mode == "deck":
+                break
+            if game.then is None:
+                game._dim(game._out)
+            yield from wait(1)
+        yield from _made(game)
+        rooms = {"yard", "factory", "quarters", "stores"}
+        seen["deck"] = game.mode, sorted({r.name for r in game.deck.inn.rooms} & rooms), \
+            game._to_use_inside(), len(game.deck.folk) > 0
+        yield "lock.png"
+        d = game.deck
+        d.at, d.yaw = (0.0, -20.0), 0.0
+        yield from wait(20)
+        yield "hall.png"
+        r = next(r for r in d.inn.rooms if r.name == "yard")
+        d.at = next((x, z) for x in np.linspace(r.x0 + 1, r.x1 - 1, 9) for z in np.linspace(r.z0 + 1, r.z1 - 1, 9)
+                    if d.inn.floor(x, z, 0.4) is not None)
+        d.yaw = math.atan2(r.middle[0] - d.at[0], r.middle[1] - d.at[1])
+        yield from wait(20)
+        yield "yard_room.png"
+        for _ in range(120):                             # (the stores are finished while you're there)
+            u.raise_part(p, [hold], 5.0)
+        yield from wait(10)
+        yield from _made(game)
+        yield from wait(5)
+        seen["more"] = any(r.name == "stores" for r in game.deck.inn.rooms), game.mode
+        game.open("Asteroid station")
+        game._anchor_state()["kind"] = "refinery"
+        yield from wait(5)
+        yield "page.png"
+        game.shut()
+        game.deck.at = anchors.GATES[1]
+        yield from wait(3)
+        seen["down"] = game._to_use_inside()
+        game._use_inside("rock")
+        yield from wait(60)
+        seen["rock"] = sc.suited, sc.docked, game.mode, game.view, hide.near, round(hide.base.far(
+            sc.in_rock(k, (0.0, 0.0, 0.0))), 1)
+        yield "rock.png"
+        game._ask()                                      # and up again
+        yield from wait(20)
+        seen["up"] = sc.docked == p.id, u.ship is c, game.parked
+
+    _pictures(VOYAGE, play, "anchorage", 12000, size=(960, 540))
+    check("asteroid station: begun on the rock, clear of the rooms", seen["nowhere"][0] and seen["begun"] ==
+          (("site", "anchorage", "Hideout Station"), True) and seen["open"] == ("anchorage", True), seen)
+    kinds = ("factory", "yard", "quarters", "turret", "stores")
+    check("asteroid station: parts join on to it", all(seen[q] is True for q in kinds) and
+          [d for _, d in seen["parts"]] == [True] * 5 + [False], seen)
+    check("asteroid station: you can hold on to it", seen["hull"][:2] == (True, True), seen)
+    check("asteroid station: the dock brings her alongside", seen["aboard"] == (False, True) and seen["towed"] and
+          seen["docked"][:2] == (True, True) and abs(seen["docked"][2][0]) > 92, seen)
+    check("asteroid station: its halls, and a room for each part", seen["deck"] ==
+          ("deck", ["factory", "quarters", "yard"], "ship", True) and seen["more"] == (True, "deck"), seen)
+    check("asteroid station: down to the rock, and back up", seen["down"] == "rock" and
+          seen["rock"][:5] == (True, "", "fly", "eyes", True) and seen["up"] == (True, True, True), seen)
+
+
+def test_voyage_dock_shield():
+    """The field over a station's dock: from outside, on the way in, and from the deck behind it."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, skirmish
+        game = g["game"]
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        sc, u = game.sc, game.u
+        p = u.places[u.you.place]
+        mouth, (w, h) = skirmish.SHAPES[p.kind]["mouth"], skirmish.SHAPES[p.kind]["bay"][:2]
+        pic, long, field = game.pic, sc.ship.spec["long"], mouth - 1.2
+
+        def rings():
+            """(the rings in the field over this dock, the shields that show), as they're drawn next."""
+            kept, some = [], pic.veil
+            add, some.add = some.add, lambda *a, **more: kept.append((a[1:3], more["rings"])) or add(*a, **more)
+            skins = pic.skins.add
+            pic.skins.add = lambda *a: kept.append(a) or skins(*a)
+            yield
+            del some.add, pic.skins.add
+            seen["now"] = [r for a, r in (k for k in kept if len(k) == 2) if a == (w, h)], sum(len(k) > 2 for k in kept)
+
+        game._leave()                                    # the dock lifts her, and sends her out through the field
+        at, stages, most, i = [], [], 0, 0
+        while sc.tow is not None and i < 300:
+            yield from rings()
+            for _ in range(0 if abs(sc.inside(p)[2] - field) < 3.0 else 4):      # (faster than it's drawn)
+                if sc.tow is not None:
+                    sc.step(1 / 60)
+            at.append(sc.inside(p))
+            stages.append(sc.tow.stage if sc.tow else "")
+            most = max(most, len(seen["now"][0][0]) if seen["now"][0] else 0)
+            i += 1
+            if abs(at[-1][2] - field) < 3.0 and "out" not in seen:
+                seen["out"] = True
+                yield "leaving.png"
+        seen["leaves"] = round(at[0][2] + long / 2 - field, 1), round(at[-1][2] - long / 2 - field, 1), most, \
+            list(dict.fromkeys(stages)), round(ds.size(sc.ship.vel), 1), game.parked
+        for m in list(sc.movers.values()):
+            m.mode, m.quarry = "loop", -1
+        q = sc.turned(p)
+
+        def put(at, ahead):
+            sc.movers.clear()                            # (nobody else goes through)
+            sc.ship.at, sc.ship.vel, sc.ship.spin = sc.spot(p, at), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+            sc.ship.q = ds.facing(ds.qturn(q, ds.unit(ahead)), ds.qturn(q, (0.0, 1.0, 0.0)))
+
+        for name, at in (("far", (w * 0.9, h * 0.8, mouth + w * 1.9)), ("nose", (4.0, 2.0, field + long * 0.36)),
+                         ("middle", (4.0, 2.0, field)), ("tail", (4.0, 2.0, field - long * 0.36))):
+            for _ in range(30):
+                put(at, (-at[0], -at[1], mouth - 40.0 - at[2]) if name == "far" else (0.0, 0.0, -1.0))
+                yield
+            yield from rings()
+            (some, ), skins = seen["now"][0], seen["now"][1]
+            seen[name] = len(some), skins, [round(v, 2) for r in some for v in r[1]]
+            yield f"{name}.png"
+        for _ in range(40):                              # (across it: a side of her, from beside)
+            put((0.0, 0.0, field), (1.0, 0.0, 0.0))
+            yield
+        yield "across.png"
+        sc.ship.shield, sc.shield = 0.0, 0.0             # with none left, there's nothing to show
+        for _ in range(4):
+            sc.shield = 0.0
+            put((4.0, 2.0, field), (0.0, 0.0, -1.0))
+            yield
+        pic.passing.clear()
+        sc.shield = 0.0
+        yield from rings()
+        seen["bare"] = len(seen["now"][0][0]), seen.pop("now")[1]
+        # in again: the dock takes her, stops her, turns her round and lowers her, with no darkness in between
+        sc.shield, sc.asked, sc.auto, stages, dark, jump = 1.0, p.id, ("dock", p.id), [], 0.0, 0.0
+        sc.ship.at, sc.ship.vel = sc.spot(p, (4.0, 2.0, field + long)), ds.qturn(q, (0.0, 0.0, -26.0))
+        was = sc.inside(p)
+        for i in range(260):
+            if sc.docked:
+                break
+            yield
+            for _ in range(4):
+                if not sc.docked:
+                    sc.step(1 / 60)
+            now, was = was, sc.inside(p)
+            jump, dark = max(jump, math.dist(now, was)), max(dark, game.black, game.fade)
+            stage = sc.tow.stage if sc.tow else ""
+            if stage and stage not in stages and sc.tow.t > sum(sc.tow.times[:len(stages)]) + \
+                    sc.tow.times[len(stages)] * 0.45:
+                stages.append(stage)
+                yield f"tow_{stage}.png"
+        yield
+        x, y, z, _ = skirmish.SHAPES[p.kind]["pads"][0]
+        seen["in"] = stages, round(jump, 2), round(dark, 2), sc.docked == p.id and game.parked, \
+            round(math.dist(sc.inside(p), (x, y + game._tall(), z)), 2), \
+            round(ds.dot(ds.qturn(sc.ship.q, (0.0, 0.0, 1.0)), ds.qturn(q, (0.0, 0.0, 1.0))), 3)
+        for _ in range(20):
+            yield
+        yield "landed.png"
+
+    _pictures(VOYAGE, play, "dock", 6000, size=(960, 540))
+    check("dock shield: the dock lifts you, and sends you out through it", seen["leaves"][0] < 0 < seen["leaves"][1] and
+          seen["leaves"][2] >= 1 and seen["leaves"][3][:2] == ["up", "out"] and seen["leaves"][4] > 15 and
+          not seen["leaves"][5], seen)
+    check("dock shield: it takes you in, turns you round and lands you, and nothing goes dark",
+          seen["in"][0] == ["in", "turn", "down"] and seen["in"][1] < 4.0 and seen["in"][2] == 0.0 and
+          seen["in"][3] and seen["in"][4] < 0.1 and seen["in"][5] > 0.999, seen)
+    check("dock shield: your shield shows where you go through, and it's open there",
+          seen["far"][1] == 0 and not any(seen["far"][2][3:4]) and
+          all(seen[k][:2] == (1, 1) and seen[k][2][3] == 1.0 for k in ("nose", "middle", "tail")), seen)
+    check("dock shield: not without a shield", seen["bare"] == (0, 0), seen)
+
+
 def test_voyage_spacewalk():
     """Outside in a suit: your own eyes, hands on the real hull, and back aboard; she waits, and is still yours."""
     from andopy_gui import physics, vr
@@ -12950,6 +13645,309 @@ def test_voyage_blinking():
     check("the legs go at once, and never jump", np.abs(feet[:4]).max() > 0.05 and np.abs(feet).max() < 0.3, seen)
 
 
+def test_voyage_big_asteroid():
+    """Landing on a big asteroid by asking, a walk in its faint pull with long slow jumps, and off again."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, perching
+        game = g["game"]
+        k = yield from _by_a_rock(g, game, perching.BIG, 1e9)
+        sc, w, c = game.sc, game.walk, game.u.ship
+
+        def wait(n, until=lambda: False):
+            for _ in range(n):
+                sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+                if until():
+                    return
+                yield
+        seen["asks"] = game._rock_below() is k
+        yield from wait(4)
+        yield "big_rock_over.png"
+        game.ctl.tapped.add("f")
+        yield from wait(3)
+        seen["setting"] = sc.setting is not None
+        low = []
+        yield from wait(5000, lambda: low.append(sc.off_face(k)[0]) or sc.perched is not None)
+        seen["down"] = sc.perched is k, min(low) > 0.3, sc.hull
+        game.view = "chase"
+        game.free = [0.6, -0.15]
+        yield from wait(40)
+        yield from _made(game)
+        yield "big_rock_down.png"
+        at = sc.ship.at
+        up = ds.qturn(sc.rock_turned(k), perching.up_at(k, sc.work_on(k), sc.off_face(k)[1]))
+        game.go_outside()
+        yield from wait(3)
+        seen["out"] = sc.suited, w.out
+        yield from wait(600, lambda: w.light > 0 and w.climber.on)
+        yield from wait(60)
+        seen["stands"] = w.on is k, w.climber.on, len(w.also), round(sc.off_face(k)[0], 1)
+        seen["upright"] = round(ds.dot(tuple(map(float, w.axes @ (0.0, 1.0, 0.0))), up), 2)
+        w.face(sc.rel(at))
+        yield from wait(5)
+        seen["ship_stays"] = ds.size(sc.space.look(at, sc.walked.ship.at)) < 0.1
+        w.face(ds.mul(sc.rel(at), -1.0))                 # (away from her, on foot)
+        was = np.array(sc.ship.at)
+        for _ in range(240):
+            game.ctl.held.add("w")
+            yield from wait(1)
+        game.ctl.held.discard("w")
+        far = sc.space.look(tuple(was), sc.ship.at)
+        seen["walked"] = round(ds.size(far), 1), round(sc.off_face(k)[0], 1)
+        yield from wait(30)
+        w.face(sc.rel(at))
+        yield from wait(10)
+        yield "big_rock_walk.png"
+        high, t = [w.climber.p[1]], 0
+        game.ctl.tapped.add("space")
+        yield from wait(2)
+        while not w.climber.on and t < 900:
+            high.append(sc.off_face(k)[0])
+            t += 1
+            yield from wait(1)
+        seen["jump"] = round(max(high[1:]) - 1.0, 1), t
+        for _ in range(150):
+            game.ctl.held.add("r")
+            yield from wait(1)
+        game.ctl.held.discard("r")
+        seen["jets"] = round(sc.off_face(k)[0], 1)
+        sc.walk_in(True)
+        yield from wait(10)
+        seen["back"] = sc.perched is k, game.u.ship is c
+        for _ in range(90):
+            game.ctl.held.add("r")
+            yield from wait(1)
+        game.ctl.held.discard("r")
+        seen["away"] = sc.perched is None, sc.off_face(k)[0] > 6.0, sc.hull
+        yield "big_rock_away.png"
+    _pictures(VOYAGE, play, "voyage", 9000, size=(960, 540))
+    print(seen)
+    assert seen["asks"] and seen["setting"] and seen["down"] == (True, True, 1.0)
+    assert seen["out"] == (True, True) and seen["stands"][:2] == (True, True) and seen["upright"] > 0.85
+    assert seen["ship_stays"] and seen["walked"][0] > 4.0 and seen["walked"][1] < 4.0
+    assert 1.5 < seen["jump"][0] < 5.0 and seen["jets"] > 5.0
+    assert seen["back"] == (True, True) and seen["away"] == (True, True, 1.0)
+
+
+def _with_a_hangar(g, game, kind="fighter", door=(18.0, 8.0, 0.6), hall=(24.0, 11.0, 34.0), least=200.0, most=1e9):
+    """You in a ship before an asteroid with a base and its hangar: yields, and gives (the rock, its Base)."""
+    from procibattle import deepspace as ds, hangaring
+    k = yield from _by_a_rock(g, game, least, most)
+    sc, u = game.sc, game.u
+    if u.ship.kind != kind:
+        u.you.ship = u._craft(kind, "league", "Trial").id
+        sc.new_ship()
+    w, t = sc.work_on(k), sc.rock_turned(k)
+    way = ds.unit(ds.qback(t, sc.space.look(k.at, sc.ship.at)))
+    b = sc.found_base(k, ds.mul(way, w._out(way)), ds.facing(ds.unit(ds.cross(way, (0.3, 0.2, 1.0))), way), "den",
+                      free=True)
+    b.building.chamber((0, 0, 0), hall, "hull", "inside")
+    b.building.hangar((0, 0.2, hall[2] / 2 - 0.1), door, "hull", "steel", kind="shielded")
+    sc.base_done(k)
+    gate, = hangaring.gates(b)
+    t = sc.rock_turned(k)
+    sc.ship.at = sc.space.move(k.at, ds.qturn(t, gate.out((25.0, 45.0, 110.0))))
+    sc.ship.q, sc.ship.vel = ds.qunit(ds.qmul(t, ds.qmul(gate.q, hangaring.IN))), (0.0, 0.0, 0.0)
+    for _ in range(400):
+        sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+        yield
+        if game.hide.site is not None and game.hide.site.painted and hasattr(sc.ship, "girth") and \
+                game.stones.shape(k) is not None and not game.stones.shape(k).work.stale:
+            break
+    return k, b, gate
+
+
+def test_voyage_hangar():
+    """Into the hangar of a base of your own by asking, out of the ship and aboard again, and off."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds
+        game = g["game"]
+        k, b, gate = yield from _with_a_hangar(g, game)
+        sc, w, hide = game.sc, game.walk, game.hide
+        by = lambda: [round(v, 1) for v in sc._seen_from(k, gate)[0]]           # noqa: E731
+        door = lambda: round(hide.share(k.key, gate.step), 2)                   # noqa: E731
+
+        def wait(n, until=lambda: False):
+            for i in range(n):
+                sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+                if until():
+                    return
+                if i % 12 == 11 or n < 30:
+                    yield
+                else:
+                    game.frame_begin(1 / 30)             # (most of it isn't drawn)
+
+        game.view = "chase"
+        yield from wait(20)
+        seen["girth"] = [round(v, 1) for v in sc.ship.girth]
+        seen["asks"] = game._hangar_here()[1] is not None, door()
+        yield "hangar_before.png"
+        game.ctl.tapped.add("f")
+        yield from wait(3)
+        stage = lambda: sc.setting.stage if sc.setting is not None else ""      # noqa: E731
+        seen["over"] = stage()
+        yield from wait(3000, lambda: stage() == "in")
+        seen["opened"] = door()
+        yield from wait(900, lambda: by()[2] < 4.0)
+        seen["rings"] = len(game.pic.passing) > 0
+        yield "hangar_in.png"
+        yield from wait(900, lambda: stage() == "turn")
+        yield from wait(75)
+        yield "hangar_turn.png"
+        yield from wait(3000, lambda: sc.perched is not None)
+        seen["housed"] = sc.housed is not None, by(), sc.hull
+        yield from wait(160)
+        seen["shut"] = door()
+        game.view = "chase"
+        game.free = [0.7, -0.1]
+        yield from wait(20)
+        yield "hangar_down.png"
+        game.view, game.free = "cockpit", [0.0, 0.0]
+        yield from wait(20)
+        yield "hangar_seat.png"
+        ship, at = game.u.ship, sc.ship.at
+        game.ctl.tapped.add("f")
+        yield from wait(90, lambda: sc.suited)
+        yield from wait(60)
+        seen["out"] = sc.suited, w.out, hide.near, hide.weighs, w.climber.on, sc.indoors, by()[1]
+        seen["solid"] = len(w.also)
+        w.face(sc.rel(at))
+        yield from wait(5)
+        game.ctl.held.add("w")                           # (into her side: she's as solid as she looks)
+        yield from wait(90)
+        game.ctl.held.discard("w")
+        seen["stays"] = ds.size(sc.space.look(at, sc.walked.ship.at)) < 0.1, by()
+        seen["words"] = (hide.before() or ("", ))[0]
+        w.yaw += math.pi
+        game.ctl.held.add("w")
+        yield from wait(50)
+        game.ctl.held.discard("w")
+        w.face(sc.rel(at))
+        yield from wait(10)
+        yield "hangar_foot.png"
+        game.ctl.held.add("w")
+        yield from wait(80, lambda: (hide.before() or ("", ))[0].startswith("go aboard"))
+        game.ctl.held.discard("w")
+        game.ctl.tapped.add("f")
+        yield from wait(20)
+        seen["aboard"] = game.u.ship is ship, sc.housed is not None
+        game.view = "chase"
+        game.ctl.held.add("r")
+        yield from wait(3)
+        game.ctl.held.discard("r")
+        seen["leaving"] = stage()
+        yield from wait(900, lambda: stage() == "out" and by()[2] > -4.0)
+        yield "hangar_out.png"
+        yield from wait(1500, lambda: sc.setting is None)
+        seen["away"] = by()[2] > 15, sc.hull, sc.perched is None, round(ds.dot(sc.ship.vel, sc.ship.ahead), 1)
+        yield from wait(200)
+        seen["behind"] = door(), sc.hull
+
+    _pictures(VOYAGE, play, "hangar", 12000, size=(640, 360))
+    check("hangar: it's offered, and the door opens for her", seen["asks"] == (True, 0.0) and seen["over"] == "over" and
+          seen["opened"] > 0.97 and seen["rings"], seen)
+    check("hangar: she stands in it, and it's shut behind her", seen["housed"][0] and seen["housed"][1][2] < -9 and
+          seen["housed"][2] == 1.0 and seen["shut"] == 0.0, seen)
+    check("hangar: out of her onto its floor, in air, and she's solid", seen["out"][:6] == (True, ) * 6 and
+          seen["solid"] == 1 and seen["stays"][0], seen)
+    check("hangar: aboard again, and off through the door", seen["aboard"] == (True, True) and
+          seen["leaving"] == "wait" and seen["away"][:3] == (True, 1.0, True) and seen["away"][3] > 5 and
+          seen["behind"] == (0.0, 1.0), seen)
+
+
+def test_voyage_hangar_by_hand():
+    """A headset's wearer gets out in a hangar on a small asteroid: upright, on its floor, by the ship."""
+    seen = {}
+
+    def start(g, game):
+        k, b, gate = seen["of"] = yield from _with_a_hangar(g, game, "interceptor", least=70.0, most=200.0)
+        sc = game.sc
+        assert sc.house(sc.may_house()[1]), sc.may_house()
+        for _ in range(3000):
+            sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+            if sc.perched is not None:
+                break
+            game.frame_begin(1 / 30)
+        yield
+        game.go_outside()
+        yield
+
+    def play(game, head, s):
+        sc, w, (k, b, gate) = game.sc, game.walk, seen.pop("of")
+        for _ in range(60):
+            yield
+        top = w.axes @ s.world.ground.T @ s.world.origin[:3, :3] @ (0.0, 1.0, 0.0)
+        from procibattle import deepspace as ds
+        up = ds.qturn(sc.rock_turned(k), ds.qturn(gate.q, (0.0, 1.0, 0.0)))
+        seen["stands"] = game.hide.near, w.climber.on, round(float(top @ up), 2), len(w.also)
+        seen["at"] = [round(v, 1) for v in sc._seen_from(k, gate)[0]]
+        w.face(sc.rel(sc.walked.ship.at))
+        for _ in range(10):
+            yield
+        yield "hangar_vr.png"
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("hangar by hand: on your feet on its floor beside her", seen["stands"] == (True, True, 1.0, 1) and
+          0.5 < seen["at"][1] < 1.6, seen)
+
+
+def test_voyage_big_asteroid_by_hand():
+    """The same rock with a headset on: upright on it, walking by stick, a jump, and a hand on it."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        from procibattle import deepspace as ds, perching
+        k = seen["rock"] = yield from _by_a_rock(g, game, perching.BIG, 1e9)
+        sc = game.sc
+        game._tall()
+        assert sc.alight(k)
+        sc.setting.t = sc.setting.times[0]               # (over the spot already)
+        for _ in range(3000):
+            sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+            if sc.perched is not None:
+                break
+            yield
+        game.go_outside()
+        yield
+
+    def play(game, head, s):
+        from procibattle import deepspace as ds, perching
+        sc, w, k = game.sc, game.walk, seen.pop("rock")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(900):
+            yield
+            if w.light > 0 and w.climber.on:
+                break
+        for _ in range(60):
+            yield
+        up = ds.qturn(sc.rock_turned(k), perching.up_at(k, sc.work_on(k), w._from(k)))
+        top = w.axes @ s.world.ground.T @ s.world.origin[:3, :3] @ (0.0, 1.0, 0.0)
+        seen["stands"] = w.climber.on, w.on is k, round(float(top @ up), 2)
+        was = w._from(k)
+        head.stick[0] = (0.0, 1.0)
+        for _ in range(120):
+            yield
+        head.stick[0] = (0.0, 0.0)
+        yield
+        seen["walked"] = round(float(np.linalg.norm(w._from(k) - was)), 1)
+        yield "big_rock_vr.png"
+        w.kick, high = True, 0.0
+        for _ in range(500):
+            yield
+            high = max(high, sc.off_face(k)[0])
+            if w.climber.on:
+                break
+        seen["jump"] = round(high, 1)
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("big asteroid: a headset's wearer stands upright on it, walks and jumps", seen["stands"][:2] == (True, True) and
+          seen["stands"][2] > 0.85 and seen["walked"] > 1.5 and 2.0 < seen["jump"] < 7.0, seen)
+
+
 def test_voyage_climbing_rocks():
     """By hand, on a planet: up a boulder, and a cliff."""
     from andopy_gui import vr
@@ -12973,8 +13971,9 @@ def test_voyage_climbing_rocks():
         c = game.climb.climber
         seen["rock"] = round(n.size, 2), len(game.pic.firm)
         game.climb._fill()
-        high = min(1.0, n.size * 0.6)
-        far = c.world.ray(game.climb._in(L.p) + (0, high, 0), game.climb.F.T @ np.asarray(L.ahead), 5.0)[1] - 0.4
+        hits = [c.world.ray(game.climb._in(L.p) + (0, high, 0), game.climb.F.T @ np.asarray(L.ahead), 5.0)
+                for high in np.arange(min(1.0, n.size * 0.6), 0.25, -0.1)]
+        far = next(hit for hit in hits if hit is not None)[1] - 0.4      # (some are low)
         d = ds.unit(ds.add(L.p, L.ahead, float(far)))
         L.p = ds.mul(d, L.R + L.high(d))
         yield
@@ -13509,6 +14508,201 @@ def test_voyage_headset_bag():
     check("bag: it's in the hand, and hits what that points at", seen.get("shot") == (True, True, True), seen)
     check("bag: put away, your hand's empty; the game's own is there to draw", seen.get("holstered") == (True, "") and
           seen.get("own") == (True, "pistol"), seen)
+
+
+def _warding(where, setup):
+    """A blade in the hand, and shots at you: seen coming, blocked, sent back with a swing, or with the trigger for
+    who'd rather. Without one they're there at once. setup: a generator, with tried(health, fires, hits) in it."""
+    from andopy_gui import carried, vr
+    seen, off = {}, np.array((0.22, -0.7, -0.05))        # (the hand by your hip)
+    flat = np.array(((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))       # the blade across you
+
+    def tried(game, head, s, health, fires, hits):
+        """(what each way of holding it did to you, what it did to them), by name; fires(): they do, straight at you."""
+        who = game.land if game.mode == "foot" else game.deck
+        out, kit = {}, game.kit
+
+        def hand(p, R=flat):
+            head.grip[1] = head.aim[1] = vr.Pose(np.asarray(p, float), R)
+
+        def until(done=lambda: not who.incoming, each=None):
+            n = 0
+            while not done() and n < 900:
+                n += 1
+                if each is not None:
+                    each()
+                yield
+
+        def shot(name, each=None, picture=""):
+            """One's fired, and that's done till it's come to something."""
+            t = s.time
+            while s.time - t < 0.5:                      # (till the hand's at rest)
+                if each is not None:
+                    each()
+                yield
+            them = hits()
+            fires()
+            flew = len(who.incoming)
+            if picture:
+                start = math.dist(who.incoming[0].p, who.eye())
+                yield from until(lambda: not who.incoming or
+                                 math.dist(who.incoming[0].p, who.eye()) < 0.6 * start, each)
+                yield where + picture
+            yield from until(each=each)
+            out[name] = flew, round(90.0 - health(), 1), round(them - hits(), 1)
+        kit.hand = "gun"
+        hand(off, np.eye(3))
+        yield from shot("gun")
+        kit.hand = "knife"
+        yield from shot("aside", lambda: hand(off, np.eye(3)))
+        across = (0.12, -0.45, -0.42)                    # (before the chest)
+        yield from shot("block", lambda: hand(across), "_block.png")
+
+        def swings():
+            """It's swung to and fro there, fast."""
+            hand((0.12, -0.45 + 0.16 * math.sin(s.time * 24.0), -0.42))
+        yield from shot("parry", swings)
+        vr.settings()["blows"] = False                   # (they'd rather press a button)
+        try:
+            yield from shot("button_up", lambda: hand(off, np.eye(3)))
+
+            def holds():
+                hand(off, np.eye(3))
+                head.trigger[1] = 1.0
+            yield from shot("button", holds)
+            head.trigger[1] = 0.0
+
+            def pulls():
+                hand(off, np.eye(3))
+                head.trigger[1] = float(any(math.dist(q.p, who.eye()) < 4.5 and not q.back for q in who.incoming))
+            yield from shot("button_back", pulls)
+            head.trigger[1] = 0.0
+        finally:
+            vr.settings().pop("blows", None)
+        kit.hand = "gun"
+        yield
+        yield
+        seen[where] = out
+        seen[where + "_away"] = who.ward is None
+
+    def headset(view, g):
+        head, kept = vr.Pretend(size=(320, 320)), dict(vr.settings())
+        vr.settings().update(inside=True)
+        vr.settings().pop("blows", None)
+        s, game = vr.start(view, head, samples=1), g["game"]
+        head.grip[0] = head.aim[0] = vr.Pose((-0.3, -0.7, 0.1), np.eye(3))
+        try:
+            yield from setup(g, game, head, lambda *how: tried(game, head, s, *how), seen)
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    os.environ["ANDOPY_HUB"] = "1"
+    try:
+        _pictures(VOYAGE, headset, "warding", 9000, size=(640, 360))
+    finally:
+        del os.environ["ANDOPY_HUB"]
+        carried.bag().out = None
+    w = seen.get(where) or {}
+    check(f"warding, {where}: with a gun they're there at once", w and w["gun"][0] == 0 and w["gun"][1] > 0, seen)
+    check(f"warding, {where}: seen coming, and they hit you", w["aside"][0] == 1 and w["aside"][1] > 0, seen)
+    check(f"warding, {where}: a blade across stops one", w["block"] == (1, 0, 0), seen)
+    check(f"warding, {where}: a swing sends it back", w["parry"][:2] == (1, 0) and w["parry"][2] > 0, seen)
+    check(f"warding, {where}: or the trigger, held or just in time", w["button_up"][1] > 0 and
+          w["button"] == (1, 0, 0) and w["button_back"][1] == 0 and w["button_back"][2] > 0, seen)
+    check(f"warding, {where}: and no more once it's put away", seen[where + "_away"], seen)
+    return seen
+
+
+def test_voyage_headset_warding():
+    """Shots met with a blade, on a planet: the game's own knife, and the hub's."""
+    from andopy_gui import carried, vr
+    from procibattle import deepspace as ds
+
+    def setup(g, game, head, tried, seen):
+        flat = np.array(((0.0, -1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        L = game.land
+        m = _raider(L, 9.0, 1e4)
+        m.mode = "down"                              # (it does nothing of itself)
+        m.t = 1e9
+        L.pitch, L.f["shield"] = 0.0, 0.0
+        stands = m.p
+        L._stands = lambda by: ds.add(stands, L.up, 1.1)
+        L._paid = lambda by: setattr(m, "health", m.health - 30.0)
+
+        def fires():
+            L.f["health"], L.f["shield"], L.calm = 90.0, 0.0, 0.0
+            a = ds.add(stands, L.up, 1.4)
+            if not L._looses(a, L._middles()[0], True, 9.0, "Raider", m.id, "raider"):
+                L.hurt(9.0, "Raider")
+        L.f["health"] = 90.0
+        yield from tried(lambda: L.f["health"], fires, lambda: m.health)
+        b = _brought()                               # a knife from the hub does as well
+        knife = next((w for w in b.weapons if w["speed"] <= 0), None) or carried.weapon("knife", "service")
+        if knife not in b.weapons:
+            b.things.append(knife)
+        b.out = knife
+        for _ in range(20):
+            head.grip[1] = head.aim[1] = vr.Pose((0.12, -0.45, -0.42), flat)
+            yield
+        fires()
+        n = len(L.incoming)
+        for _ in range(900):
+            if not L.incoming:
+                break
+            yield
+        seen["hub"] = n, 90.0 - L.f["health"]
+        b.out = None
+    seen = _warding("foot", setup)
+    check("warding: the hub's knife as well", seen["hub"] == (1, 0.0), seen)
+
+
+def test_voyage_headset_warding_aboard():
+    """And in a station's rooms, when you've stormed it."""
+    from procibattle import crew, outland as O
+
+    def setup(g, game, head, tried, seen):
+        yield from _set_out(g, "pilot")
+        yield from _made(game)
+        u, sc = game.u, game.sc
+        c = u.ship
+        c.crew += [crew.Hand(800 + i, f"N{i}", "marine", 5) for i in range(20)]
+        p = u.places[u.you.place]
+        c.kind, c.style, u.you.likes[p.owner] = "marauder", "patched", 0.4
+        c.place = u.you.place = p.id
+        sc.enter(u.you.system)
+        game._moved()
+        game.parked = True
+        yield from _made(game, 300)
+        game.storm_in()
+        game.storm_in()
+        for _ in range(900):
+            yield
+            if game.mode == "raid":
+                break
+            time.sleep(0.01)
+        d = game.deck
+        seen["raid_on"] = game.mode
+        f = d.up("theirs")[0]
+        d.folk, d.theirs, d.yields, d.rest = [f], [], False, []
+        d.pitch, d._fill, d.sees, d.rng.random = 0.0, lambda: None, lambda a, b: True, lambda: 0.0
+        ways = [k * math.pi / 8 for k in range(16)]  # (whichever way there's room)
+        d.yaw = max(ways, key=lambda a: sum(d.clear(d.at[0] + math.sin(a) * n, d.at[1] + math.cos(a) * n)
+                                            for n in np.arange(0.3, 7.0, 0.3)))
+        f.at = d.at[0] + math.sin(d.yaw) * 5.5, d.at[1] + math.cos(d.yaw) * 5.5
+        f.hits, f.think, f.cool, f.foe, f.holds = 99, 1e9, 1e9, 0, True
+        f.yaw, you = d.yaw + math.pi, O.foot(u)
+
+        def shoots():
+            you["health"], you["shield"], d.calm = 90.0, 0.0, 0.0
+            d._fires(f, d, 5.5)
+        you["health"], you["shield"] = 90.0, 0.0
+        yield from tried(lambda: you["health"], shoots, lambda: f.hits)
+    seen = _warding("raid", setup)
+    check("warding: aboard", seen["raid_on"] == "raid", seen)
 
 
 def test_voyage_in_space():
@@ -14137,10 +15331,291 @@ def test_voyage_ears():
     check("steps on the left", len(n) >= 2 and all(p[0] < -1.0 for p in n), n)
 
 
+def test_voyage_takeoff():
+    """Off a town's pad: she winds up, rises, folds her legs and hangs there, with no darkness and no jump; and down."""
+    from procibattle import deepspace as ds
+    seen = {}
+
+    def play(view, g):
+        game = g["game"]
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        game._board()
+        game.view, sc, s = "chase", game.sc, game.sc.ship
+        for _ in range(20):
+            yield
+
+        def fly(until, name="", at=(), stop=400):
+            """[(how high, how far the eye is from where it was, how dark it is, her legs)]"""
+            path, todo, eye = [], list(at), seen.pop("eye", None)
+            for i in range(stop):
+                game.frame_begin(1 / 30)                 # (most of it isn't drawn)
+                game.eye()
+                if i % 20 == 19:
+                    yield
+                e = s.body.inside(ds.sub(game.eye_at, s.body.at))
+                path.append((s.height - game.under() - game._tall(), ds.size(ds.sub(e, eye or e)),
+                             max(game.black, game.fade), game.pic.legs, len(game.pic.dirt.a)))
+                eye = e
+                if todo and path[-1][0] >= todo[0]:
+                    yield
+                    yield f"{name}_{todo.pop(0)}.png"
+                    eye = None
+                if until():
+                    break
+            seen["eye"] = eye
+            return path
+
+        where = game._pad(game.land, game.u.places[game.u.you.place])
+        seen["stands"] = s.landed and game.parked, game.pic.legs
+        game.free = [0.9, 0.0]                           # (from her side)
+        game.ctl.tapped.add("space")
+        yield
+        up = yield from fly(lambda: sc.rising is None and not game.parked, "up", (0.0, 3.0, 12.0))
+        seen["up"] = [round(f(p[i] for p in up), 2) for i, f in ((0, max), (1, max), (2, max), (3, min), (4, max))]
+        seen["hangs"] = round(s.speed, 2), game.mode, game.parked, sc.ship.landed
+        yield from fly(lambda: False, stop=40)
+        seen["stays"] = s.height - game.under() > up[-1][0] - 2, game.pic.legs, game.u.you.place
+        yield "aloft.png"
+        here = s.body.outside(where)
+        s.at, s.vel = s.body.above(here, s.height), (0.0, 0.0, 0.0)
+        down = []
+        for _ in range(900):                             # and by hand, down again
+            s.vel = ds.mul(s.n, -max(1.5, min(9.0, (s.height - game.under() - game._tall()) * 0.5)))
+            down += yield from fly(lambda: True, stop=1)
+            if len(down) % 20 == 0:
+                yield
+            if down[-1][0] < 5.0 and "near" not in seen:
+                seen["near"] = len(down)
+                yield "down.png"
+            if game.parked:
+                break
+        seen["down"] = game.parked, s.landed, max(p[2] for p in down), game.pic.legs, \
+            round(max(p[1] for p in down), 2), max(p[4] for p in down)
+        game.view = "cockpit"                            # from her seat, and taken before she's done
+        for _ in range(10):
+            yield
+        game.ctl.tapped.add("space")
+        yield
+        r = sc.rising
+        yield from fly(lambda: r.up > r.clear * 0.5)
+        yield "seat.png"
+        down_ = game.ctl.down
+        game.ctl.down = lambda *k: "w" in k or down_(*k)
+        seen["early"] = sc.rising is r
+        path = yield from fly(lambda: sc.rising is None)
+        seen["taken"] = round(r.up / r.top, 2), round(r.clear / r.top, 2), path[-1][2]
+        yield from fly(lambda: False, stop=60)
+        game.ctl.down = down_
+        seen["away"] = ds.dot(s.vel, s.ahead) > 15, s.height - game.under() > r.clear
+
+    _pictures(VOYAGE, play, "takeoff", 6000, size=(640, 360))
+    check("take-off: she stands on her legs", seen["stands"] == (True, 1.0), seen)
+    high, jump, dark, legs, dust = seen["up"]
+    check("take-off: up, with no darkness and no jump", high > 12 and jump < 2.5 and dark == 0.0, seen)
+    check("take-off: her legs go in, and the ground smokes", legs < 0.05 and dust > 30, seen)
+    check("take-off: she hangs there, yours", seen["hangs"][0] < 1.0 and seen["hangs"][1:] == ("fly", False, False) and
+          seen["stays"][0] and seen["stays"][1] == 0.0, seen)
+    check("take-off: and down again, on her legs", seen["down"][:4] == (True, True, 0.0, 1.0) and
+          seen["down"][4] < 2.5 and seen["down"][5] > 30, seen)
+    check("take-off: had sooner by whoever asks, once she's clear", seen["early"] and
+          seen["taken"][1] <= seen["taken"][0] < 0.8 and seen["taken"][2] == 0.0 and all(seen["away"]), seen)
+
+
+def test_voyage_headset_takeoff():
+    """Off the ground from her seat, in a headset: the lever's pushed ahead and held, she rises, and then flies ahead."""
+    from andopy_gui import vr
+    from andopy_gui.maker import cosmos_helm as H
+    from procibattle import deepspace as ds
+    seen, F = {}, H.FLIP[:3, :3]
+
+    def play(view, g):
+        head = vr.Pretend(size=(320, 320))
+        kept, keeps = dict(vr.settings()), vr.keep
+        vr.keep = lambda **what: vr.settings().update(what)
+        vr.settings().update(inside=True, helm=True, swapped=False)
+        vr.start(view, head, samples=1)
+        game = g["game"]
+        helm = game.helm
+
+        def at(p):
+            head.grip[0] = head.aim[0] = vr.Pose(F @ np.asarray(p, float), vr.turned(0.0, 0.0))
+
+        try:
+            yield from _set_out(g, "settler")
+            yield from _made(game)
+            game._board()
+            game.view, sc, s = "cockpit", game.sc, game.sc.ship
+            yield from _until(lambda: helm.fly and game.fade == 0.0, 5)     # (the game itself has faded in)
+            yield
+            lever = helm.grips()["throttle", 0][:3, 3]
+            at(lever)
+            yield
+            yield
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            seen["sits"] = helm.fly, s.landed, helm.held[0] is not None
+            at(lever + (0.0, -0.01, 0.11))
+            yield from _until(lambda: not game.parked, 5)
+            r, dark, steps, was = sc.rising, 0.0, [], s.height
+            seen["rises"] = r is not None
+            for i in range(600):
+                if sc.rising is None:
+                    break
+                game.frame_begin(1 / 30)
+                dark, was = max(dark, game.black, game.fade), steps.append(s.height - was) or s.height
+                if i % 30 == 29:
+                    yield
+            seen["hers"] = round(r.up / r.top, 2), round(max(steps), 2), dark
+            yield "headset_takeoff"
+            for i in range(60):
+                game.frame_begin(1 / 30)
+            yield
+            seen["away"] = helm.lever > 0.25, ds.dot(s.vel, s.ahead) > 15, s.height - game.under() > r.clear
+        finally:
+            vr.keep = keeps
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(VOYAGE, play, "voyage", 6000, size=(480, 270))
+    check("headset, taking off: in her seat on the ground, a hand on the lever", seen["sits"] == (True, True, True), seen)
+    check("headset, taking off: she rises, with no darkness and no jump", seen["rises"] and seen["hers"][2] == 0.0 and
+          0.4 < seen["hers"][0] < 0.9 and seen["hers"][1] < 1.0, seen)
+    check("headset, taking off: and flies ahead, the lever still held", all(seen["away"]), seen)
+
+
+def test_voyage_digging():
+    """A planet dug into: a canyon, a pit, a tunnel into a hill, a base in a hall of it, and out again; all of it kept."""
+    import json
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, universe, worldground
+        game = g["game"]
+        yield
+        yield from _set_out(g, "settler")
+        yield from _made(game)
+        land, u = game.land, game.u
+
+        def wait(n):
+            for _ in range(n):
+                land.mobs.clear()
+                yield
+
+        def faces(way, pitch=0.0):
+            land.ahead, land.pitch = land._flat(way), pitch
+
+        ground, rng = land.ground, np.random.default_rng(3)
+        sun = np.array(game.pic.pv.body.inside(tuple(map(float, game.pic.look.sun))))
+        d = rng.normal(size=(200000, 3))                         # a canyon, if there is one by day
+        d /= np.linalg.norm(d, axis=1)[:, None]
+        d = d[(d @ sun > 0.35) & (d @ sun < 0.8)]
+        k = int(np.argmax(ground.canyon(d) * (ground.elevation(d) > 30)))
+        seen["canyon"] = round(float(ground.canyon(d[k:k + 1])[0]), 2)
+        x = np.arange(-3000.0, 3000.0, 20.0)
+        edge = ground.along(d[k], x, 0 * x)
+        h = ground.elevation(edge)
+        rim = np.nonzero(h > h[150] + 0.8 * (h.max() - h[150]))[0]
+        i = int(rim[np.argmin(np.abs(rim - 150))])
+        land.go_to(tuple(edge[i]))
+        faces(ds.sub(tuple(edge[150]), tuple(edge[i])), -0.45)
+        game.view = "chase"
+        yield from _made(game, 500)
+        yield "canyon.png"
+        at = ground.along(np.array(land.up), rng.uniform(-9000, 9000, 4000), rng.uniform(-9000, 9000, 4000))
+        rise = ground.elevation(ground.along(at, 0 * at[:, 0] + 70.0, 0 * at[:, 0])) - ground.elevation(at)
+        rise = np.where((rise < 75) & (ground.elevation(at) > 20), rise, -1)
+        land.go_to(tuple(at[int(np.argmax(rise))]))              # the foot of a hill
+        seen["hill"] = round(float(rise.max()))
+        land.things.clear()
+        land.nodes.clear()
+        east = tuple(worldground.east(np.array(land.up)))
+        faces(east)
+        yield from _made(game, 500)
+        yield from wait(20)
+        start, way = land.p, land.ahead
+        for n in range(60):                                      # a tunnel into it
+            land.bite(ds.add(ds.add(start, land.up, 1.3), way, 0.9 * n))
+            if n % 4 == 0:
+                yield
+        yield from wait(40)
+        land.p = ds.add(start, way, -9.0)
+        yield from wait(20)
+        faces(way, 0.05)
+        yield from _made(game, 300)
+        yield "mouth.png"
+        land.p = ds.add(ds.add(start, way, 22.0), land.up, 0.4)
+        yield from wait(50)
+        faces(way)
+        yield "tunnel.png"
+        seen["in"] = round(game.roofed, 2), land.covered(), land.on
+        faces(ds.mul(way, -1.0))
+        game.view = "eyes"
+        yield from wait(10)
+        yield "out.png"
+        land.p = ds.add(ds.add(start, way, 48.0), land.up, 0.4)
+        yield from wait(50)
+        faces(way)
+        u.you.pack.update(stone=300, timber=200, metal=100)
+        game._plan()
+        b = land.base_near(60.0)
+        seen["base"] = game.building, b is not None and b.get("under")
+        yield from wait(30)
+        seen["may"] = game._may_cut(), land.covered()
+        game.building = None
+        land.p = ds.add(land.p, land.right(), 9.0)
+        faces(land.right())
+        yield from wait(5)
+        seen["room"] = game.cut_room("room")
+        land.p = ds.add(land.p, land.ahead, -16.0)
+        yield from wait(60)
+        if b is not None:
+            seen["built"] = [land.build(b, dict(kind=q, x=x, y=0, z=z, r=0)) for q, x, z in (
+                ("floor", 0, 0), ("floor", 1, 0), ("crate", 1, 0), ("lamp", 0, 0))]
+        game.view = "chase"
+        yield from _made(game, 300)
+        yield "hall.png"
+        game.open("Bases")
+        yield from wait(8)
+        yield "page.png"
+        game.shut()
+        land.p = ds.add(start, way, -30.0)
+        land.up = ds.unit(land.p)
+        land.go_to(land.up)
+        yield from wait(20)
+        for n in range(6):
+            land.bite(ds.add(ds.add(land.p, land.ahead, 5.0), land.up, 0.3 - 0.8 * n))
+        faces(land.ahead, -0.6)
+        yield from wait(40)
+        yield "pit.png"
+        seen["rows"] = len(land.dug())
+        seen["ores"] = sorted({n.kind for n in land.nodes.values()})
+        d = json.loads(json.dumps(game.to_dict()))
+        yield from _set_out(g, None, universe.Universe.from_dict(d))
+        yield from _made(game, 300)
+        yield from wait(10)
+        seen["again"] = len(game.land.dug()), len(game.pic.pv.holes), [q.get("under") for q in game.land.bases()]
+        yield "again.png"
+
+    _pictures(VOYAGE, play, "voyage_dig", 9000, size=(960, 540))
+    check("digging: there's a canyon to be found", seen["canyon"] > 0.7, seen)
+    check("digging: you walk about in the tunnel, and it's dark", seen["in"][0] > 0.6 and seen["in"][1:] == (True, True),
+          seen)
+    check("digging: a base under the rock, with more rooms", seen["base"][1] and seen["may"] == (True, True) and
+          seen["room"], seen)
+    check("digging: and things built in it", seen["built"][:2] == ["", ""], seen)
+    check("digging: it's all there again", seen["again"][0] == seen["rows"] and seen["again"][1] >= 1 and
+          seen["again"][2] == [True], seen)
+
+
 def test_voyage_on_the_ground():
     """A space game: a settler cuts ore, builds, saves and comes back to it, flies up and lands by itself."""
     import json
 
+    from andopy_gui import posture
+    from andopy_gui.maker import cosmos_game
     from procibattle import deepspace as ds, universe
     seen, held = {}, {}
 
@@ -14165,6 +15640,18 @@ def test_voyage_on_the_ground():
                 off, view._ducking = round(float((np.array(game.eye()[0], float) - eye) @ up), 1), kept
                 yield off, round(what.low, 1), game.pace
         seen["crouch"] = list(crouches())
+        ctl, x = g["ctl"], game.btn["j"].rect()                  # a tap of the button; and the right stick, pressed
+        ctl.set_mode("touch", save_it=False)
+        for how in ("down", "up", "down", "up"):
+            harness.touch(view, how, (x[0] + x[2]) / 2, (x[1] + x[3]) / 2, 7)
+            for _ in range(15):
+                yield
+            if how == "up":
+                seen.setdefault("button", []).append(posture.crouched(view))
+                if len(seen["button"]) == 1:
+                    yield "crouched.png"
+        ctl.set_mode("mouse", save_it=False)
+        seen["pad"] = cosmos_game.PADS["foot"]["rs"]
         house = next(t for t in land.things.values() if t.kind == "door")
         was = land.p                                             # up to it on your own feet, first
         land.p = land._outside(house.p, 0.6)
@@ -14241,6 +15728,8 @@ def test_voyage_on_the_ground():
         yield
         yield "landed"
     _pictures(VOYAGE, play, "voyage", 6000, size=(640, 360))
+    check("ground: a button crouches and gets up again, and the right stick does on a gamepad",
+          seen.get("button") == [True, False] and seen["pad"] == ("z", "Crouch"), (seen.get("button"), seen.get("pad")))
     for name in ("crouch", "crouch in"):
         check(f"on the ground: {name}, by a key", seen.get(name) == [(0.0, 0.0, 1.0), (0.7, 0.7, 0.5),
                                                                           (0.0, 0.0, 1.0)], seen)
@@ -14957,6 +16446,15 @@ def test_voyage_cyber_city():
             for _ in range(4):
                 game.frame_begin(1 / 30)
 
+        go(next(q for q in c.doors if q.what == "guns"))
+        hum = {}
+        for _ in range(30):                              # the flying cars over the street
+            yield
+            for which, name, at, loud, _ in game._engines():
+                if isinstance(which, tuple) and at() is not None:
+                    hum.setdefault(which, []).append((*at(), loud))
+        seen["over"] = [(len(h), math.dist(h[0][:3], h[-1][:3]), h[-1][1], h[-1][3]) for h in hum.values()]
+
         def enter(what):
             d = next(q for q in c.doors if q.what == what)
             go(d)
@@ -15049,6 +16547,8 @@ def test_voyage_cyber_city():
     _pictures(VOYAGE, play, "voyage", 9000, size=(640, 360))
     check("voyage: a ship lands on a city's pad", seen["down"] == (True, True), seen)
     check("voyage: people and cars are about in it", seen["about"] == (True, True), seen)
+    check("voyage: flying cars hum by overhead", any(n > 15 and 1 < way < 60 and high > 15 and 0.003 < loud <= 0.2
+                                                     for n, way, high, loud in seen["over"]), seen)
     check("voyage: its shops are gone into", seen["shop"] == ("deck", True, True), seen)
     check("voyage: a save in there has you at the door", seen["saved"] == "foot", seen)
     check("voyage: and out again", seen["out"] == ("foot", True), seen)
@@ -15612,7 +17112,8 @@ def test_voyage_prometheus():
 def test_voyage_radar():
     """A space game: the radar, boxes round the ships in the colours of their sides, those out of view along the
     edge, and arrows to the target and to where you're going."""
-    seen = {}
+    from andopy_gui.maker import cosmos_radar
+    seen, boxes = {}, []
 
     def play(view, g):
         from procibattle import deepspace as ds
@@ -15648,7 +17149,11 @@ def test_voyage_radar():
         for _ in range(3):
             yield
         yield from _made(game, 900)
+        game.line, game.msg_t = None, 0.0                # (no words over the boxes)
+        box, game._box = game._box, lambda dl, x, y, r, colour, *a, **kw: (
+            boxes.append((x, y, r, colour)), box(dl, x, y, r, colour, *a, **kw))
         yield "radar"
+        del game._box
         w = game.shape[0]
         seen["kept"] = game.kept[0] > w / 2
         left = [h for h in game.crowds if h[0] < w / 2]
@@ -15674,9 +17179,14 @@ def test_voyage_radar():
     check("voyage: where you're going", seen["goal"], seen)
     check("voyage: a tap on the radar scans", seen["ping"] == (True, False), seen)
     a = pngio.read_png(_voyage("radar"))[:, :, :3].astype(int)
-    red = (a[:, :, 0] > 200) & (a[:, :, 1] < 130) & (a[:, :, 2] < 120)
-    green = (a[:, :, 1] > 200) & (a[:, :, 0] < 150) & (a[:, :, 2] < 180)
-    check("voyage: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
+    most = {}
+    for x, y, r, colour in boxes:                        # (a line that's between two pixels is fainter, not greyer)
+        x0, y0, x1, y1 = (int(v) for v in (max(0, x - r - 2), max(0, y - r - 2), x + r + 3, y + r + 3))
+        part, i = a[y0:y1, x0:x1], int(np.argmax(colour))
+        tint = (part[:, :, i] - np.delete(part, i, 2).max(2) > 25).sum()
+        most[colour] = max(most.get(colour, 0), tint / (8 * r * (1.0 if r < 17 else 0.55)))
+    got = [round(float(most.get(cosmos_radar.COLOURS[who], 0.0)), 2) for who in ("foe", "yours")]
+    check("voyage: red and green boxes", min(got) > 0.25, (got, len(boxes)))
 
 
 def test_prizes():
@@ -16067,6 +17577,376 @@ def test_carried_blockhaven():
         lambda g: sum(m["hp"] for m in g["game"]["mobs"]), before)
 
 
+def test_blockhaven_headset():
+    """Blockhaven in a headset: what you hold is in your hand; a pickaxe swung into a block breaks it, a sword hits who
+    it's swung through, and held across it stops blows and arrows."""
+    from andopy_gui import vr
+    seen = {}
+
+    def play(view, g):
+        head = vr.Pretend(size=(480, 480))
+        st = vr.start(view, head, samples=1)
+        st.world.want = True
+        s = g["game"]
+
+        def hand(tipped, turned=0.0, at=(0.1, -0.35, -0.3)):
+            head.grip[1] = head.aim[1] = vr.Pose(at, vr.turned(turned, tipped))
+
+        def wait(seconds):
+            t = st.time
+            while st.time - t < seconds:
+                s["clock"], s["hp"] = 0.4, 20.0
+                yield
+
+        def swing(a, b, seconds=0.25):
+            """From one angle to another, and there it stays a moment."""
+            t = st.time
+            while (k := (st.time - t) / seconds) < 1.0:
+                hand(*(p + (q - p) * k for p, q in zip(a, b)))
+                yield
+            hand(*b)
+            yield from wait(0.15)
+
+        try:
+            yield
+            hand(0.0)
+            s.update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+            while s["state"] != "play":
+                yield
+            w = s["world"]
+            x, z = (int(math.floor(c)) for c in s["pos"][[0, 2]])
+            y = w.top(x, z)
+            for dx in range(-5, 6):                      # (a clearing, whatever grew there)
+                for dz in range(-5, 6):
+                    for dy in range(1, 6):
+                        w.set(x + dx, y + dy, z + dz, 0)
+                    w.set(x + dx, y, z + dz, "stone")
+            s["pos"], s["vel"] = np.array((x + 0.5, y + 1.01, z + 0.5), np.float32), np.zeros(3, np.float32)
+            s["mobs"], s["spawn_t"] = [], 1e9
+            way = (st.world.origin[:3, :3] @ (0.0, 0.0, -1.0)).round().astype(np.float32)        # where the seat faces
+            s["inv"][:3] = [["wood_pickaxe", 1], ["iron_sword", 1], ["bread", 2]]
+            s["sel"], rock = 0, (x + int(way[0]), y + 2, z + int(way[2]))
+            w.set(*rock, "stone")
+            s["pos"] -= way * 0.2
+            yield from wait(1.0)
+            b = st.blows
+            seen["armed"] = st.world.armed, b.on, [round(float(np.linalg.norm(e)), 2) for e in b.ends]
+            yield "hand.png"
+            yield from swing((40.0,), (38.0,), 0.3)
+            seen["still"] = s["mine"] is None and w.block(*rock).name == "stone"
+            blows_ = 0
+            while w.block(*rock).name == "stone" and blows_ < 12:
+                yield from swing((20.0,), (-75.0,))
+                if blows_ == 0:
+                    seen["chipped"] = s["mine"] is not None and s["mine"][0] == rock
+                    yield "chip.png"
+                blows_ += 1
+                yield from swing((-75.0,), (20.0,), 0.5)
+            seen["broken"] = w.block(*rock).name, blows_, len(s["drops"]) + g["count"]("cobblestone")
+            s["sel"] = 1
+            g["spawn_mob"]("zombie", s["pos"] + way)
+            m = s["mobs"][0]
+
+            def put():
+                m.update(pos=s["pos"] + way, hp=60.0, cool=99.0, vel=np.zeros(3, np.float32))
+            put()
+            hand(-70.0, -60.0)
+            yield from wait(0.6)
+            put()
+            yield from swing((-70.0, -60.0), (-70.0, 60.0), 0.3)
+            seen["cut"] = m["hp"]
+            yield "cut.png"
+
+            def theirs(tipped, turned, at):
+                """They strike: what it costs."""
+                hand(tipped, turned, at)
+                yield from wait(1.2)
+                put()
+                lost, m["cool"] = [], 0.0
+                hurt, g["hurt"] = g["hurt"], lambda n, why: lost.append(n)
+                for _ in range(20):
+                    m["pos"] = s["pos"] + way * 0.9
+                    yield
+                    if lost:
+                        break
+                g["hurt"] = hurt
+                seen.setdefault("lost", []).append(lost[:1])
+            yield from theirs(-150.0, 0.0, (0.35, -0.6, -0.1))
+            yield from theirs(-70.0, 75.0, (0.35, -0.3, -0.4))
+            s["mobs"] = []
+            mid = b.middle.astype(float)
+            s["arrows"] = [{"pos": (mid + way * 3.0).astype(np.float32), "vel": way * -16.0 + np.float32((0, 0.9, 0)),
+                            "t": 0.0}]
+            for _ in range(12):
+                yield
+            seen["arrow"] = len(s["arrows"]), s["hp"]
+            s["sel"] = 2
+            yield from wait(0.3)
+            seen["bread"] = st.world.armed, b.on
+            yield "bread.png"
+        finally:
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "haven", 20000, size=(640, 400))
+    check("haven, headset: the pickaxe is in the hand", seen["armed"][:2] == (1, True), seen)
+    check("haven, headset: resting, it breaks nothing", seen["still"], seen)
+    check("haven, headset: a swing chips at the block it runs into", seen["chipped"], seen)
+    check("haven, headset: a few break it", seen["broken"][0] == "air" and 1 <= seen["broken"][1] < 8 and
+          seen["broken"][2] > 0, seen)
+    check("haven, headset: a sword cuts who it goes through", 40 < seen["cut"] < 60, seen)
+    check("haven, headset: a blow's felt, or stopped", seen["lost"][0] and seen["lost"][1] and
+          seen["lost"][1][0] < 0.3 * seen["lost"][0][0], seen)
+    check("haven, headset: an arrow's stopped", seen["arrow"] == (0, 20.0), seen)
+    check("haven, headset: bread's in the hand too", seen["bread"] == (1, False), seen)
+
+
+def _hands_about(head, s, game, eye):
+    """For the three below: (to, wait, off): a hand to a place in the game (the left), seconds of the game's to go by,
+    and where it's out of the way."""
+    from andopy_gui import vr
+    off = vr.Pose((-0.5, -0.9, 0.3), np.eye(3))
+    head.grip[0] = head.aim[0] = off
+    head.grip[1] = head.aim[1] = vr.Pose((0.5, -0.9, 0.3), np.eye(3))
+
+    def to(p):
+        q = s.world.origin[:3, :3].T @ (np.asarray(p, float) - game["pos"] - (0, eye, 0))
+        head.grip[0] = head.aim[0] = vr.Pose(q, np.eye(3))
+
+    def wait(seconds, each=None):
+        t = game["time"]
+        while game["time"] - t < seconds:
+            if each is not None:
+                each(game["time"] - t)
+            yield
+    return to, wait, off
+
+
+def _hands_on_foes(example, begin, name, new):
+    """The left hand on a crypt's foes: off till it's chosen; one wakes and is led till it's loose; a slime is carried,
+    bites, and is thrown. new(g, kind, pos): a foe."""
+    from andopy_gui import handson, vr
+    seen = {}
+
+    def play(view, g):
+        kept = dict(vr.settings())
+        vr.settings().update(people={})
+        yield from begin(view, g)
+        head = vr.Pretend(size=(480, 480))
+        s, game = vr.start(view, head, samples=1), g["game"]
+        s.world.want = True
+        hurt, felt = g["hurt"], []
+        g["hurt"] = lambda n, why, *a: felt.append(why)
+        folk = g["folk"]
+        to, wait, off = _hands_about(head, s, game, g["EYE"])
+        try:
+            game["foes"][:] = []
+            yield from wait(0.3)
+            way = s.world.origin[:3, :3] @ (0.0, 0.0, -1.0)
+            at = game["pos"] + way * 0.7
+            big = new(g, 1, at.copy())                  # (a skeleton)
+            big.update(state="idle", t=0.0, cool=99.0, hp=1e4)
+            game["foes"][:] = [big]
+            posture, g["posture"].quiet = g["posture"].quiet, lambda v: 0.0      # (it's sound asleep)
+            chest = lambda foe: foe["pos"] + (0, 1.1, 0) - way * 0.18            # noqa: E731
+            yield from wait(0.2, lambda t: to(chest(big)))
+            seen["off"] = big["state"], handson.allowed()
+            to(chest(big) - way * 0.5)
+            vr.keep(people={handson.afar.game(): True})
+            yield from wait(0.1)
+            yield from wait(0.1, lambda t: to(chest(big)))
+            seen["woken"] = big["state"]
+            head.squeeze[0] = 1.0
+            yield
+            yield
+            seen["held"] = folk.how(big)
+            start, had = chest(big), big["pos"].copy()
+            yield from wait(1.0, lambda t: to(start - way * 0.35 * min(1.0, t)))
+            yield "held.png"
+            big["cool"] = 0.0                           # (it would strike, if it could)
+            seen["led"] = float((had - big["pos"]) @ way), folk.how(big)
+            yield from wait(0.6, lambda t: to(big["pos"] + (0, 1.1, 0) - way * 0.18))
+            seen["still"] = big["state"], list(felt)
+            yield from wait(1.6)
+            seen["loose"] = folk.how(big)
+            head.squeeze[0] = 0.0
+            head.grip[0] = head.aim[0] = off
+            slime = new(g, 0, game["pos"] + way * 0.6)
+            slime.update(state="idle", t=0.0, cool=99.0, hp=1e4)
+            felt.clear()
+            game["foes"][:] = [slime]
+            yield from wait(0.2)
+            top = slime["pos"] + (0, 0.45, 0)
+            yield from wait(0.1, lambda t: to(top))
+            head.squeeze[0] = 1.0
+            yield
+            yield from wait(1.1, lambda t: to(top + (0, 0.9 * min(1.0, t * 2), 0)))
+            seen["carried"] = folk.how(slime), float(slime["pos"][1]), len(felt)
+            yield "carried.png"
+            up = top + (0, 0.9, 0)
+            yield from wait(0.15, lambda t: to(up + way * 4.0 * t))
+            head.squeeze[0] = 0.0
+            to(up + way * 0.6)
+            yield
+            yield
+            seen["thrown"] = folk.how(slime), float(slime["pos"][1])
+            head.grip[0] = head.aim[0] = off
+            slime["cool"] = 99.0
+            put, n = slime["pos"].copy(), 0
+            while folk.how(slime) and n < 2000:
+                n += 1
+                yield
+            seen["down"] = float(slime["pos"][1]), float((slime["pos"] - put) @ way), not g["solid"](
+                *g["cell_of"](slime["pos"]))
+            slime["hp"] = 1.0
+            g["posture"].quiet = posture
+        finally:
+            g["hurt"] = hurt
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures(example, play, name, 20000, size=(480, 300))
+    check(f"{name}: off till it's chosen", seen["off"] == ("idle", False), seen)
+    check(f"{name}: a touch wakes it", seen["woken"] == "chase", seen)
+    check(f"{name}: it's held, and comes along", seen["held"] == "limb" and seen["led"][0] > 0.05, seen)
+    check(f"{name}: and can't strike", seen["still"] == ("chase", []), seen)
+    check(f"{name}: till it's loose", seen["loose"] == "", seen)
+    check(f"{name}: a slime's picked up, and bites", seen["carried"][0] == "carry" and seen["carried"][1] > 0.6 and
+          seen["carried"][2] == 1, seen)
+    check(f"{name}: and thrown", seen["thrown"][0] == "flies" and seen["down"][0] == 0.0 and seen["down"][1] > 0.1 and
+          seen["down"][2], seen)
+
+
+def test_hands_on_crypt_foes():
+    def begin(view, g):
+        for old in ("loader", "ward"):
+            g["game"].pop(old, None)
+        g["game"].update(state="loading", hard=1, hp=100, gold=0, loader=g["procgen"].Loader(g["new_level"]("crypt", 3, 1), "x"))
+        while g["game"]["state"] != "play":
+            yield
+
+    def new(g, kind, pos):
+        return {"kind": kind, "speed": 2.0, "dmg": 6, "pos": pos, "yaw": 0.0, "hit": 0.0}
+    _hands_on_foes("fps_crypt.py", begin, "crypt_hands", new)
+
+
+def test_hands_on_spiral_foes():
+    _hands_on_foes("ashen_spiral.py", _played(lambda g: g["start_run"]()), "spiral_hands",
+                   lambda g, kind, pos: g["new_foe"](kind, pos, 1, random.Random(1)))
+
+
+def test_hands_on_blockhaven():
+    """Blockhaven's people and creatures under a hand: a villager turns round, trades at a tap and is led along; a fox
+    is picked up and thrown; a ceratopsian won't be held."""
+    from andopy_gui import handson, vr
+    seen = {}
+
+    def play(view, g):
+        kept = dict(vr.settings())
+        head = vr.Pretend(size=(480, 480))
+        st, s, folk = vr.start(view, head, samples=1), g["game"], g["folk"]
+        st.world.want = True
+        vr.settings().update(people={handson.afar.game(): True})
+        to, wait, off = _hands_about(head, st, s, g["EYE"])
+        try:
+            yield
+            s.update(state="loading", loader=g["procgen"].Loader(g["new_world"](5), "x"))
+            while s["state"] != "play":
+                yield
+            w = s["world"]
+            x, z = (int(math.floor(c)) for c in s["pos"][[0, 2]])
+            y = w.top(x, z)
+            for dx in range(-7, 8):                      # (a clearing, whatever grew there)
+                for dz in range(-7, 8):
+                    for dy in range(1, 6):
+                        w.set(x + dx, y + dy, z + dz, 0)
+                    w.set(x + dx, y, z + dz, "stone")
+            s["pos"], s["vel"] = np.array((x + 0.5, y + 1.01, z + 0.5), np.float32), np.zeros(3, np.float32)
+            s["spawn_t"], s["msg_t"] = 1e9, 0.0
+            way = (st.world.origin[:3, :3] @ (0.0, 0.0, -1.0)).round().astype(np.float32)
+
+            def one(kind, far):
+                s["mobs"][:] = []
+                g["spawn_mob"](kind, s["pos"] + way * far)
+                m = s["mobs"][0]
+                m.update(timer=99.0, yaw=math.degrees(math.atan2(way[0], way[2])))       # (its back to you)
+                return m
+            m = one("peasant", 0.8)
+            yield from wait(0.5)
+            chest = lambda: m["pos"] + (0, 1.1, 0) - way * 0.22                  # noqa: E731
+            yield from wait(0.5, lambda t: to(chest()))
+            round_ = (m["yaw"] - math.degrees(math.atan2(way[0], way[2])) + 180) % 360 - 180
+            seen["turned"] = m["talk"] > 0, abs(round_), s["msg"]
+            head.squeeze[0] = 1.0
+            yield from wait(0.12, lambda t: to(chest()))
+            head.squeeze[0] = 0.0
+            yield
+            yield
+            seen["trade"] = s["trade"] is m
+            s["trade"] = None
+            head.grip[0] = head.aim[0] = off
+            yield from wait(0.2)
+            to(chest())
+            yield
+            yield
+            head.squeeze[0] = 1.0
+            start, had = chest(), m["pos"].copy()
+            yield from wait(1.5, lambda t: to(start + np.array((way[2], 0, way[0])) * 0.3 * min(1.0, t)))
+            seen["led"] = folk.how(m), float(np.linalg.norm(m["pos"] - had)), s["trade"] is None
+            yield "led.png"
+            head.squeeze[0] = 0.0
+            yield
+            yield
+            seen["let"] = folk.how(m)
+            head.grip[0] = head.aim[0] = off
+            m = one("fox", 0.6)
+            yield from wait(0.5)
+            back = m["pos"] + (0, 0.45, 0)
+            yield from wait(0.1, lambda t: to(back))
+            head.squeeze[0] = 1.0
+            yield
+            yield from wait(0.8, lambda t: to(back + (0, 0.8 * min(1.0, t * 2), 0)))
+            seen["carried"] = folk.how(m), float(m["pos"][1] - s["pos"][1])
+            yield "fox.png"
+            up = back + (0, 0.8, 0)
+            yield from wait(0.15, lambda t: to(up + way * 4.0 * t))
+            head.squeeze[0] = 0.0
+            to(up + way * 0.6)
+            put = m["pos"].copy()
+            yield
+            yield
+            seen["thrown"] = folk.how(m), float(m["vel"] @ way)
+            head.grip[0] = head.aim[0] = off
+            n = 0
+            while not m["ground"] and n < 2000:
+                n += 1
+                yield
+            seen["down"] = m["ground"], float((m["pos"] - put) @ way)
+            m = one("ceratopsian", 1.1)
+            yield from wait(0.3)
+            to(m["pos"] + (0, 0.5, 0))
+            yield
+            head.squeeze[0] = 1.0
+            yield from wait(0.3, lambda t: to(m["pos"] + (0, 0.5, 0)))
+            seen["big"] = folk.how(m), m["angry"] <= 0, folk.hands.on[0] is m
+            head.squeeze[0] = 0.0
+        finally:
+            vr.settings().clear()
+            vr.settings().update(kept)
+            vr.stop(view)
+
+    _pictures("voxel_survival.py", play, "haven_hands", 20000, size=(480, 300))
+    check("haven hands: a villager turns round, and says so", seen["turned"][0] and seen["turned"][1] > 90 and
+          seen["turned"][2].startswith("Peasant:"), seen)
+    check("haven hands: a tap trades", seen["trade"], seen)
+    check("haven hands: led along", seen["led"][0] == "limb" and seen["led"][1] > 0.05 and seen["led"][2], seen)
+    check("haven hands: and let go of", seen["let"] == "", seen)
+    check("haven hands: a fox is picked up", seen["carried"][0] == "carry" and seen["carried"][1] > 0.5, seen)
+    check("haven hands: and thrown", seen["thrown"][0] == "" and seen["thrown"][1] > 1.5 and seen["down"][0] and
+          seen["down"][1] > 0.3, seen)
+    check("haven hands: too big to hold", seen["big"] == ("", True, True), seen)
+
+
 def test_prizes_crypts():
     """The nickel and the cube in Crypt Crawler and the Ashen Spiral."""
     def crypt(g):
@@ -16248,6 +18128,9 @@ def main():
         except Exception:
             failures.append(t.__name__)
             traceback.print_exc()
+        net = sys.modules.get("andopy_gui.net")
+        if net is not None and net.current() is not None:                # (the next one plays alone)
+            net.current().close()
     if failures:
         print(f"{len(failures)} failure(s): " + ", ".join(failures))
         sys.exit(1)

@@ -23,7 +23,7 @@ Founders is what a Universe has of it, and Sites what a Scene has. Standard libr
 import math
 import random
 
-from . import arcology, deepspace as ds, features, holdings, hollow, workships
+from . import anchorage, arcology, deepspace as ds, features, holdings, hollow, workships
 from .deepspace import add, size
 from .names import Names
 
@@ -36,7 +36,8 @@ PLANS = {
 }
 WORD = {
     "port": "Port", "yard": "Yards", "refinery": "Refinery", "outpost": "Station", "citadel": "Citadel",
-    "factory": "Works", "genome": "Arcology"
+    "factory": "Works", "genome": "Arcology",
+    anchorage.KIND: "Station"
 }
 REUSED = 0.4  # how much of a ruin will still do
 NEAR = 20000.0  # how close she stays to what she's building (m)
@@ -52,6 +53,8 @@ HURRY = 0.5, 0.04, 0.6  # quicker by: the best engineers, each construction dron
 
 def needs(kind, share=1.0):
     """What (a share of) a station takes: tonnes of each."""
+    if kind == anchorage.KIND:
+        return {g: anchorage.PARTS["dock"][g] * share for g in ("construction", "manufacture", "energy")}
     return {g: n * share for g, n in zip(("construction", "manufacture", "energy"), PLANS.get(kind) or
                                          holdings.OUTWORKS[kind])}
 
@@ -83,7 +86,7 @@ class Founders:
         spots = self.spots(s.id)
         if small and sum((p.was or p.kind) in holdings.OUTWORKS for p in spots) >= holdings.MOST_OUT:
             return "There's enough of that here"
-        if not small and sum(p.dock or p.kind == "site" and p.was in PLANS for p in spots) >= (
+        if not small and sum(p.dock or p.kind == "site" and p.was in (*PLANS, anchorage.KIND) for p in spots) >= (
                 hollow.ROOM if s.inside else MOST):
             return "There are enough stations here"
         for p in spots if at is not None else ():
@@ -122,6 +125,8 @@ class Founders:
     def lacks(self, p, cargo):
         """What's still to come before a site can be finished: tonnes of each, beyond what a hold has."""
         need = needs(p.was, 1.0 - p.built) if p.kind == "site" else {}
+        if p.kind == "site" and p.was == anchorage.KIND:
+            need = self.cost_of_part(anchorage.parts_of(p)[0].kind, 1.0 - p.built)
         return {g: n - cargo.get(g, 0.0) for g, n in need.items() if n - cargo.get(g, 0.0) > 0.01}
 
     def hurry(self, c):
@@ -201,11 +206,15 @@ class Founders:
     def _clear(self, p, owner):
         """A ruin becomes a site."""
         p.kind, p.owner, p.style, p.built = "site", owner, "", REUSED
+        if p.was == anchorage.KIND:
+            self._anchor_falls(p, REUSED)
 
     def raise_site(self, p, cargo, dt, quick=1.0):
         """Some seconds' work on a site, out of a hold: whether there was anything to do it with."""
         if p.kind != "site":
             return False
+        if p.was == anchorage.KIND:
+            return self.raise_part(p, [cargo], dt, quick)
         k = min(dt / self.plan_of(p.was)[3] * quick * self.peace(p), 1.0 - p.built)
         need = needs(p.was)
         most = min(cargo.get(g, 0.0) / n for g, n in need.items())
@@ -230,7 +239,8 @@ class Founders:
                 p.stock[g] = p.room[g] * 0.1 if g in ("energy", "food", "water") else 0.0
             self.note("built", p.kind)
         done = "done" if p.kind in holdings.OUTWORKS else "open"
-        self.say(f"{p.name} is {done}, in {self.systems[p.system].name}.")
+        if p.owner != "reavers":
+            self.say(f"{p.name} is {done}, in {self.systems[p.system].name}.")
 
     def ruin(self, p, by=""):
         """A station's destroyed. by: whose doing it was ("you", a people)."""

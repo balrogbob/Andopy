@@ -7,6 +7,7 @@ stop what's coming.
         b.hold(hands, weight=1.0, rate=1.6)    # each frame: the procgen.Viewmodel in the hand, how heavy, blows a second
         for foe, place, power in b.hits((foe, foe.pos, radius, height) for foe in foes):
             foe.hp -= damage * power           # from 0.25 or so for a tap to 1.5; place: where, in the game's world
+        dug = b.digs(solid)                    # what of the world it ran into: (place, way, power), or None
     ...
     what = b.guard(foe.pos + (0, 1.2, 0))      # as a blow of theirs lands: "parry", "block" or None
     damage *= blows.LEFT[what]                 # what still gets through
@@ -67,6 +68,7 @@ class Blows:
         self.raised = 0.0                                # how long it's been held across what's ahead
         self._line, self._was = None, None               # the blade in the player's room, now and a frame ago
         self._struck, self._stuck, self._fast, self._heavy, self._dt = {}, 9.0, 0.0, None, 0.01
+        self._within = False                             # whether it's in the ground, or a wall (digs)
 
     # ------------------------------------------------------------------ for the game
     def hold(self, viewmodel=None, weight=None, rate=1.5, ends=None):
@@ -111,6 +113,36 @@ class Blows:
         if len(self._struck) > 64:
             self._struck = {k: v for k, v in self._struck.items() if time - v[0] < 5.0}
         return out
+
+    def digs(self, solid):
+        """The ground or a wall that the blade has just been swung into, hard enough: (where, which way it went, power),
+        or None. solid(p): whether there's any at a place in the game's world. Once for each time it goes in."""
+        if self._line is None or self._was is None:
+            self._within = False
+            return None
+        origin = self.stage.world.origin
+        out = np.linspace(1.0, 0.4, 5)[:, None]          # (from its end to its middle: a handle doesn't dig)
+        was, now = (p[0] + (p[1] - p[0]) * out for p in (self._was, self._line))
+        now_in = [bool(solid(origin[:3, :3] @ p + origin[:3, 3])) for p in now]
+        if self._within or not any(now_in):
+            self._within = any(now_in)
+            return None
+        self._within = True
+        i = now_in.index(True)
+        way = now[i] - was[i]
+        far = float(np.linalg.norm(way))
+        if far / self._dt < LEAST:
+            return None
+        for k in (0.25, 0.5, 0.75, 1.0):                 # (where it went in)
+            at = origin[:3, :3] @ (was[i] + way * k) + origin[:3, 3]
+            if solid(at):
+                break
+        time = self.stage.time
+        last = self._struck.get("ground", (-9.0, False))[0]
+        self._struck["ground"] = time, True
+        power = min(MOST, far / self._dt / FULL) * min(1.0, 0.25 + 0.75 * (time - last) * self.rate)
+        self.lands(0.4 + 0.4 * power)
+        return at.astype(np.float32), (origin[:3, :3] @ way / far).astype(np.float32), power
 
     def guard(self, source):
         """A blow comes from there, in the game's world: whether the weapon's in its way: "parry", "block", None."""

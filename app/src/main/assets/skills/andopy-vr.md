@@ -109,6 +109,19 @@ if handson.allowed():                                    # (it says that this ga
 they're only touched: always so for children. `procibattle.touching` has rules for what they make of it, in towns, rooms
 and fights; the space game has all of it (`Voyage.takes_hold = False` for a game that would rather not).
 
+A first-person game with an `afoot.Feet` needn't work out the rest: a `Folk` knows how long they're held, pulls them
+along, and carries and throws what's small:
+```python
+folk = handson.Folk(view, feet)                          # folk.close() on a new level
+near = [handson.around(foe, foe.pos, foe.yaw, (wide, high, long), light=small, bites=small) for foe in ...]
+for e in folk.step(dt, eye, near):                       # before feet.step(); folk.after() follows it
+    e.kind                                               # also "tap" (USE), "loose", "bite" and "lands"
+if folk.how(foe):                                        # "carry", "limb", "flies": skip its own mind this frame
+    foe.pos = folk.place(foe, foe.pos, dt, push_out)     # push_out(p): p, out of the walls
+```
+`light` ones are picked up; `grab=False` is for bosses, giants and children. For creatures with physics of their own,
+`folk.pull(who, pos)`, `folk.to(who)` and `folk.thrown(who)` give speeds and places (see `voxel_survival.py`).
+
 ## Wheels, sticks and levers to hold
 ```python
 got = cab.by_hand(view)                # procgen.Cockpit, in the seat: {"steer": 0.4}, only what's held; {} otherwise
@@ -254,6 +267,7 @@ All of it is 0 (`quiet`: 1) in a cockpit and seen from outside. On a flat screen
 (Ctrl held, or Z to go down and to get up), in a game that asks for one each frame:
 ```python
 speed *= posture.keys(view, ctl, dt)             # ctl: its controls.Controls; can=False: nothing to crouch for just now
+                                                 # tap=crouch_btn.pressed: a touch screen's own button for it
 camera.position = pos + (0, EYE - posture.sink(view), 0)     # lower: 0 in a headset, where the view goes down by itself
 ```
 A player who sits (`vr.keep(seated=True)`, or the headset's options) has a standing player's eyes, and crouches
@@ -291,10 +305,14 @@ if b is not None and melee:
         foe.hp -= damage * power           # 0.06 (tapping away) to 1.5 (as fast as it goes)
 what = b.guard(foe.pos + (0, 1.2, 0))      # as their blow lands: "parry", "block" or None
 hp -= damage * blows.LEFT[what]            # and after a parry, have the foe reel for blows.REELS seconds
+dug = b.digs(solid)                        # the ground or wall it was swung into: (place, way, power), or None
 what = b.stops(was, now)                   # each shot of theirs, each frame: where it was and is. "parry": send it back
 ```
 
 Give the player half a second between the start of a foe's swing and its landing. The trigger stays the game's own blow.
+
+Shots that land the moment they're fired can't be met: have them fly while `blows.of(view)` has a blade to meet them
+with. The space game's rules do it with `land.ward` (`procibattle.warding`), which can be mixed into other rules.
 
 ## The player's own body: `andopy_gui.body`
 

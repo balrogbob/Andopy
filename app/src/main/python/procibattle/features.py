@@ -37,6 +37,7 @@ FEATURES = {  # what: (its name, what goes with it)
                "world", "One world in each galaxy that somebody built: its inside, its lance, and moving it"),
     "grey": ("The grey", "Who come for the hollow world once it's awake"),
     "prometheus": ("The Prometheus", "The one ship that's to be had for beating the grey"),
+    "clans": ("Pirate clans", "Reavers with homes, that grow, build bases in asteroids and can be wiped out"),
     "radar": ("Radar", "What's about, round your ship and boxed on the glass"),
 }
 # (have one of their own)

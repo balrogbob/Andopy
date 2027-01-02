@@ -5,9 +5,10 @@
     gl.run(view, game.frame)
 
 A flight round the track first (tap or press a key to skip it), five lights, then the race. Touch: steer with the
-left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse); VIEW changes the camera (chase, far,
-bumper, cockpit), RESET puts you back on the track. With a keyboard: arrows or WASD, C for the camera, Q and E to
-look aside in the cockpit, R to reset, P to pause, Esc for the menu.
+left thumb; GAS and BRAKE on the right (hold BRAKE when stopped to reverse), with DRIFT, the handbrake, above them;
+VIEW changes the camera (chase, far, bumper, cockpit), RESET puts you back on the track. With a keyboard: arrows or
+WASD, Space for the handbrake, C for the camera, Q and E to look aside in the cockpit, R to reset, P to pause, Esc for
+the menu.
 
 Scripts may have these hooks, called with this Racing (game.meet is the racing.Meet: me, racers, standings(),
 laps, track; a car has pos, vel, speed, laps, place, name): on_start(game), on_track(game, track) as each race is
@@ -65,6 +66,7 @@ class Racing(stages.Stages):
     def setup(self):
         self.gas = self.button((0.80, 0.55, 1.0, 1.0), "gas")          # buttons first: they win over the stick
         self.stop_btn = self.button((0.60, 0.68, 0.79, 1.0), "brake")
+        self.drift_btn = self.button((0.62, 0.45, 0.78, 0.66), "drift")     # (the handbrake)
         self.view_btn = self.button((0.89, 0.10, 1.0, 0.22), "view")
         self.reset_btn = self.button((0.78, 0.10, 0.88, 0.22), "reset")
         self.menu_btn = self.button((0.67, 0.10, 0.77, 0.22), "menu")
@@ -281,7 +283,7 @@ class Racing(stages.Stages):
             self.wheel = self.cab.by_hand(self.view).get("steer", self.wheel)
         self.pedals = (1.0 if k.down("w", "up") else self.gas.amount,
                        1.0 if k.down("s", "down") else self.stop_btn.amount, self.wheel)
-        self.hand = float(k.down("space"))
+        self.hand = float(k.down("space") or self.drift_btn.held)
 
     def step(self, dt):
         if self.intro is not None and self.intro.done:
@@ -543,6 +545,7 @@ class Racing(stages.Stages):
             size = imgui.calc_text_size("Paused")
             stages.big_text(dl, (w / 2 - size[0], h * 0.42), white, "Paused", 30 * k)
         for btn, label, col in ((self.gas, "GAS", (0.2, 0.8, 0.3)), (self.stop_btn, "BRAKE", (0.9, 0.25, 0.2)),
+                                (self.drift_btn, "DRIFT", (0.9, 0.7, 0.25)),
                                 (self.view_btn, "VIEW", (0.8, 0.8, 0.8)), (self.reset_btn, "RESET", (0.8, 0.8, 0.8)),
                                 (self.menu_btn, "MENU", (0.8, 0.8, 0.8))):
             self.thumb(btn, label, col)

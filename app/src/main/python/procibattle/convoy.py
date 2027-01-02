@@ -45,7 +45,8 @@ AGENT = ("job", "faction", "wing", "name", "system", "here", "to", "t0", "t1", "
 PLACE = ("name", "kind", "system", "at", "owner", "body", "way", "size", "seed", "to", "has", "works", "stock", "room",
          "wants", "hull", "known", "style", "was", "built")
 SYSTEM = ("name", "star", "owner", "danger", "gates", "seen", "held", "by", "taken", "bodies")
-MORE = ("realm", "hollow", "prototypes", "fought", "wrecked", "strays", "fallen", "karyon", "genome_plans", "off")
+MORE = ("realm", "hollow", "prototypes", "fought", "wrecked", "strays", "fallen", "karyon", "genome_plans", "off",
+        "clans", "clans_made", "clans_beaten")
 SIGNS = ("world_leapt", "burst", "lanced", "leapt")  # (told as they happen: a Scene takes them out of you.more)
 SPLIT = ("stock", "room")  # {what: how much}: told of one by one
 LOOSE = {"stock": 0.01, "room": 0.001, "hull": 0.01, "held": 0.05, "danger": 0.01, "built": 0.005, "likes": 0.004,
@@ -79,6 +80,7 @@ class Friend:
         self.pose, self.posed = None, 0.0  # on foot: where they are and what they're doing there, and since when
         self.look = {"people": "human", "role": "pilot"}  # for whoever draws them
         self.agents, self.ids = set(), set()
+        self.rocks = None  # the system whose rocks they've been told of: how they're dug, and what's on them
 
 
 def number(v, lo=-1e13, hi=1e13):
@@ -609,6 +611,11 @@ class Convoy:
     def _hear_me(self, who, m):
         f = self.friends[who]
         f.system, f.place = int(number(m[1], 0, len(self.u.systems) - 1)), word(m[2])
+        if self.scene is not None:
+            here = self.scene.system if f.system == self.scene.system else None
+            if here is not None and f.rocks != here:
+                self.scene.tell_rocks()
+            f.rocks = here
         f.ship, f.kind = word(m[3]), word(m[4])
         f.hull, f.shield, f.at = number(m[5], -1, 9), number(m[6], -1, 9), three(m[7])
         f.heard = True
@@ -798,6 +805,28 @@ class Convoy:
             ds.spec_of(m[5])
             sc.hulks = (sc.hulks + [Hulk(int(m[2]), three(m[3]), three(m[4]), m[5], word(m[6]), int(m[7]),
                                          number(m[8], 0, 1e5))])[-14:]
+
+    def _hear_dig(self, who, m):
+        """Somebody's dug into a rock."""
+        if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
+            self.scene._told_dig([word(m[2][0])] + [int(v) for v in m[2][1:]], number(m[3], -99, 99),
+                                 [number(v, -1e3, 1e3) for v in m[4:]])
+
+    def _hear_dug(self, who, m):
+        """What had been dug before you came."""
+        if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
+            self.scene._told_dig([word(m[2][0])] + [int(v) for v in m[2][1:]], number(m[3], -99, 99),
+                                 *[[number(v, -1e3, 1e3) for v in g] for g in m[4][:1000]])
+
+    def _hear_base(self, who, m):
+        """Somebody's built on a rock."""
+        from .joinery import JoineryError
+        if self.scene is not None and m[1] == self.scene.system and len(m[2]) == 5:
+            try:
+                self.scene.hear_base([word(m[2][0])] + [int(v) for v in m[2][1:]], number(m[3], -99, 99), int(m[4]),
+                                     int(m[5]), m[6], m[7], self.friends[who].name)
+            except (AttributeError, JoineryError):
+                pass
 
     def _hear_took(self, who, m):
         """Somebody has picked up what was adrift."""

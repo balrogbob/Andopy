@@ -141,7 +141,7 @@ class Skyline:
 
     def _air_cars(self, land, w, dark):
         eye = tuple(map(float, self.on[1]))
-        for kind, paint, x, y, z, yaw in land.air_cars(420.0, int(36 * max(0.5, self.detail)), w, eye):
+        for kind, paint, x, y, z, yaw, _ in land.air_cars(420.0, int(36 * max(0.5, self.detail)), w, eye):
             self._one_car(kind, paint, self._city_put(w, x, z, y, math.degrees(yaw)), max(dark, 0.4))
 
     def _traffic(self, game, land, dark):

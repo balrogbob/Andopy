@@ -309,6 +309,7 @@ digging.deposits(game.level.voxels)        # {(x, z): work source} for drills
 A building is a Python file in the game's `models` folder whose `build()` returns a `procibattle.joinery.Building`
 (see that module: walls, floors, doors, windows, roofs, stairs, primitives, cuts, kit models). The editor's
 **Buildings** tab makes them on a workbench, copies one of the player's homes, and puts them in the level.
+A ship's rooms are there too (`b.chamber`, `b.corridor`, `b.airlock`, `b.hatch`, `b.hangar`, `b.porthole`, `b.lift`...: `procibattle.hullparts`).
 It reads a `.glb`, `.gltf`, `.fbx` or `.obj` of a building too (`procibattle.housein.read(path)` in a program).
 What it says is loose (`b.prop("stool")`) can be picked up and thrown by a player in a headset.
 
@@ -1017,7 +1018,7 @@ Scripts get `on_voyage(game, spec)`, `on_step(game, title)`, `on_dock(game, plac
 `on_arrested(game)`, `on_crime(game, people)`, `on_augment(game, slot)`, `on_borg(game, who)`, `on_prototype(game, kind)`,
 `on_genome(game, what)`, `on_realm(game)`, `on_annexed(game, system)`, `on_fell(game, system)`, `on_ally(game, people)`,
 `on_woken(game)`, `on_lance_built(game)`, `on_lance(game, what)`, `on_warp(game, system)`, `on_grey(game, wave)`,
-`on_world_lost(game)`, `on_world_retaken(game)`, `on_grey_beaten(game)`, `on_prize(game)`, `on_beam(game, kind)`,
+`on_world_lost(game)`, `on_world_retaken(game)`, `on_grey_beaten(game)`, `on_prize(game)`, `on_beam(game, kind)`, `on_clan_beaten(game, name)`,
 and `on_note(game, what, which)` for whatever the universe notes. `game.allow("racing", False)` leaves a feature out from
 then on. `game.u` is the Universe (`game.u.you` the player);
 `game.speak(who, words)` has somebody speak, `game.tell(text)` puts a line in the news, `game.pay(credits, why)` pays,
@@ -1383,6 +1384,8 @@ screen (`"friends": false` in game.json takes it away). Nothing needs writing fo
   `game.player`: `give()` there gives only to that one, so a reward in `died()` reaches everybody once.
 - A foe's `update()` runs on the host's device alone. In it use `self.game.target_for(self)`, not `game.player`, and
   `self.strike(target)` or `target.hurt(n, self)`: the blow finds its way to the right device.
+- Nothing to write for foes' shots and loose things: a shot flies on every device, and whether it hits is found out
+  on that of the player it's meant for; a thing lies where whoever last held, threw or hit it left it.
 - `shared(changes, who)` is called when a friend's doing changed a thing: play its sound or start its animation there.
 - **Space simulation** (cosmos). Each device runs the hooks for what its own player did, so `game.pay()` in `on_kill()`
   pays whoever made the kill. The story's steps are everybody's: `on_step()` runs on every device. `game.send()` has

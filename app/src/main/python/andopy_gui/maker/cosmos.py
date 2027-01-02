@@ -71,7 +71,7 @@ STEPS = {
     "annex": "Take a system for your people", "ally": "Make an alliance", "stronghold": "Make a base of a colossus",
     "wake": "Wake the hollow world", "lance": "Fire its lance", "warp": "Take it to another system",
     "beat_grey": "See the grey off for good", "prometheus": "Be given the Prometheus",
-    "beam": "Beam ships into her pocket, or out of it"
+    "beam": "Beam ships into her pocket, or out of it", "clan": "Get rid of a pirate clan"
 }
 NEEDS = {  # the feature a step is about: it can't be done where that's left out
     "tame": "taming", "cave": "caves", "dig": "caves", "research": "research", "seize": "boarding",
@@ -80,7 +80,7 @@ NEEDS = {  # the feature a step is about: it can't be done where that's left out
     "rebuilt": "works", "realm": "realm", "annex": "realm", "ally": "realm", "stronghold": "giants", "build": "bases",
     "wake": "hollow", "lance": "hollow", "warp": "hollow", "beat_grey": "grey",
     "prometheus": "prometheus", "beam": "prometheus",
-    "stations": "building", "territory": "realm", "pets": "taming", "races": "racing"
+    "clan": "clans", "stations": "building", "territory": "realm", "pets": "taming", "races": "racing"
 }
 ON_FOOT = ("gather", "lore", "landmark", "build", "clear", "tame", "cave", "dig", "steal", "raised")
 ONCE = ("leave", "visit", "scan", "system", "ship", "work", "realm", "annex", "wake", "beat_grey",
@@ -366,6 +366,8 @@ def check(spec, u=None):
         elif what == "seize" and not any(p.dock and which in ("", p.kind) and p.owner != "you"
                                          for p in u.places.values()):
             why = "there's no such station to take"
+        elif what == "clan" and not u.clans:
+            why = "there are no pirate clans"
         elif what == "ally" and which and which not in u.capital:
             why = f"nobody of {U.FACTIONS[which]['name']} is about"
         elif what in ("mech", "prototype") and not any(p.kind in ("yard", "citadel") or p.kind == "town"

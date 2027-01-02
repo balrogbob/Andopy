@@ -16,7 +16,7 @@ import json
 import math
 import zlib
 
-from . import mechs
+from . import groundwork, mechs
 from .convoy import FRIEND, OWN, Told, number, three, word
 from .deepspace import add, mul, sub, unit
 
@@ -292,6 +292,8 @@ class Caravan:
             return
         rows = []
         for e in self.land.events:
+            if e[0] == "loosed":  # (it's on its way to your blade: to them it's a shot like any other)
+                e = ("shot", *e[1:], 0)
             if e[0] in SEEN and type(e) is not Told and len(rows) < 40:
                 if e[0] == "shot" and e[4] == -1:
                     e = (*e[:4], 0)
@@ -385,7 +387,7 @@ class Caravan:
             for i in range(0, len(L.cave.dug), 60):
                 self.send("cut", L.cave.dug[i:i + 60], to=seat)
             return
-        for what, some in (("crater", L._craters()), ("pit", L._pits())):
+        for what, some in (("crater", L._craters()), ("pit", L._pits()), ("bite", L.dug())):
             for i in range(0, len(some), 60):
                 self.send(what, some[i:i + 60], to=seat)
         caves = {k: v for k, v in L._caves().items() if v.get("own") and v.get("on") == L.key}
@@ -417,6 +419,7 @@ class Caravan:
         L, bases, works = self.land, [], []
         for b in m[3][:20]:
             bases.append(dict(on=L.key, way=_r(_way(b["way"]), 12), yaw=number(b["yaw"]), high=number(b["high"]),
+                              under=bool(b.get("under")),
                               name=word(b["name"]), pieces=[self._piece(q) for q in b["pieces"][:2000]],
                               store={word(g): number(n, 0, 1e9) for g, n in b["store"].items()}, t=L.u.time, by=who))
         for w in m[4][:60]:
@@ -495,6 +498,17 @@ class Caravan:
                 continue
             L.ground.dig(d, deep)
             L._forget(d, 12)
+
+    def _hear_bite(self, who, m):
+        L = self.land
+        have = {tuple(g) for g in L.dug()} if len(m[3]) > 1 else None
+        for g in m[3]:
+            if len(g) not in (4, 10) or len(L.dug()) >= groundwork.MOST:
+                raise ValueError("bite")
+            g = [number(c, -1e9, 1e9) for c in g[:3]] + [number(c, 0.1, 30) for c in g[3:6]] + [
+                number(c, -1, 1) for c in g[6:]]
+            if (tuple(g) not in have) if have is not None else g not in L.dug()[-400:]:
+                L._dig_row(g)
 
     def _hear_cave(self, who, m):
         L, k, v = self.land, word(m[3]), m[4]

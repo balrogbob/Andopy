@@ -19,13 +19,21 @@ import math
 import queue
 import os
 import threading
+import time
 
 import andopy_noise
 import numpy as np
 
-from andopy_gui import _platform, scene, stereo
+from andopy_gui import _platform, clouds, scene, stereo
 from andopy_gui.gl import gles as g
-from procibattle import worldground
+from procibattle import groundwork, worldground
+
+def thicker(high, r):
+    """How many times as deep as it is the air's drawn, from so high over a planet of radius r: from the ground as it
+    is, and from space a good deal deeper, and thinner for it, so that it's a globe of its own round the planet."""
+    x = min(1.0, max(0.0, (high / r - 0.02) / 0.45))
+    return 1.0 + 2.2 * x * x * (3 - 2 * x)
+
 
 AIR = {  # how blue, how hazy and how thick each kind's air is: (what it scatters, r g b per km), haze, height (m)
     "terran": ((0.0058, 0.0135, 0.0331), 0.004, 8500.0), "ocean": ((0.0050, 0.0140, 0.0340), 0.006, 9000.0),
@@ -44,6 +52,7 @@ uniform vec3 sun;                 // the way to it
 uniform vec3 sunlight;
 uniform highp float under;        // how far under water the eye is (metres), or 0
 uniform vec3 murk;                // the water's colour
+uniform vec4 mist;                // in a cloud: its colour, and how much of it there is in a metre
 
 // how much air a ray from p goes through, up to its end
 highp float depth_up(highp float r, float mu) {
@@ -134,6 +143,7 @@ _GROUND_VS = """#version 300 es
 precision highp float;
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
+layout(location = 2) in float shut;      // how far from the daylight, 0 to 1 (only what's been dug has it)
 layout(location = 3) in vec4 color;      // rgb, and how much grass
 layout(location = 4) in vec3 slide;
 layout(location = 5) in vec3 normal2;
@@ -146,8 +156,9 @@ uniform vec3 offset;                     // of the patch's origin from the eye (
 uniform vec3 tiles;                      // where the origin is among the tiles
 uniform vec2 sliding;
 uniform float size;
-out vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+out vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow, v_here;
 out vec4 v_mix;
+out float v_shut;
 void main() {
     float k = smoothstep(sliding.x, sliding.y, length(position + offset));
     vec3 p = position + slide * k;
@@ -157,6 +168,8 @@ void main() {
     v_color = mix(color.rgb, color2, k);
     v_mix = vec4(color.a, mixed);
     v_glow = glow;
+    v_shut = shut;
+    v_here = p + offset;
     v_at = mat3(turned) * (p + offset);
     gl_Position = projection * view * vec4(v_at * size, 1.0);
 }
@@ -195,7 +208,12 @@ _GROUND_FS = """#version 300 es
 precision highp float;
 precision mediump sampler2D;
 in vec3 v_at, v_tile, v_normal, v_own, v_color, v_glow;
+in highp vec3 v_here;
 in vec4 v_mix;
+in float v_shut;
+uniform highp mat4 pit[2];               // from the eye, in the planet's axes, to the axes of what's been dug
+uniform sampler2D gone0, gone1;          // and where the ground's own face isn't there any more
+uniform int pits;
 uniform sampler2D grass, sand, rock, snow;
 uniform float wet;                       // the sea's level counts
 uniform vec4 lamp_at[8];                 // lights by night, from the eye, and how far each reaches
@@ -216,7 +234,12 @@ vec4 ground_like(vec3 p, vec3 w) {
     if (v_mix.w > 0.02) a += three(snow, p, w) * v_mix.w;
     return a / max(dot(v_mix, vec4(1.0)), 0.05);
 }
+bool open_(highp vec3 q, sampler2D t) {
+    return abs(q.x) < 127.0 && abs(q.z) < 127.0 && abs(q.y) < 200.0 && texture(t, q.zx / 256.0 + 0.5).r > 0.5;
+}
 void main() {
+    if (pits > 0 && open_((pit[0] * vec4(v_here, 1.0)).xyz, gone0)) discard;
+    if (pits > 1 && open_((pit[1] * vec4(v_here, 1.0)).xyz, gone1)) discard;
     float far = length(v_at);
     vec3 way = v_at / far;
     vec3 n = normalize(v_normal);
@@ -242,7 +265,8 @@ void main() {
     vec3 up = normalize(v_at - middle);
     float lit = max(dot(n, sun), 0.0);
     if (lit > 0.0 && far * scale < 1200.0) lit *= in_sun(v_at * scale, normalize(v_normal));
-    vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up));
+    lit *= 1.0 - smoothstep(0.55, 0.95, v_shut);
+    vec3 light = sun_at(v_at) * lit * 1.25 + sky_light(v_at, dot(n, up)) * (1.0 - v_shut * 0.985);
     for (int i = 0; i < lamps; i++) {
         vec3 l = lamp_at[i].xyz - v_at;
         float e = length(l), k = clamp(1.0 - e / lamp_at[i].w, 0.0, 1.0), q = e / lamp_at[i].w;
@@ -251,7 +275,7 @@ void main() {
     vec3 out_ = c * light + linear(v_glow) * (1.0 - 0.85 * smoothstep(-0.1, 0.15, dot(up, sun))) * 1.3;
     vec3 through;
     vec3 haze = breathe(way, 0.0, far, through, 6);
-    frag = vec4(film(out_ * through + haze), 1.0);
+    frag = vec4(mix(film(out_ * through + haze), mist.rgb, 1.0 - exp(-far * scale * mist.a)), 1.0);
 }
 """
 
@@ -314,7 +338,8 @@ void main() {
     }
     vec3 through;
     vec3 haze = breathe(way, 0.0, far, through, 6);
-    frag = vec4(film(c * through + haze), a);
+    float fog = 1.0 - exp(-far * mist.a);
+    frag = vec4(mix(film(c * through + haze), mist.rgb, fog), mix(a, 1.0, fog));
 }
 """
 
@@ -366,13 +391,19 @@ uniform float clock;
 out vec4 frag;
 """ + _AIR + """
 """ + STAR + """void main() {
-    vec3 way = normalize(v_way);
-    vec2 uv = vec2(atan(way.x, way.z) / 6.2831853 + 0.5, asin(clamp(way.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+    vec3 way = normalize(v_way), past = way;                 // (past: which way it goes on, beyond the air)
+    if (shown > 0.5 && thin > 0.0 && under <= 0.0) {
+        highp float b = dot(way, middle);
+        highp vec3 to = middle - way * b;
+        highp float near = length(to);
+        if (b > 0.0) past = normalize(way + to / near * 0.045 * exp(-max(near - ground, 0.0) / (thin * 1.5)));
+    }
+    vec2 uv = vec2(atan(past.x, past.z) / 6.2831853 + 0.5, asin(clamp(past.y, -1.0, 1.0)) / 3.14159265 + 0.5);
     vec3 c = linear(textureLod(stars, uv, 0.0).rgb) * 2.2;
-    float mu = dot(way, sun);
+    float mu = dot(past, sun);
     float edge = smoothstep(disc - (1.0 - disc) * 0.12, disc, mu);
     float wide = acos(clamp(mu, -1.0, 1.0)) / max(acos(disc), 1e-4);
-    if (disc < 0.995) c = c * (mu < disc ? 1.0 : 0.0) + star_near(way, mu);
+    if (disc < 0.995) c = c * (mu < disc ? 1.0 : 0.0) + star_near(past, mu);
     else c += sunlight * (edge * 30.0 + 0.9 / (1.0 + wide * wide * 0.6) + 0.04 / (1.0 + wide * 0.4));
     vec3 through = vec3(1.0), glow = vec3(0.0);
     if (under > 0.0) {
@@ -434,53 +465,113 @@ _CLOUD_FS = """#version 300 es
 precision highp float;
 in vec3 v_way;
 uniform sampler2D cover;                 // where they are, all round the planet
-uniform sampler2D tufts;
+uniform sampler2D shapes;                // (clouds.shapes)
 uniform mat4 turned;                     // from the chart's axes to the planet's
-uniform highp float high;                // over the sea
-uniform float time;
+uniform highp float base, deep;          // the bottom of their layer, over the sea, and how thick it is
+uniform int lower;                       // how many of the pictures are under the eye
+uniform float time, beams, pixel;
 out vec4 frag;
-""" + _AIR + """
+const int MANY = SLICES;
+""" + clouds.PUFF + _AIR + """
+vec2 chart(vec3 d) {
+    return vec2(atan(d.x, d.z) / 6.2831853 + 0.5 + time * 3e-6, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+}
+vec2 round_(highp vec3 m, vec3 w, float wide, float soft) {       // the shapes, laid round the planet
+    highp vec3 q = m / wide;
+    vec2 a = vec2(0.0);
+    if (w.x > 0.01) a += textureLod(shapes, q.zy, soft).rg * w.x;
+    if (w.y > 0.01) a += textureLod(shapes, q.xz, soft).rg * w.y;
+    if (w.z > 0.01) a += textureLod(shapes, q.xy, soft).rg * w.z;
+    return a;
+}
+vec3 sides(vec3 d) {
+    vec3 w = pow(abs(d), vec3(9.0));
+    return w / (w.x + w.y + w.z);
+}
+float cloudy(vec3 d, highp vec3 m, vec3 w, float soft) {
+    float c = textureLod(cover, chart(d), 0.0).a;
+    float heaps = round_(m, w, 64000.0, soft).r;
+    return clamp(c * 1.25 - 0.10 + (heaps - 0.52) * 1.15 * smoothstep(0.02, 0.35, c), 0.0, 1.0);
+}
 void main() {
     vec3 way = normalize(v_way);
-    highp float r = ground + high;
-    highp float b = dot(way, middle), cc = dot(middle, middle), q = r * r - (cc - b * b);
-    if (q < 0.0) discard;
-    q = sqrt(q);
-    highp float t = b - q;
-    if (t < 0.0) t = b + q;                                  // (from below)
-    if (t < 0.0) discard;
-    highp vec3 p = way * t - middle;
-    vec3 up = normalize(p);
-    bool below = cc < r * r;
-    if (below && dot(up, way) < 0.0) discard;
-    vec3 d = mat3(turned) * up;
-    vec2 uv = vec2(atan(d.x, d.z) / 6.2831853 + 0.5 + time * 3e-6, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
-    float c = textureLod(cover, uv, 0.0).a;
-    vec3 w = pow(abs(d), vec3(6.0));
-    w /= w.x + w.y + w.z;
-    highp vec3 m = d * ground;
-    float fine = 0.0;
-    float near = 1.0 - smoothstep(6e4, 9e5, t);
-    for (int i = 0; i < 3; i++) {
-        highp float s = 1.0 / (90000.0 / pow(4.1, float(i)));
-        vec2 go = vec2(time * 6.0, 0.0);
-        fine += (dot(w, vec3(texture(tufts, (m.zy + go) * s).a, texture(tufts, (m.xz + go) * s).a,
-                             texture(tufts, (m.xy + go) * s).a)) - 0.5) * pow(0.62, float(i));
+    highp float b = dot(way, middle), cc = dot(middle, middle), dd = cc - b * b;
+    bool hits = b > 0.0 && dd < ground * ground;
+    vec3 sum = vec3(0.0);
+    float left = 1.0;
+    float off = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 go = vec3(time * 6.0, 0.0, 0.0);
+    for (int i = 0; i < MANY; i++) {                         // near to far
+        int k = i < lower ? lower - 1 - i : i;
+        if (i >= lower && hits) break;
+        float up = (float(k) + 0.5) / float(MANY);
+        highp float r = ground + base + deep * up, q = r * r - dd;
+        if (q < 0.0) continue;
+        q = sqrt(q);
+        highp float t = i < lower ? b - q : b + q;
+        if (t <= 0.0) continue;
+        // (each pixel a little above or below, so that their edges aren't steps; less so close by)
+        float here = up + (fract(off + up * 4.326) - 0.5) * min(1.0 / float(MANY), 0.25 * t * max(q / r, 0.02) / deep);
+        r = ground + base + deep * here;
+        q = sqrt(max(0.0, r * r - dd));
+        t = max(1.0, i < lower ? b - q : b + q);
+        highp vec3 p = way * t - middle;
+        vec3 n = p / r;
+        vec3 d = mat3(turned) * n, w = sides(d);
+        highp vec3 m = d * ground + go;
+        float tall = float(textureSize(shapes, 0).x), wide = t * pixel * tall;
+        float c = cloudy(d, m, w, max(0.0, log2(max(1e-3, wide / 64000.0))));
+        if (c <= 0.0) continue;
+        highp vec3 lean = vec3(0.9, -0.55, 0.7) * up * deep;
+        float lumps = 0.62 * round_(m + lean, w, 17000.0, max(0.0, log2(max(1e-3, wide / 17000.0)))).g
+                      + 0.38 * round_(m - lean, w, 5300.0, max(0.0, log2(max(1e-3, wide / 5300.0)))).g;
+        float a = puff(c, lumps, here), slant = max(abs(dot(n, way)), 0.12);
+        a = 1.0 - pow(1.0 - min(a, 0.985) * 0.9, clamp(1.0 / slant, 1.0, 5.0) * 7.0 / float(MANY));
+        a *= smoothstep(0.0, deep * 0.22, t);                // (the fog has it from there)
+        if (i >= lower) a *= smoothstep(-0.01, 0.05, dot(n, way));
+        if (a < 0.004) continue;
+        highp vec3 ds = mat3(turned) * (sun - n * dot(n, sun)) / max(dot(n, sun), 0.22) * deep;
+        float over = cloudy(d, m + ds * (1.1 - here), w, 1.0);
+        float lit = mix(0.20, 0.72, here) * mix(1.0, 0.40, over * (1.0 - 0.6 * here)) * (0.35 + 0.95 * lumps);
+        float rim = pow(max(dot(way, sun), 0.0), 8.0) * (1.0 - a) * 0.5;
+        vec3 light = sun_at(p + middle) * (lit + rim) * 0.80
+                     + sky_light(p + middle, 1.0) * (0.60 + 0.35 * here) * (0.7 + 0.6 * lumps);
+        vec3 through;
+        vec3 haze = breathe(way, i < lower ? max(0.0, t - thin * 8.0) : 0.0, t, through, 3);
+        sum += left * a * film(vec3(0.92) * light * through + haze);
+        left *= 1.0 - a;
+        if (left < 0.02) break;
     }
-    float a = clamp(c * 1.12 + fine * (0.55 + 0.9 * near) * smoothstep(0.02, 0.4, c) - 0.12, 0.0, 1.0);
-    a = smoothstep(0.08, 0.75, a);
-    vec3 sunny = sun_at(p + middle);
-    float thick = 0.62 + 0.38 * (1.0 - a);
-    vec3 light = sunny * (below ? 0.55 * thick + 0.5 * pow(max(dot(way, sun), 0.0), 8.0) * (1.0 - a) : 0.95)
-                 + sky_light(p + middle, 1.0) * 1.3;
-    light *= 0.86 + clamp(fine, -0.5, 0.5) * 0.75;
-    vec3 through;
-    vec3 haze = breathe(way, max(0.0, below ? 0.0 : t - thin * 8.0), t, through, 5);
-    float fade = below ? smoothstep(0.02, 0.10, dot(up, way) + 0.03) : 1.0;
-    frag = vec4(film(vec3(0.92) * light * through + haze), a * 0.94 * fade);
+    if (beams > 0.0 && !hits) {                              // light that falls through the gaps, in the air under them
+        vec3 top = -normalize(middle);
+        float rise = dot(sun, top), low = max(0.0, ground + base - sqrt(cc));
+        float on = smoothstep(0.03, 0.12, rise) * smoothstep(0.0, 600.0, low), all_ = 0.0;
+        if (on > 0.0) {
+            float far = min(26000.0, low / max(dot(way, top), 0.05));
+            for (int i = 0; i < 7; i++) {
+                highp vec3 p = way * far * (float(i) + 0.3 + 0.7 * off) / 7.0;
+                p += sun * (low - dot(p, top)) / max(rise, 0.05) - middle;
+                vec3 d = mat3(turned) * normalize(p);
+                all_ += 1.0 - smoothstep(0.05, 0.40, cloudy(d, d * ground + go, sides(d), 2.0));
+            }
+            float mu = max(dot(way, sun), 0.0);
+            all_ = all_ / 7.0 * far / 26000.0 * (0.06 + 0.94 * mu * mu * mu * mu * mu * mu) * on * beams;
+            sum += sun_at(vec3(0.0)) * all_ * left * 0.22;
+        }
+    }
+    if (left > 0.996 && dot(sum, vec3(1.0)) < 0.003) discard;
+    frag = vec4(sum, 1.0 - left);
 }
 """
 
+
+_MIST_FS = """#version 300 es
+precision mediump float;
+in vec3 v_way;
+uniform vec4 colour;
+out vec4 frag;
+void main() { frag = colour; }
+"""
 
 _BALL_FS = """#version 300 es
 precision highp float;
@@ -489,11 +580,25 @@ uniform sampler2D skin, night, cover;
 uniform float cloudy;                    // whether its clouds are part of it
 uniform mat4 turned;                     // from the chart's axes to the planet's
 uniform float solid;                     // how much of the ball itself is drawn
-uniform float limb;                      // whether its air is
+uniform float limb;                      // the air round it, and not the ball
 uniform vec4 ring;                       // inner and outer radius, seed, and whether there is one
 uniform vec3 ringed;                     // its colour
 out vec4 frag;
 """ + _AIR + """
+vec4 round_it(vec3 way) {   // the air round it, a globe you can see through, and some of it before its edge
+    highp vec3 m = middle / ground;
+    highp float b = dot(way, m);
+    highp vec3 closest = way * b - m;
+    highp float dd = dot(closest, closest), top = 1.0 + 9.0 * thin / ground;
+    if (b <= 0.0 || dd >= top * top) return vec4(0.0);
+    highp float half_ = sqrt(top * top - dd), to = dd < 1.0 ? b - sqrt(1.0 - dd) : b + half_;
+    float much = dd < 1.0 ? 0.55 * smoothstep(0.55, 1.0, dd) : 1.0;
+    vec3 through;
+    vec3 glow = film(breathe(way, max(0.0, b - half_) * ground, to * ground, through, 8));
+    float wide = fwidth(dd);
+    much = mix(much, 1.0, smoothstep(1.0 - 3.0 * wide, 1.0 - wide, dd));
+    return vec4(glow, 1.0 - through.g) * much;
+}
 float bands(float r) {
     float s = 0.0;
     for (int i = 0; i < 5; i++) {
@@ -504,6 +609,11 @@ float bands(float r) {
 }
 void main() {
     vec3 way = normalize(v_way);
+    if (limb > 0.5) {
+        frag = round_it(way);
+        if (frag.a < 0.002 && dot(frag.rgb, vec3(1.0)) < 0.002) discard;
+        return;
+    }
     highp vec3 m = middle / ground;                          // (its radius is 1 from here)
     highp float b = dot(way, m), cc = dot(m, m);
     highp vec3 closest = way * b - m;                        // (this way it stays exact far off)
@@ -536,15 +646,6 @@ void main() {
         vec3 haze = breathe(way, max(0.0, (hit - 0.02) * ground), hit * ground, through, 4);
         ball = vec4(film(c * through + haze), edge) * solid;
         ball.rgb = film(c * through + haze) * ball.a;
-    }
-    if (limb > 0.5 && thin > 0.0 && b > 0.0 && ball.a < solid + 0.001) {
-        highp float top = 1.0 + 9.0 * thin / ground;
-        if (dd < top * top && dd >= 1.0 - wide * 1.5) {
-            highp float half_ = sqrt(top * top - dd);
-            vec3 through;
-            vec3 glow = film(breathe(way, max(0.0, b - half_) * ground, (b + half_) * ground, through, 8));
-            ball += vec4(glow, 1.0 - through.g) * (1.0 - ball.a);
-        }
     }
     if (ring.w > 0.5) {
         vec3 e = mat3(turned) * -m, w = mat3(turned) * way;
@@ -630,6 +731,8 @@ class _Patch:
             for loc, data in ((4, slide), (5, up)):
                 self.sea.attribute(loc, data, 3)
         self.origin, self.size, self.radius = a["origin"], a["size"], a["radius"]
+        if a.get("shut") is not None:
+            m.attribute(2, a["shut"][:, None], 1)
         self.tiles = {}
         self.used = 0
 
@@ -653,6 +756,10 @@ def _screen():
     return _shared("screen", lambda: scene.Mesh([(-1, -1, 0), (3, -1, 0), (-1, 3, 0)]))
 
 
+def _shapes():
+    return _shared("shape", lambda: clouds.shapes(256 if _platform.on_android() else 512, 5))
+
+
 def _pictures():
     return [scene.Texture(p, smooth=True, repeat=True) for p in worldground.details()]
 
@@ -660,6 +767,48 @@ def _pictures():
 def helped():
     """Whether other processes make things for this one: on a PC they do."""
     return not _platform.on_android() and "ANDOPY_NO_HELPERS" not in os.environ
+
+
+class _Dug:
+    """What's been dug at one place (a groundwork.Delf) on the GPU: its blocks, and where the ground is gone."""
+
+    def __init__(self, delf):
+        self.delf, self.blocks, self.turn, self.gone = delf, {}, None, None
+
+    def make(self, eye, until):
+        """Some of what has changed, near the eye first: for so long (time.perf_counter), and one block at least."""
+        d = self.delf
+        if d.stale:
+            size = groundwork.C * groundwork.CELL
+            at = d.inn(eye)[0]
+            for key in sorted(d.stale, key=lambda k: sum((at[i] / size - k[i] - 0.5) ** 2 for i in range(3))):
+                a = d.arrays(key)
+                old = self.blocks.pop(key, None)
+                if old is not None:
+                    old.delete()
+                if a is not None:
+                    self.blocks[key] = _Patch(a)
+                if time.perf_counter() > until:
+                    break
+        if self.turn != d.turn and not d.stale:          # (the hole's not there before what's in it is)
+            self.turn = d.turn
+            if self.gone is None:
+                self.gone = int(g.glGenTextures(1))
+            g.glActiveTexture(g.GL_TEXTURE0)
+            g.glBindTexture(g.GL_TEXTURE_2D, self.gone)
+            g.glPixelStorei(g.GL_UNPACK_ALIGNMENT, 1)
+            mask = np.ascontiguousarray((d.mask > 0).astype(np.uint8) * 255)
+            g.glTexImage2D(g.GL_TEXTURE_2D, 0, g.GL_R8, mask.shape[1], mask.shape[0], 0, g.GL_RED, g.GL_UNSIGNED_BYTE,
+                           mask)
+            for a, b in ((g.GL_TEXTURE_MIN_FILTER, g.GL_NEAREST), (g.GL_TEXTURE_MAG_FILTER, g.GL_NEAREST),
+                         (g.GL_TEXTURE_WRAP_S, g.GL_CLAMP_TO_EDGE), (g.GL_TEXTURE_WRAP_T, g.GL_CLAMP_TO_EDGE)):
+                g.glTexParameteri(g.GL_TEXTURE_2D, a, b)
+
+    def delete(self):
+        for b in self.blocks.values():
+            b.delete()
+        if self.gone is not None:
+            g.glDeleteTextures(1, [self.gone])
 
 
 class PlanetView:
@@ -681,7 +830,9 @@ class PlanetView:
         self.leaves, self.shown, self.eye = set(), [], None
         self.there, self.sink = ([], None, None), 0.0  # (sink: metres too low it's drawn: under a floor)
         self.stale, self.flats = set(), len(self.ground.changes)
-        self.cover = None
+        self.cover = self._covered = None
+        self.mist = (0.0, 0.0, 0.0, 0.0)
+        self.delfs, self.dug = [], {}  # (an outland.Outland's delfs: what's been dug; and that, on the GPU)
         self.seen, self.dry = 0.0, False  # (how high the eye is; dry: it's in a cave or a room, whatever the height)
         for _ in range(2 if helped() else 1):
             threading.Thread(target=self._make, daemon=True).start()
@@ -778,6 +929,8 @@ class PlanetView:
         missing.sort(key=lambda k: k[1])
         if len(self.ground.changes) != self.flats:
             self.cleared()
+        if self.delfs or self.dug:
+            self.dig()
         old = [k for k in self.shown if k in self.stale] if self.stale else []
         with self.want:
             self.wanted = [k for k in dict.fromkeys(old + missing) if k not in self.asked][:400]
@@ -792,6 +945,23 @@ class PlanetView:
                 if self.patches[k].used < self.tick:
                     self.patches.pop(k).delete()
                     self.stale.discard(k)
+
+    def dig(self, most=0.008):
+        """What's been dug near the eye is made, a little a frame (seconds); all of it where you've just come."""
+        have = {w.key: w for w in self.delfs}
+        for key in [k for k, w in self.dug.items() if have.get(k) is not w.delf]:
+            self.dug.pop(key).delete()
+        self.holes, now = [], time.perf_counter()
+        for key, w in have.items():
+            if key not in self.dug:
+                self.dug[key] = _Dug(w)
+            one, far = self.dug[key], math.dist(key, self.eye)
+            one.make(self.eye, now + (most if one.gone is not None or far > 250.0 else 6.0))
+            self.holes.append((far, one))
+        self.holes.sort(key=lambda h: h[0])
+        self.holes = [w for far, w in self.holes if far < 900.0 and w.gone is not None][:2]
+
+    holes = ()
 
     @property
     def ready(self):
@@ -841,11 +1011,24 @@ class PlanetView:
             self._show(k, missing)
 
     # ------------------------------------------------------------------ drawing
-    def _air(self, s, look):
+    def _misty(self, look):
+        """In a cloud: its colour, and how thick it is there."""
+        k = self.cloud_at(look)
+        if k > 0.0:
+            sun, sky = self.daylight(look)
+            up = (self.seen - self.BASE) / self.DEEP
+            self.mist = (*np.clip(sun * (0.30 + 0.30 * up) + sky * 0.95, 0.0, 0.92).tolist(), k / 110.0)
+        else:
+            self.mist = (0.0, 0.0, 0.0, 0.0)
+
+    def _air(self, s, look, deep=False):
+        """Sets a shader's air. deep: as deep as it's drawn round the planet from up here (thicker)."""
+        s.set("mist", self.mist)
         s.set("middle", self.middle / self.scale)
         s.set("ground", self.ground.R)
-        s.set("air", self.air)
-        s.set("thin", self.thin)
+        k = thicker(self.seen, self.ground.R) if deep else 1.0
+        s.set("air", tuple(c / k for c in self.air))
+        s.set("thin", self.thin * k)
         s.set("sun", look.sun)
         s.set("sunlight", tuple(c * 2.6 for c in look.colour))
         s.set("under", self.under)
@@ -907,6 +1090,16 @@ class PlanetView:
                 for k, name in enumerate(("grass", "sand", "rock", "snow")):
                     pics[k].bind(k)
                     s.set(name, k)
+                low = self.eye + self.eye / np.linalg.norm(self.eye) * self.sink
+                for k, w in enumerate(self.holes):
+                    m = np.eye(4)
+                    m[:3, :3], m[:3, 3] = w.delf.F.T, w.delf.inn(low)[0]
+                    s.set(f"pit[{k}]", m.astype(np.float32))
+                    g.glActiveTexture(g.GL_TEXTURE0 + 6 + k)
+                    g.glBindTexture(g.GL_TEXTURE_2D, w.gone)
+                s.set("gone0", 6)
+                s.set("gone1", 7)
+                s.set("pits", len(self.holes))
             else:
                 s.set("deep", self.deep)
                 s.set("burning", 1.0 if self.burning else 0.0)
@@ -919,6 +1112,19 @@ class PlanetView:
                 s.set("tiles", np.mod(p.origin, 1536.0))
                 s.set("sliding", self.ground.morph(p.size))
                 (p.mesh if which == "ground" else p.sea).draw()
+            if which == "ground" and self.holes:
+                s.set("pits", 0)
+                s.set("sliding", (1e6, 2e6))
+                for w in self.holes:
+                    for p in w.blocks.values():
+                        off = p.origin - low
+                        d = float(np.linalg.norm(off))
+                        if (d - p.radius) * self.scale > far * corner or (d + p.radius) * self.scale < near or (
+                                sides @ off < -p.radius).any():
+                            continue
+                        s.set("offset", off)
+                        s.set("tiles", np.mod(p.origin, 1536.0))
+                        p.mesh.draw()
         g.glDisable(g.GL_BLEND)
         g.glDisable(g.GL_CULL_FACE)
         g.glActiveTexture(g.GL_TEXTURE0)
@@ -931,6 +1137,7 @@ class PlanetView:
         """All of it, in three parts, far to near, each with the whole of the depth range to itself. things(near, far)
         draws whatever else is there, with those as the camera's; ball: the planet's Ball, to fade over it from afar."""
         low = self.under_clouds
+        self._misty(look)
         if low and not self.under:
             self.clouds(look)
         far = self.SPLIT * 0.98, 4.0e8  # (the same for the ground and for what's on it, or they don't meet)
@@ -942,6 +1149,12 @@ class PlanetView:
             self.clouds(look)
         if things is not None:
             things(*far)
+        if self.mist[3] > 0.0:
+            s = _shared("mist", lambda: scene.Shader(_ALL_VS, _MIST_FS)).use()
+            k = 1.0 - math.exp(-self.mist[3] * self.SPLIT)
+            s.set("back", look.back())
+            s.set("colour", (*(c * k for c in self.mist[:3]), k))
+            self._over(s)
         for a, b, sea in ((self.CLOSE * 0.98, self.SPLIT * 1.02, (self.CLOSE, self.SPLIT)),
                           (near, self.CLOSE * 1.02, (0.0, self.CLOSE))):
             g.glClear(g.GL_DEPTH_BUFFER_BIT)
@@ -955,30 +1168,66 @@ class PlanetView:
         if not k or not self.thin:
             return
         if self.cover is None:
-            self.cover = scene.Texture(self.planet.cloud_texture(1024), smooth=True, repeat=True, mipmaps=False)
-        s = _shared("clouds", lambda: scene.Shader(_ALL_VS, _CLOUD_FS)).use()
+            self.cover = scene.Texture(self._cover(), smooth=True, repeat=True, mipmaps=False)
+        many = 4 if _platform.on_android() else 7
+        s = _shared("clouds", lambda: scene.Shader(_ALL_VS, _CLOUD_FS.replace("SLICES", str(many)))).use()
         self._air(s, look)
-        s.set("back", look.back())
-        s.set("turned", _turning(self.body, True))
-        s.set("high", 5200.0)
-        s.set("time", look.time)
+        ups = (np.arange(many) + 0.5) / many * self.DEEP + self.BASE
+        for name, v in (("back", look.back()), ("turned", _turning(self.body, True)), ("base", self.BASE),
+                        ("deep", self.DEEP), ("lower", int((ups < self.seen).sum())), ("time", look.time),
+                        ("beams", 0.0 if many < 5 or self.seen > self.BASE else 1.0), ("cover", 0), ("shapes", 1),
+                        ("pixel", 2.0 * math.tan(math.radians(look.fov) / 2) / max(1, look.rect[3]))):
+            s.set(name, v)
+        shapes = _shared("shapes", lambda: scene.Texture(_shapes(), smooth=True, repeat=True))
         self.cover.bind(0)
-        _shared("pictures", _pictures)[3].bind(1)
-        s.set("cover", 0)
-        s.set("tufts", 1)
+        shapes.bind(1)
+        self._over(s)
+        g.glActiveTexture(g.GL_TEXTURE0)
+
+    @staticmethod
+    def _over(s):
+        """Draws a shader over the whole picture (its colour has been multiplied by its alpha)."""
         g.glDisable(g.GL_DEPTH_TEST)
         g.glDepthMask(False)
         g.glEnable(g.GL_BLEND)
-        g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
+        g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         _screen().draw()
         g.glDisable(g.GL_BLEND)
         g.glDepthMask(True)
         g.glEnable(g.GL_DEPTH_TEST)
-        g.glActiveTexture(g.GL_TEXTURE0)
+
+    BASE, DEEP = 4700.0, 1700.0  # the clouds' layer: how high up (metres), and how thick
+
+    def _cover(self):
+        if self._covered is None:
+            self._covered = self.planet.cloud_texture(1024)
+        return self._covered
+
+    def cloud_at(self, look):
+        """How thick the cloud is where the eye is, 0 to 1 (as _CLOUD_FS has it)."""
+        up = (self.seen - self.BASE) / self.DEEP
+        if not 0.0 < up < 1.0 or not self.planet.cloud_cover or not self.thin:
+            return 0.0
+        d = -(_turning(self.body, True)[:3, :3].astype(float) @ self.middle)
+        d /= np.linalg.norm(d)
+        u, v = math.atan2(d[0], d[2]) / (2 * math.pi) + look.time * 3e-6, math.asin(max(-1.0, min(1.0, d[1]))) / math.pi
+        c = clouds.sample(self._cover()[:, :, 3], u + 0.5, v + 0.5)
+        w = np.abs(d)**9
+        w /= w.sum()
+        m = d * self.ground.R + (look.time * 6.0, 0.0, 0.0)
+
+        def shape(k, q, wide):
+            p = _shapes()[:, :, k]
+            return sum(v * clouds.sample(p, q[i] / wide, q[j] / wide)
+                       for v, i, j in zip(w, (2, 0, 0), (1, 2, 1)) if v > 0.01)
+        c = c * 1.25 - 0.10 + (shape(0, m, 64000.0) - 0.52) * 1.15 * clouds.smooth(0.02, 0.35, c)
+        lean = np.array((0.9, -0.55, 0.7)) * up * self.DEEP
+        lumps = 0.62 * shape(1, m + lean, 17000.0) + 0.38 * shape(1, m - lean, 5300.0)
+        return clouds.puff(min(1.0, max(0.0, c)), lumps, up)
 
     @property
     def under_clouds(self):
-        return self.seen < 5200.0
+        return self.seen < self.BASE
 
     def daylight(self, look):
         """(the sun's light at the eye, the sky's), RGB, as the ground there is lit."""
@@ -1006,6 +1255,8 @@ class PlanetView:
         lights.sun_dir = tuple(-look.sun)
         lights.sun, lights.ambient = tuple(sun * 0.95), tuple(sky)
         lights.fog_far = 0.0
+        if self.mist[3] > 0.0:
+            lights.fog, lights.fog_near, lights.fog_far = self.mist[:3], 0.0, 1.9 / self.mist[3]
         return lights
 
 
@@ -1046,7 +1297,9 @@ class Ball:
         s = self.body.sight(look.at)
         middle, size = np.asarray(s["middle"]) / s["scale"], self.body.true
         far = float(np.linalg.norm(middle))
-        wide = size * max(1.05 + 9 * self.thin / size, self.ring[1])
+        k = 1.0 if self.planet.gas else thicker(far - size, size)
+        thin, air = self.thin * k, tuple(c / k for c in self.air)
+        wide = size * max(1.05 + 9 * thin / size, self.ring[1])
         c = look.view[:3, :3] @ middle
         if far > wide and -c[2] < -wide:
             return False
@@ -1056,7 +1309,7 @@ class Ball:
         for name, v in (("middle", middle), ("ground", size), ("air", self.air), ("thin", self.thin),
                         ("sun", look.sun), ("sunlight", tuple(c * 2.6 for c in look.colour)), ("back", look.back()),
                         ("turned", _turning(self.body, True)), ("solid", 1.0 if solid is None else solid),
-                        ("limb", 1.0 if limb else 0.0), ("ring", self.ring), ("ringed", self.ringed),
+                        ("limb", 0.0), ("ring", self.ring), ("ringed", self.ringed),
                         ("skin", 0), ("night", 1), ("cover", 2),
                         ("cloudy", 1.0 if solid is None else 0.0)):
             sh.set(name, v)
@@ -1071,6 +1324,10 @@ class Ball:
         g.glEnable(g.GL_BLEND)
         g.glBlendFunc(g.GL_ONE, g.GL_ONE_MINUS_SRC_ALPHA)
         _screen().draw()
+        if limb and thin > 0.0:
+            for name, v in (("air", air), ("thin", thin), ("limb", 1.0)):
+                sh.set(name, v)
+            _screen().draw()
         g.glDisable(g.GL_BLEND)
         g.glDepthMask(True)
         g.glEnable(g.GL_DEPTH_TEST)
@@ -1140,7 +1397,7 @@ class Sky:
         s.set("clock", look.time % 3600.0)
         s.set("shown", 1.0 if planet is not None else 0.0)
         if planet is not None:
-            planet._air(s, look)
+            planet._air(s, look, True)
         else:
             s.set("thin", 0.0)
             s.set("under", 0.0)

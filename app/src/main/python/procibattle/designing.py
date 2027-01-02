@@ -20,7 +20,7 @@ money and time. Each level of most of TECHS is worth a third of a fitting's step
 import functools
 
 
-from . import arcology, deepspace as ds, features, genome
+from . import anchorage, arcology, deepspace as ds, features, genome
 
 # name: (what it's called, the least, the most, what's usual, the group it's in, what the ends of it are)
 PARTS = {
@@ -233,7 +233,7 @@ class Designers:
     # ------------------------------------------------------------------ yards of your own
     def is_yard(self, p, what="build"):
         """Whether ships are built there; what: "study", taken apart."""
-        return p.kind == "yard" or self.has_module(p, "yard") > 0 or \
+        return p.kind == "yard" or self.has_module(p, "yard") > 0 or anchorage.count(p, "yard") > 0 or \
             what == "study" and self.has_module(p, "skunkworks") > 0
 
     def _yard(self, p, what="build"):

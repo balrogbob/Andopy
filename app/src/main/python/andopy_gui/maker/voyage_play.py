@@ -23,7 +23,7 @@ import random
 
 import numpy as np
 
-from andopy_gui import imgui, procgen, rumble, scene, talk
+from andopy_gui import clouds, imgui, procgen, rumble, scene, talk
 from andopy_gui.maker import stages, voyage
 
 VIEWS = ("chase", "far", "high", "cockpit")
@@ -141,6 +141,7 @@ class World:
         if look == "auto":
             look = (self.weather.preset["sky"] if self.weather is not None else None) or SKY[int(spec["sea"])]
         self.sky = procgen.Sky(look, seed)
+        self.clouds = clouds.Layer(420.0, 640.0, clouds.cover(look), seed)
         wide = 2.0 * (self.half + self.sight)
         self.water = procgen.Water(wide, wide, 0.0, centre=self.centre, seed=seed, tile=9.0 if not trip.air else 14.0)
         self.fx, self.wake = procgen.Effects(), procgen.effect("wake")
@@ -346,6 +347,8 @@ class World:
             L.fog_near, L.fog_far = max(L.fog_near * 6.0, 150.0), max(L.fog_far * 6.0, 1500.0)
         else:
             L.fog_near, L.fog_far = max(L.fog_near, 0.16 * self.sight), max(L.fog_far, 0.8 * self.sight)
+        self.clouds.step(dt)
+        self.clouds.apply(L, self.cam.position)
         scene.clear(self.sky.clear_colour)
         r.begin(self.cam, f)
         self.sky.draw(r)
@@ -370,6 +373,7 @@ class World:
             self.rig.draw(r, self.matrix(t.me, self.rig.model),
                           joints=self.joints(t.me, self.rig.model, self.spin, self.controls))
         self._wakes(r)
+        self.clouds.draw(r)
         self.fx.draw(r)
         if self.weather is not None:
             self.weather.draw(r)

@@ -632,7 +632,7 @@ class Delver:
             if self.cave is not None:
                 if self.cave.air(*self.in_cave(q)) <= 0.0:
                     return q
-            elif size(q) < self.R + self.high(unit(q)):
+            elif self.solid(q):
                 return q
         return None
 
@@ -640,10 +640,15 @@ class Delver:
         """One bite of the cutter at a place, on the ground or in a cave. What came of it, as pit()."""
         r = self.rng
         if self.cave is None:
-            got = self.pit(unit(p))
-            if got:
-                self._get(SOIL.get(self.kind, "stone") if r.random() < 0.6 else "stone", 1)
-            return got
+            got = self.bite(p)
+            if not isinstance(got, dict):
+                if got != "No" and self.u.time - getattr(self, "_why_t", -9.0) > 4.0:
+                    self._why_t = self.u.time
+                    self.events.append(("say", got))
+                return ""
+            for item, n in got.items():
+                self._get(item, n)
+            return "dug"
         kept = self._caves().setdefault(self.under.key, dict(dug=[], own=False))
         if len(self.cave.dug) >= DUG:
             self.events.append(("say", "The rock's loose all round. Any more and it'd come down."))

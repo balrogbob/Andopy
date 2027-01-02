@@ -35,7 +35,8 @@ KINDS = {
     "outpost": "Outpost", "refinery": "Refinery", "port": "Port", "yard": "Shipyard", "citadel": "Citadel",
     "factory": "Factory", "town": "Town", "gate": "Gate", "belt": "Asteroids",
     "site": "Being built", "ruin": "Ruin", "well": "Sealed ring", "razed": "Nothing left",
-    "genome": "Genome station", "satellite": "Survey satellite", "mines": "Minefield", "platform": "Defence platform"
+    "genome": "Genome station", "anchorage": "Asteroid station",
+    "satellite": "Survey satellite", "mines": "Minefield", "platform": "Defence platform"
 }
 LARGE = {  # what a station's for, for whoever's building one
     "outpost": "Purifies, smelts or gathers sunlight. A roof over your head",
@@ -148,9 +149,9 @@ class Pages(Reign, Drafts, Assets):
             pages.append(("Realm", self.page_realm))
         if u.mechs or any(u.allows(k) for k in ("mechs", "giants", "armour", "genome")):
             pages.append(("Mechs", self.page_mechs))
-        pages = self._city_pages() + pages + self._arc_pages() + self._base_pages()
+        pages = self._city_pages() + pages + self._arc_pages() + self._anchor_pages() + self._base_pages()
         pages += self._toil_pages() + self._world_pages() + self._flag_pages()
-        pages += self._cyber_pages()
+        pages += self._cyber_pages() + self._clan_pages()
         pages = self._race_pages() if self.mode == "race" else pages + self._race_pages()
         if self.mates is not None:
             pages.append(("Friends", self.mates.page))
@@ -737,7 +738,9 @@ class Pages(Reign, Drafts, Assets):
             who = next((o for o in u.you.ships if o.builds == p.id), None)
             big(f"{p.name}, {u.systems[p.system].name}: {p.built * 100:.0f}%")
             imgui.progress_bar(p.built, (-1, 6), "")
-            if who is None:
+            if p.was == "anchorage":
+                self._anchor_work(p)
+            elif who is None:
                 imgui.text_disabled("Nobody's working on it. A construction ship can go on with it.")
             else:
                 a = u.agents.get(who.agent)
