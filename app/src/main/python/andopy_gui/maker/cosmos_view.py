@@ -917,6 +917,8 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             return
         deep = -float(s.work.whole(game.sc.in_rock(k, self.E))[0])
         dark = min(1.0, max(0.25, deep / 5.0)) * (0.35 if game.hide.weighs else 1.0)
+        if k.sea:
+            dark = min(1.0, max(0.0, -game.sc.ship.height) / 40.0) * (0.35 if game.hide.weighs else 1.0)
         w = np.asarray(self.look.view[:3, :3].T @ np.array([0.0, 0.0, -1.0]))
         self.lamps.append((w * 0.4, mul((1.0, 0.95, 0.85), 1.9 * dark), 30.0))
         if game.stones.beam is not None:
@@ -1092,6 +1094,10 @@ class Picture(Machinery, Giantry, Racks, Standing, Skyline, Raceway, cosmos_arc.
             if m is None or "body" not in m.things:
                 continue
             self.outs.append((m.things["body"], matrix(sc.turned(k), p, k.size)))
+        for k in sc.moorings:                            # (what holds a base at sea)
+            for row in self.game.stones.rows(k, matrix(sc.turned(k), sub(sc.rel(k.at), E))) or ():
+                self.outs.append(row)
+                self.vast.add(row[0])
         self.game.hide.rows(self)
         for k in sc.pods:
             p = sub(sc.rel(k.at), E)

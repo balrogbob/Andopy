@@ -269,13 +269,13 @@ class Bases:
         """Something's been built: what's hollow has the rock out of it, and it's all kept. {good: tonnes}."""
         b = self.base_on(k)
         got = {}
-        for s in b.building.steps:
+        for s in b.building.steps if not k.sea else ():
             if s.name not in (*hullparts.HOLLOW, *hullparts.SETS) or b.dug.get(id(s)) is s:
                 continue
             b.dug[id(s)] = s                             # (held on to: no other has its number then)
             for g, n in (self._make_room(k, b, s) or {}).items():
                 got[g] = got.get(g, 0.0) + n
-        for gate in hangaring.gates(b):                  # (and ships have to get to a hangar)
+        for gate in hangaring.gates(b) if not k.sea else ():                  # (and ships have to get to a hangar)
             s = b.building.steps[gate.step]
             if b.dug.get((id(s), "lane")) is s:
                 continue
@@ -286,6 +286,8 @@ class Bases:
                 got[g] = got.get(g, 0.0) + n
         d = self.rock_kept(k)["base"]
         d["of"], d["name"] = joinery.strip(b.building), b.name
+        if k.sea:
+            self._shaped(k)
         self.send_base(k.key)
         m = self.walked
         if m is not None:                                # (the ore goes across, as what's cut by hand does)
@@ -332,16 +334,25 @@ class Bases:
             return
         del self._parts[key]
         d = p[0]
+        sea = d.get("sea")
+        if (key[0] == "sea") != bool(sea):
+            raise ValueError("neither rock nor sea")
         of = dict(d["of"], steps=p[1])
         joinery.rebuild(of)
         at, q, spot = ([float(v) for v in d[w]] for w in ("at", "q", "spot"))
         if [len(at), len(q), len(spot)] != [3, 4, 3] or not all(math.isfinite(v) for v in spot) or \
-                not all(math.isfinite(v) and abs(v) < 1e4 for v in at + q) or key[0] not in self.u.places:
+                not all(math.isfinite(v) and abs(v) < 1e4 for v in at + q) or \
+                not sea and key[0] not in self.u.places:
             raise ValueError("nowhere on a rock")
         r = self._worked().setdefault(rockwork.name_of(key), {"key": list(key), "turn": turn,
                                                               "mined": self.mined.get(key, 0.0)})
         r["base"] = {"name": str(d["name"])[:40], "at": at, "q": list(ds.qunit(tuple(q))), "of": of,
-                     "by": str(d.get("by") or by)[:40], "spot": spot, "system": self.u.places[key[0]].system}
+                     "by": str(d.get("by") or by)[:40], "spot": spot,
+                     "system": self.u.places[key[0]].system if not sea else self.system}
+        if sea:
+            from . import seaholds
+            r["base"]["sea"] = seaholds.heard(sea, len(self.space.bodies) - 1)
+            self._same_rocks(self.rocks)
 
     def bases(self, system=None):
         """[(where on the chart, its name, whose it is: "" for yours)] of the bases in a system (this one)."""
@@ -349,6 +360,10 @@ class Bases:
         out = []
         for r in self._worked().values():
             d, p = r.get("base"), self.u.places.get(r["key"][0])
+            sea = d.get("sea") if d and d["system"] == system == self.system else None
+            if sea and sea["body"] + 1 < len(self.space.bodies):
+                b = self.space.bodies[sea["body"] + 1]
+                out.append((b.above(b.outside(tuple(sea["way"])), sea["high"]), d["name"], d["by"]))
             if d and p is not None and d["system"] == system:
                 out.append((ds.add(p.at, tuple(d["spot"])), d["name"], d["by"]))
         return out

@@ -13,7 +13,7 @@ import threading
 
 import numpy as np
 
-from andopy_gui.maker import hifi_view
+from andopy_gui.maker import cosmos_sea, hifi_view
 from procibattle import deepspace as ds, rockwork
 from procibattle.skirmish import Rock
 
@@ -103,11 +103,12 @@ class Stones:
 
     def __init__(self, game):
         self.game, self.made, self.ready = game, {}, []
+        self.sea = {}                                    # (what's under bases at sea: cosmos_sea.Bottom)
         self.making = None
         self.wait, self.beam, self.scene = 0.0, None, None
 
     def shape(self, k):
-        s = self.made.get(k.key)
+        s = (self.sea if k.sea else self.made).get(k.key)
         return s if s is not None and s.work is self.game.sc.works.get(k.key) else None
 
     def rows(self, k, M):
@@ -138,6 +139,7 @@ class Stones:
         keys = {k.key for k in some}
         for key in [k for k in self.made if k not in keys]:
             self.made.pop(key).delete()
+        self._seas(g.mode in ("fly", "aboard", "raid") and not sc.docked)
         if self.ready:
             s = self.ready.pop()
             if s.rock.key in keys:
@@ -153,6 +155,17 @@ class Stones:
                 if s is not None:
                     self.made.pop(k.key).delete()
                 self._make(k)
+
+    def _seas(self, on):
+        sc = self.game.sc
+        some = {k.key: k for k in sc.moorings if ds.size(sc.rel(k.at)) < KNOWN + k.size} if on else {}
+        for key in [n for n, s in self.sea.items() if some.get(n) is not s.rock or sc.works.get(n) is not s.work]:
+            self.sea.pop(key).delete()
+        for key, k in some.items():
+            s = self.sea.get(key)
+            if s is None:
+                s = self.sea[key] = cosmos_sea.Bottom(k, sc.work_on(k))
+            s.step(None)
 
     def _make(self, k):
         sc = self.game.sc
@@ -175,8 +188,9 @@ class Stones:
         self.making.start()
 
     def clear(self):
-        for s in self.made.values():
+        for s in (*self.made.values(), *self.sea.values()):
             s.delete()
+        self.sea = {}
         self.made, self.ready, self.making, self.beam = {}, [], None, None
 
     # ------------------------------------------------------------------ the cutter
@@ -189,8 +203,8 @@ class Stones:
     def tool(self):
         """What's in your right hand out there."""
         c = self.game.walk.climber
-        h = self.game.hide
-        return "cutter" if self.rock is not None and c.holds[1] is None and not (h.building or h.weighs) else None
+        h, k = self.game.hide, self.rock
+        return "cutter" if k is not None and not k.sea and c.holds[1] is None and not (h.building or h.weighs) else None
 
     def _aims(self):
         """(whether it's on, where it's held, which way it points) in your own axes."""

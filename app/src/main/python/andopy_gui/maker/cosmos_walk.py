@@ -16,6 +16,7 @@ TALL, MID = 1.66, 1.0                                    # metres from your feet
 HULL, GONE = 20.0, 26.0                                  # how near a hull is when it's really there; when it isn't again
 NEAR, AGAIN = 9.0, 3.0                                   # metres round you that's in the world; when it's redone
 SLOW, FAST = (5.0, 12.0), (25.0, 80.0)                   # m/s, and in a hurry: by a hull; far from any
+SWIM = 2.5, 6.0                                          # and under water
 HARD = 12.0                                              # m/s that a suit takes on a hull
 WALK, RUN, FLY = 2.2, 4.6, 3.2                           # m/s, where there's a pull; and building, through anything
 LEAP = 3.2                                               # metres up that a jump gets you, on a big asteroid
@@ -47,7 +48,7 @@ class Walk:
     """One for a Voyage. on: what you're beside (a skirmish Mover, Place or Rock), or None."""
 
     def __init__(self, game):
-        self.game, self.world = game, None
+        self.game, self.world, self.swims = game, None, afoot.Strokes()
         self._none()
 
     def _none(self):
@@ -112,7 +113,7 @@ class Walk:
         for p in sc.near:
             if p.dock and not p.was and (p.kind in skirmish.SHAPES or p.kind == anchorage.KIND):
                 yield p, skirmish.p_reach(p) * 2.0
-        for k in sc.rocks:
+        for k in (*sc.rocks, *sc.moorings):
             yield k, k.size
 
     def _hull(self, t):
@@ -156,7 +157,7 @@ class Walk:
                 continue
             p, stays = self._from(q), q is self.on
             r = GONE if stays else HULL
-            far = nearest(p, self._within(t, p, r))
+            far = min(nearest(p, self._within(t, p, r)), 1e3)        # (a base that floats may have nothing under it)
             holds = isinstance(q, skirmish.Rock) and self.game.hide.holds(q)
             first = far - 3.0 * stays - 1e3 * (isinstance(q, skirmish.Rock) and perching.pull_of(q) > 0) - 1e4 * holds
             if far < r or holds:
@@ -383,8 +384,8 @@ class Walk:
                 turn, free = T, (False, False)
         way = look * z + right * x + UP * rise
         n = max(1.0, float(np.linalg.norm(way)))
-        top = (SLOW if q is not None else FAST)[bool(self.fast)]
-        want = way / n * top
+        top = (SWIM if s.deep else SLOW if q is not None else FAST)[bool(self.fast)]
+        want = way / n * top + self._strokes(dt, stage, turn)
         if self.light and not self.pulls:
             pass
         elif s.assist:                                   # the jets hold you where you are, and slow you by a hull
@@ -415,6 +416,18 @@ class Walk:
         ahead, top = (self._turn(q) @ self.F @ d for d in (look, UP))
         sc.strolls(q, *(tuple(map(float, self.F @ d)) for d in (c.at + UP * MID, c.v)),
                    ds.facing(tuple(map(float, ahead)), tuple(map(float, top))), [o for o, _ in self.also])
+
+    def _strokes(self, dt, stage, turn):
+        """With a headset, arms pull you through the water too."""
+        s = self.game.sc.ship
+        if stage is None or turn is None or s.sea is None or self.pulls:
+            self.swims.stop()
+            return np.zeros(3)
+        high, up = s.height + TALL - MID, self.axes.T @ np.asarray(s.n, float)
+        v = self.swims.step(dt, stage.hands, turn, -(turn @ stage.head.R)[:, 2], lambda q: high + float(q @ up) < 0.0)
+        if self.swims.pulled:
+            self.game.sound("swim_stroke", 0.4)
+        return v
 
     def after(self, dt):
         """Once the rules have been: where the hands are."""

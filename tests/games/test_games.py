@@ -13894,6 +13894,288 @@ def test_voyage_hangar_by_hand():
           0.5 < seen["at"][1] < 1.6, seen)
 
 
+def _over_the_sea(g, game, kind="fighter", deep=-120.0, up=40.0):
+    """You in a ship over a sea that's so deep, by day, with supplies: yields, and gives which way (the planet's)."""
+    from procibattle import deepspace as ds, outland
+    yield from _set_out(g, "pilot")
+    u = game.u
+    if game.parked:
+        game._leave()
+    c = u._craft(kind, "league", "Trial")
+    u.you.ship = c.id
+    c.cargo["construction"] = 20.0
+    game.sc.new_ship()
+    sc, s = game.sc, game.sc.ship
+    sc.near, sc.trouble, u.system.danger = [], 1e9, 0
+    i, land = next((i, k) for i, k in ((i, outland.make_ground(u, u.you.system, i)) for i, p in
+                                       sorted(game.pic.planets.items()) if not p.gas) if k.sea and k.liquid != "lava")
+    b = sc.space.bodies[i + 1]
+    d = np.random.default_rng(1).normal(size=(6000, 3))
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    high, sun = land.height(d), ds.unit(ds.sub(sc.space.bodies[0].at, b.at))
+    day = [k for k in range(len(d)) if 0.3 < ds.dot(b.outside(tuple(d[k])), sun) < 0.85]
+    for k in sorted(day, key=lambda k: abs(high[k] - deep))[:40]:
+        way = tuple(map(float, d[k]))
+        s.at, s.landed, s.stride, s.vel = b.above(b.outside(way), up), False, 0.0, (0.0, 0.0, 0.0)
+        s.sense()
+        s.q = ds.facing(ds.unit(ds.cross(s.n, (0.3, 1.0, 0.2))), s.n)
+        game.view = "chase"
+        for _ in range(3):
+            game.frame_begin(1 / 30)
+            yield
+        game._tall()
+        if all(sc.may_moor(n) == "" for n in ("floating", "deep", "floor")):
+            break
+    for _ in range(300):
+        if game.pic.pv is not None and game.pic.pv.ready > 0.98:
+            break
+        time.sleep(0.02)
+        yield
+    return way
+
+
+def _sea_wait(game, n, until=lambda: False):
+    """Time goes by, most of it not drawn, till something's so."""
+    for i in range(n):
+        game.sc.movers = {i: m for i, m in game.sc.movers.items() if m.craft}
+        if until():
+            return
+        if i % 12 == 11 or n < 30:
+            yield
+        else:
+            game.frame_begin(1 / 30)
+
+
+def test_voyage_raft():
+    """A floating base: begun from the page, landed on by asking, walked about on, off it into the sea and up again."""
+    from procibattle import seaholds
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds
+        game = g["game"]
+        yield from _over_the_sea(g, game)
+        sc, u, w, hide = game.sc, game.u, game.walk, game.hide
+        wait = lambda *a: _sea_wait(game, *a)            # noqa: E731
+        game.open("Bases")
+        yield
+        yield "page.png"
+        game.shut()
+        k = game.moor("floating")
+        seen["begun"] = k is not None, u.ship.cargo["construction"]
+        yield from wait(400, lambda: hide.site is not None and hide.site.painted)
+        sc.hold(k)
+        game.line, game.msg_t = None, 0.0
+        yield from wait(20)
+        yield "over.png"
+        seen["asks"] = game._rock_below() is k
+        game.ctl.tapped.add("f")
+        yield from wait(3)
+        seen["comes"] = sc.setting is not None
+        yield from wait(3000, lambda: sc.perched is not None)
+        seen["down"] = sc.perched is k, sc.hull
+        yield from wait(60)
+        game.free = [0.7, -0.15]
+        game.line, game.msg_t = None, 0.0
+        yield from wait(20)
+        yield "down.png"
+        game.free = [0.0, 0.0]
+        game.ctl.tapped.add("f")
+        yield from wait(90, lambda: sc.suited)
+        yield from wait(90)
+        feet = lambda: round(float(w.climber.at[1]), 1)                          # noqa: E731
+        seen["stands"] = hide.near, hide.weighs, w.climber.on, feet(), len(w.also)
+        air = sc.air
+        yield from wait(30)
+        seen["breathes"] = sc.air >= air
+        w.face(sc.rel(sc.walked.ship.at))
+        yield from wait(10)
+        game.line, game.msg_t = None, 0.0
+        yield "foot.png"
+        p = w.climber.p
+        side = 1 if p[0] > 0 else -1
+        w.yaw, w.pitch = math.copysign(math.pi / 2, side), 0.0
+        game.ctl.held.add("w")                           # (over the edge)
+        yield from wait(900, lambda: feet() < -1.2)
+        game.ctl.held.discard("w")
+        yield from wait(60)
+        seen["swims"] = hide.weighs, sc.ship.deep > 0.3, feet()
+        w.pitch = -0.5
+        x, z, low, top = min(k.legs, key=lambda q: math.hypot(q[0] - w.climber.p[0], q[1] - w.climber.p[2]))
+        w.yaw = math.atan2(x - w.climber.p[0], z - w.climber.p[2])
+        game.ctl.held.add("c")
+        yield from wait(50)
+        game.ctl.held.discard("c")
+        w.pitch = -0.2
+        yield from wait(20)
+        yield "under.png"
+        w.yaw, w.pitch = math.copysign(math.pi / 2, -side), 0.0
+        game.ctl.held.add("r")                           # (jets, up out of the water)
+        yield from wait(400, lambda: feet() > seaholds.DECK + 0.4)
+        seen["rose"] = feet(), hide.weighs
+        game.ctl.held.add("w")
+        yield from wait(70)
+        game.ctl.held.discard("r")
+        yield from wait(60)
+        game.ctl.held.discard("w")
+        yield from wait(60)
+        seen["back"] = hide.weighs, w.climber.on, feet()
+        b = sc.base_on(k)                                # (a cellar, and the sea kept out of it)
+        b.building.chamber((0, -2.0, 30.0), (10, 5, 10), "hull", "inside")
+        b.building.porthole((0, -1.0, 35.0), (5, 2.2, 0.3), "glass", "inside", kind="wide")
+        sc.base_done(k)
+        for _ in range(3):
+            yield
+        sc.ship.at = sc.space.move(k.at, ds.qturn(k.q, (0.0, -0.75, 27.0)))
+        yield from wait(60, lambda: hide.site.painted)
+        w.yaw, w.pitch = 0.0, 0.0
+        yield from wait(90)
+        game.line, game.msg_t = None, 0.0
+        seen["cellar"] = hide.weighs, sc.indoors, sc.ship.deep, feet(), len(game.pic.pv.hollows)
+        yield "cellar.png"
+        game.ctl.tapped.add("b")
+        yield from wait(5)
+        seen["builds"] = hide.building, hide.builder.deck
+        yield "builds.png"
+        hide.done()
+        seen["legs"] = len(k.legs), len(game.stones.shape(k).near((x, low + 2.0, z), 5.0)) > 10
+
+    _pictures(VOYAGE, play, "raft", 9000, size=(640, 360))
+    check("raft: begun, for what it takes", seen["begun"] == (True, 15.0), seen)
+    check("raft: she lands on its deck", seen["asks"] and seen["comes"] and seen["down"] == (True, 1.0), seen)
+    check("raft: you stand on it by her, and breathe", seen["stands"] == (True, True, True, 3.0, 1) and
+          seen["breathes"], seen)
+    check("raft: over the edge you swim", seen["swims"][:2] == (False, True), seen)
+    check("raft: and jets take you back up", seen["back"] == (True, True, 3.0), seen)
+    check("raft: a room under the water's face is dry", seen["cellar"] == (True, True, 0.0, -1.8, 1), seen)
+    check("raft: you can build on it", seen["builds"] == (True, seaholds.DECK), seen)
+    check("raft: on its pylons", seen["legs"][0] >= 4 and seen["legs"][1], seen)
+
+
+def test_voyage_deep():
+    """A base under water: into its hangar through the field, out on foot in the dry, and what's open floods."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds, hangaring
+        game = g["game"]
+        yield from _over_the_sea(g, game, up=-45.0)
+        sc, w, hide = game.sc, game.walk, game.hide
+        wait = lambda *a: _sea_wait(game, *a)            # noqa: E731
+        k = game.moor("floor")
+        seen["begun"] = k is not None and len(k.legs) >= 4
+        yield from wait(400, lambda: hide.site is not None and hide.site.painted)
+        b = sc.base_on(k)
+        gate, = hangaring.gates(b)
+        game.line, game.msg_t = None, 0.0
+        yield from wait(20)
+        yield "before.png"
+        seen["asks"] = game._hangar_here()[1] is not None
+        game.ctl.tapped.add("f")
+        yield from wait(3000, lambda: sc.setting is not None and sc.setting.stage == "in")
+        yield from wait(40)
+        yield "in.png"
+        yield from wait(3000, lambda: sc.perched is not None)
+        seen["housed"] = sc.housed is not None, sc.hull, sc.dry, sc.ship.deep
+        yield from wait(100)
+        game.line, game.msg_t = None, 0.0
+        game.free = [0.7, -0.1]
+        yield from wait(10)
+        yield "down.png"
+        game.free = [0.0, 0.0]
+        game.ctl.tapped.add("f")
+        yield from wait(90, lambda: sc.suited)
+        yield from wait(60)
+        seen["stands"] = hide.near, hide.weighs, w.climber.on, sc.indoors, sc.ship.deep
+        w.face(sc.rel(sc.walked.ship.at))
+        yield from wait(10)
+        yield "foot.png"
+        i = next(i for i, s in enumerate(b.building.steps) if s.name == "airlock")
+        s = b.building.steps[i]
+        out = next(n for n in (0, 1) if b.air.OUT in b.air.doors[i, n])
+        doors = {d.group: d for d in hide.site.doors.values() if d.step == i}
+        mid = (s.matrix @ (0.0, 1.3, 0.0, 1.0))[:3]      # (the lock)
+        sc.ship.at = sc.space.move(k.at, ds.qturn(k.q, tuple(map(float, mid))))
+        w.climber.v = np.zeros(3)
+        e = (s.matrix @ ((-1.0, 1.0)[out], 0.0, 0.0, 0.0))[:3]
+        w.yaw, w.pitch = math.atan2(e[0], e[2]), 0.0
+        yield from wait(30)
+        seen["lock"] = b.air.kind(hide._own(1.0)), hide.weighs
+        doors[out].want = 1.0
+        yield from wait(200, lambda: b.air.at(hide._own(1.0)) < 0.55)
+        yield "flood.png"
+        yield from wait(200, lambda: b.air.at(hide._own(1.0)) < 0.05)
+        yield from wait(10)
+        seen["floods"] = hide.weighs, sc.indoors, sc.ship.deep > 20, min(b.air.full) < 0.05 < 0.9 < max(b.air.full)
+        game.ctl.held.add("w")
+        yield from wait(300, lambda: b.air.kind(hide._own(1.0)) == "")
+        yield from wait(45)
+        game.ctl.held.discard("w")
+        seen["outside"] = b.air.kind(hide._own(1.0)), sc.ship.deep > 20, sc.suited
+        w.yaw += math.pi
+        yield from wait(20)
+        yield "out.png"
+
+    _pictures(VOYAGE, play, "deep", 9000, size=(640, 360))
+    check("deep: on the sea floor, on legs", seen["begun"], seen)
+    check("deep: she's taken into its hangar, and it's dry", seen["asks"] and seen["housed"] == (True, 1.0, True, 0.0),
+          seen)
+    check("deep: on foot in there", seen["stands"] == (True, True, True, True, 0.0), seen)
+    check("deep: what's open floods, and only that", seen["lock"] == ("airlock", True) and
+          seen["floods"] == (False, False, True, True), seen)
+    check("deep: and out through it you swim", seen["outside"] == ("", True, True), seen)
+
+
+def test_voyage_raft_by_hand():
+    """The same with a headset on: upright on the deck beside her, and in the sea your arms pull you along."""
+    from andopy_gui import vr
+    seen = {}
+
+    def start(g, game):
+        yield from _over_the_sea(g, game)
+        k = seen["of"] = game.moor("floating")
+        sc = game.sc
+        assert sc.alight(k)
+        yield from _sea_wait(game, 3000, lambda: sc.perched is not None)
+        game.go_outside()
+        yield
+
+    def play(game, head, s):
+        from procibattle import deepspace as ds
+        sc, w, k = game.sc, game.walk, seen.pop("of")
+        for i, x in enumerate((-0.3, 0.3)):
+            head.grip[i] = head.aim[i] = vr.Pose((x, -0.6, -0.2), np.eye(3))
+        for _ in range(60):
+            yield
+        top = w.axes @ s.world.ground.T @ s.world.origin[:3, :3] @ (0.0, 1.0, 0.0)
+        seen["stands"] = game.hide.weighs, w.climber.on, round(float(top @ np.asarray(sc.ship.n)), 2)
+        w.face(sc.rel(sc.walked.ship.at))
+        for _ in range(10):
+            yield
+        yield "stands.png"
+        sc.ship.at, sc.ship.vel = sc.space.move(k.at, ds.qturn(k.q, (40.0, -8.0, 0.0))), (0.0, 0.0, 0.0)
+        for _ in range(20):
+            yield
+        ahead = w.axes @ w.look()
+        was, most = sc.in_rock(k, (0.0, 0.0, 0.0)), 0.0
+        for n in range(60):                              # (pulls back with both hands, and lets them go ahead slowly)
+            t = (n % 30) / 30.0
+            z = -0.6 + 0.6 * min(1.0, t * 2.5) if t < 0.5 else -0.6 * (t - 0.5) * 2
+            for i, x in enumerate((-0.3, 0.3)):
+                head.squeeze[i] = float(t < 0.5)
+                head.grip[i] = head.aim[i] = vr.Pose((x, -0.3, z), np.eye(3))
+            yield
+            most = max(most, float(np.linalg.norm(w.swims.push)))
+        went = ds.qturn(k.q, ds.sub(sc.in_rock(k, (0.0, 0.0, 0.0)), was))
+        seen["swims"] = game.hide.weighs, sc.ship.deep > 4, round(float(ahead @ went), 1), round(most, 1)
+        yield "swims.png"
+
+    _pictures(VOYAGE, _by_hand(start, play), "raftvr", 9000, size=(640, 360))
+    check("raft by hand: upright on the deck", seen["stands"] == (True, True, 1.0), seen)
+    check("raft by hand: arms pull you through the water", seen["swims"][:2] == (False, True) and
+          seen["swims"][2] > 0.5 and seen["swims"][3] > 0.3, seen)
+
+
 def test_voyage_big_asteroid_by_hand():
     """The same rock with a headset on: upright on it, walking by stick, a jump, and a hand on it."""
     from andopy_gui import vr

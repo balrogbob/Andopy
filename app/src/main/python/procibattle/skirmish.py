@@ -28,7 +28,8 @@ from . import citylife, cybercity
 from . import bailing, berthing, clans
 from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
 from . import hangaring, hideout, holdings, hollow, liftoff, perching, prometheus, prototypes, radar, rockwork
-from . import storming, workships
+from . import seaholds, storming, workships
+from .rockwork import Rock
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -111,16 +112,6 @@ class Pod:
     good: str
     n: float
     left: float = 600.0
-
-
-@dataclass
-class Rock:
-    key: tuple
-    at: tuple  # on the chart
-    size: float
-    seed: int
-    good: str
-    left: float  # tonnes
 
 
 @dataclass
@@ -226,7 +217,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
             prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
             genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
             rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches, liftoff.Rises, hangaring.Hangars,
-            clans.Dens):
+            clans.Dens, seaholds.Seaholds):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -270,6 +261,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                 self._let_go(m)
         self.system = system
         self.movers, self.shots, self.pods, self.rocks, self.hulks, self.orders = {}, [], [], [], [], []
+        self.moorings = []
         self._giants_start()
         self.floats, self.raid, self.storm, self.clamped, self.stormed = [], None, None, None, ""
         self.target, self.near, self.tow, self.setting, self.rising = None, [], None, None, None
@@ -686,6 +678,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self._outworks_step(dt)
         self._batteries_step(dt)
         self._doors_step(dt)
+        self._seas_step(dt)
         if self.docked:
             return
         self.calm += dt
@@ -801,6 +794,9 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                         self.solid(p, q):
                     n = unit(sub(self.rel(p.at), ZERO))
                     self._knock(p.at, size(s.vel), n)
+        self._sea_bumps(let)
+        if self.perched is not None and self.perched.sea:
+            return
         on = self.perched
         for k in self.rocks:
             if k is let:
@@ -825,7 +821,12 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         if s.body is not None and s.height < 150000 and self.ground is not None and not s.body.star:
             s.below, normal, *sea = self.ground(s.body, s.body.inside(s.n))
             floor = self._water(sea[0] if sea else None)
-            if s.height < s.below + 4000:
+            if self.walked is not None and s.sea is not None and s.below < s.sea or self.dry:
+                self._over = None                        # (somebody who swims, or is in a room down there)
+                if s.height < s.below + 1.0:
+                    s.at = s.body.above(s.n, s.below + 1.0)
+                    s.vel = add(s.vel, s.n, max(0.0, -dot(s.vel, s.n)))
+            elif s.height < s.below + 4000:
                 self._towers()
                 self._down(floor, normal)
             else:
@@ -846,11 +847,14 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         if sea is None or floor >= sea:
             self._swims = False
             return floor
-        if self.suited or s.kind in ("suit", "boarding pod"):
+        if self.dry:
+            self._swims = None
+            return floor
+        if self.walked is None and self.suited or s.kind == "boarding pod":
             s.below = max(floor, sea)
             return s.below
         s.sea, under = sea, s.height < sea
-        if not under:  # (what's under her is the water)
+        if not under and not self.suited:  # (what's under her is the water)
             s.below = max(floor, sea)
         was, self._swims = self._swims, under
         if was is None or was == under or s.landed:
@@ -1116,6 +1120,9 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                 if size(by) < 60.0 + m.long + self.ship.spec["long"] and size(p) < 2500:
                     off = unit(ds.qback(m.ship.q, by), (0.0, 1.0, 0.0))
                     want = dict(want, thrust=(off[0], off[1], 0.0), stride=False)
+            if m.craft and m.craft == waits and m.ship.body is not None and m.ship.height < 4000.0:
+                m.ship.vel = m.ship.spin = ZERO          # (and doesn't drift, where there's ground or sea)
+                continue
             m.ship.step(d, carry=False, **want)
             if m.ship.body is not None and m.ship.height < 60:
                 m.ship.at = m.ship.body.above(m.ship.n, 60.0)

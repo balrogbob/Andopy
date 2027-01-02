@@ -27,7 +27,7 @@ from andopy_gui import awards, controls, hud, imgui, posture, prizes, procgen, r
 from andopy_gui import wayback
 from andopy_gui.maker import cosmos_giant, cosmos_mech, cosmos_menu, cosmos_storm, cosmos_tale, cosmos_view, planet_view
 from andopy_gui.maker import cosmos_anchor, cosmos_arc, cosmos_base, cosmos_city, cosmos_cyber, cosmos_hollow
-from andopy_gui.maker import cosmos_clans, cosmos_dig, cosmos_prometheus
+from andopy_gui.maker import cosmos_clans, cosmos_dig, cosmos_prometheus, cosmos_sea
 from andopy_gui.maker import (cosmos_bag, cosmos_belt, cosmos_climb, cosmos_helm, cosmos_race, cosmos_radar, cosmos_rock,
                               cosmos_hideout, cosmos_reins, cosmos_stuff, cosmos_touch, cosmos_walk)
 from andopy_gui.maker import cosmos_ears, cosmos_work, onarm, texel_screen
@@ -156,7 +156,7 @@ def far_words(m):
 
 
 class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosmos_work.Toil, cosmos_base.Footing,
-             cosmos_radar.Scope, cosmos_arc.Warden, cosmos_anchor.Mooring, cosmos_city.Citizen, cosmos_cyber.Chrome,
+             cosmos_sea.Harbour, cosmos_radar.Scope, cosmos_arc.Warden, cosmos_anchor.Mooring, cosmos_city.Citizen, cosmos_cyber.Chrome,
              cosmos_hollow.Worldly, cosmos_prometheus.Captain, cosmos_clans.Outlaws,
              cosmos_dig.Digger,
              cosmos_race.Starter, cosmos_menu.Pages, cosmos_ears.Ears):
@@ -1331,6 +1331,10 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         if sc.combat or sc.ship.stride or sc.auto:
             return None
         why, k = sc.may_alight()
+        if not why and k is not None and k.sea:          # (the deck of a base)
+            far = size(sc.rel(k.at))
+            return k if sc.base_on(k) is not None and not any(
+                (p.dock or p.kind == "town") and size(sc.rel(p.at)) < far for p in sc.near) else None
         if why or k is None or k.key not in sc.works or any(
                 (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 6000 for p in sc.near):
             return None
@@ -1406,11 +1410,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
     def get_out(self):
         """You leave your ship, out here: in a suit, or the captain's yacht."""
         self.sure = 0.0
-        if self.sc.ship.deep > 3.0:
-            self.say("Not under water: come up first")
-            self.sound("ui_error", 0.3)
-            return False
         why = self.sc.may_walk()
+        if why and self.sc.ship.deep > 3.0:
+            why = "Not under water: come up first"
         if not why and self.sc.bail():
             self.shut()
             return True
@@ -1514,7 +1516,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 self.note(why)
             self._tall()
             if not sc.alight(k):
-                self.say("Nowhere flat enough to land here: try another side")
+                self.say("There's no room for her on the deck" if k.sea else
+                         "Nowhere flat enough to land here: try another side")
             return
         near = [p for p in sc.near if (p.dock or p.kind == "town") and size(sc.rel(p.at)) < 60000]
         if sc.suited:
@@ -2393,11 +2396,14 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
                 if not e[2]:
                     self.say("The dock has the helm", 2.5)
                 self.sound("lever", 0.4, 0.55)
+            elif self._sea_event(e):
+                pass
             elif k == "settling":
                 self.say("She's letting herself down. Push the controls to take her back", 3.0)
                 self.sound("lever", 0.4, 0.55)
             elif k == "perched":
-                self.say("Down on the asteroid", 3.0)
+                sea = sc.perched is not None and sc.perched.sea
+                self.say("Down on the deck" if sea else "Down on the asteroid", 3.0)
                 self.sound("lever", 0.45, 0.7)
                 self.did("perch")
                 if not self.committed:
@@ -2540,6 +2546,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.walk.face(self.sc.rel(m.ship.at))
         self.sound("lever", 0.4, 0.7)
         self.say(f"Outside the {name}", 3.0)
+        if m is not None and m.ship.body is not None and m.ship.height < 1000.0 and self.sc.moorings:
+            return self.did("walk")
         self.note("Squeeze a grip by her hull to hold on, and pull yourself along" if self.helm.stage is not None else
                   f"Your jets hold you by her. {self.press('space', 'A', 'BOOST')}: kick off from her hull")
         self.did("walk")
@@ -2869,6 +2877,8 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
         u = self.u
         if what == "drones":
             return bool(u.ship.bays and (u.allows("drones") or u.ship.drones))
+        if what == "cut rock":
+            return self.stones.tool() is not None or self.stones.rock is None and not self.sc.ship.deep
         needs = {"aim for engines": "boarding", "your ship fires": "bombardment"}.get(what)
         return needs is None or u.allows(needs)
 
@@ -2913,7 +2923,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             lines.append((f"{far_words(max(0.0, sc.space.wall - size(s.at)))} off the ground", 12 * k, DIM))
         elif s.body is not None and s.height < 5.0e6 or self.parked:
             under = max(0.0, s.height - self.under())
-            if s.deep:
+            if sc.moorings and sc.dry:
+                lines.append((f"{far_words(max(0.0, -s.height))} under the sea, and dry", 12 * k, DIM))
+            elif s.deep:
                 lines.append((f"{far_words(s.deep)} deep, {far_words(under)} off the bottom", 12 * k, DIM))
                 lines.append((f"No faster than {ds.sea_pace(s.deep):.0f} m/s down here", 11 * k, DIM))
             else:
@@ -3056,8 +3068,9 @@ class Voyage(cosmos_storm.Storm, cosmos_mech.Drivers, cosmos_giant.Strider, cosm
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: go aboard the {carrier.name}", k)
         elif self._hangar_here()[1] is not None:
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: into the hangar", k)
-        elif self._rock_below() is not None:
-            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: land on the asteroid", k)
+        elif (rock := self._rock_below()) is not None:
+            what = f"the deck of {sc.base_on(rock).name}" if rock.sea else "the asteroid"
+            self.prompt(dl, f"{self.press('f', 'F', 'USE')}: land on {what}", k)
         elif near is not None and not sc.combat and not s.stride and not sc.auto and sc.tow is None:
             what = "land at" if near.kind == "town" else "be brought in to" if sc.asked == near.id else "ask to dock at"
             self.prompt(dl, f"{self.press('f', 'F', 'USE')}: {what} {near.name}", k)

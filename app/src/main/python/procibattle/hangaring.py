@@ -213,7 +213,7 @@ class Hangars:
     def _bases_near(self, far=FROM):
         """[(how far, the rock, its Base)] of those with a hangar."""
         out = []
-        for i, k in enumerate(self.rocks):
+        for i, k in enumerate((*self.rocks, *self.moorings)):
             away = size(self.rel(k.at)) - k.size / 2
             if away < far and (self.rock_kept(k) or {}).get("base"):
                 b = self.base_on(k)
@@ -288,7 +288,7 @@ class Hangars:
         _, lane, x, z, turns = best
         way = self._way_out(k, b, g, lane, over)
         if way is None:
-            return "There's rock before the hangar's door", None
+            return f"There's {'ground' if k.sea else 'rock'} before the hangar's door", None
         return "", Plan(k.key, g, lane, over, *way, (x, low + tall, z), turns)
 
     def _in_hall(self, k, b, g):
@@ -551,7 +551,8 @@ class Hangars:
                 return "Something's in her way, in there"
         way = self._way_out(k, b, g, lane, over)
         if way is None or g.wide < 2 * wide:
-            return "There's rock before the hangar's door" if way is None else "She won't go through that door"
+            return "She won't go through that door" if way is not None else \
+                f"There's {'ground' if k.sea else 'rock'} before the hangar's door"
         front, clear = way
         ahead = dot(ds.qturn(q, (0.0, 0.0, 1.0)), (0.0, 0.0, 1.0)) > 0
         now, past = (OUT if ahead else IN), (lane, over, clear)

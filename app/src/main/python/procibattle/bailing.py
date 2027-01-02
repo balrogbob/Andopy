@@ -28,6 +28,7 @@ from .deepspace import add, mul, size, unit
 
 AIR = 600.0  # seconds, in a suit
 SLOW = 60.0  # m/s: nobody goes out of a ship that's faster
+AFLOAT = 6.0  # metres over the water: lower than that somebody can get out of a ship, and dive
 SAFE = 15000.0  # nobody comes for you with somebody's guns this near,
 BRAVE = 60.0  # or not for so many seconds
 PICKUP = 400  # what they want for it
@@ -262,6 +263,9 @@ class Bails:
             return "Not while they're shooting"
         if size(s.vel) > SLOW:
             return "Bring her to a stop first"
+        if s.spec["size"] in "SM" and (self.perched is not None and self.perched.sea or
+                                       s.sea is not None and s.height < AFLOAT and s.below < s.sea):
+            return ""                                    # (for a dive, or on a deck at sea)
         if s.deep or s.body is not None and s.body.pull(s.height) > 0.6 and s.height < s.body.small * 0.25:
             return "Too near the ground"
         if s.body is not None and s.body.thick(s.height) > 1e-6:
@@ -583,7 +587,7 @@ class Bails:
             if m.empty <= 0.01 or size(m.last) > 9e4:
                 self.movers.pop(m.id)
                 self.target = None if self.target == m.id else self.target
-        if self.suited and self.indoors:  # (in a base with air in it)
+        if self.suited and (self.indoors or self.moorings and self.breathes()):  # (in a base with air, or at sea)
             self.u.you.more["air"] = min(AIR, self.air + dt * 20.0)
         elif self.suited and not cybernetics.airless(self.u):
             was = self.air

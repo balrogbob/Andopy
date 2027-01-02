@@ -15,7 +15,8 @@ from andopy_gui import imgui, vr
 from andopy_gui.homes import builder, ghosts, panel, site, tools
 from andopy_gui.leaves import Leaves
 from andopy_gui.maker.cosmos_art import matrix
-from procibattle import anchorage, deepspace as ds, hideout, joinery
+from andopy_gui.maker.cosmos_sea import Flood
+from procibattle import anchorage, deepspace as ds, hideout, joinery, seaholds
 from procibattle.skirmish import Rock
 from procibattle.universe import GOODS
 
@@ -23,6 +24,7 @@ SEEN = 1500.0                                            # metres: how near a ro
 NEAR, AWAY = 6.0, 10.0                                   # from all of it: when you're there; when you aren't any more
 FAR = 120.0                                              # metres: how far off a dock may be put
 POINTS, WALKS = 14.0, 40.0                               # how far off a place for one may be; and one you go on with
+RISE = 7.0                                               # metres over the sea that jets lift you out of it
 OPEN = 0.03                                              # of a hatch: it lets the air by, then
 LAND = (-12, -12, 12, 12)                                # what's marked of the ground
 
@@ -47,6 +49,7 @@ class Hideout(tools.Tools):
         self.panel.ship = True
         self.ghosts = ghosts.Ghosts(self.builder, LAND)
         self.cam, self.scene, self._name = SimpleNamespace(fov=70.0), None, ""
+        self.flood = Flood()
         self._tools()
 
     # ------------------------------------------------------------------ what the tools ask for
@@ -69,11 +72,11 @@ class Hideout(tools.Tools):
     def _find(self):
         sc = self.game.sc
         best = None
-        for k in sc.rocks:
+        for k in (*sc.rocks, *sc.moorings):
             r = sc.rock_kept(k)
             if r is not None and r.get("base"):
                 far = ds.size(sc.rel(k.at)) - k.size / 2
-                if far < SEEN and (best is None or far < best[0]):
+                if far < SEEN * (1 + 2 * k.sea) and (best is None or far < best[0]):
                     best = far, k
         return best[1] if best is not None else None
 
@@ -115,17 +118,30 @@ class Hideout(tools.Tools):
         if air.step(dt, [(d.step, d.group) for d in self.site.doors.values() if d.kind != "lift" and d.share > OPEN]) \
                 and self.near and g.t - self._hissed > 1.2:
             self._hissed = g.t
-            g.sound("steam_hiss", 0.25, 1.3)
+            g.sound(*(("splash", 0.4, 0.6) if k.sea else ("steam_hiss", 0.25, 1.3)))
         if self.near:
             p = self._own(1.0)
             kind = air.kind(p)
             sc.indoors = kind != "" and air.at(p) > 0.5
-            self.weighs = kind not in ("", *hideout.WEIGHTLESS) and not self.building
+            self.weighs = (self._dry_shod(kind, sc.indoors) if k.sea else
+                           kind not in ("", *hideout.WEIGHTLESS)) and not self.building
             self.site.step(dt, [g.walk.climber.p])
         elif any(d.want is not None for d in self.site.doors.values()):
             self.site.step(dt)
 
-    _hissed = -9.0
+    _hissed, _stood = -9.0, False
+
+    def _dry_shod(self, kind, air):
+        """At sea: whether you walk. In the water you swim, and your jets lift you out of it, on to a deck."""
+        high = self.rock.high + float(self._own(1.0)[1]) + self.base.at[1]
+        up = self.game.walk.push[1] > 0.1
+        if air:
+            self._stood = kind not in hideout.WEIGHTLESS
+        elif kind and high < 0 or high < (-0.1 if self._stood else 0.2):
+            self._stood = False
+        elif self._stood or not up or high > RISE:       # (once you're down you stay down)
+            self._stood = True
+        return self._stood
 
     def holds(self, q):
         """Whether a rock's the one whose base you're in, or by."""
@@ -235,14 +251,15 @@ class Hideout(tools.Tools):
         g, sc, w = self.game, self.game.sc, self.game.walk
         k = w.on
         if not isinstance(k, Rock) or g.stones.shape(k) is None:
-            return self._no("There's nothing here to build on: go to an asteroid")
+            return self._no("There's nothing here to build on: go to an asteroid, or a base of yours")
         b = sc.base_on(k)
         if b is not None and b.by:
             return self._no(f"It's {b.by}'s: only they build here")
-        if b is not None and b.building.steps:
-            far = b.far(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        if b is not None and (b.building.steps or k.sea):
+            p = sc.in_rock(k, (0.0, 0.0, 0.0))
+            far = b.far(p) if b.building.steps else ds.size(p)
             if far > WALKS:
-                return self._no(f"{b.name.capitalize()} is {far:.0f} m from here, on this rock")
+                return self._no(f"{b.name.capitalize()} is {far:.0f} m from here" + ("" if k.sea else ", on this rock"))
         else:
             why = sc.may_found(k)
             spot = self._ground(k) if not why else None
@@ -260,7 +277,7 @@ class Hideout(tools.Tools):
             self.building = False
             return self._no("Not here")
         self.builder.begin(b.building)
-        self.builder.deck, self._name = 0.0, b.name
+        self.builder.deck, self._name = seaholds.DECK if k.sea and k.floating else 0.0, b.name
         self.site.let(False)
         self._both = self._mouse = None
         g.ctl.unlock()
@@ -380,7 +397,9 @@ class Hideout(tools.Tools):
         moved, v = imgui.slider_float("Ground", b.deck, -30.0, 30.0, f"{b.deck:+.2f} m")
         if moved:
             b.deck = float(b.on_grid(v))
-        imgui.text_wrapped("How high you build from: below nothing, it's in the rock, and rooms make their own space")
+        sea = self.rock is not None and self.rock.sea
+        imgui.text_wrapped("How high you build from: below nothing, it's in the rock, and rooms make their own space"
+                           if not sea else f"How high you build from: the water's face is at {-self.rock.high:+.0f} m")
         if not b.b.steps and imgui.button("A room and its airlock", (-1, size * 1.9)):
             steps = hideout.first().steps
             if b._all([*steps]):
@@ -394,14 +413,15 @@ class Hideout(tools.Tools):
             n = sum(a > 0.5 for a in air.full)
             imgui.text_wrapped(f"Air in {n} of {len(air.rooms)}" if n < len(air.rooms) else "There's air in all of it")
             if n < len(air.rooms):
-                imgui.text_wrapped("It's lost by what's open to the outside: a hatch, a door of a house, or a hole")
+                imgui.text_wrapped(("Water's in the rest, by" if sea else "It's lost by") +
+                                   " what's open to the outside: a hatch, a door of a house, or a hole")
         elif b.b.steps:
             imgui.text_wrapped("There's air in rooms, corridors and airlocks: what's under Ship and base")
 
     def _docks(self, size):
         """The first of a station on this rock (procibattle.anchorage): a dock, where you look."""
         sc, k = self.game.sc, self.rock
-        if k is None or not self.builder.b.steps:
+        if k is None or k.sea or not self.builder.b.steps:
             return
         p = sc.station_on(k)
         if p is not None:
@@ -442,8 +462,24 @@ class Hideout(tools.Tools):
             m = m @ F
         return m
 
+    def _hollows(self, back):
+        """Rooms the sea's face would go through, if there weren't air in them: for planet_view."""
+        air, high, out = self.base.air, self.rock.high, []
+        for (i, void), full in zip(air.rooms, air.full):
+            s = self.base.building.steps[i]
+            x, y, z = s["size"]
+            m = self.site.base @ s.matrix
+            lo = float(m[1, 3]) + high
+            if full > 0.5 and abs(float(m[1, 1])) > 0.9 and lo < 0 < lo + y:
+                box = np.diag((x / 2 - 0.02, y / 2, z / 2 - 0.02, 1.0))
+                box[1, 3] = y / 2
+                out.append(np.linalg.inv(back @ m @ box))
+        return out
+
     def rows(self, v):
         """Into a cosmos_view.Picture: what stands there, and its lamps."""
+        if v.pv is not None:
+            v.pv.hollows = ()
         if self.site is None or self.scene is not self.game.sc:
             return
         self.site.update()
@@ -458,6 +494,10 @@ class Hideout(tools.Tools):
                 v.veil.add(M, x, y * d.share, 1.0, tuple(-p for p in v.E) if self.near else None,
                            v._crossed(self.game, ("base", d.step), M, x, y * d.share))
         v.outs += self.site.rows(back)
+        if self.rock.sea and v.pv is not None:
+            v.pv.hollows = self._hollows(back)
+        if self.rock.sea and self.rock.high < 0:
+            v.outs += self.flood.rows(self.base, back @ self.site.base)
         if ds.size(tuple(back[:3, 3])) < 600.0 + self.rock.size:
             for p, colour, reach in self.site.lamps((0.0, 0.0, 0.0)):
                 v.lamps.append(((back @ (*p, 1.0))[:3], colour, reach))

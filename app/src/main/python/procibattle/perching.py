@@ -45,11 +45,13 @@ class Setting:
 
 def pull_of(k):
     """How hard a rock pulls, by its face (m/s2): 0 for the small ones."""
-    return min(PULL[1], k.size * PULL[0]) if k.size >= BIG else 0.0
+    return min(PULL[1], k.size * PULL[0]) if k.size >= BIG and not k.sea else 0.0
 
 
 def up_at(k, work, p):
     """Which way is up over a place in a rock's own axes."""
+    if k.sea:
+        return 0.0, 1.0, 0.0
     return unit(tuple(float(v) / (float(s) * k.size / 2)**2 for v, s in zip(p, work.shape)), (0.0, 1.0, 0.0))
 
 
@@ -94,7 +96,7 @@ class Perches:
     def may_alight(self, k=None):
         """(why you can't land on it or "", the rock: the nearest big one if it's not said)."""
         s = self.ship
-        k = k or self.big_rock()
+        k = k or self.deck_near(FROM) or self.big_rock()
         if k is None or self.docked or self.suited or self.podded or self.tow is not None or self.setting is not None \
                 or self.clamped is not None or self.perched is not None:
             return "There's nothing to land on", None
@@ -108,6 +110,8 @@ class Perches:
         """Somewhere flat for your ship, as near as can be to a place in the rock's axes: (where the ground is, which
         way she stands up, how rough it is), or None."""
         import numpy as np
+        if k.sea:
+            return self.deck_spot(k, near)
         w, s = self.work_on(k), self.ship
         long = s.spec["long"]
         wide = long * 0.3
@@ -187,11 +191,13 @@ class Perches:
         spot = self.find_spot(k, at)
         if spot is None:
             return False
-        ground, up, _ = spot
+        ground, up, way = spot
         tall, long = _tall(s), s.spec["long"]
         down = add(ground, up, tall)
         hover = add(down, up, 8.0 + long * 0.5)
-        ahead = ds.qback(t, s.ahead)
+        if k.sea:
+            hover = self.over_deck(k, hover, tall)
+        ahead = ds.qback(t, s.ahead) if not k.sea else way
         flat = add(ahead, up, -dot(ahead, up))
         stand = ds.facing(unit(flat, unit(ds.cross(up, (0.3, 0.2, 1.0)))), up)
         vel = ds.qback(t, s.vel)
@@ -241,6 +247,8 @@ class Perches:
 
     def _off_it(self, k, p, r):
         """A place of a rock's, out of it far enough for her hull."""
+        if k.sea:
+            return self.over_deck(k, p, _tall(self.ship))
         w = self.work_on(k)
         deep = r - float(w.whole([p])[0])
         return add(p, up_at(k, w, p), deep) if deep > 0 else p
@@ -262,11 +270,11 @@ class Perches:
             return False
         s, d, t = self.ship, self._perch(), self.rock_turned(k)
         at = self.space.move(k.at, ds.qturn(t, tuple(d["at"])))
-        if size(self.rel(at)) > 5.0:                     # (she's been somewhere else since)
+        if size(self.rel(at)) > (200.0 if k.sea else 5.0):  # (she's been somewhere else since)
             del self.u.you.more["perch"]
             return False
         s.at, s.q = at, ds.qunit(ds.qmul(t, tuple(d["q"])))
-        s.vel, s.spin, s.stride, s.push, s.held = ZERO, ZERO, 0.0, ZERO, "Standing on a rock"
+        s.vel, s.spin, s.stride, s.push, s.held = ZERO, ZERO, 0.0, ZERO, "Standing on a deck" if k.sea else "Standing on a rock"
         s.sense()
         self._why = "" if thrust[1] <= 0.3 else self._why
         if thrust[1] <= 0.3 and (not self.auto or self.auto[0] in ("hold", "match")):
