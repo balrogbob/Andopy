@@ -693,7 +693,8 @@ class Wanders(stages.Stages):
         self.place.thing(mesh, m, glow=0.05 if kind in ("note", "find") else 0.0)
 
     def draw_world(self, f):
-        r, p = self.run, self.place
+        self.look(f)                            # (from where they are now: a headset turns them after their head, and
+        r, p = self.run, self.place             # goes by what this shows; a frame behind, that never settles)
         dt = min(f.dt, 0.05)
         s = self.stage
         if r.next is None:

@@ -287,6 +287,8 @@ uniform float time;
 uniform vec3 deep;                       // its colour
 uniform float burning;                   // it's lava
 uniform highp vec2 part;                 // what's drawn of it now: from how far ahead of the eye, and up to where
+uniform highp mat4 hollow[8];            // rooms with air in them, each a box from -1 to 1: it isn't there
+uniform int hollows;
 out vec4 frag;
 """ + _AIR + """
 vec3 waves(vec2 p, float t) {
@@ -304,6 +306,10 @@ vec3 waves(vec2 p, float t) {
 void main() {
     highp float ahead = 1.0 / gl_FragCoord.w;
     if (ahead < part.x || ahead >= part.y) discard;
+    for (int i = 0; i < hollows; i++) {
+        vec3 q = abs((hollow[i] * vec4(v_at, 1.0)).xyz);
+        if (max(q.x, max(q.y, q.z)) < 1.0) discard;
+    }
     float far = length(v_at);
     vec3 way = v_at / far;
     vec3 up = normalize(v_at - middle);
@@ -832,6 +838,7 @@ class PlanetView:
         self.stale, self.flats = set(), len(self.ground.changes)
         self.cover = self._covered = None
         self.mist = (0.0, 0.0, 0.0, 0.0)
+        self.hollows = ()  # (rooms the sea's kept out of: 4x4s, from the picture to a box of -1 to 1)
         self.delfs, self.dug = [], {}  # (an outland.Outland's delfs: what's been dug; and that, on the GPU)
         self.seen, self.dry = 0.0, False  # (how high the eye is; dry: it's in a cave or a room, whatever the height)
         for _ in range(2 if helped() else 1):
@@ -1105,6 +1112,9 @@ class PlanetView:
                 s.set("burning", 1.0 if self.burning else 0.0)
                 s.set("time", look.time % 3600.0)
                 s.set("part", sea or (near, far))
+                s.set("hollows", len(self.hollows[:8]))
+                for k, m in enumerate(self.hollows[:8]):
+                    s.set(f"hollow[{k}]", (m @ np.diag((self.scale, ) * 3 + (1.0, ))).astype(np.float32))
                 g.glEnable(g.GL_BLEND)
                 g.glBlendFunc(g.GL_SRC_ALPHA, g.GL_ONE_MINUS_SRC_ALPHA)
             for _, p, off in some:

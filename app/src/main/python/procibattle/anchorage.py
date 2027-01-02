@@ -411,6 +411,8 @@ class Moorings:
         """Why a dock can't be put up on a rock (its foot at a place in the rock's axes), or ""."""
         if kind not in FIRST:
             return "It begins with a dock"
+        if k.sea:
+            return "Stations stand on asteroids"
         b = self.base_on(k)
         if b is None or not b.building.steps:
             return "That takes a base on the rock"

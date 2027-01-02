@@ -4373,6 +4373,47 @@ def test_backrooms_game():
     check("nothing went wrong in it", not game.scripts.errors, game.scripts.errors)
 
 
+def test_backrooms_walking():
+    """Nobody's head is ever quite still: the stick goes on taking them where they look."""
+    from andopy_gui.maker import backrooms_play
+    from andopy_gui.maker import project as proj
+    d = proj.default_data("backrooms", "Walks")
+    spec = proj.backrooms_settings(d)["wanders"][0]
+    spec.update(seed=3, levels=["yellow"], size=1, creatures=0, outages=False)
+    view = window(160, 100)
+    s, head = pretend(view)
+    head.sizes = [(96, 96)] * len(head.sizes)
+    game = backrooms_play.Wanders(proj.Project(d, tempfile.mkdtemp(prefix="andopy-backrooms-")), view,
+                                  imgui.Renderer(view), editor=True)
+    game.clock = lambda: 1000.0
+    seen = {}
+
+    def steps():
+        for _ in range(3000):
+            if game.state == "play" and game.stage is not None:
+                break
+            yield
+        r, bot = game.run, _InTheBackrooms(game, s, head)
+        yield from bot.lit()
+        x, z, path, off, n = r.x, r.z, 0.0, [], 0
+        head.stick[0] = (0.0, 1.0)
+        began = r.took
+        while r.took - began < 1.6:
+            n += 1
+            head.head = vr.Pose((0.0, 0.0, 0.0), vr.turned(6.0 * math.sin(n * 0.06) + 0.4 * (-1) ** n, -5.0))
+            was = r.x, r.z
+            yield
+            path += math.dist(was, (r.x, r.z))
+            way = s.world.origin[:3, :3] @ -s.head.R[:, 2]
+            off.append(abs(math.remainder(math.atan2(-way[0], -way[2]) - r.yaw, 2 * math.pi)))
+        head.stick[0], head.head = (0.0, 0.0), vr.Pose()
+        seen.update(path=path, gone=math.hypot(r.x - x, r.z - z), off=math.degrees(max(off[3:])), frames=n)
+
+    play(view, steps(), game.frame)
+    check("they walk straight on", seen["path"] > 1.0 and seen["gone"] > 0.9 * seen["path"], seen)
+    check("the way they look", seen["off"] < 3.0, seen)
+
+
 def test_backrooms_pools():
     """The backrooms' two places without a number, in a headset: swimming with one's arms, looking up from under the
     water, a ladder out of it; balls to wade in, and the slide."""

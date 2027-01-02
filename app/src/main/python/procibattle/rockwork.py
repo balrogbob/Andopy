@@ -34,6 +34,19 @@ CREEP = 0.5                                              # m/s: no rock's face g
 
 
 @dataclass
+class Rock:
+    """One that's about. (What's at sea instead, a seaholds.Mooring, says so: sea.)"""
+    key: tuple
+    at: tuple  # on the chart
+    size: float
+    seed: int
+    good: str
+    left: float  # tonnes
+
+    sea = False
+
+
+@dataclass
 class Lode:
     at: tuple                                            # in the rock's own axes
     r: float
@@ -457,13 +470,15 @@ class Rocks:
         """The rocks that are about, each the one it was."""
         for i, k in enumerate(new):
             new[i] = self._stones.get(k.key, k)
-        self._stones = {k.key: k for k in new}
+        self._stones = {k.key: k for k in (*new, *self._moor())}
         for key in [k for k in self.works if k not in self._stones]:
             del self.works[key]
         return new
 
     def rock_turned(self, k):
         """How a rock's turned (a quaternion): slowly, unless it's been worked on."""
+        if k.sea:
+            return k.q
         r = self.rock_kept(k)
         a = r["turn"] if r is not None else self._angle(k)
         return turned_by(k.seed, a)
@@ -478,6 +493,8 @@ class Rocks:
     def work_on(self, k):
         """A rock as it is close to: its Work."""
         w = self.works.get(k.key)
+        if w is None and k.sea:
+            w = self.works[k.key] = self.bed_of(k)
         if w is None:
             place = self.u.places.get(k.key[0])
             kept = self.rock_kept(k)
@@ -513,6 +530,8 @@ class Rocks:
     def dig_rock(self, k, at, r, box=None, scar=False, told=False):
         """Rock taken out of a rock, at a place in its own axes: {good: tonnes}, or None if nothing came of it. scar: by
         a shot; told: a friend's, who has what's in it."""
+        if k.sea:
+            return None
         w = self.work_on(k)
         got = w.dig(at, r, box, scar)
         if got is None:
@@ -566,6 +585,9 @@ class Rocks:
     def tell_rocks(self):
         """For a friend who's just come: how the rocks of this system have been dug, and what's built on them."""
         for r in list(self._worked().values()):
+            if (r.get("base") or {}).get("sea") and r["base"]["system"] == self.system:
+                self.send_base(r["key"])
+                continue
             p = self.u.places.get(r["key"][0])
             if p is None or p.system != self.system:
                 continue
@@ -593,6 +615,8 @@ class Rocks:
         """The rock you look at, or None."""
         best = None
         for k in self._stones.values():
+            if k.sea:
+                continue
             v = self.rel(k.at)
             along = ds.dot(v, self.ship.ahead)
             off = math.sqrt(max(0.0, ds.dot(v, v) - along * along))
