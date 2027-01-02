@@ -17112,7 +17112,8 @@ def test_voyage_prometheus():
 def test_voyage_radar():
     """A space game: the radar, boxes round the ships in the colours of their sides, those out of view along the
     edge, and arrows to the target and to where you're going."""
-    seen = {}
+    from andopy_gui.maker import cosmos_radar
+    seen, boxes = {}, []
 
     def play(view, g):
         from procibattle import deepspace as ds
@@ -17148,7 +17149,11 @@ def test_voyage_radar():
         for _ in range(3):
             yield
         yield from _made(game, 900)
+        game.line, game.msg_t = None, 0.0                # (no words over the boxes)
+        box, game._box = game._box, lambda dl, x, y, r, colour, *a, **kw: (
+            boxes.append((x, y, r, colour)), box(dl, x, y, r, colour, *a, **kw))
         yield "radar"
+        del game._box
         w = game.shape[0]
         seen["kept"] = game.kept[0] > w / 2
         left = [h for h in game.crowds if h[0] < w / 2]
@@ -17174,9 +17179,14 @@ def test_voyage_radar():
     check("voyage: where you're going", seen["goal"], seen)
     check("voyage: a tap on the radar scans", seen["ping"] == (True, False), seen)
     a = pngio.read_png(_voyage("radar"))[:, :, :3].astype(int)
-    red = (a[:, :, 0] > 200) & (a[:, :, 1] < 130) & (a[:, :, 2] < 120)
-    green = (a[:, :, 1] > 200) & (a[:, :, 0] < 150) & (a[:, :, 2] < 180)
-    check("voyage: red and green boxes", red.sum() > 40 and green.sum() > 15, (red.sum(), green.sum()))
+    most = {}
+    for x, y, r, colour in boxes:                        # (a line that's between two pixels is fainter, not greyer)
+        x0, y0, x1, y1 = (int(v) for v in (max(0, x - r - 2), max(0, y - r - 2), x + r + 3, y + r + 3))
+        part, i = a[y0:y1, x0:x1], int(np.argmax(colour))
+        tint = (part[:, :, i] - np.delete(part, i, 2).max(2) > 25).sum()
+        most[colour] = max(most.get(colour, 0), tint / (8 * r * (1.0 if r < 17 else 0.55)))
+    got = [round(float(most.get(cosmos_radar.COLOURS[who], 0.0)), 2) for who in ("foe", "yours")]
+    check("voyage: red and green boxes", min(got) > 0.25, (got, len(boxes)))
 
 
 def test_prizes():
