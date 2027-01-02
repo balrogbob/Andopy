@@ -13,7 +13,7 @@ A base is kept with what's kept of its rock (rockwork.py), as names and numbers,
 to bits. Friends who are about are told of it."""
 import math
 
-from . import deepspace as ds, hullparts, joinery, rockwork
+from . import deepspace as ds, hangaring, hullparts, joinery, rockwork
 
 COST = 5                                                 # tonnes of construction supplies for the first stone of it
 ROOM = 0.25                                              # metres of rock that go round a room as it's dug
@@ -274,6 +274,15 @@ class Bases:
                 continue
             b.dug[id(s)] = s                             # (held on to: no other has its number then)
             for g, n in (self._make_room(k, b, s) or {}).items():
+                got[g] = got.get(g, 0.0) + n
+        for gate in hangaring.gates(b):                  # (and ships have to get to a hangar)
+            s = b.building.steps[gate.step]
+            if b.dug.get((id(s), "lane")) is s:
+                continue
+            b.dug[id(s), "lane"] = s
+            far = min(70.0, 1.5 * gate.wide)
+            for g, n in (self.dig_rock(k, gate.out((0.0, gate.high / 2, far / 2)), 0.0, (
+                    (gate.wide / 2 + ROOM, gate.high / 2 + ROOM, far / 2), gate.q)) or {}).items():
                 got[g] = got.get(g, 0.0) + n
         d = self.rock_kept(k)["base"]
         d["of"], d["name"] = joinery.strip(b.building), b.name

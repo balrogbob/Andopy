@@ -27,7 +27,8 @@ from . import anchorage, arcology, automata
 from . import citylife, cybercity
 from . import bailing, berthing, clans
 from . import boarding, colossus, crew, deepspace as ds, drones, fleets, founding, genome, genomeships
-from . import hideout, holdings, hollow, liftoff, perching, prometheus, prototypes, radar, rockwork, storming, workships
+from . import hangaring, hideout, holdings, hollow, liftoff, perching, prometheus, prototypes, radar, rockwork
+from . import storming, workships
 from .universe import DRONES, FACTIONS, GOODS, SHIPS
 
 add, sub, mul, dot, unit, size = ds.add, ds.sub, ds.mul, ds.dot, ds.unit, ds.size
@@ -224,7 +225,8 @@ class Mover:
 class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boarding.Raids, founding.Sites,
             prototypes.Gifts, storming.Stormers, automata.Rampages, holdings.Outworks, colossus.Strides,
             genomeships.Suits, workships.Workings, radar.Radar, arcology.Batteries, hollow.Insides, prometheus.Pocketry,
-            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches, liftoff.Rises, clans.Dens):
+            rockwork.Rocks, hideout.Bases, anchorage.Moorings, perching.Perches, liftoff.Rises, hangaring.Hangars,
+            clans.Dens):
     """See the module doc."""
 
     def __init__(self, u, seed=0):
@@ -683,6 +685,7 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
         self._sites(dt)
         self._outworks_step(dt)
         self._batteries_step(dt)
+        self._doors_step(dt)
         if self.docked:
             return
         self.calm += dt
@@ -768,6 +771,11 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
     def _bumps(self, dt):
         s = self.ship
         r = s.spec["long"] * WIDE[s.spec["size"]]
+        if isinstance(self.setting, hangaring.Stow):     # (a base has her)
+            return
+        let = self._by_hand(dt)
+        if self.setting is not None or self.perched is not None and self._perch().get("hall"):
+            return
         for p in self.near:
             if p.dock:
                 q = self.inside(p)
@@ -795,6 +803,8 @@ class Scene(berthing.Docks, drones.Drones, fleets.Fleets, bailing.Bails, boardin
                     self._knock(p.at, size(s.vel), n)
         on = self.perched
         for k in self.rocks:
+            if k is let:
+                continue
             v = self.rel(k.at)
             if k.size >= perching.BIG:
                 if size(v) < k.size * 0.75 + r + 10.0 and k is not on and k is not self.hugs and self.setting is None:

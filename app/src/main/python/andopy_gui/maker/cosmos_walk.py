@@ -141,6 +141,11 @@ class Walk:
         self.since += dt
         sc, best = self.game.sc, None
         if self.game.hide.near:                          # (in a base, or by it: that's where you are)
+            if self.since > 0.25:
+                self.since, self.also = 0.0, [
+                    (q, t) for q, long in self._all() if hasattr(q, "ship") and ds.size(q.ship.vel) < 0.5 and
+                    ds.size(sc.rel(q.ship.at)) < long + 20.0 and (t := self._thing(q)) is not None and
+                    nearest(p := self._from(q), self._within(t, p, HULL)) < HULL]
             return
         gone = self.on is not None and hasattr(self.on, "ship") and sc.movers.get(self.on.id) is not self.on
         if not gone and (self.climber.held or self.since < 0.25 and self.since * np.linalg.norm(self.climber.v) < 2.0):
@@ -152,13 +157,14 @@ class Walk:
             p, stays = self._from(q), q is self.on
             r = GONE if stays else HULL
             far = nearest(p, self._within(t, p, r))
-            first = far - 3.0 * stays - 1e3 * (isinstance(q, skirmish.Rock) and perching.pull_of(q) > 0)
-            if far < r:
+            holds = isinstance(q, skirmish.Rock) and self.game.hide.holds(q)
+            first = far - 3.0 * stays - 1e3 * (isinstance(q, skirmish.Rock) and perching.pull_of(q) > 0) - 1e4 * holds
+            if far < r or holds:
                 self.also.append((q, t))
                 if best is None or first < best[0]:
                     best, self.far = (first, q, t), far
         q, t = best[1:] if best is not None else (None, None)
-        big = isinstance(q, skirmish.Rock) and perching.pull_of(q) > 0
+        big = isinstance(q, skirmish.Rock) and (perching.pull_of(q) > 0 or self.game.hide.holds(q))
         self.also = [(o, h) for o, h in self.also if o is not q and big and ds.size(self._middle(o)[1]) < 0.5]
         if t is not self.hull:
             self.hull, self.at = t, None

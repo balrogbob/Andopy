@@ -372,11 +372,20 @@ class Work:
             self._feet = np.array(wild.rock_crystals(s, self.rng, at, self.size, self.vein(self.good)))
             part = np.repeat(np.arange(len(s.parts)), [len(x[5]) for x in s.parts])
             c = s.arrays()
+            self._spikes = []                            # (places all through each of them)
+            for i, foot in enumerate(self._feet):
+                v = np.unique(c["pos"][c["idx"][part == i].ravel()], axis=0)
+                self._spikes.append((foot + (v[:, None] - foot) * np.linspace(0, 1, 24)[:, None]).reshape(-1, 3))
             c["idx"] = c["idx"] + len(a["pos"])
             self._skin = {k: np.concatenate([a[k], c[k]]) for k in a}, len(a["idx"]), part
         a, n, part = self._skin
         gone = self.hidden.reshape(-1)
         stands = self.at(self._feet * 0.98) < 0
+        rooms = [g for g in self.digs if len(g) > 4]
+        for i in np.flatnonzero(stands) if rooms else ():                # (nor in a room, or a hangar's lane)
+            p = self._spikes[i]
+            stands[i] = not any((self._bite(g, p[near]) > -0.5).any() for g in rooms
+                                if (near := (np.abs(p - g[:3]) < self._far(g) + 0.5).all(1)).any())
         return dict(a, idx=a["idx"][np.concatenate([~gone, ~gone, stands[part]])])
 
     def arrays(self, key):

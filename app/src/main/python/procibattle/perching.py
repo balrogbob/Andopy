@@ -66,6 +66,7 @@ def _tall(s):
 class Perches:
     """The part of a Scene that has to do with it."""
     setting = None
+    _why = ""
 
     # ------------------------------------------------------------------ where
     def _perch(self):
@@ -214,6 +215,8 @@ class Perches:
     def _setting_step(self, dt, hands):
         """A while of it. hands: somebody has hold of the controls: then she's theirs."""
         w, s = self.setting, self.ship
+        if not isinstance(w, Setting):                   # (into a hangar: hangaring.Stow)
+            return self._stow_step(dt, hands)
         k = self._stones.get(w.key)
         if k is None or hands and w.t > 1.5 or self.suited or self.podded:
             self.setting = None
@@ -265,7 +268,14 @@ class Perches:
         s.at, s.q = at, ds.qunit(ds.qmul(t, tuple(d["q"])))
         s.vel, s.spin, s.stride, s.push, s.held = ZERO, ZERO, 0.0, ZERO, "Standing on a rock"
         s.sense()
+        self._why = "" if thrust[1] <= 0.3 else self._why
         if thrust[1] <= 0.3 and (not self.auto or self.auto[0] in ("hold", "match")):
+            return True
+        if d.get("hall"):                                # (not through the roof)
+            why = self.unhouse()
+            if why and self._why != why:
+                self.events.append(("kept", why))
+            self._why = why
             return True
         self._lift(k)
         return False

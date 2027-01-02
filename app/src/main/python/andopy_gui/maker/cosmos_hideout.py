@@ -97,6 +97,9 @@ class Hideout(tools.Tools):
             self.rock, self.base = k, base
             self.site = site.Site(base.building, None, self._sounds, _frame(base)) if base is not None else None
         sc.indoors = self.weighs = False
+        sc.doorman = self
+        if base is not None and not (sc.suited or sc.podded):
+            g._tall()                                    # (and how wide she is: whether she'd go in)
         if base is None:
             return self.done()
         self.site.update(draw=False)
@@ -119,8 +122,31 @@ class Hideout(tools.Tools):
             sc.indoors = kind != "" and air.at(p) > 0.5
             self.weighs = kind not in ("", *hideout.WEIGHTLESS) and not self.building
             self.site.step(dt, [g.walk.climber.p])
+        elif any(d.want is not None for d in self.site.doors.values()):
+            self.site.step(dt)
 
     _hissed = -9.0
+
+    def holds(self, q):
+        """Whether a rock's the one whose base you're in, or by."""
+        return q is not None and q is self.rock and self.base is not None and bool(self.base.building.steps) and \
+            self.base.far(self.game.sc.in_rock(q, (0.0, 0.0, 0.0))) < NEAR
+
+    # ------------------------------------------------------------------ a hangar's doors, for procibattle.hangaring
+    def _high(self, key, step):
+        if self.site is None or self.rock is None or self.rock.key != key:
+            return []
+        return [d for d in self.site.doors.values() if d.high and d.step == step]
+
+    def share(self, key, step):
+        some = self._high(key, step)
+        return min(d.share for d in some) if some else None
+
+    def send(self, key, step, to):
+        for d in self._high(key, step):
+            d.want = to
+        if self._high(key, step):
+            self.game.sound("lever", 0.45, 0.5)
 
     def _own(self, high, ahead=0.0):
         """A place so high over your feet, in the building's axes."""
@@ -189,6 +215,9 @@ class Hideout(tools.Tools):
         if name in ("helm", "console", "screen"):
             return ("the chart", lambda: self.game.open("Map")) if name == "helm" else \
                 ("the pages", lambda: self.game.open(None))
+        m = self.game.sc.walked                          # (your ship, in the hangar with you)
+        if m is not None and m is self.game.sc.boards() and any(o is m for o, _ in w.also):
+            return f"go aboard the {m.name}", lambda: self.game._claim(m)
         return None
 
     def use(self):
@@ -356,6 +385,9 @@ class Hideout(tools.Tools):
             steps = hideout.first().steps
             if b._all([*steps]):
                 b.sound("piece_tap", 0.6)
+        if any(s.name == "hangar" for s in b.b.steps):
+            imgui.text_wrapped("Ships that fit come in by a hangar's door that leads outside from a room: ask from "
+                               "your seat. They need a clear way to it")
         self._docks(size)
         air = self.base.air if self.base is not None else None
         if air is not None and air.rooms:
@@ -422,8 +454,9 @@ class Hideout(tools.Tools):
                 x, y, _ = s["size"]
                 up = np.eye(4)
                 up[1, 3] = y * d.share / 2
-                v.veil.add(back @ self.site.base @ s.matrix @ up, x, y * d.share, 1.0,
-                           tuple(-p for p in v.E) if self.near else None)
+                M = back @ self.site.base @ s.matrix @ up
+                v.veil.add(M, x, y * d.share, 1.0, tuple(-p for p in v.E) if self.near else None,
+                           v._crossed(self.game, ("base", d.step), M, x, y * d.share))
         v.outs += self.site.rows(back)
         if ds.size(tuple(back[:3, 3])) < 600.0 + self.rock.size:
             for p, colour, reach in self.site.lamps((0.0, 0.0, 0.0)):

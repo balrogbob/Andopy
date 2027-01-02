@@ -12884,6 +12884,7 @@ def test_voyage_asteroid():
         if near:
             q = near[0][2] + (eye - near[0][2]) / np.linalg.norm(eye - near[0][2]) * 0.05
             T = s.world.ground.T @ s.world.origin[:3, :3]
+            head.grip[1] = head.aim[1] = vr.Pose((0.5, -0.5, 0.3), np.eye(3))    # (or the left takes the cutter's grip)
             head.grip[0] = head.aim[0] = vr.Pose(T.T @ (q - eye), np.eye(3))
             for _ in range(3):
                 yield
@@ -13724,6 +13725,170 @@ def test_voyage_big_asteroid():
     assert seen["ship_stays"] and seen["walked"][0] > 4.0 and seen["walked"][1] < 4.0
     assert 1.5 < seen["jump"][0] < 5.0 and seen["jets"] > 5.0
     assert seen["back"] == (True, True) and seen["away"] == (True, True, 1.0)
+
+
+def _with_a_hangar(g, game, kind="fighter", door=(18.0, 8.0, 0.6), hall=(24.0, 11.0, 34.0), least=200.0, most=1e9):
+    """You in a ship before an asteroid with a base and its hangar: yields, and gives (the rock, its Base)."""
+    from procibattle import deepspace as ds, hangaring
+    k = yield from _by_a_rock(g, game, least, most)
+    sc, u = game.sc, game.u
+    if u.ship.kind != kind:
+        u.you.ship = u._craft(kind, "league", "Trial").id
+        sc.new_ship()
+    w, t = sc.work_on(k), sc.rock_turned(k)
+    way = ds.unit(ds.qback(t, sc.space.look(k.at, sc.ship.at)))
+    b = sc.found_base(k, ds.mul(way, w._out(way)), ds.facing(ds.unit(ds.cross(way, (0.3, 0.2, 1.0))), way), "den",
+                      free=True)
+    b.building.chamber((0, 0, 0), hall, "hull", "inside")
+    b.building.hangar((0, 0.2, hall[2] / 2 - 0.1), door, "hull", "steel", kind="shielded")
+    sc.base_done(k)
+    gate, = hangaring.gates(b)
+    t = sc.rock_turned(k)
+    sc.ship.at = sc.space.move(k.at, ds.qturn(t, gate.out((25.0, 45.0, 110.0))))
+    sc.ship.q, sc.ship.vel = ds.qunit(ds.qmul(t, ds.qmul(gate.q, hangaring.IN))), (0.0, 0.0, 0.0)
+    for _ in range(400):
+        sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+        yield
+        if game.hide.site is not None and game.hide.site.painted and hasattr(sc.ship, "girth") and \
+                game.stones.shape(k) is not None and not game.stones.shape(k).work.stale:
+            break
+    return k, b, gate
+
+
+def test_voyage_hangar():
+    """Into the hangar of a base of your own by asking, out of the ship and aboard again, and off."""
+    seen = {}
+
+    def play(view, g):
+        from procibattle import deepspace as ds
+        game = g["game"]
+        k, b, gate = yield from _with_a_hangar(g, game)
+        sc, w, hide = game.sc, game.walk, game.hide
+        by = lambda: [round(v, 1) for v in sc._seen_from(k, gate)[0]]           # noqa: E731
+        door = lambda: round(hide.share(k.key, gate.step), 2)                   # noqa: E731
+
+        def wait(n, until=lambda: False):
+            for i in range(n):
+                sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+                if until():
+                    return
+                if i % 12 == 11 or n < 30:
+                    yield
+                else:
+                    game.frame_begin(1 / 30)             # (most of it isn't drawn)
+
+        game.view = "chase"
+        yield from wait(20)
+        seen["girth"] = [round(v, 1) for v in sc.ship.girth]
+        seen["asks"] = game._hangar_here()[1] is not None, door()
+        yield "hangar_before.png"
+        game.ctl.tapped.add("f")
+        yield from wait(3)
+        stage = lambda: sc.setting.stage if sc.setting is not None else ""      # noqa: E731
+        seen["over"] = stage()
+        yield from wait(3000, lambda: stage() == "in")
+        seen["opened"] = door()
+        yield from wait(900, lambda: by()[2] < 4.0)
+        seen["rings"] = len(game.pic.passing) > 0
+        yield "hangar_in.png"
+        yield from wait(900, lambda: stage() == "turn")
+        yield from wait(75)
+        yield "hangar_turn.png"
+        yield from wait(3000, lambda: sc.perched is not None)
+        seen["housed"] = sc.housed is not None, by(), sc.hull
+        yield from wait(160)
+        seen["shut"] = door()
+        game.view = "chase"
+        game.free = [0.7, -0.1]
+        yield from wait(20)
+        yield "hangar_down.png"
+        game.view, game.free = "cockpit", [0.0, 0.0]
+        yield from wait(20)
+        yield "hangar_seat.png"
+        ship, at = game.u.ship, sc.ship.at
+        game.ctl.tapped.add("f")
+        yield from wait(90, lambda: sc.suited)
+        yield from wait(60)
+        seen["out"] = sc.suited, w.out, hide.near, hide.weighs, w.climber.on, sc.indoors, by()[1]
+        seen["solid"] = len(w.also)
+        w.face(sc.rel(at))
+        yield from wait(5)
+        game.ctl.held.add("w")                           # (into her side: she's as solid as she looks)
+        yield from wait(90)
+        game.ctl.held.discard("w")
+        seen["stays"] = ds.size(sc.space.look(at, sc.walked.ship.at)) < 0.1, by()
+        seen["words"] = (hide.before() or ("", ))[0]
+        w.yaw += math.pi
+        game.ctl.held.add("w")
+        yield from wait(50)
+        game.ctl.held.discard("w")
+        w.face(sc.rel(at))
+        yield from wait(10)
+        yield "hangar_foot.png"
+        game.ctl.held.add("w")
+        yield from wait(80, lambda: (hide.before() or ("", ))[0].startswith("go aboard"))
+        game.ctl.held.discard("w")
+        game.ctl.tapped.add("f")
+        yield from wait(20)
+        seen["aboard"] = game.u.ship is ship, sc.housed is not None
+        game.view = "chase"
+        game.ctl.held.add("r")
+        yield from wait(3)
+        game.ctl.held.discard("r")
+        seen["leaving"] = stage()
+        yield from wait(900, lambda: stage() == "out" and by()[2] > -4.0)
+        yield "hangar_out.png"
+        yield from wait(1500, lambda: sc.setting is None)
+        seen["away"] = by()[2] > 15, sc.hull, sc.perched is None, round(ds.dot(sc.ship.vel, sc.ship.ahead), 1)
+        yield from wait(200)
+        seen["behind"] = door(), sc.hull
+
+    _pictures(VOYAGE, play, "hangar", 12000, size=(640, 360))
+    check("hangar: it's offered, and the door opens for her", seen["asks"] == (True, 0.0) and seen["over"] == "over" and
+          seen["opened"] > 0.97 and seen["rings"], seen)
+    check("hangar: she stands in it, and it's shut behind her", seen["housed"][0] and seen["housed"][1][2] < -9 and
+          seen["housed"][2] == 1.0 and seen["shut"] == 0.0, seen)
+    check("hangar: out of her onto its floor, in air, and she's solid", seen["out"][:6] == (True, ) * 6 and
+          seen["solid"] == 1 and seen["stays"][0], seen)
+    check("hangar: aboard again, and off through the door", seen["aboard"] == (True, True) and
+          seen["leaving"] == "wait" and seen["away"][:3] == (True, 1.0, True) and seen["away"][3] > 5 and
+          seen["behind"] == (0.0, 1.0), seen)
+
+
+def test_voyage_hangar_by_hand():
+    """A headset's wearer gets out in a hangar on a small asteroid: upright, on its floor, by the ship."""
+    seen = {}
+
+    def start(g, game):
+        k, b, gate = seen["of"] = yield from _with_a_hangar(g, game, "interceptor", least=70.0, most=200.0)
+        sc = game.sc
+        assert sc.house(sc.may_house()[1]), sc.may_house()
+        for _ in range(3000):
+            sc.movers = {i: m for i, m in sc.movers.items() if m.craft}
+            if sc.perched is not None:
+                break
+            game.frame_begin(1 / 30)
+        yield
+        game.go_outside()
+        yield
+
+    def play(game, head, s):
+        sc, w, (k, b, gate) = game.sc, game.walk, seen.pop("of")
+        for _ in range(60):
+            yield
+        top = w.axes @ s.world.ground.T @ s.world.origin[:3, :3] @ (0.0, 1.0, 0.0)
+        from procibattle import deepspace as ds
+        up = ds.qturn(sc.rock_turned(k), ds.qturn(gate.q, (0.0, 1.0, 0.0)))
+        seen["stands"] = game.hide.near, w.climber.on, round(float(top @ up), 2), len(w.also)
+        seen["at"] = [round(v, 1) for v in sc._seen_from(k, gate)[0]]
+        w.face(sc.rel(sc.walked.ship.at))
+        for _ in range(10):
+            yield
+        yield "hangar_vr.png"
+
+    _pictures(VOYAGE, _by_hand(start, play), "voyage", 9000, size=(640, 360))
+    check("hangar by hand: on your feet on its floor beside her", seen["stands"] == (True, True, 1.0, 1) and
+          0.5 < seen["at"][1] < 1.6, seen)
 
 
 def test_voyage_big_asteroid_by_hand():

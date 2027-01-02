@@ -280,7 +280,8 @@ class Bails:
         new = u._craft("suit", old.style, "Suit", lent=True)
         way = ds.qturn(s.q, (side, 0.0, 0.0))
         out = max(3.0, spec["long"] * {"S": 0.24, "M": 0.20}.get(spec["size"], 0.15)) + 3.0
-        self._change(old, new, self.space.move(s.at, mul(way, out)), s.vel, s.q)
+        at = self._beside_her() or self.space.move(s.at, mul(way, out))
+        self._change(old, new, at, s.vel, s.q)
         self.stroll, self.hugs, self.beside = None, None, ()
         old.order, old.task, old.system = "follow", "", u.you.system
         self._join(old, *was)
