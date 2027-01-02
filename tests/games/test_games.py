@@ -4036,7 +4036,7 @@ def _arcade(*games):
             b.game.score, b.game.over = 987654, True
             for _ in range(20):
                 yield
-            seen["letters"] = b.state
+            seen["letters"], seen["ended"] = b.state, b.game.score      # (its last step can still score)
             yield from pressed(view, b, "Up")
             for _ in range(3):
                 yield from pressed(view, b, "z")
@@ -4059,7 +4059,7 @@ def _arcade(*games):
         if "paused" in seen:
             check(f"{name}: it pauses, and goes on", seen["paused"] == ("paused", True) and seen["on"] == "play", seen)
         check(f"{name}: a good score's letters are asked for", seen["letters"] == "letters", seen)
-        check(f"{name}: and kept", seen["kept"][0] == "scores" and seen["kept"][1][0] == 987654 and
+        check(f"{name}: and kept", seen["kept"][0] == "scores" and seen["kept"][1][0] == seen["ended"] >= 987654 and
               len(seen["kept"][1][1]) == 3 and seen["kept"][2], seen)
 
 
