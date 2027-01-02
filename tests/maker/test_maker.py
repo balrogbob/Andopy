@@ -7706,8 +7706,7 @@ def test_clouds():
     harness.run(program("clouds.py", CLOUDS), frames=9, size=(480, 270),
                 save={3: shot("clouds_below.png"), 5: shot("clouds_above.png"), 7: shot("clouds_in.png"),
                       9: shot("clouds_none.png")}, script={4: [note("below")], 7: [note("in")]})
-    from PIL import Image
-    pics = [np.asarray(Image.open(shot(f"clouds_{n}.png")).convert("RGB"), float)
+    pics = [np.asarray(pngio.read_png(shot(f"clouds_{n}.png")), float)[..., :3]
             for n in ("below", "above", "in", "none")]
     check("clouds: inside is known", seen.get("below") == 0.0 and seen.get("in", 0) > 0.8, seen)
     check("clouds: they're seen from below", np.abs(pics[0] - pics[3]).mean() > 8, np.abs(pics[0] - pics[3]).mean())

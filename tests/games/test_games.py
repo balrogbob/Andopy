@@ -12852,11 +12852,13 @@ def test_voyage_asteroid():
         sc = game.sc
         seen["made"] = game.stones.shape(k) is not None
         seen["lodes"] = len(sc.lodes_of(k))
-        way = ds.unit(sc.in_rock(k, (0.0, 0.0, 0.0)))
+        way = ds.unit((0.3, 0.5, 0.8))                  # (the same each time, however long it took to be made)
         w = sc.works[k.key]
         ways = [ds.unit(ds.add(way, (x / 2, y / 2, z / 2))) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)]
         way = min(ways, key=lambda d: float(w.whole(ds.mul(d, w._out(d) - 7.0))[0]))    # (not in a ridge's side)
         seen["why"], seen["ship"] = sc.may_walk(), game.u.ship
+        t = sc.turned(k)                                 # (it's straight ahead of you then, however it's turned by now)
+        sc.ship.q = ds.facing(ds.qturn(t, ds.mul(way, -1.0)), ds.qturn(t, (0.0, 1.0, 0.1)))
         game.get_out()
         yield
         sc.ship.at = sc.space.move(k.at, ds.qturn(sc.turned(k), ds.mul(way, w._out(way) + 3.0)))
@@ -13968,8 +13970,9 @@ def test_voyage_climbing_rocks():
         c = game.climb.climber
         seen["rock"] = round(n.size, 2), len(game.pic.firm)
         game.climb._fill()
-        high = min(1.0, n.size * 0.6)
-        far = c.world.ray(game.climb._in(L.p) + (0, high, 0), game.climb.F.T @ np.asarray(L.ahead), 5.0)[1] - 0.4
+        hits = [c.world.ray(game.climb._in(L.p) + (0, high, 0), game.climb.F.T @ np.asarray(L.ahead), 5.0)
+                for high in np.arange(min(1.0, n.size * 0.6), 0.25, -0.1)]
+        far = next(hit for hit in hits if hit is not None)[1] - 0.4      # (some are low)
         d = ds.unit(ds.add(L.p, L.ahead, float(far)))
         L.p = ds.mul(d, L.R + L.high(d))
         yield
@@ -18114,6 +18117,9 @@ def main():
         except Exception:
             failures.append(t.__name__)
             traceback.print_exc()
+        net = sys.modules.get("andopy_gui.net")
+        if net is not None and net.current() is not None:                # (the next one plays alone)
+            net.current().close()
     if failures:
         print(f"{len(failures)} failure(s): " + ", ".join(failures))
         sys.exit(1)
